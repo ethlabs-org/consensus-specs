@@ -641,7 +641,7 @@ def test_proposal_unlock_does_not_change_vote_locks(spec, tree, late):
     store.time_ms = at_slot(spec, 11)
     non_proposer = replace(store)
 
-    head, _, _ = spec.get_ac_proposal(store)
+    head, _, _, _ = spec.get_ac_proposal(store)
     assert head == nodes["B"]
     assert store.locks == non_proposer.locks == {original}
 
@@ -662,7 +662,7 @@ def test_proposal_declaration_cap_prioritizes_voters_with_seats(spec, tree):
     vote(spec, store, nodes["B1"], limit, seat_count=5)
     vote(spec, store, nodes["B1"], limit + 1, seat_count=3)
 
-    head, declarations, bits = spec.get_ac_proposal(store)
+    head, declarations, bits, _ = spec.get_ac_proposal(store)
 
     assert head == nodes["B1"]
     assert len(declarations) == len(bits) == limit
@@ -805,7 +805,7 @@ def test_declaration_from_equivocation_matches_proposer_support(spec, tree):
     assert store.head_vote_message_receipt_times == receipts
     assert store.validated_head_votes == validated
     assert not store.pending_head_votes
-    _, declarations, bits = spec.get_ac_proposal(store)
+    _, declarations, bits, _ = spec.get_ac_proposal(store)
     assert [d.beacon_block_root for d in declarations] == [nodes["P"].root, nodes["A"].root]
     assert [bool(bit) for bit in bits] == [True, True]
 

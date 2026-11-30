@@ -20,7 +20,6 @@
       - [Modified `prepare_execution_payload`](#modified-prepare_execution_payload)
     - [Constructing the `BeaconBlockBody`](#constructing-the-beaconblockbody)
       - [Head votes](#head-votes)
-      - [PTC vote declarations](#ptc-vote-declarations)
       - [Signed execution payload bid](#signed-execution-payload-bid)
       - [Parent execution requests](#parent-execution-requests)
       - [Attestations](#attestations)
@@ -252,8 +251,8 @@ def prepare_execution_payload(
 
 ##### Head votes
 
-Set `block.body.head_vote_declarations` and `block.body.head_vote_support_bits`
-to the declarations and support bits returned by
+Set `block.body.head_vote_declarations`, `block.body.head_vote_support_bits`,
+and `block.body.ptc_vote_declarations` to the corresponding values returned by
 [`get_ac_proposal`](./fork-choice.md#new-get_ac_proposal). The vote slot is
 `block.slot - 1`.
 
@@ -273,15 +272,6 @@ seats for inclusion when the two chains have different duty-slot dynasties.
 
 Each distinct timely voter earns the proposer an inclusion reward per winning
 ticket, regardless of the declaration support bits.
-
-##### PTC vote declarations
-
-Set `block.body.ptc_vote_declarations` to
-[`get_ac_ptc_declarations(store)`](./fork-choice.md#new-get_ac_ptc_declarations),
-computed with the same store as the proposal head. These are every PTC vote of
-`block.slot - 1` that the proposer holds, on any root. Declaring only the votes
-for the parent would let the proposer hide a majority and orphan the parent's
-payload.
 
 ##### Signed execution payload bid
 

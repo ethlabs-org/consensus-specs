@@ -584,9 +584,8 @@ class HeadVoteDeclaration(Container):
 
 ### New `PTCVoteDeclaration`
 
-*Note*: A declaration names an unsigned PTC vote for the previous slot that the
-proposer counted when it chose between the *full* and *empty* nodes of its
-parent. Fork choice counts it only once it holds the signed vote.
+*Note*: The enclosing block fixes the vote slot to its previous slot. A
+declaration names a ballot; it is not evidence that the validator signed it.
 
 ```python
 class PTCVoteDeclaration(Container):
@@ -1295,27 +1294,15 @@ def is_valid_head_vote_declarations(body: BeaconBlockBody, slot: Slot) -> bool:
 
 #### New `is_valid_ptc_vote_declarations`
 
-*Note*: A PTC member casts one vote per slot, so a proposer declares at most two
-distinct votes per validator, which prove an equivocation.
-
 ```python
 def is_valid_ptc_vote_declarations(body: BeaconBlockBody, slot: Slot) -> bool:
     declarations = body.ptc_vote_declarations
-    if len(declarations) > 2 * PTC_SIZE:
+    if slot == GENESIS_SLOT or compute_epoch_at_slot(slot - 1) < EIP8453_FORK_EPOCH:
+        return len(declarations) == 0
+    if len(declarations) > 2 * PTC_SIZE or len(set(declarations)) != len(declarations):
         return False
-    if declarations and (
-        slot == GENESIS_SLOT or compute_epoch_at_slot(slot - 1) < EIP8453_FORK_EPOCH
-    ):
-        return False
-    votes: dict[ValidatorIndex, set[Root]] = {}
-    for declaration in declarations:
-        if declaration.validator_index not in votes:
-            votes[declaration.validator_index] = set()
-        previous = votes[declaration.validator_index]
-        if hash_tree_root(declaration) in previous or len(previous) == 2:
-            return False
-        previous.add(hash_tree_root(declaration))
-    return True
+    validators = [ballot.validator_index for ballot in declarations]
+    return all(validators.count(index) <= 2 for index in set(validators))
 ```
 
 #### New `is_head_vote_same_slot`

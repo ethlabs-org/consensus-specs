@@ -126,8 +126,7 @@ class Store:
     ac_committees_root: Root | None = None
     prepared_head_vote: tuple[Slot, ForkChoiceNode] | None = None
     pending_head_votes: list[tuple[HeadVoteMessage, ACVote]] = field(default_factory=list)
-    ptc_messages: dict[Slot, list[PayloadAttestationMessage]] = field(default_factory=dict)
-    ptc_message_receipt_times: dict[Root, Uint64] = field(default_factory=dict)
+    ptc_ballots: dict[Slot, dict[PTCVoteDeclaration, Uint64]] = field(default_factory=dict)
 ```
 
 ### Modified `get_forkchoice_store`
@@ -368,13 +367,16 @@ prove an equivocation, with the time each was first received.
 
 ```python
 def record_ptc_message(store: Store, message: PayloadAttestationMessage) -> None:
-    pool = store.ptc_messages.get(message.data.slot, [])
-    previous = [prior.data for prior in pool if prior.validator_index == message.validator_index]
-    if message.data in previous or len(previous) >= 2:
-        return
-    pool.append(message)
-    store.ptc_messages[message.data.slot] = pool
-    store.ptc_message_receipt_times[hash_tree_root(message)] = store.time_ms
+    pool = store.ptc_ballots.setdefault(message.data.slot, {})
+    ballot = PTCVoteDeclaration(
+        validator_index=message.validator_index,
+        beacon_block_root=message.data.beacon_block_root,
+        payload_present=message.data.payload_present,
+        blob_data_available=message.data.blob_data_available,
+    )
+    previous = [vote for vote in pool if vote.validator_index == ballot.validator_index]
+    if len(previous) < 2:
+        pool.setdefault(ballot, store.time_ms)
 ```
 
 #### New `record_block_receipt_time`
@@ -435,11 +437,8 @@ def on_tick(store: Store, time_ms: Uint64) -> None:
     store.validated_head_votes = {
         root: vote for root, vote in store.validated_head_votes.items() if root in retained_roots
     }
-    store.ptc_messages = {s: votes for s, votes in store.ptc_messages.items() if s >= previous_slot}
-    store.ptc_message_receipt_times = {
-        hash_tree_root(vote): store.ptc_message_receipt_times[hash_tree_root(vote)]
-        for votes in store.ptc_messages.values()
-        for vote in votes
+    store.ptc_ballots = {
+        s: ballots for s, ballots in store.ptc_ballots.items() if s >= previous_slot
     }
     store.saved_confirmations = {
         s: node

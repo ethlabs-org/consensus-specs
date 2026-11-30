@@ -30,7 +30,7 @@
     - [New `get_proposal_votes_for_head_choice`](#new-get_proposal_votes_for_head_choice)
     - [New `compute_merged_view`](#new-compute_merged_view)
     - [New `get_ptc_ballots_by_cutoff`](#new-get_ptc_ballots_by_cutoff)
-    - [New `get_proposal_ptc_ballots_for_payload_choice`](#new-get_proposal_ptc_ballots_for_payload_choice)
+    - [New `get_merged_ptc_ballots`](#new-get_merged_ptc_ballots)
     - [New `get_head_votes_by_cutoff`](#new-get_head_votes_by_cutoff)
     - [New `get_equivocating_pubkeys`](#new-get_equivocating_pubkeys)
     - [New `get_viable_ancestor`](#new-get_viable_ancestor)
@@ -483,63 +483,47 @@ def compute_merged_view(
 
 #### New `get_ptc_ballots_by_cutoff`
 
-*Note*: A PTC ballot is a held, signed PTC vote, written as the declaration that
-names it.
-
 ```python
 def get_ptc_ballots_by_cutoff(
-    store: Store, slot: Slot, receipt_threshold_ms: Uint64
+    store: Store, slot: Slot, receipt_threshold_ms: Uint64 = INFINITE_TIME_MS
 ) -> set[PTCVoteDeclaration]:
-    """
-    Return the PTC votes for ``slot`` received before ``receipt_threshold_ms``.
-    """
     return {
-        PTCVoteDeclaration(
-            validator_index=message.validator_index,
-            beacon_block_root=message.data.beacon_block_root,
-            payload_present=message.data.payload_present,
-            blob_data_available=message.data.blob_data_available,
-        )
-        for message in store.ptc_messages.get(slot, [])
-        if store.ptc_message_receipt_times[hash_tree_root(message)] < receipt_threshold_ms
+        ballot
+        for ballot, time in store.ptc_ballots.get(slot, {}).items()
+        if time < receipt_threshold_ms
     }
 ```
 
-#### New `get_proposal_ptc_ballots_for_payload_choice`
+#### New `get_merged_ptc_ballots`
 
-Each proposal declares the PTC votes from the preceding slot that its proposer
-counted. A declaration counts once the store holds its signed vote, at any
-receipt time. Two distinct held votes by the declared validator back any
-declaration by that validator, since it counts only once and never as timely.
-Before the deadline, the receiver needs every declaration across all proposals
-to be backed.
+Start with the previous slot's frozen ballots. Add locally verified ballots
+matching declarations from any current-slot proposal, even if received late. For
+a missing match, two conflicting ballots from the validator suffice instead. The
+view is ready when every declaration has one of these forms of evidence.
 
 ```python
-def get_proposal_ptc_ballots_for_payload_choice(
+def get_merged_ptc_ballots(
     store: Store, tree: Sequence[ForkChoiceNode], slot: Slot
 ) -> tuple[set[PTCVoteDeclaration], bool]:
-    ballots: set[PTCVoteDeclaration] = set()
-    have_votes_for_all_declarations = True
     if slot == GENESIS_SLOT:
-        return ballots, have_votes_for_all_declarations
-    held = get_ptc_ballots_by_cutoff(store, Slot(slot - 1), INFINITE_TIME_MS)
-    proposals = [
-        cast("BeaconBlock", store.blocks[root])
-        for root in {node.root for node in tree}
-        if store.blocks[root].slot == slot
-    ]
-    for proposal in proposals:
-        for declaration in proposal.body.ptc_vote_declarations:
-            evidence = {
-                ballot for ballot in held if ballot.validator_index == declaration.validator_index
-            }
-            if declaration in held:
-                ballots.add(declaration)
-            elif len(evidence) == 2:
-                ballots |= evidence
-            else:
-                have_votes_for_all_declarations = False
-    return ballots, have_votes_for_all_declarations
+        return set(), True
+    held = get_ptc_ballots_by_cutoff(store, slot - 1)
+    freeze_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot - 1) + get_view_freeze_ms()
+    declared = {
+        ballot
+        for node in tree
+        if store.blocks[node.root].slot == slot
+        for ballot in cast("BeaconBlock", store.blocks[node.root]).body.ptc_vote_declarations
+    }
+    ballots = get_ptc_ballots_by_cutoff(store, slot - 1, freeze_ms) | (declared & held)
+    ready = True
+    for missing in declared - held:
+        evidence = {ballot for ballot in held if ballot.validator_index == missing.validator_index}
+        if len(evidence) == 2:
+            ballots |= evidence
+        else:
+            ready = False
+    return ballots, ready
 ```
 
 #### New `get_head_votes_by_cutoff`
@@ -651,13 +635,10 @@ def compute_fast_lock_expiry(live_locks: set[ACLock], slot: Slot) -> Slot:
 
 #### Modified `should_extend_payload`
 
-*Note*: Decides between the *full* and *empty* nodes of the previous slot's
-block `root`. It extends a verified payload only if a strict majority of the
-distinct PTC participants in `ptc_ballots` voted the payload present and its
-blob data available for `root`. Votes for other roots and votes that are not
-timely count only toward participation. An equivocating participant counts once
-and never as timely. Without a majority, including a tie or no votes, the choice
-is *empty*. The proposer boost plays no part.
+*Note*: Extend a verified payload only if a strict majority of participating
+validators voted it present and its blob data available. An equivocator or a
+validator voting for another root counts once in the denominator and never in
+the numerator. Ties and empty views choose *empty*.
 
 ```python
 def should_extend_payload(
@@ -670,16 +651,17 @@ def should_extend_payload(
     if not is_payload_verified(store, root):
         return False
     # [Modified in EIP8453]
-    participants = [ballot.validator_index for ballot in ptc_ballots]
-    timely = {
-        ballot.validator_index
-        for ballot in ptc_ballots
-        if participants.count(ballot.validator_index) == 1
-        and ballot.beacon_block_root == root
-        and ballot.payload_present
-        and ballot.blob_data_available
-    }
-    return 2 * len(timely) > len(set(participants))
+    yes, no = set(), set()
+    for ballot in ptc_ballots:
+        if (
+            ballot.beacon_block_root == root
+            and ballot.payload_present
+            and ballot.blob_data_available
+        ):
+            yes.add(ballot.validator_index)
+        else:
+            no.add(ballot.validator_index)
+    return len(yes - no) > len(no)
 ```
 
 #### Modified `get_payload_status_tiebreaker`

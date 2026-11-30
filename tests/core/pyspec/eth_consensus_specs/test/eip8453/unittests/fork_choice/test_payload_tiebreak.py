@@ -139,9 +139,8 @@ def test_previous_slot_payload_follows_ptc_majority(spec, case):
     # The proposer of the next slot binds the payload status on its live view
     # and declares every PTC vote it holds
     store.time_ms = at_slot(spec, SLOT)
-    head, _, _ = spec.get_ac_proposal(store)
+    head, _, _, declarations = spec.get_ac_proposal(store)
     assert head == expected
-    declarations = spec.get_ac_ptc_declarations(store)
     assert len(declarations) == len(CASES[case])
 
     if case == "c_ptc_negative_no_proposal":
