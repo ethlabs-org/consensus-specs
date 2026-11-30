@@ -97,6 +97,7 @@
     - [New `get_aggregate_participants`](#new-get_aggregate_participants)
     - [New `is_last_ac_snapshot_dynasty`](#new-is_last_ac_snapshot_dynasty)
     - [New `compute_ac_seat_indices`](#new-compute_ac_seat_indices)
+    - [New `count_ac_seats`](#new-count_ac_seats)
     - [New `get_head_vote_seat_count`](#new-get_head_vote_seat_count)
     - [New `get_validator_weight`](#new-get_validator_weight)
     - [New `get_total_weight`](#new-get_total_weight)
@@ -1647,6 +1648,15 @@ def compute_ac_seat_indices(
     ]
 ```
 
+#### New `count_ac_seats`
+
+```python
+def count_ac_seats(
+    state: BeaconState, dynasty: Dynasty, slot: Slot, index: ValidatorIndex, secret: Bytes32
+) -> Uint64:
+    return Uint64(len(compute_ac_seat_indices(state.ac_snapshots, dynasty, slot, index, secret)))
+```
+
 #### New `get_head_vote_seat_count`
 
 Validator duties use the voting head's post-state and the full duty slot,
@@ -1675,9 +1685,7 @@ def get_head_vote_seat_count(
         return Uint64(0)
 
     dynasty = state.dynasty if slot >= state.dynasty_start_slot else state.dynasty - 1
-    return Uint64(
-        len(compute_ac_seat_indices(state.ac_snapshots, dynasty, slot, validator_index, proof[0]))
-    )
+    return count_ac_seats(state, dynasty, slot, validator_index, proof[0])
 ```
 
 #### New `get_validator_weight`

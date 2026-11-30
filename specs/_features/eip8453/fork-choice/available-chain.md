@@ -211,13 +211,7 @@ def compute_ac_vote_seat_count(state: BeaconState, vote: ACVote) -> Uint64:
     index = get_ac_vote_validator_index(state, vote.pubkey, vote.vrf_root)
     if index is None:
         return Uint64(0)
-    return Uint64(
-        len(
-            compute_ac_seat_indices(
-                state.ac_snapshots, state.dynasty, vote.slot, index, vote.secret
-            )
-        )
-    )
+    return count_ac_seats(state, state.dynasty, vote.slot, index, vote.secret)
 ```
 
 #### New `has_ac_admission_ticket`
@@ -231,15 +225,9 @@ def has_ac_admission_ticket(state: BeaconState, vote: ACVote) -> bool:
     index = get_ac_vote_validator_index(state, vote.pubkey, vote.vrf_root)
     if index is None:
         return False
-    return bool(
-        compute_ac_seat_indices(state.ac_snapshots, state.dynasty, vote.slot, index, vote.secret)
-    ) or (
+    return count_ac_seats(state, state.dynasty, vote.slot, index, vote.secret) > 0 or (
         state.dynasty > 0
-        and bool(
-            compute_ac_seat_indices(
-                state.ac_snapshots, state.dynasty - 1, vote.slot, index, vote.secret
-            )
-        )
+        and count_ac_seats(state, state.dynasty - 1, vote.slot, index, vote.secret) > 0
     )
 ```
 
