@@ -152,8 +152,8 @@ validator that is not active has no attestation duty.
 ### Head vote committees
 
 For each slot, a validator evaluates its Merkle opening against the voted head's
-post-state with `get_head_vote_weight`. It casts one head vote if it wins any
-tickets, regardless of the number it wins.
+post-state with `get_head_vote_seat_count`. It casts one head vote if it wins
+any tickets, regardless of the number it wins.
 
 ### Lookahead
 
@@ -612,7 +612,9 @@ def get_aggregate_head_vote(state: BeaconState, messages: Sequence[HeadVoteMessa
     ordered = sorted(messages, key=lambda message: message.validator_index)
     assert len({message.validator_index for message in ordered}) == len(ordered)
     for message in ordered:
-        assert get_head_vote_weight(state, data.slot, message.validator_index, message.proof) > 0
+        assert (
+            get_head_vote_seat_count(state, data.slot, message.validator_index, message.proof) > 0
+        )
     return HeadVote(
         credentials=HeadVoteCredentials(
             data=[

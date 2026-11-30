@@ -148,7 +148,7 @@ def test_historical_head_with_no_eligible_ac_weight(spec, pq):
     proof = spec.VRFProof(data=get_vrf_proof(index, slot))
     assert not any(upgraded.ac_snapshots[0].weights)
     assert spec.is_valid_vrf_proof(upgraded, index, slot, proof)
-    assert spec.get_head_vote_weight(upgraded, slot, index, proof) == 0
+    assert spec.get_head_vote_seat_count(upgraded, slot, index, proof) == 0
 
 
 def test_first_post_fork_block_import(spec, chain):
@@ -281,7 +281,7 @@ def test_head_vote_with_pq_head(spec, chain):
     validator, opening = next(
         (index, proof)
         for index in range(len(tally_state.validators))
-        if spec.get_head_vote_weight(
+        if spec.get_head_vote_seat_count(
             tally_state,
             fork_slot,
             spec.ValidatorIndex(index),

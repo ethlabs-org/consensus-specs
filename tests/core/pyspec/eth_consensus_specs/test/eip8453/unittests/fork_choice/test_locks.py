@@ -30,14 +30,14 @@ def finalized_subtree(spec, store):
 @pytest.fixture
 def tree(spec, monkeypatch):
     # Lock tests can specify exact ticket counts; authenticated votes use the sampler.
-    compute_weight = spec.compute_weight_from_vrf_secret
+    compute_seat_count = spec.compute_ac_vote_seat_count
 
-    def compute_opening_weight(state, pubkey, slot, vrf_root, secret):
-        if vrf_root == spec.Root():
-            return spec.bytes_to_uint64(secret[:8])
-        return compute_weight(state, pubkey, slot, vrf_root, secret)
+    def vote_seat_count(state, vote):
+        if all(root == spec.Root() for root, _ in vote.vrf_roots_and_secrets):
+            return max(spec.bytes_to_uint64(secret[:8]) for _, secret in vote.vrf_roots_and_secrets)
+        return compute_seat_count(state, vote)
 
-    monkeypatch.setattr(spec, "compute_weight_from_vrf_secret", compute_opening_weight)
+    monkeypatch.setattr(spec, "compute_ac_vote_seat_count", vote_seat_count)
     # F -- P -- A -- A1
     #       \-- B -- B1
     blocks = {}
@@ -518,13 +518,13 @@ def test_confirmed_head_matches_majority_walk(spec, tree, clean_weight, expected
     votes, support = spec.get_head_votes_by_cutoff(store, slot, spec.INFINITE_TIME_MS)
     support = {v for v in support if v.supported_node != nodes["B1"]}
     equivocators = spec.get_equivocating_pubkeys(votes)
-    total = spec.sum_head_vote_weights(store, votes, slot)
+    total = spec.count_head_vote_seats(store, votes, slot)
 
     def clean_support(node):
         return {v for v in support if spec.is_ancestor(store, v.supported_node, node)}
 
     def score(node):
-        return spec.sum_head_vote_weights(
+        return spec.count_head_vote_seats(
             store, {v for v in clean_support(node) if v.pubkey not in equivocators}, slot
         )
 
@@ -540,7 +540,7 @@ def test_confirmed_head_matches_majority_walk(spec, tree, clean_weight, expected
 
     equivocations = {v for v in votes if v.pubkey in equivocators}
     for node in subtree:
-        old_score = spec.sum_head_vote_weights(store, equivocations | clean_support(node), slot)
+        old_score = spec.count_head_vote_seats(store, equivocations | clean_support(node), slot)
         assert spec.compute_head_walk_score(store, votes, support, slot, node) == old_score
 
 
@@ -805,8 +805,10 @@ def test_declaration_from_equivocation_matches_proposer_support(spec, tree, monk
     tally.validators.append(spec.Validator(vrf_root=commitments[0]))
     monkeypatch.setattr(
         spec,
-        "compute_ac_ticket_weight",
-        lambda snapshots, dynasty, slot, index, secret: spec.bytes_to_uint64(secret[:8]),
+        "compute_ac_seat_indices",
+        lambda snapshots, dynasty, slot, index, secret: (
+            [spec.Uint64(0)] * spec.bytes_to_uint64(secret[:8])
+        ),
     )
     receipts = dict(store.head_vote_message_receipt_times)
     validated = dict(store.validated_head_votes)
@@ -1290,9 +1292,9 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     head.dynasty = spec.Dynasty(spec.AC_SNAPSHOT_CYCLE_LENGTH - 1)
     for seed in range(32):
         head.ac_snapshots[0].seed = spec.Bytes32(seed.to_bytes(32, "little"))
-        if spec.get_head_vote_weight(head, slot, spec.ValidatorIndex(0), proof) > 0:
+        if spec.get_head_vote_seat_count(head, slot, spec.ValidatorIndex(0), proof) > 0:
             break
-    assert spec.get_head_vote_weight(head, slot, spec.ValidatorIndex(0), proof) > 0
+    assert spec.get_head_vote_seat_count(head, slot, spec.ValidatorIndex(0), proof) > 0
     tally = head.copy()
     tally.dynasty += gap
     store.ac_weights_root = nodes["A"].root
@@ -1337,7 +1339,7 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     spec.validate_head_vote_gossip(seen, store, message, store.time_ms, {})
     spec.on_head_vote_message(store, message)
     assert store.head_vote_messages[slot] == [message]
-    assert spec.sum_head_vote_weights(store, set(store.validated_head_votes.values()), slot) == 0
+    assert spec.count_head_vote_seats(store, set(store.validated_head_votes.values()), slot) == 0
     assert spec.get_ac_vote_head(store) is not None
 
 
@@ -1360,11 +1362,11 @@ def test_admitted_vote_is_reweighed_when_max_dynasty_advances(spec, tree, monkey
         proof=proof,
         signature=spec.get_head_vote_signature(voted_state, data, 1),
     )
-    assert spec.get_head_vote_weight(voted_state, slot, spec.ValidatorIndex(0), proof) == 0
+    assert spec.get_head_vote_seat_count(voted_state, slot, spec.ValidatorIndex(0), proof) == 0
     spec.on_head_vote_message(store, message)
     votes = set(store.validated_head_votes.values())
     assert len(votes) == 1
-    assert spec.sum_head_vote_weights(store, votes, slot) == spec.HEAD_VOTE_COMMITTEE_SIZE
+    assert spec.count_head_vote_seats(store, votes, slot) == spec.HEAD_VOTE_COMMITTEE_SIZE
 
     # The imported branch wins the tally view, not the vote's signed branch.
     # Set a later dynasty start to distinguish current-dynasty from duty-slot lookup.
@@ -1392,7 +1394,7 @@ def test_admitted_vote_is_reweighed_when_max_dynasty_advances(spec, tree, monkey
         block = spec.BeaconBlock(slot=block_slot, parent_root=nodes["A"].root)
         spec.on_block(store, spec.SignedBeaconBlock(message=block))
         assert spec.get_ac_tally_state(store).dynasty == 1
-        assert spec.sum_head_vote_weights(store, votes, slot) == draws.count(0)
+        assert spec.count_head_vote_seats(store, votes, slot) == draws.count(0)
 
 
 @pytest.mark.parametrize("larger_first", [False, True])
@@ -1457,7 +1459,7 @@ def test_cross_branch_head_vote_identity(spec, tree):
     assert {vote.supported_node for vote in votes} == {nodes["P"], nodes["A"], nodes["B"]}
     assert spec.get_equivocating_pubkeys(votes) == {spec.XMSSPubkey(spec.xmss.SkToPk(1))}
     store.ac_weights_root = nodes["B"].root
-    assert spec.sum_head_vote_weights(store, votes, slot) == spec.HEAD_VOTE_COMMITTEE_SIZE
+    assert spec.count_head_vote_seats(store, votes, slot) == spec.HEAD_VOTE_COMMITTEE_SIZE
 
 
 @pytest.mark.parametrize(("block_slot", "status"), [(11, 0), (11, 1), (11, 2), (4, 2), (4, 0)])

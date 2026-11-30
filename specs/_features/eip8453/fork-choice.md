@@ -125,7 +125,7 @@ def get_ac_proposal(
             store.validated_head_votes[hash_tree_root(message)] for message in vote_messages
         ]
         weighted_pubkeys = {
-            vote.pubkey for vote in votes if compute_ac_vote_weight(tally_state, vote) > 0
+            vote.pubkey for vote in votes if compute_ac_vote_seat_count(tally_state, vote) > 0
         }
         positions.sort(key=lambda position: pool_votes[position].pubkey not in weighted_pubkeys)
 

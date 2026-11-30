@@ -19,10 +19,9 @@
     - [New `get_ac_vote_from_message`](#new-get_ac_vote_from_message)
     - [New `get_ac_tally_state`](#new-get_ac_tally_state)
     - [New `get_ac_vote_validator_index`](#new-get_ac_vote_validator_index)
-    - [New `compute_weight_from_vrf_secret`](#new-compute_weight_from_vrf_secret)
-    - [New `compute_ac_vote_weight`](#new-compute_ac_vote_weight)
+    - [New `compute_ac_vote_seat_count`](#new-compute_ac_vote_seat_count)
     - [New `has_ac_admission_ticket`](#new-has_ac_admission_ticket)
-    - [New `sum_head_vote_weights`](#new-sum_head_vote_weights)
+    - [New `count_head_vote_seats`](#new-count_head_vote_seats)
     - [New `get_block_and_payload_receipt_time`](#new-get_block_and_payload_receipt_time)
     - [New `get_vote_resolution_time`](#new-get_vote_resolution_time)
     - [New `get_head_vote_messages_by_cutoff`](#new-get_head_vote_messages_by_cutoff)
@@ -198,32 +197,25 @@ def get_ac_vote_validator_index(
     return None
 ```
 
-#### New `compute_weight_from_vrf_secret`
-
-```python
-def compute_weight_from_vrf_secret(
-    state: BeaconState, pubkey: XMSSPubkey, slot: Slot, vrf_root: Root, secret: Bytes32
-) -> Uint64:
-    index = get_ac_vote_validator_index(state, pubkey, vrf_root)
-    if index is None:
-        return Uint64(0)
-    return compute_ac_ticket_weight(state.ac_snapshots, state.dynasty, slot, index, secret)
-```
-
-#### New `compute_ac_vote_weight`
+#### New `compute_ac_vote_seat_count`
 
 The tally uses its current dynasty, even for a vote from the preceding slot.
 With the same snapshot history, adjacent dynasties replace the draws for
 `HEAD_VOTE_SEATS_PER_DYNASTY` seat indices. Each version of each lane has one
 ticket in expectation. For a declaration supported by conflicting signed votes,
-use the maximum applicable weight so the validator contributes only once.
+use the largest applicable seat count so the validator contributes only once.
 
 ```python
-def compute_ac_vote_weight(state: BeaconState, vote: ACVote) -> Uint64:
-    return max(
-        compute_weight_from_vrf_secret(state, vote.pubkey, vote.slot, vrf_root, secret)
-        for vrf_root, secret in vote.vrf_roots_and_secrets
-    )
+def compute_ac_vote_seat_count(state: BeaconState, vote: ACVote) -> Uint64:
+    seat_count = 0
+    for vrf_root, secret in vote.vrf_roots_and_secrets:
+        index = get_ac_vote_validator_index(state, vote.pubkey, vrf_root)
+        if index is not None:
+            seats = compute_ac_seat_indices(
+                state.ac_snapshots, state.dynasty, vote.slot, index, secret
+            )
+            seat_count = max(seat_count, len(seats))
+    return Uint64(seat_count)
 ```
 
 #### New `has_ac_admission_ticket`
@@ -238,34 +230,33 @@ def has_ac_admission_ticket(state: BeaconState, vote: ACVote) -> bool:
     index = get_ac_vote_validator_index(state, vote.pubkey, vrf_root)
     if index is None:
         return False
-    return compute_ac_ticket_weight(
-        state.ac_snapshots, state.dynasty, vote.slot, index, secret
-    ) > 0 or (
+    return bool(
+        compute_ac_seat_indices(state.ac_snapshots, state.dynasty, vote.slot, index, secret)
+    ) or (
         state.dynasty > 0
-        and compute_ac_ticket_weight(
-            state.ac_snapshots, state.dynasty - 1, vote.slot, index, secret
+        and bool(
+            compute_ac_seat_indices(state.ac_snapshots, state.dynasty - 1, vote.slot, index, secret)
         )
-        > 0
     )
 ```
 
-#### New `sum_head_vote_weights`
+#### New `count_head_vote_seats`
 
 Each vote names one head. When an equivocation rule counts a voter once in a
-tally, use the maximum weight of that voter's applicable votes.
+tally, use the largest seat count among that voter's applicable votes.
 
 ```python
-def sum_head_vote_weights(
+def count_head_vote_seats(
     store: Store, votes: Sequence[ACVote] | set[ACVote], slot: Slot
 ) -> Uint64:
     state = get_ac_tally_state(store)
-    weights: dict[XMSSPubkey, Uint64] = {}
+    seats_by_pubkey: dict[XMSSPubkey, Uint64] = {}
     for vote in votes:
         if vote.slot == slot:
-            weights[vote.pubkey] = max(
-                weights.get(vote.pubkey, Uint64(0)), compute_ac_vote_weight(state, vote)
+            seats_by_pubkey[vote.pubkey] = max(
+                seats_by_pubkey.get(vote.pubkey, Uint64(0)), compute_ac_vote_seat_count(state, vote)
             )
-    return Uint64(sum(weights.values()))
+    return Uint64(sum(seats_by_pubkey.values()))
 ```
 
 #### New `get_block_and_payload_receipt_time`
@@ -673,7 +664,7 @@ def compute_head_walk_score(
     """
     equivocating_pubkeys = get_equivocating_pubkeys(votes)
     equivocating_votes = {vote for vote in votes if vote.pubkey in equivocating_pubkeys}
-    equivocating_weight = sum_head_vote_weights(store, equivocating_votes, slot)
+    equivocating_weight = count_head_vote_seats(store, equivocating_votes, slot)
     support_weight = compute_non_equivocating_support_weight(
         store, votes, support_votes, slot, node
     )
@@ -711,7 +702,7 @@ def is_eligible_for_head_walk(
     if block.slot == get_current_slot(store):
         return True
 
-    voting_seats_count = sum_head_vote_weights(store, votes, slot)
+    voting_seats_count = count_head_vote_seats(store, votes, slot)
     score = compute_head_walk_score(store, votes, support_votes, slot, node)
 
     # Require a strict majority of participating tickets
@@ -803,7 +794,7 @@ def compute_non_equivocating_support_weight(
     Return the non-equivocating support weight of ``node``.
     """
     equivocating_pubkeys = get_equivocating_pubkeys(votes)
-    return sum_head_vote_weights(
+    return count_head_vote_seats(
         store,
         [
             vote
@@ -832,7 +823,7 @@ def get_confirmed_head(
     Return the deepest node with a strict majority of participating tickets,
     or ``None`` if no node has sufficient support.
     """
-    voting_seats_count = sum_head_vote_weights(store, votes, slot)
+    voting_seats_count = count_head_vote_seats(store, votes, slot)
     candidates = {
         node
         for node in tree
@@ -1096,7 +1087,7 @@ def get_opposition_weight(
         and vote.supported_node in tree
         and not is_compatible(store, vote.supported_node, node)
     }
-    return sum_head_vote_weights(store, equivocating_votes | conflicting_votes, slot)
+    return count_head_vote_seats(store, equivocating_votes | conflicting_votes, slot)
 ```
 
 #### New `unlock`

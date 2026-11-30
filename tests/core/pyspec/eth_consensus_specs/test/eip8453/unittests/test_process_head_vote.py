@@ -35,7 +35,7 @@ def elected_messages(spec, state, data):
     for raw_index in range(len(state.validators)):
         index = spec.ValidatorIndex(raw_index)
         proof = spec.VRFProof(data=get_vrf_proof(index, data.slot))
-        if spec.get_head_vote_weight(state, data.slot, index, proof) > 0:
+        if spec.get_head_vote_seat_count(state, data.slot, index, proof) > 0:
             yield spec.HeadVoteMessage(
                 validator_index=index,
                 data=data,
@@ -80,18 +80,20 @@ def test_stalled_dynasty_uses_frozen_stake_and_slot_opening(spec, state):
     proof = spec.VRFProof(data=get_vrf_proof(0, slot))
     state.ac_snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=[1]))
     index = spec.ValidatorIndex(0)
-    assert spec.get_head_vote_weight(state, slot, index, proof) == spec.HEAD_VOTE_COMMITTEE_SIZE
+    assert spec.get_head_vote_seat_count(state, slot, index, proof) == spec.HEAD_VOTE_COMMITTEE_SIZE
     state.validators[0].slashed = True
     state.validators[0].exit_epoch = spec.Epoch(0)
-    assert spec.get_head_vote_weight(state, slot, index, proof) == spec.HEAD_VOTE_COMMITTEE_SIZE
-    assert spec.get_head_vote_weight(state, slot + 1, index, proof) == 0
+    assert spec.get_head_vote_seat_count(state, slot, index, proof) == spec.HEAD_VOTE_COMMITTEE_SIZE
+    assert spec.get_head_vote_seat_count(state, slot + 1, index, proof) == 0
     next_proof = spec.VRFProof(data=get_vrf_proof(0, slot + 1))
-    assert spec.get_head_vote_weight(state, slot + 1, index, next_proof) == (
+    assert spec.get_head_vote_seat_count(state, slot + 1, index, next_proof) == (
         spec.HEAD_VOTE_COMMITTEE_SIZE
     )
     new_validator_proof = spec.VRFProof(data=get_vrf_proof(1, slot))
     assert spec.is_valid_vrf_proof(state, 1, slot, new_validator_proof)
-    assert spec.get_head_vote_weight(state, slot, spec.ValidatorIndex(1), new_validator_proof) == 0
+    assert (
+        spec.get_head_vote_seat_count(state, slot, spec.ValidatorIndex(1), new_validator_proof) == 0
+    )
 
 
 def test_snapshot_total_can_exceed_uint16(spec, state):
@@ -101,7 +103,7 @@ def test_snapshot_total_can_exceed_uint16(spec, state):
     weight = int(spec.MAX_EFFECTIVE_BALANCE_ELECTRA // spec.EFFECTIVE_BALANCE_INCREMENT)
     assert spec.is_valid_vrf_proof(state, index, slot, proof)
     state.ac_snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=[weight] * 32))
-    assert spec.get_head_vote_weight(state, slot, index, proof) in (
+    assert spec.get_head_vote_seat_count(state, slot, index, proof) in (
         int(spec.HEAD_VOTE_COMMITTEE_SIZE) // 32,
         (int(spec.HEAD_VOTE_COMMITTEE_SIZE) + 31) // 32,
     )
@@ -170,11 +172,13 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     expected = [seat_index for seat_index in seat_indices if seat_index < boundary]
     assert (
         spec.compute_ac_seat_indices(
-            first, second, state.dynasty, slot, spec.ValidatorIndex(1), proof[0]
+            state.ac_snapshots, state.dynasty, slot, spec.ValidatorIndex(1), proof[0]
         )
         == expected
     )
-    assert spec.get_head_vote_weight(state, slot, spec.ValidatorIndex(1), proof) == len(expected)
+    assert spec.get_head_vote_seat_count(state, slot, spec.ValidatorIndex(1), proof) == len(
+        expected
+    )
 
     old_index = spec.ValidatorIndex(0)
     old_secret = spec.VRFProof(data=get_vrf_proof(old_index, slot))[0]
@@ -182,13 +186,15 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
         first, spec.Uint64(0), slot, old_index, old_secret
     )
     assert spec.compute_ac_seat_indices(
-        first, second, state.dynasty, slot, old_index, old_secret
+        state.ac_snapshots, state.dynasty, slot, old_index, old_secret
     ) == [seat_index for seat_index in old_seat_indices if seat_index >= boundary]
 
     spec.process_slots(state, slot + 2)
     spec.advance_dynasty(state)
     assert state.dynasty == cycle_length
-    assert spec.get_head_vote_weight(state, slot, spec.ValidatorIndex(1), proof) == len(expected)
+    assert spec.get_head_vote_seat_count(state, slot, spec.ValidatorIndex(1), proof) == len(
+        expected
+    )
 
     # The pre-rollover duty remains eligible immediately after rollover.
     data = spec.HeadVoteData(
@@ -206,7 +212,9 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     spec.process_head_vote(state, aggregate)
 
     new_proof = spec.VRFProof(data=get_vrf_proof(1, state.slot))
-    assert spec.get_head_vote_weight(state, state.slot, spec.ValidatorIndex(1), new_proof) == size
+    assert (
+        spec.get_head_vote_seat_count(state, state.slot, spec.ValidatorIndex(1), new_proof) == size
+    )
     assert (
         spec.compute_ac_snapshot_seat_indices(
             second, spec.Uint64(1), state.slot, spec.ValidatorIndex(1), new_proof[0]
@@ -242,7 +250,7 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     assert state.ac_snapshots[0] == first
     assert state.ac_snapshots[1] == second
     assert state.ac_snapshots[2] == first
-    assert spec.get_head_vote_weight(state, slot, spec.ValidatorIndex(1), proof) == 0
+    assert spec.get_head_vote_seat_count(state, slot, spec.ValidatorIndex(1), proof) == 0
 
     # Its child rejects the same duty although the payment epoch is still open.
     spec.process_slots(state, state.slot + 1)
@@ -376,7 +384,7 @@ def test_head_vote_status_uses_canonical_slot_evidence(spec, state, root_kind, s
     opening = next(
         (index, proof)
         for index in range(len(state.validators))
-        if spec.get_head_vote_weight(
+        if spec.get_head_vote_seat_count(
             state,
             data.slot,
             spec.ValidatorIndex(index),
@@ -419,7 +427,7 @@ def test_genesis_vote_status_and_participation_require_canonical_root(
     opening = next(
         (index, proof)
         for index in range(len(state.validators))
-        if spec.get_head_vote_weight(
+        if spec.get_head_vote_seat_count(
             state,
             data.slot,
             spec.ValidatorIndex(index),
@@ -504,7 +512,7 @@ def test_last_eligible_block_credits_previous_epoch_once(spec, state, shortfall)
     assert len(expected) == count
     assert (
         sum(
-            spec.get_head_vote_weight(
+            spec.get_head_vote_seat_count(
                 state, vote.data.slot, credential.validator_index, credential.proof
             )
             for credential in vote.credentials
