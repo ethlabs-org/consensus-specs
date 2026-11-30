@@ -57,6 +57,7 @@
     - [`HeadVoteMessage`](#headvotemessage)
 - [Helpers](#helpers)
   - [Misc](#misc-1)
+    - [Modified `is_valid_vrf_proof`](#modified-is_valid_vrf_proof)
     - [Modified `compute_xmss_attestation_leaf_index`](#modified-compute_xmss_attestation_leaf_index)
     - [New `compute_round_at_slot`](#new-compute_round_at_slot)
     - [New `compute_start_slot_at_round`](#new-compute_start_slot_at_round)
@@ -853,6 +854,27 @@ class HeadVoteMessage(Container):
 ## Helpers
 
 ### Misc
+
+#### Modified `is_valid_vrf_proof`
+
+```python
+def is_valid_vrf_proof(
+    state: BeaconState,
+    validator_index: ValidatorIndex,
+    slot: Slot,
+    proof: VRFProof,
+) -> bool:
+    # [Modified in EIP8453]
+    if slot >= 2**VRF_TREE_DEPTH:
+        return False
+    value = compute_vrf_leaf(proof[0], Uint64(slot))
+    for height in range(VRF_TREE_DEPTH):
+        if slot // (2**height) % 2:
+            value = keccak256(proof[height + 1] + value)
+        else:
+            value = keccak256(value + proof[height + 1])
+    return value == state.validators[validator_index].vrf_root
+```
 
 #### Modified `compute_xmss_attestation_leaf_index`
 
@@ -2363,7 +2385,7 @@ regardless of which seat indices they hold.
 ```python
 def process_head_vote(state: BeaconState, vote: HeadVote) -> None:
     data = vote.data
-    assert data.slot + MIN_ATTESTATION_INCLUSION_DELAY <= state.slot
+    assert data.slot < state.slot
     assert data.slot >= state.previous_dynasty_start_slot
     assert compute_epoch_at_slot(data.slot) in (get_previous_epoch(state), get_current_epoch(state))
     assert is_head_vote_payload_status_valid(state, data)
