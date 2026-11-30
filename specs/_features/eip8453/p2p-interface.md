@@ -89,7 +89,8 @@ class Seen:
     data_column_sidecar_tuples: set[tuple[Root, ColumnIndex]]
     execution_payloads: dict[Hash32, ExecutionPayload]
     execution_payload_envelopes: set[tuple[Root, BuilderIndex]]
-    payload_attestation_validators: set[tuple[Slot, ValidatorIndex]]
+    # [Modified in EIP8453]
+    payload_attestation_validators: dict[tuple[Slot, ValidatorIndex], set[Root]]
     execution_payload_bid_counts: Counter[tuple[Slot, Hash32, Root, BuilderIndex]]
     best_execution_payload_bid: dict[tuple[Slot, Hash32, Root], Gwei]
     proposer_preferences: dict[tuple[Slot, Root], ProposerPreferences]
@@ -387,6 +388,10 @@ def validate_beacon_block_gossip(
     # [REJECT] The declarations and support bits are well formed
     if not is_valid_head_vote_declarations(block.body, block.slot):
         raise GossipReject("invalid head vote declarations")
+    # [New in EIP8453]
+    # [REJECT] The PTC vote declarations are well formed
+    if not is_valid_ptc_vote_declarations(block.body, block.slot):
+        raise GossipReject("invalid PTC vote declarations")
 
     # [REJECT] The parent execution request counts are within their limits
     verify_execution_requests_limits(block.body.parent_execution_requests)
@@ -680,14 +685,19 @@ def validate_payload_attestation_message_gossip(
     if compute_epoch_at_slot(data.slot) < GLOAS_FORK_EPOCH:
         raise GossipReject("payload attestation's slot is pre-gloas")
 
-    # [IGNORE] This is the first valid payload attestation from this validator index
+    # [Modified in EIP8453]
+    # [IGNORE] This is one of the first two distinct valid payload attestations
+    # from this validator index, so one equivocation can propagate
     payload_attestation_key = (data.slot, validator_index)
-    if payload_attestation_key in seen.payload_attestation_validators:
+    seen_roots = seen.payload_attestation_validators.get(payload_attestation_key, set())
+    if hash_tree_root(data) in seen_roots or len(seen_roots) >= 2:
         raise GossipIgnore("already seen payload attestation from this validator")
 
-    # [IGNORE] The payload attestation's slot is for the current slot
-    if not is_current_slot(store, data.slot, current_time_ms):
-        raise GossipIgnore("payload attestation is not for the current slot")
+    # [Modified in EIP8453]
+    # [IGNORE] The payload attestation's slot is the current or previous slot,
+    # so a vote declared by the next proposer can still be fetched
+    if not is_within_slot_range(store, data.slot, Uint64(1), current_time_ms):
+        raise GossipIgnore("payload attestation is not for the current or previous slot")
 
     # [IGNORE] The payload attestation's block has been seen (via gossip or non-gossip sources)
     # (MAY be queued until block is retrieved)
@@ -724,7 +734,10 @@ def validate_payload_attestation_message_gossip(
         raise GossipReject("invalid payload attestation signature")
 
     # Mark this payload_attestation as seen
-    seen.payload_attestation_validators.add(payload_attestation_key)
+    # [Modified in EIP8453]
+    seen.payload_attestation_validators[payload_attestation_key] = seen_roots | {
+        hash_tree_root(data)
+    }
 ```
 
 ##### Modified `execution_payload_bid`

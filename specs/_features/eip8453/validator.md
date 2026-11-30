@@ -20,6 +20,7 @@
       - [Modified `prepare_execution_payload`](#modified-prepare_execution_payload)
     - [Constructing the `BeaconBlockBody`](#constructing-the-beaconblockbody)
       - [Head votes](#head-votes)
+      - [PTC vote declarations](#ptc-vote-declarations)
       - [Attestations](#attestations)
       - [Attester slashings](#attester-slashings)
       - [Proof](#proof)
@@ -176,8 +177,14 @@ All validator responsibilities remain unchanged other than those noted below.
 Let `parent` be the block returned by the AC proposal procedure, together with
 its previous slot head-vote view.
 
-*TODO*: Specify the PQ proposal helper, including full or empty execution
-payload selection.
+The proposer builds on the *full* payload of `parent` exactly when the head
+returned by [`get_ac_proposal`](./fork-choice.md#new-get_ac_proposal) is *full*.
+For a parent from the previous slot, that head follows the PTC majority over
+every PTC vote the proposer holds, which it declares in the block, regardless of
+the proposer's own data availability sample. It still needs the verified
+payload, whose envelope supplies the parent execution requests.
+
+*TODO*: Specify the rest of the PQ proposal helper.
 
 ##### Modified `prepare_execution_payload`
 
@@ -199,7 +206,8 @@ def prepare_execution_payload(
 ) -> PayloadId | None:
     # [New in Gloas:EIP7732]
     parent_bid = state.latest_execution_payload_bid
-    if should_build_on_full(store, head, state.slot):
+    # [Modified in EIP8453]
+    if head.payload_status == PAYLOAD_STATUS_FULL:
         envelope = store.payloads[head.root]
         # [New in EIP8453]
         # The full payload of the parent is a PQ payload
@@ -263,6 +271,15 @@ seats for inclusion when the two chains have different duty-slot dynasties.
 
 Each distinct timely voter earns the proposer an inclusion reward per winning
 ticket, regardless of the declaration support bits.
+
+##### PTC vote declarations
+
+Set `block.body.ptc_vote_declarations` to
+[`get_ac_ptc_declarations(store)`](./fork-choice.md#new-get_ac_ptc_declarations),
+computed with the same store as the proposal head. These are every PTC vote of
+`block.slot - 1` that the proposer holds, on any root. Declaring only the votes
+for the parent would let the proposer hide a majority and orphan the parent's
+payload.
 
 ##### Attestations
 

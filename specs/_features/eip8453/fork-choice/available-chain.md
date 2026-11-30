@@ -29,6 +29,8 @@
     - [New `can_support_declared_head`](#new-can_support_declared_head)
     - [New `get_proposal_votes_for_head_choice`](#new-get_proposal_votes_for_head_choice)
     - [New `compute_merged_view`](#new-compute_merged_view)
+    - [New `get_ptc_ballots_by_cutoff`](#new-get_ptc_ballots_by_cutoff)
+    - [New `get_proposal_ptc_ballots_for_payload_choice`](#new-get_proposal_ptc_ballots_for_payload_choice)
     - [New `get_head_votes_by_cutoff`](#new-get_head_votes_by_cutoff)
     - [New `get_equivocating_pubkeys`](#new-get_equivocating_pubkeys)
     - [New `get_viable_ancestor`](#new-get_viable_ancestor)
@@ -36,6 +38,8 @@
     - [New `get_highest_live_lock_node`](#new-get_highest_live_lock_node)
     - [New `conflicts_with_lock`](#new-conflicts_with_lock)
     - [New `compute_fast_lock_expiry`](#new-compute_fast_lock_expiry)
+    - [Modified `should_extend_payload`](#modified-should_extend_payload)
+    - [Modified `get_payload_status_tiebreaker`](#modified-get_payload_status_tiebreaker)
     - [New `compute_ghost_head`](#new-compute_ghost_head)
     - [New `compute_head_walk_score`](#new-compute_head_walk_score)
     - [New `is_eligible_for_head_walk`](#new-is_eligible_for_head_walk)
@@ -477,6 +481,67 @@ def compute_merged_view(
     return votes | votes_from_blocks[0], support_votes | votes_from_blocks[1]
 ```
 
+#### New `get_ptc_ballots_by_cutoff`
+
+*Note*: A PTC ballot is a held, signed PTC vote, written as the declaration that
+names it.
+
+```python
+def get_ptc_ballots_by_cutoff(
+    store: Store, slot: Slot, receipt_threshold_ms: Uint64
+) -> set[PTCVoteDeclaration]:
+    """
+    Return the PTC votes for ``slot`` received before ``receipt_threshold_ms``.
+    """
+    return {
+        PTCVoteDeclaration(
+            validator_index=message.validator_index,
+            beacon_block_root=message.data.beacon_block_root,
+            payload_present=message.data.payload_present,
+            blob_data_available=message.data.blob_data_available,
+        )
+        for message in store.ptc_messages.get(slot, [])
+        if store.ptc_message_receipt_times[hash_tree_root(message)] < receipt_threshold_ms
+    }
+```
+
+#### New `get_proposal_ptc_ballots_for_payload_choice`
+
+Each proposal declares the PTC votes from the preceding slot that its proposer
+counted. A declaration counts once the store holds its signed vote, at any
+receipt time. Two distinct held votes by the declared validator back any
+declaration by that validator, since it counts only once and never as timely.
+Before the deadline, the receiver needs every declaration across all proposals
+to be backed.
+
+```python
+def get_proposal_ptc_ballots_for_payload_choice(
+    store: Store, tree: Sequence[ForkChoiceNode], slot: Slot
+) -> tuple[set[PTCVoteDeclaration], bool]:
+    ballots: set[PTCVoteDeclaration] = set()
+    have_votes_for_all_declarations = True
+    if slot == GENESIS_SLOT:
+        return ballots, have_votes_for_all_declarations
+    held = get_ptc_ballots_by_cutoff(store, Slot(slot - 1), INFINITE_TIME_MS)
+    proposals = [
+        cast("BeaconBlock", store.blocks[root])
+        for root in {node.root for node in tree}
+        if store.blocks[root].slot == slot
+    ]
+    for proposal in proposals:
+        for declaration in proposal.body.ptc_vote_declarations:
+            evidence = {
+                ballot for ballot in held if ballot.validator_index == declaration.validator_index
+            }
+            if declaration in held:
+                ballots.add(declaration)
+            elif len(evidence) == 2:
+                ballots |= evidence
+            else:
+                have_votes_for_all_declarations = False
+    return ballots, have_votes_for_all_declarations
+```
+
 #### New `get_head_votes_by_cutoff`
 
 ```python
@@ -584,6 +649,61 @@ def compute_fast_lock_expiry(live_locks: set[ACLock], slot: Slot) -> Slot:
     return min(slot + SLOW_LOCK_WINDOW, max(expiries) + FAST_LOCK_EXTENSION)
 ```
 
+#### Modified `should_extend_payload`
+
+*Note*: Decides between the *full* and *empty* nodes of the previous slot's
+block `root`. It extends a verified payload only if a strict majority of the
+distinct PTC participants in `ptc_ballots` voted the payload present and its
+blob data available for `root`. Votes for other roots and votes that are not
+timely count only toward participation. An equivocating participant counts once
+and never as timely. Without a majority, including a tie or no votes, the choice
+is *empty*. The proposer boost plays no part.
+
+```python
+def should_extend_payload(
+    store: Store,
+    root: Root,
+    # [New in EIP8453]
+    ptc_ballots: set[PTCVoteDeclaration],
+) -> bool:
+    assert store.blocks[root].slot + 1 == get_current_slot(store)
+    if not is_payload_verified(store, root):
+        return False
+    # [Modified in EIP8453]
+    participants = [ballot.validator_index for ballot in ptc_ballots]
+    timely = {
+        ballot.validator_index
+        for ballot in ptc_ballots
+        if participants.count(ballot.validator_index) == 1
+        and ballot.beacon_block_root == root
+        and ballot.payload_present
+        and ballot.blob_data_available
+    }
+    return 2 * len(timely) > len(set(participants))
+```
+
+#### Modified `get_payload_status_tiebreaker`
+
+```python
+def get_payload_status_tiebreaker(
+    store: Store,
+    node: ForkChoiceNode,
+    # [New in EIP8453]
+    ptc_ballots: set[PTCVoteDeclaration],
+) -> Uint8:
+    if is_previous_slot_payload_decision(store, node):
+        # To decide on a payload from the previous slot, choose
+        # between FULL and EMPTY based on `should_extend_payload`
+        if node.payload_status == PAYLOAD_STATUS_EMPTY:
+            return Uint8(1)
+        # [Modified in EIP8453]
+        if should_extend_payload(store, node.root, ptc_ballots):
+            return Uint8(2)
+        return Uint8(0)
+    else:
+        return node.payload_status
+```
+
 #### New `compute_ghost_head`
 
 ```python
@@ -593,10 +713,12 @@ def compute_ghost_head(
     tree: Sequence[ForkChoiceNode],
     get_score: Callable[[ForkChoiceNode], Uint64],
     is_eligible: Callable[[ForkChoiceNode], bool],
+    ptc_ballots: set[PTCVoteDeclaration],
 ) -> ForkChoiceNode:
     """
     Return the head reached by a GHOST walk from ``anchor``,
-    using the supplied scoring and eligibility functions.
+    using the supplied scoring and eligibility functions, and the PTC ballots
+    that decide the previous slot's payload.
     """
     head = anchor
     while True:
@@ -612,7 +734,7 @@ def compute_ghost_head(
             key=lambda child: (
                 get_score(child),
                 child.root,
-                get_payload_status_tiebreaker(store, child),
+                get_payload_status_tiebreaker(store, child, ptc_ballots),
             ),
         )
 ```
@@ -644,8 +766,11 @@ def compute_head_walk_score(
 #### New `is_eligible_for_head_walk`
 
 *Note*: A node is eligible for the head walk if it is a full or empty node from
-the previous slot, its parent block is not yet a viable head, its block is from
-the current slot, or its head-walk score exceeds half the participating seats.
+the previous slot, an empty node, a pending node whose parent block is not yet a
+viable head, a node whose block is from the current slot, or a node whose
+head-walk score exceeds half the participating seats. So from two slots after
+its block on, a full node needs that majority, and the walk otherwise takes the
+empty node.
 
 ```python
 def is_eligible_for_head_walk(
@@ -665,8 +790,15 @@ def is_eligible_for_head_walk(
     if is_previous_slot_payload_decision(store, node):
         return True
 
+    # [New in EIP8453]
+    # Empty is the fallback when full is not eligible
+    if node.payload_status == PAYLOAD_STATUS_EMPTY:
+        return True
+
     parent = ForkChoiceNode(root=block.parent_root, payload_status=PAYLOAD_STATUS_PENDING)
-    if parent not in fg_frame.viable_heads:
+    # [Modified in EIP8453]
+    # A full node gets no waiver for a non-viable parent
+    if node.payload_status == PAYLOAD_STATUS_PENDING and parent not in fg_frame.viable_heads:
         return True
 
     if block.slot == get_current_slot(store):
@@ -708,6 +840,7 @@ def get_head_in_tree(
     votes: set[ACVote],
     support_votes: set[ACVote],
     slot: Slot,
+    ptc_ballots: set[PTCVoteDeclaration],
 ) -> ForkChoiceNode:
     """
     Return the head reached in the supplied viable subtree.
@@ -721,6 +854,7 @@ def get_head_in_tree(
         is_eligible=lambda node: is_eligible_for_head_walk(
             store, fg_frame, votes, support_votes, slot, node
         ),
+        ptc_ballots=ptc_ballots,
     )
 ```
 

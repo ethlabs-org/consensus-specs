@@ -5,6 +5,7 @@
 - [Internal API](#internal-api)
   - [New `get_ac_frame`](#new-get_ac_frame)
   - [New `get_ac_proposal`](#new-get_ac_proposal)
+  - [New `get_ac_ptc_declarations`](#new-get_ac_ptc_declarations)
   - [New `get_ac_vote_head`](#new-get_ac_vote_head)
   - [New `get_confirmed_execution_block_hash`](#new-get_confirmed_execution_block_hash)
 - [External API](#external-api)
@@ -68,14 +69,17 @@ def get_ac_frame(store: Store) -> ForkChoiceNode | None:
 ### New `get_ac_proposal`
 
 *Note*: At the start of a slot, selects the proposal head using received and
-resolved P2P votes from the previous slot. Returns the head, declarations and
-support bits. The proposal walk and its anchor use a temporary unlocked view;
-the node retains its original locks for voting. The receipt and resolution
-thresholds are infinite, so whether a vote is support depends only on its data
-and the store, not on when the vote or its block was received. If the
-declaration cap is exceeded, votes by pubkeys with seats in the current AC
-committees state, including their equivocation evidence, take priority. Within
-each priority group, declarations keep pool order.
+resolved P2P votes from the previous slot, and every PTC vote of the previous
+slot that the node holds, which
+[`get_ac_ptc_declarations`](#new-get_ac_ptc_declarations) declares. The head's
+payload status decides whether the block builds on its parent's payload. Returns
+the head, declarations and support bits. The proposal walk and its anchor use a
+temporary unlocked view; the node retains its original locks for voting. The
+receipt and resolution thresholds are infinite, so whether a vote is support
+depends only on its data and the store, not on when the vote or its block was
+received. If the declaration cap is exceeded, votes by pubkeys with seats in the
+current AC committees state, including their equivocation evidence, take
+priority. Within each priority group, declarations keep pool order.
 
 See
 [the Lean proposal construction](https://github.com/ethlabs-org/verified-consensus/commit/43a5db7af687087aad91520567199df476404743)
@@ -111,6 +115,8 @@ def get_ac_proposal(
         votes=votes,
         support_votes=support_votes,
         slot=current_slot - 1,
+        # [New in EIP8453]
+        ptc_ballots=get_ptc_ballots_by_cutoff(store, current_slot - 1, INFINITE_TIME_MS),
     )
 
     # Convert a pending head to empty for proposal construction
@@ -148,11 +154,27 @@ def get_ac_proposal(
     return head, declarations, support_bits
 ```
 
+### New `get_ac_ptc_declarations`
+
+*Note*: The proposer declares every PTC vote of the previous slot that
+[`get_ac_proposal`](#new-get_ac_proposal) counted, on any root.
+
+```python
+def get_ac_ptc_declarations(store: Store) -> PTCVoteDeclarations:
+    assert get_time_into_slot_ms(store) == Uint64(0)
+    current_slot = get_current_slot(store)
+    assert current_slot > GENESIS_SLOT
+    ballots = get_ptc_ballots_by_cutoff(store, current_slot - 1, INFINITE_TIME_MS)
+    return PTCVoteDeclarations(data=sorted(ballots, key=hash_tree_root))
+```
+
 ### New `get_ac_vote_head`
 
 *Note*: Prepares the head once
 [`get_proposal_votes_for_head_choice`](./fork-choice/available-chain.md#new-get_proposal_votes_for_head_choice)
-reports ready, or at the head-vote deadline without requiring readiness. Returns
+and
+[`get_proposal_ptc_ballots_for_payload_choice`](./fork-choice/available-chain.md#new-get_proposal_ptc_ballots_for_payload_choice)
+report ready, or at the head-vote deadline without requiring readiness. Returns
 `None` before readiness or after a missed deadline. The prepared result remains
 stable for the slot. Merges the frozen local P2P view with views from current
 slot proposals, then walks the voter's viable subtree, falling back to the full
@@ -170,7 +192,13 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
     declared_votes, declared_votes_supporting_heads, can_vote_before_deadline = (
         get_proposal_votes_for_head_choice(store, fg_frame.tree, current_slot)
     )
-    if elapsed < get_head_vote_due_ms() and not can_vote_before_deadline:
+    # [New in EIP8453]
+    declared_ptc_ballots, have_ptc_votes_for_all_declarations = (
+        get_proposal_ptc_ballots_for_payload_choice(store, fg_frame.tree, current_slot)
+    )
+    if elapsed < get_head_vote_due_ms() and not (
+        can_vote_before_deadline and have_ptc_votes_for_all_declarations
+    ):
         return None
 
     if current_slot == GENESIS_SLOT:
@@ -203,6 +231,9 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         votes=votes,
         support_votes=support_votes,
         slot=current_slot - 1,
+        # [New in EIP8453]
+        ptc_ballots=get_ptc_ballots_by_cutoff(store, current_slot - 1, view_freeze_ms)
+        | declared_ptc_ballots,
     )
 
     # Current-slot votes name the block without deciding its payload.
@@ -261,7 +292,8 @@ def get_confirmed_node(store: Store) -> ForkChoiceNode:
 
 *Note*: This function is modified to use the new fork-choice algorithm. It uses
 current slot votes at or after the support cutoff, and previous slot votes
-otherwise.
+otherwise. The previous slot's payload is decided on the PTC votes received
+before the view freeze and those declared by current-slot proposals.
 
 ```python
 def get_head(store: Store) -> ForkChoiceNode:
@@ -279,6 +311,13 @@ def get_head(store: Store) -> ForkChoiceNode:
 
     fg_frame = get_fg_frame(store)
     votes, support_votes = get_head_votes_by_cutoff(store, slot, INFINITE_TIME_MS)
+    # [New in EIP8453]
+    view_freeze_ms = (
+        compute_time_at_slot_ms(store.genesis_time_ms, current_slot - 1) + get_view_freeze_ms()
+    )
+    declared_ptc_ballots, _ = get_proposal_ptc_ballots_for_payload_choice(
+        store, fg_frame.tree, current_slot
+    )
     head = get_head_in_tree(
         store=store,
         fg_frame=fg_frame,
@@ -286,6 +325,8 @@ def get_head(store: Store) -> ForkChoiceNode:
         votes=votes,
         support_votes=support_votes,
         slot=slot,
+        ptc_ballots=get_ptc_ballots_by_cutoff(store, current_slot - 1, view_freeze_ms)
+        | declared_ptc_ballots,
     )
 
     # Never return pending

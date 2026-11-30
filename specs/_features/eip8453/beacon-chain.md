@@ -17,6 +17,7 @@
   - [New `HeadVotePaymentVoters`](#new-headvotepaymentvoters)
   - [New `HeadVoteParticipation`](#new-headvoteparticipation)
   - [New `HeadVoteDeclarations`](#new-headvotedeclarations)
+  - [New `PTCVoteDeclarations`](#new-ptcvotedeclarations)
   - [New `HeadVoteSupportBits`](#new-headvotesupportbits)
   - [New `HeadVotes`](#new-headvotes)
   - [New `Height`](#new-height)
@@ -39,6 +40,7 @@
   - [Max operations per block](#max-operations-per-block)
 - [Containers](#containers)
   - [New `HeadVoteDeclaration`](#new-headvotedeclaration)
+  - [New `PTCVoteDeclaration`](#new-ptcvotedeclaration)
   - [Modified containers](#modified-containers)
     - [`Attestation`](#attestation)
     - [`AttestationData`](#attestationdata)
@@ -77,6 +79,7 @@
     - [Modified `is_eligible_for_activation`](#modified-is_eligible_for_activation)
     - [Modified `is_active_builder`](#modified-is_active_builder)
     - [New `is_valid_head_vote_declarations`](#new-is_valid_head_vote_declarations)
+    - [New `is_valid_ptc_vote_declarations`](#new-is_valid_ptc_vote_declarations)
     - [New `is_head_vote_same_slot`](#new-is_head_vote_same_slot)
     - [New `is_head_vote_payload_status_valid`](#new-is_head_vote_payload_status_valid)
     - [New `has_builder_payment_quorum`](#new-has_builder_payment_quorum)
@@ -332,6 +335,15 @@ class HeadVoteDeclarations(ProgressiveList[HeadVoteDeclaration]):
     """
 ```
 
+### New `PTCVoteDeclarations`
+
+```python
+class PTCVoteDeclarations(ProgressiveList[PTCVoteDeclaration]):
+    """
+    The proposer's declarations of the previous slot's PTC votes.
+    """
+```
+
 ### New `HeadVoteSupportBits`
 
 ```python
@@ -570,6 +582,20 @@ class HeadVoteDeclaration(Container):
     payload_status: PayloadStatus
 ```
 
+### New `PTCVoteDeclaration`
+
+*Note*: A declaration names an unsigned PTC vote for the previous slot that the
+proposer counted when it chose between the *full* and *empty* nodes of its
+parent. Fork choice counts it only once it holds the signed vote.
+
+```python
+class PTCVoteDeclaration(Container):
+    validator_index: ValidatorIndex
+    beacon_block_root: Root
+    payload_present: Boolean
+    blob_data_available: Boolean
+```
+
 ### Modified containers
 
 #### `Attestation`
@@ -621,7 +647,7 @@ class AttestationData(Container):
 
 ```python
 class BeaconBlockBody(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=17, gaps=(7, 8, 9, 11))
+    ACTIVE_FIELDS = active_fields(width=18, gaps=(7, 8, 9, 11))
 
     randao_reveal: VRFProof
     eth1_data: Eth1Data
@@ -639,6 +665,8 @@ class BeaconBlockBody(ProgressiveContainer):
     head_vote_support_bits: HeadVoteSupportBits
     # [New in EIP8453]
     head_vote_declarations: HeadVoteDeclarations
+    # [New in EIP8453]
+    ptc_vote_declarations: PTCVoteDeclarations
 ```
 
 #### `BeaconState`
@@ -1262,6 +1290,31 @@ def is_valid_head_vote_declarations(body: BeaconBlockBody, slot: Slot) -> bool:
         if head in previous:
             return False
         previous.add(head)
+    return True
+```
+
+#### New `is_valid_ptc_vote_declarations`
+
+*Note*: A PTC member casts one vote per slot, so a proposer declares at most two
+distinct votes per validator, which prove an equivocation.
+
+```python
+def is_valid_ptc_vote_declarations(body: BeaconBlockBody, slot: Slot) -> bool:
+    declarations = body.ptc_vote_declarations
+    if len(declarations) > 2 * PTC_SIZE:
+        return False
+    if declarations and (
+        slot == GENESIS_SLOT or compute_epoch_at_slot(slot - 1) < EIP8453_FORK_EPOCH
+    ):
+        return False
+    votes: dict[ValidatorIndex, set[Root]] = {}
+    for declaration in declarations:
+        if declaration.validator_index not in votes:
+            votes[declaration.validator_index] = set()
+        previous = votes[declaration.validator_index]
+        if hash_tree_root(declaration) in previous or len(previous) == 2:
+            return False
+        previous.add(hash_tree_root(declaration))
     return True
 ```
 
@@ -2281,6 +2334,8 @@ def process_operations(
     assert sum(len(vote.credentials) for vote in body.head_votes) <= 2 * HEAD_VOTE_COMMITTEE_SIZE
     # [New in EIP8453]
     assert is_valid_head_vote_declarations(body, state.slot)
+    # [New in EIP8453]
+    assert is_valid_ptc_vote_declarations(body, state.slot)
 
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)

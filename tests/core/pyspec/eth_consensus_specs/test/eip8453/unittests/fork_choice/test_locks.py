@@ -532,7 +532,7 @@ def test_confirmed_head_matches_majority_walk(spec, tree, non_equivocating_seats
     def has_majority(node):
         return 2 * score(node) > total
 
-    old_head = spec.compute_ghost_head(store, finalized, subtree, score, has_majority)
+    old_head = spec.compute_ghost_head(store, finalized, subtree, score, has_majority, set())
     old_head = old_head if has_majority(old_head) else None
     expected_head = finalized if expected == "finalized" else nodes.get(expected)
     assert (
@@ -609,9 +609,8 @@ def test_ac_vote_head_viable_tree_fallback(spec, tree, receipt_offset, with_payl
     # The restricted tree is nonempty even when none of its nodes is viable.
     assert restricted
     assert bool(spec.get_viable_subtree(store, frame, restricted)) == (receipt_offset < 0)
+    # Without votes, a full node from an earlier slot is not entered
     expected = nodes["A1"] if receipt_offset < 0 else nodes["B1"]
-    if with_payload:
-        expected = replace(expected, payload_status=spec.PAYLOAD_STATUS_FULL)
     assert spec.get_ac_vote_head(store) == expected
 
 

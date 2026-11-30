@@ -21,6 +21,7 @@
   - [New `get_block_state`](#new-get_block_state)
   - [New `get_block_pre_state`](#new-get_block_pre_state)
   - [Store mutators](#store-mutators)
+    - [New `record_ptc_message`](#new-record_ptc_message)
     - [New `record_block_receipt_time`](#new-record_block_receipt_time)
     - [New `record_payload_receipt_time`](#new-record_payload_receipt_time)
 - [Handlers](#handlers)
@@ -122,6 +123,8 @@ class Store:
     ac_committees_root: Root | None = None
     prepared_head_vote: tuple[Slot, ForkChoiceNode] | None = None
     pending_head_votes: list[tuple[HeadVoteMessage, ACVote]] = field(default_factory=list)
+    ptc_messages: dict[Slot, list[PayloadAttestationMessage]] = field(default_factory=dict)
+    ptc_message_receipt_times: dict[Root, Uint64] = field(default_factory=dict)
 ```
 
 ### Modified `get_forkchoice_store`
@@ -359,6 +362,22 @@ def get_block_pre_state(store: Store, block: BeaconBlock) -> BeaconState:
 
 ### Store mutators
 
+#### New `record_ptc_message`
+
+*Note*: Keeps at most two distinct votes per PTC member and slot, enough to
+prove an equivocation, with the time each was first received.
+
+```python
+def record_ptc_message(store: Store, message: PayloadAttestationMessage) -> None:
+    pool = store.ptc_messages.get(message.data.slot, [])
+    previous = [prior.data for prior in pool if prior.validator_index == message.validator_index]
+    if message.data in previous or len(previous) >= 2:
+        return
+    pool.append(message)
+    store.ptc_messages[message.data.slot] = pool
+    store.ptc_message_receipt_times[hash_tree_root(message)] = store.time_ms
+```
+
 #### New `record_block_receipt_time`
 
 ```python
@@ -416,6 +435,12 @@ def on_tick(store: Store, time_ms: Uint64) -> None:
     }
     store.validated_head_votes = {
         root: vote for root, vote in store.validated_head_votes.items() if root in retained_roots
+    }
+    store.ptc_messages = {s: votes for s, votes in store.ptc_messages.items() if s >= previous_slot}
+    store.ptc_message_receipt_times = {
+        hash_tree_root(vote): store.ptc_message_receipt_times[hash_tree_root(vote)]
+        for votes in store.ptc_messages.values()
+        for vote in votes
     }
     store.saved_confirmations = {
         s: node
@@ -589,7 +614,7 @@ def on_payload_attestation_message(
     if data.slot != state.slot:
         return
 
-    # Wire votes are for the current slot, after EIP8453 activation.
+    # Wire votes count only for EIP8453 blocks
     assert isinstance(state, BeaconState)
 
     # Get all positions of the attester in the PTC
@@ -602,9 +627,12 @@ def on_payload_attestation_message(
     # Check that the attester is from the PTC
     assert len(ptc_indices) > 0
 
-    # [Modified in PQ]
-    # Check that the attestation is for the current slot
-    assert data.slot == get_current_slot(store)
+    # [Modified in EIP8453]
+    # Check that the attestation is for the current or previous slot. A
+    # previous-slot vote counts only if it was received before the view freeze
+    # or the next proposer declares it.
+    current_slot = get_current_slot(store)
+    assert data.slot in (current_slot, saturating_sub(current_slot, 1))
     # Verify the signature
     domain = get_domain(state, DOMAIN_PTC_ATTESTER, compute_epoch_at_slot(data.slot))
     signing_root = compute_signing_root(data, domain)
@@ -618,6 +646,8 @@ def on_payload_attestation_message(
     for ptc_index in ptc_indices:
         payload_timeliness_vote[ptc_index] = data.payload_present
         payload_data_availability_vote[ptc_index] = data.blob_data_available
+    # [New in EIP8453]
+    record_ptc_message(store, ptc_message)
 ```
 
 ### New `on_head_vote_message`
