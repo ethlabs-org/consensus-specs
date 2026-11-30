@@ -21,6 +21,8 @@
     - [Constructing the `BeaconBlockBody`](#constructing-the-beaconblockbody)
       - [Head votes](#head-votes)
       - [PTC vote declarations](#ptc-vote-declarations)
+      - [Signed execution payload bid](#signed-execution-payload-bid)
+      - [Parent execution requests](#parent-execution-requests)
       - [Attestations](#attestations)
       - [Attester slashings](#attester-slashings)
       - [Proof](#proof)
@@ -280,6 +282,20 @@ computed with the same store as the proposal head. These are every PTC vote of
 `block.slot - 1` that the proposer holds, on any root. Declaring only the votes
 for the parent would let the proposer hide a majority and orphan the parent's
 payload.
+
+##### Signed execution payload bid
+
+The `bid.parent_block_hash` MUST equal
+`state.latest_execution_payload_bid.block_hash` if `head.payload_status` is
+`PAYLOAD_STATUS_FULL`, where `head` is the head returned by `get_ac_proposal`,
+and `state.latest_execution_payload_bid.parent_block_hash` otherwise. All other
+conditions on `signed_execution_payload_bid` are unchanged.
+
+##### Parent execution requests
+
+Set `block.body.parent_execution_requests` to
+`store.payloads[head.root].execution_requests` if `head.payload_status` is
+`PAYLOAD_STATUS_FULL`, and to `ExecutionRequests.empty()` otherwise.
 
 ##### Attestations
 

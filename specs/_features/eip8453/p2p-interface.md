@@ -134,6 +134,9 @@ def compute_fork_version(epoch: Epoch) -> Version:
 
 ### Modified `is_bid_compatible_with_head`
 
+*Note*: The head's payload status already records whether the next block builds
+on the head's payload, so `should_build_on_full` is not needed.
+
 ```python
 def is_bid_compatible_with_head(store: Store, bid: ExecutionPayloadBid) -> bool:
     """
@@ -154,7 +157,8 @@ def is_bid_compatible_with_head(store: Store, bid: ExecutionPayloadBid) -> bool:
 
     builds_on_head_payload = bid.parent_block_hash == head_bid.block_hash
 
-    if should_build_on_full(store, head_node, bid.slot):
+    # [Modified in EIP8453]
+    if head_node.payload_status == PAYLOAD_STATUS_FULL:
         return builds_on_head_payload
 
     return builds_on_parent_payload

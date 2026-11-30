@@ -211,16 +211,12 @@ def test_anchor_start_performs_current_slot_duties(spec, chain, missed_slots):
 
 
 def test_late_pre_fork_parent_is_imported_with_pq_rules(spec, pq, chain):
-    store, _, _, signed_a, signed_b, fork_slot = chain
-    a_root = signed_a.message.hash_tree_root()
+    store, _, _, _, signed_b, fork_slot = chain
     b_root = signed_b.message.hash_tree_root()
-    assert store.payload_timeliness_vote[a_root] == [None] * spec.PTC_SIZE
     spec.on_block(store, signed_b)
     assert isinstance(store.block_states[b_root], pq.BeaconState)
-    # PQ blocks carry no PTC votes, and a late PQ block gets its own vote tables.
-    assert store.payload_timeliness_vote[a_root] == [None] * spec.PTC_SIZE
-    assert store.payload_timeliness_vote[b_root] == [None] * spec.PTC_SIZE
-    assert store.payload_data_availability_vote[b_root] == [None] * spec.PTC_SIZE
+    # PQ blocks carry no PTC votes
+    assert not store.ptc_messages
     signed_c = post_fork_block(spec, store, b_root, fork_slot)
     spec.on_block(store, signed_c)
     c_root = signed_c.message.hash_tree_root()
@@ -228,6 +224,28 @@ def test_late_pre_fork_parent_is_imported_with_pq_rules(spec, pq, chain):
         height=1, root=b_root
     )
     assert_viable_with_anchor_head(spec, store, c_root)
+
+
+def test_pre_fork_ptc_votes_are_not_counted(spec, pq, chain):
+    _, pq_store, _, signed_a, _, _ = chain
+    a_root = signed_a.message.hash_tree_root()
+    # The PQ store holds a timely PTC majority for the block before the fork
+    pq_store.payload_timeliness_vote[a_root] = [True] * pq.PTC_SIZE
+    pq_store.payload_data_availability_vote[a_root] = [True] * pq.PTC_SIZE
+    store = spec.upgrade_store_to_eip8453(pq_store)
+    assert not store.ptc_messages
+    assert not hasattr(store, "payload_timeliness_vote")
+    # Nor is a PTC vote for a block before the fork from the wire
+    ptc = pq.get_ptc(store.block_states[a_root], pq.Slot(1))
+    message = spec.PayloadAttestationMessage(
+        validator_index=ptc[0],
+        data=spec.PayloadAttestationData(
+            beacon_block_root=a_root, slot=spec.Slot(1), payload_present=True
+        ),
+    )
+    with pytest.raises(AssertionError):
+        spec.on_payload_attestation_message(store, message)
+    assert not store.ptc_messages
 
 
 def test_block_schema_follows_the_fork_slot(spec, pq, chain):

@@ -88,7 +88,8 @@ class Store:
     # Removed `unrealized_justified_checkpoint`
     # [Modified in EIP8453]
     # Removed `unrealized_finalized_checkpoint`
-    proposer_boost_root: Root
+    # [Modified in EIP8453]
+    # Removed `proposer_boost_root`
     # [Modified in EIP8453]
     # Removed `equivocating_indices`
     # [Modified in EIP8453]
@@ -106,8 +107,10 @@ class Store:
     # [Modified in EIP8453]
     # Payloads of blocks before the fork keep their PQ envelopes
     payloads: dict[Root, ExecutionPayloadEnvelope | pq.ExecutionPayloadEnvelope]
-    payload_timeliness_vote: dict[Root, list[Boolean | None]]
-    payload_data_availability_vote: dict[Root, list[Boolean | None]]
+    # [Modified in EIP8453]
+    # Removed `payload_timeliness_vote`
+    # [Modified in EIP8453]
+    # Removed `payload_data_availability_vote`
     # [New in EIP8453]
     max_height: Height
     deep_since_ms: Uint64
@@ -152,12 +155,9 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         # [Modified in EIP8453]
         justified_checkpoint=justified_checkpoint,
         finalized_checkpoint=finalized_checkpoint,
-        proposer_boost_root=Root(),
         blocks={anchor_root: anchor_block.copy()},
         block_states={anchor_root: anchor_state.copy()},
         payloads={},
-        payload_timeliness_vote={anchor_root: [None] * PTC_SIZE},
-        payload_data_availability_vote={anchor_root: [None] * PTC_SIZE},
         # [New in EIP8453]
         max_height=anchor_height,
         deep_since_ms=time_ms,
@@ -196,12 +196,11 @@ def upgrade_store_to_eip8453(pre: pq.Store) -> Store:
         genesis_time_ms=pre.genesis_time_ms,
         justified_checkpoint=finalized_checkpoint,
         finalized_checkpoint=finalized_checkpoint,
-        proposer_boost_root=Root(),
         blocks=dict(pre.blocks),
         block_states=dict(pre.block_states),
         payloads=dict(pre.payloads),
-        payload_timeliness_vote=dict(pre.payload_timeliness_vote),
-        payload_data_availability_vote=dict(pre.payload_data_availability_vote),
+        # [Modified in EIP8453]
+        # PTC votes for blocks before the fork are not counted
         # [Modified in PQ]
         # Removed `payload_inclusion_list_satisfaction`
         max_height=Height(1),
@@ -508,8 +507,6 @@ def on_block(store: Store, signed_block: SignedBeaconBlock | pq.SignedBeaconBloc
         pq.state_transition(pre_fork_state, signed_block, validate_result=True)
         store.blocks[block_root] = signed_block.message
         store.block_states[block_root] = pre_fork_state
-        store.payload_timeliness_vote[block_root] = [None] * PTC_SIZE
-        store.payload_data_availability_vote[block_root] = [None] * PTC_SIZE
         record_block_receipt_time(store, block_root)
         return
 
@@ -534,9 +531,6 @@ def on_block(store: Store, signed_block: SignedBeaconBlock | pq.SignedBeaconBloc
         ac_committees_root,
     ):
         store.ac_committees_root = block_root
-    # Add a new PTC voting for this block to the store
-    store.payload_timeliness_vote[block_root] = [None] * PTC_SIZE
-    store.payload_data_availability_vote[block_root] = [None] * PTC_SIZE
 
     # [Modified in EIP8453]
     update_finality(store, state)
@@ -614,18 +608,12 @@ def on_payload_attestation_message(
     if data.slot != state.slot:
         return
 
-    # Wire votes count only for EIP8453 blocks
+    # [Modified in EIP8453]
+    # PTC votes for blocks before the fork are not counted
     assert isinstance(state, BeaconState)
 
-    # Get all positions of the attester in the PTC
-    ptc_indices = []
-    ptc = get_ptc(state, data.slot)
-    for ptc_index, validator_index in enumerate(ptc):
-        if validator_index == ptc_message.validator_index:
-            ptc_indices.append(ptc_index)
-
     # Check that the attester is from the PTC
-    assert len(ptc_indices) > 0
+    assert ptc_message.validator_index in get_ptc(state, data.slot)
 
     # [Modified in EIP8453]
     # Check that the attestation is for the current or previous slot. A
@@ -640,13 +628,7 @@ def on_payload_attestation_message(
     pubkey = state.validators[ptc_message.validator_index].pubkey
     assert xmss_verify(pubkey, leaf_index, signing_root, ptc_message.signature)
 
-    # Update the votes for the block
-    payload_timeliness_vote = store.payload_timeliness_vote[data.beacon_block_root]
-    payload_data_availability_vote = store.payload_data_availability_vote[data.beacon_block_root]
-    for ptc_index in ptc_indices:
-        payload_timeliness_vote[ptc_index] = data.payload_present
-        payload_data_availability_vote[ptc_index] = data.blob_data_available
-    # [New in EIP8453]
+    # [Modified in EIP8453]
     record_ptc_message(store, ptc_message)
 ```
 

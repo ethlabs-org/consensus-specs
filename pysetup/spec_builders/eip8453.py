@@ -33,7 +33,9 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
     @classmethod
     def deprecate_constants(cls) -> set[str]:
         return {
+            "DATA_AVAILABILITY_TIMELY_THRESHOLD",
             "FINALIZED_ROOT_GINDEX_GLOAS",
+            "PAYLOAD_TIMELY_THRESHOLD",
         }
 
     @classmethod
@@ -127,12 +129,15 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "on_fast_confirmation",
             "on_inclusion_list",
             "on_tick_per_slot",
+            "payload_data_availability",
+            "payload_timeliness",
             "process_justification_and_finalization",
             "process_participation_flag_updates",
             "process_rewards_and_penalties",
             "record_block_timeliness",
             "should_apply_proposer_boost",
             "should_broadcast_aggregate",
+            "should_build_on_full",
             "store_target_checkpoint_state",
             "update_checkpoints",
             "update_fast_confirmation_variables",
