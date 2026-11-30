@@ -20,7 +20,7 @@
     - [New `get_ac_tally_state`](#new-get_ac_tally_state)
     - [New `get_ac_vote_validator_index`](#new-get_ac_vote_validator_index)
     - [New `compute_ac_vote_seat_count`](#new-compute_ac_vote_seat_count)
-    - [New `has_ac_admission_ticket`](#new-has_ac_admission_ticket)
+    - [New `has_ac_admission_seat`](#new-has_ac_admission_seat)
     - [New `count_head_vote_seats`](#new-count_head_vote_seats)
     - [New `get_block_and_payload_receipt_time`](#new-get_block_and_payload_receipt_time)
     - [New `get_vote_resolution_time`](#new-get_vote_resolution_time)
@@ -43,7 +43,7 @@
     - [New `get_head_walk_anchor`](#new-get_head_walk_anchor)
     - [New `get_head_in_tree`](#new-get_head_in_tree)
     - [New `get_voter_subtree`](#new-get_voter_subtree)
-    - [New `compute_non_equivocating_support_weight`](#new-compute_non_equivocating_support_weight)
+    - [New `count_non_equivocating_support_seats`](#new-count_non_equivocating_support_seats)
     - [New `get_confirmed_head`](#new-get_confirmed_head)
     - [New `compute_confirmed_lock`](#new-compute_confirmed_lock)
     - [New `compute_fast_lock`](#new-compute_fast_lock)
@@ -54,7 +54,7 @@
     - [New `record_head_vote_message`](#new-record_head_vote_message)
   - [`on_tick` helpers](#on_tick-helpers)
     - [New `update_confirmation`](#new-update_confirmation)
-    - [New `get_opposition_weight`](#new-get_opposition_weight)
+    - [New `count_opposing_seats`](#new-count_opposing_seats)
     - [New `unlock`](#new-unlock)
   - [`on_head_vote_message` helpers](#on_head_vote_message-helpers)
     - [New `is_valid_head_vote_opening`](#new-is_valid_head_vote_opening)
@@ -203,31 +203,31 @@ def get_ac_vote_validator_index(
 
 The tally uses its current dynasty, even for a vote from the preceding slot.
 With the same snapshot history, adjacent dynasties replace the draws for
-`HEAD_VOTE_SEATS_PER_DYNASTY` seat indices. Each version of each lane has one
-ticket in expectation.
+`HEAD_VOTE_SEATS_PER_DYNASTY` seat indices. Each seat index is drawn once in
+expectation in each snapshot.
 
 ```python
 def compute_ac_vote_seat_count(state: BeaconState, vote: ACVote) -> Uint64:
-    index = get_ac_vote_validator_index(state, vote.pubkey, vote.vrf_root)
-    if index is None:
+    validator_index = get_ac_vote_validator_index(state, vote.pubkey, vote.vrf_root)
+    if validator_index is None:
         return Uint64(0)
-    return count_ac_seats(state, state.dynasty, vote.slot, index, vote.secret)
+    return count_ac_seats(state, state.dynasty, vote.slot, validator_index, vote.secret)
 ```
 
-#### New `has_ac_admission_ticket`
+#### New `has_ac_admission_seat`
 
 Check the local tally state's current and previous lotteries for a vote from a
 signed message, which has one opening. A previous-only winner can propagate
 without contributing to a current tally.
 
 ```python
-def has_ac_admission_ticket(state: BeaconState, vote: ACVote) -> bool:
-    index = get_ac_vote_validator_index(state, vote.pubkey, vote.vrf_root)
-    if index is None:
+def has_ac_admission_seat(state: BeaconState, vote: ACVote) -> bool:
+    validator_index = get_ac_vote_validator_index(state, vote.pubkey, vote.vrf_root)
+    if validator_index is None:
         return False
-    return count_ac_seats(state, state.dynasty, vote.slot, index, vote.secret) > 0 or (
+    return count_ac_seats(state, state.dynasty, vote.slot, validator_index, vote.secret) > 0 or (
         state.dynasty > 0
-        and count_ac_seats(state, state.dynasty - 1, vote.slot, index, vote.secret) > 0
+        and count_ac_seats(state, state.dynasty - 1, vote.slot, validator_index, vote.secret) > 0
     )
 ```
 
@@ -648,22 +648,20 @@ def compute_head_walk_score(
     node: ForkChoiceNode,
 ) -> Uint64:
     """
-    Return equivocator weight plus the node's non-equivocating support weight.
+    Count equivocating seats and non-equivocating seats supporting the node.
     """
     equivocating_pubkeys = get_equivocating_pubkeys(votes)
     equivocating_votes = {vote for vote in votes if vote.pubkey in equivocating_pubkeys}
-    equivocating_weight = count_head_vote_seats(store, equivocating_votes, slot)
-    support_weight = compute_non_equivocating_support_weight(
-        store, votes, support_votes, slot, node
-    )
-    return equivocating_weight + support_weight
+    equivocating_seats = count_head_vote_seats(store, equivocating_votes, slot)
+    support_seats = count_non_equivocating_support_seats(store, votes, support_votes, slot, node)
+    return equivocating_seats + support_seats
 ```
 
 #### New `is_eligible_for_head_walk`
 
 *Note*: A node is eligible for the head walk if it is a full or empty node from
 the previous slot, its parent block is not yet a viable head, its block is from
-the current slot, or its head-walk score exceeds half the participating tickets.
+the current slot, or its head-walk score exceeds half the participating seats.
 
 ```python
 def is_eligible_for_head_walk(
@@ -690,11 +688,11 @@ def is_eligible_for_head_walk(
     if block.slot == get_current_slot(store):
         return True
 
-    voting_seats_count = count_head_vote_seats(store, votes, slot)
+    voting_seat_count = count_head_vote_seats(store, votes, slot)
     score = compute_head_walk_score(store, votes, support_votes, slot, node)
 
-    # Require a strict majority of participating tickets
-    return 2 * score > voting_seats_count
+    # Require a strict majority of participating seats
+    return 2 * score > voting_seat_count
 ```
 
 #### New `get_head_walk_anchor`
@@ -765,13 +763,13 @@ def get_voter_subtree(
     ]
 ```
 
-#### New `compute_non_equivocating_support_weight`
+#### New `count_non_equivocating_support_seats`
 
-*Note*: Counts the ticket weight of non-equivocating validators whose support
-votes name the node or one of its descendants.
+*Note*: Counts the seats of non-equivocating validators whose support votes name
+the node or one of its descendants.
 
 ```python
-def compute_non_equivocating_support_weight(
+def count_non_equivocating_support_seats(
     store: Store,
     votes: set[ACVote],
     support_votes: set[ACVote],
@@ -779,7 +777,7 @@ def compute_non_equivocating_support_weight(
     node: ForkChoiceNode,
 ) -> Uint64:
     """
-    Return the non-equivocating support weight of ``node``.
+    Count non-equivocating seats supporting ``node``.
     """
     equivocating_pubkeys = get_equivocating_pubkeys(votes)
     return count_head_vote_seats(
@@ -796,8 +794,8 @@ def compute_non_equivocating_support_weight(
 
 #### New `get_confirmed_head`
 
-*Note*: Nodes with a strict majority of participating tickets form a single
-chain: non-equivocating support cannot extend two conflicting nodes.
+*Note*: Nodes with a strict majority of participating seats form a single chain:
+non-equivocating support cannot extend two conflicting nodes.
 
 ```python
 def get_confirmed_head(
@@ -808,15 +806,15 @@ def get_confirmed_head(
     slot: Slot,
 ) -> ForkChoiceNode | None:
     """
-    Return the deepest node with a strict majority of participating tickets,
+    Return the deepest node with a strict majority of participating seats,
     or ``None`` if no node has sufficient support.
     """
-    voting_seats_count = count_head_vote_seats(store, votes, slot)
+    voting_seat_count = count_head_vote_seats(store, votes, slot)
     candidates = {
         node
         for node in tree
-        if 2 * compute_non_equivocating_support_weight(store, votes, support_votes, slot, node)
-        > voting_seats_count
+        if 2 * count_non_equivocating_support_seats(store, votes, support_votes, slot, node)
+        > voting_seat_count
     }
     return get_deepest_node(store, candidates) if candidates else None
 ```
@@ -853,7 +851,7 @@ def compute_confirmed_lock(
 #### New `compute_fast_lock`
 
 *Note*: Selects non-genesis nodes on the path to `confirmed` within the FG frame
-whose confirmation support reaches the fast-lock ticket threshold. The deepest
+whose confirmation support reaches the fast-lock seat threshold. The deepest
 selected node is the fast lock.
 
 ```python
@@ -875,7 +873,7 @@ def compute_fast_lock(
         highest_lock_node=highest_lock_node,
         confirmed=confirmed,
         test_predicate=lambda node: (
-            compute_non_equivocating_support_weight(store, votes, support_votes, slot, node)
+            count_non_equivocating_support_seats(store, votes, support_votes, slot, node)
             >= HEAD_VOTE_FAST_LOCK_THRESHOLD
         ),
     )
@@ -1053,14 +1051,14 @@ def update_confirmation(store: Store, slot: Slot) -> None:
     )
 ```
 
-#### New `get_opposition_weight`
+#### New `count_opposing_seats`
 
 *Note*: Equivocators count as opposition to every node. Other validators count
 when their resolved vote supports a conflicting node. Count each validator's
 seats once.
 
 ```python
-def get_opposition_weight(
+def count_opposing_seats(
     store: Store,
     tree: Sequence[ForkChoiceNode],
     slot: Slot,
@@ -1100,7 +1098,7 @@ def unlock(
             ancestor
             for ancestor in fg_frame.tree
             if is_ancestor(store, lock.node, ancestor)
-            and get_opposition_weight(
+            and count_opposing_seats(
                 store, fg_frame.tree, slot, ancestor, equivocating_votes, support_votes
             )
             < HEAD_VOTE_UNLOCK_THRESHOLD

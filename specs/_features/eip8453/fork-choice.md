@@ -73,7 +73,7 @@ support bits. The proposal walk and its anchor use a temporary unlocked view;
 the node retains its original locks for voting. The receipt and resolution
 thresholds are infinite, so whether a vote is support depends only on its data
 and the store, not on when the vote or its block was received. If the
-declaration cap is exceeded, votes by pubkeys with tickets in the current tally
+declaration cap is exceeded, votes by pubkeys with seats in the current tally
 state, including their equivocation evidence, take priority. Within each
 priority group, declarations keep pool order.
 
@@ -117,22 +117,24 @@ def get_ac_proposal(
     if head.payload_status == PAYLOAD_STATUS_PENDING:
         head = ForkChoiceNode(root=head.root, payload_status=PAYLOAD_STATUS_EMPTY)
 
-    positions = list(range(len(vote_messages)))
-    limit = 4 * HEAD_VOTE_COMMITTEE_SIZE
-    if len(positions) > limit:
+    vote_indices = list(range(len(vote_messages)))
+    declaration_limit = 4 * HEAD_VOTE_COMMITTEE_SIZE
+    if len(vote_indices) > declaration_limit:
         tally_state = get_ac_tally_state(store)
         pool_votes = [
             store.validated_head_votes[hash_tree_root(message)] for message in vote_messages
         ]
-        weighted_pubkeys = {
+        pubkeys_with_seats = {
             vote.pubkey for vote in votes if compute_ac_vote_seat_count(tally_state, vote) > 0
         }
-        positions.sort(key=lambda position: pool_votes[position].pubkey not in weighted_pubkeys)
+        vote_indices.sort(
+            key=lambda vote_index: pool_votes[vote_index].pubkey not in pubkeys_with_seats
+        )
 
     declarations = HeadVoteDeclarations()
-    bits = HeadVoteSupportBits()
-    for position in positions[:limit]:
-        message = vote_messages[position]
+    support_bits = HeadVoteSupportBits()
+    for vote_index in vote_indices[:declaration_limit]:
+        message = vote_messages[vote_index]
         declarations.append(
             HeadVoteDeclaration(
                 validator_index=message.validator_index,
@@ -140,8 +142,8 @@ def get_ac_proposal(
                 payload_status=message.data.payload_status,
             )
         )
-        bits.append(Boolean(position in support_indices))
-    return head, declarations, bits
+        support_bits.append(Boolean(vote_index in support_indices))
+    return head, declarations, support_bits
 ```
 
 ### New `get_ac_vote_head`

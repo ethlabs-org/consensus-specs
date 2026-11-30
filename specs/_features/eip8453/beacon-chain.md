@@ -164,7 +164,7 @@ justification it names is still pending on the chain that includes it. A quorum
 of finality pairs finalizes a pending justification, before the same block
 checks the target quorum.
 
-AC draws fresh balance-proportional tickets every slot from two frozen balance
+AC draws fresh balance-proportional seats every slot from two frozen balance
 snapshots. Each new dynasty switches `HEAD_VOTE_SEATS_PER_DYNASTY` seat indices
 to the newer snapshot. A block declares the previous slot's votes that its
 proposer holds, with one support bit per declaration. Fork choice merges those
@@ -496,9 +496,9 @@ certified production healing bound for PQ.
 | `HEAD_VOTE_PAYMENT_TARGET`      | `Uint64(2**8)` (= 256)                                    |
 
 The committee size is an expectation, not a bound. The fast-lock threshold is
-sized against the upper tail of the total ticket count to make disjoint fast
-quorums unlikely. The lower unlock threshold is sized against adversarial ticket
-weight while allowing honest voters to move older locks with less support. The
+sized against the upper tail of the total seat count to make disjoint fast
+quorums unlikely. The lower unlock threshold is sized against adversarial seat
+counts while allowing honest voters to move older locks with less support. The
 mainnet lock thresholds use a 10× seed-grinding buffer in their per-slot risk
 budget; they do not imply deterministic quorum intersection. Under a Poisson
 model, two thirds of stake voting reaches the mainnet fast-lock threshold in
@@ -507,9 +507,9 @@ duties.
 
 The builder payment target is half the expected committee size, sized to limit
 payments backed by adversarial voters alone while remaining reachable by honest
-voters. Settlement counts distinct voters across all seats, not tickets. Minimal
-scales each threshold by its committee size relative to mainnet and rounds up to
-a whole number; it does not target the same tail probabilities.
+voters. Settlement counts distinct voters, not seats. Minimal scales each
+threshold by its committee size relative to mainnet and rounds up to a whole
+number; it does not target the same tail probabilities.
 
 The block credential limit is twice the expected committee size so a block can
 carry a slot's full set of votes, with slack for variation in the number of
@@ -522,15 +522,15 @@ must be a positive divisor of `HEAD_VOTE_COMMITTEE_SIZE` and must not exceed
 dynasties.
 
 The active snapshots retain their frozen stake as the committee interpolates
-between them. Through a finality stall, the ticket draws remain fresh each slot
+between them. Through a finality stall, the seat draws remain fresh each slot
 but their weights remain fixed. Validators that exit or are slashed keep the
-tickets their frozen weights earn. New validators become eligible when a later
+seats their frozen weights earn. New validators become eligible when a later
 snapshot captures their stake.
 
-Eligibility uses the frozen weights, so nodes do not change a vote's weight
+Eligibility uses the frozen weights, so nodes do not change a vote's seat count
 based on locally seen slashing evidence or another branch's exit state. Budget
 the frozen weight of exited or slashed validators as potentially adversarial.
-Honest exits that stop voting make the absolute fast-lock and unlock ticket
+Honest exits that stop voting make the absolute fast-lock and unlock seat
 thresholds harder to reach, but their absent votes do not enter the relative
 quorum. In particular, honest votes still need to outweigh participating
 adversarial votes.
@@ -1019,10 +1019,11 @@ For a validator of weight `w`, the target expected ticket count is `w * T / W`,
 where `T` is the seat count and `W` is the frozen total weight. The validator
 receives the integer part plus one ticket with probability equal to the
 fractional part. Rejection sampling draws a uniform residue modulo `W`. Each
-ticket independently chooses a seat index uniformly, with replacement. Repeated
-seat indices count as separate tickets. A validator with zero weight receives no
-seats, including when an upgraded historical head has no eligible validators.
-Clients may cache the total weight for each snapshot.
+ticket independently chooses a seat index uniformly, with replacement. A
+validator's seat count is its ticket count. Repeated seat indices count as
+separate tickets. A validator with zero weight receives no seats, including when
+an upgraded historical head has no eligible validators. Clients may cache the
+total weight for each snapshot.
 
 ```python
 def compute_ac_snapshot_seat_indices(
@@ -1622,7 +1623,7 @@ Seat indices below it use the newer snapshot; seat indices at or above it use
 the older snapshot. Storage uses the snapshot number modulo three. Draws use the
 full number, so seats staying with a snapshot retain their draws for the same
 slot across a rollover. The returned sequence retains one entry per winning
-ticket, including repeated seat indices.
+seat, including repeated seat indices.
 
 ```python
 def compute_ac_seat_indices(
@@ -1632,29 +1633,35 @@ def compute_ac_seat_indices(
     validator_index: ValidatorIndex,
     secret: Bytes32,
 ) -> Sequence[Uint64]:
-    number = Uint64(dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
-    boundary = (dynasty % AC_SNAPSHOT_CYCLE_LENGTH) * HEAD_VOTE_SEATS_PER_DYNASTY
-    old_seats = compute_ac_snapshot_seat_indices(
-        snapshots[number % len(snapshots)], number, slot, validator_index, secret
+    snapshot_number = Uint64(dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
+    snapshot_boundary_index = (dynasty % AC_SNAPSHOT_CYCLE_LENGTH) * HEAD_VOTE_SEATS_PER_DYNASTY
+    old_seat_indices = compute_ac_snapshot_seat_indices(
+        snapshots[snapshot_number % len(snapshots)], snapshot_number, slot, validator_index, secret
     )
-    if boundary == 0:
-        return old_seats
-    number += 1
-    new_seats = compute_ac_snapshot_seat_indices(
-        snapshots[number % len(snapshots)], number, slot, validator_index, secret
+    if snapshot_boundary_index == 0:
+        return old_seat_indices
+    snapshot_number += 1
+    new_seat_indices = compute_ac_snapshot_seat_indices(
+        snapshots[snapshot_number % len(snapshots)], snapshot_number, slot, validator_index, secret
     )
-    return [seat for seat in old_seats if seat >= boundary] + [
-        seat for seat in new_seats if seat < boundary
-    ]
+    return [
+        seat_index for seat_index in old_seat_indices if seat_index >= snapshot_boundary_index
+    ] + [seat_index for seat_index in new_seat_indices if seat_index < snapshot_boundary_index]
 ```
 
 #### New `count_ac_seats`
 
 ```python
 def count_ac_seats(
-    state: BeaconState, dynasty: Dynasty, slot: Slot, index: ValidatorIndex, secret: Bytes32
+    state: BeaconState,
+    dynasty: Dynasty,
+    slot: Slot,
+    validator_index: ValidatorIndex,
+    secret: Bytes32,
 ) -> Uint64:
-    return Uint64(len(compute_ac_seat_indices(state.ac_snapshots, dynasty, slot, index, secret)))
+    return Uint64(
+        len(compute_ac_seat_indices(state.ac_snapshots, dynasty, slot, validator_index, secret))
+    )
 ```
 
 #### New `get_head_vote_seat_count`
@@ -1662,8 +1669,8 @@ def count_ac_seats(
 Validator duties use the voting head's post-state and the full duty slot,
 including when the head is older than the duty. Block inclusion uses the
 including chain's dynasty at the end of the duty slot, carried forward over
-empty slots. A duty before the previous dynasty has no weight for inclusion.
-Fork-choice tallies use the node's highest known dynasty instead.
+empty slots. A duty before the previous dynasty contributes no seats for
+inclusion. Fork-choice tallies use the node's highest known dynasty instead.
 
 The draft uses the registered RANDAO tree. A proposer reveal also reveals the
 proposer's AC opening for that slot, and an AC vote reveals the voter's RANDAO

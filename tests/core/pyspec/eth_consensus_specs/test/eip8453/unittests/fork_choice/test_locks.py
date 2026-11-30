@@ -97,7 +97,7 @@ def lock(spec, node, slot=9, fast=True, expiry=13):
     )
 
 
-def vote(spec, store, node, validator, slot=10, received=None, weight=1):
+def vote(spec, store, node, validator, slot=10, received=None, seat_count=1):
     message = spec.HeadVoteMessage(
         validator_index=validator,
         data=spec.HeadVoteData(
@@ -116,7 +116,7 @@ def vote(spec, store, node, validator, slot=10, received=None, weight=1):
         pubkey=spec.XMSSPubkey(validator.to_bytes(32, "little")),
         supported_node=node,
         vrf_root=spec.Root(),
-        secret=spec.Bytes32(weight.to_bytes(32, "little")),
+        secret=spec.Bytes32(seat_count.to_bytes(32, "little")),
     )
 
 
@@ -130,7 +130,7 @@ def test_fast_expiry_grows_and_is_capped(spec, tree):
     expiries = []
     for slot in range(10, 43):
         store.time_ms = at_slot(spec, slot + 1) + spec.get_support_cutoff_ms()
-        vote(spec, store, nodes["A"], 0, slot=slot, weight=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
+        vote(spec, store, nodes["A"], 0, slot=slot, seat_count=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
         spec.update_confirmation(store, spec.Slot(slot))
         current = [item for item in store.locks if item.vote_slot == slot and item.fast]
         assert len(current) == 1
@@ -144,7 +144,7 @@ def test_fast_expiry_matches_previous_rule_at_cutoff(spec, tree, expiry):
     slot = spec.Slot(10)
     store.time_ms = at_slot(spec, slot + 1) - 1
     store.locks = {lock(spec, nodes["A"], expiry=expiry)}
-    vote(spec, store, nodes["A"], 0, slot=slot, weight=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
+    vote(spec, store, nodes["A"], 0, slot=slot, seat_count=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
 
     # At the cutoff, a lock expiring in the vote slot has already expired.
     previous_expiry = slot + 2
@@ -164,7 +164,7 @@ def test_fast_expiry_paper_example_and_gap(spec, tree, monkeypatch):
     expiries = []
     for slot in [10, 11, 12, 13, 14, 16]:
         store.time_ms = at_slot(spec, slot + 1) + spec.get_support_cutoff_ms()
-        vote(spec, store, nodes["A"], 0, slot=slot, weight=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
+        vote(spec, store, nodes["A"], 0, slot=slot, seat_count=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
         spec.update_confirmation(store, spec.Slot(slot))
         current = [item for item in store.locks if item.vote_slot == slot and item.fast]
         assert len(current) == 1
@@ -214,7 +214,7 @@ def test_fast_and_slow_locks_with_same_node_and_expiry(spec, tree, monkeypatch):
     store, nodes = tree
     store.saved_confirmations = dict.fromkeys(range(7, 10), nodes["A"])
     store.locks = {lock(spec, nodes["A"], expiry=12)}
-    vote(spec, store, nodes["A"], 0, weight=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
+    vote(spec, store, nodes["A"], 0, seat_count=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
     spec.update_confirmation(store, spec.Slot(10))
     new = {item for item in store.locks if item.vote_slot == 10}
     assert new == {
@@ -228,7 +228,7 @@ def test_fast_and_slow_locks_can_have_different_nodes(spec, tree, monkeypatch):
     monkeypatch.setattr(spec, "SLOW_LOCK_WINDOW", spec.Slot(4))
     store, nodes = tree
     store.saved_confirmations = dict.fromkeys(range(7, 10), nodes["P"])
-    vote(spec, store, nodes["A"], 0, weight=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
+    vote(spec, store, nodes["A"], 0, seat_count=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
     spec.update_confirmation(store, spec.Slot(10))
     assert store.locks == {
         lock(spec, nodes["A"], slot=10, fast=True, expiry=12),
@@ -243,7 +243,7 @@ def test_veto_records_candidate_and_locks_shared_ancestor(spec, tree, monkeypatc
     existing = lock(spec, nodes["A"])
     store.locks = {existing}
     store.saved_confirmations = dict.fromkeys(range(7, 10), nodes["B"])
-    vote(spec, store, nodes["B"], 0, weight=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
+    vote(spec, store, nodes["B"], 0, seat_count=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
     spec.update_confirmation(store, spec.Slot(10))
     assert store.saved_confirmations[10] == nodes["B"]
     assert store.latest_confirmed == nodes["A"]
@@ -406,7 +406,7 @@ def test_unlock_equivocators_count_without_resolved_votes(spec, tree):
         spec.Slot(10),
         *spec.get_head_votes_by_cutoff(store, spec.Slot(10), spec.INFINITE_TIME_MS),
     )
-    # Equivocating weight at the threshold opposes every ancestor, including F.
+    # Equivocating seats at the threshold oppose every ancestor, including F.
     assert store.locks == {replace(original, node=spec.get_fg_frame(store).finalized_node)}
 
 
@@ -432,7 +432,7 @@ def test_unlock_counts_duplicate_committee_seats(spec, tree):
     store, nodes = tree
     original = lock(spec, nodes["A"])
     store.locks = {original}
-    vote(spec, store, nodes["B"], 0, weight=spec.HEAD_VOTE_UNLOCK_THRESHOLD)
+    vote(spec, store, nodes["B"], 0, seat_count=spec.HEAD_VOTE_UNLOCK_THRESHOLD)
     spec.unlock(
         store,
         spec.get_fg_frame(store),
@@ -449,7 +449,7 @@ def test_unlock_full_empty_conflict_moves_to_pending(spec, tree):
     store.payloads[nodes["A"].root] = spec.ExecutionPayloadEnvelope()
     store.payload_receipt_times[nodes["A"].root] = spec.Uint64(0)
     full = replace(nodes["A"], payload_status=spec.PAYLOAD_STATUS_FULL)
-    vote(spec, store, full, 0, weight=spec.HEAD_VOTE_UNLOCK_THRESHOLD)
+    vote(spec, store, full, 0, seat_count=spec.HEAD_VOTE_UNLOCK_THRESHOLD)
     spec.unlock(
         store,
         spec.get_fg_frame(store),
@@ -477,7 +477,7 @@ def test_confirmation_tick_uses_current_time_for_lock_expiry(spec, tree):
     store.latest_confirmed = nodes["A"]
     store.locks = {lock(spec, nodes["A"], slot=8, expiry=10)}
     store.time_ms = at_slot(spec, 11) - 1
-    vote(spec, store, nodes["B"], 0, weight=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
+    vote(spec, store, nodes["B"], 0, seat_count=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
     tick_time = at_slot(spec, 11) + spec.get_support_cutoff_ms()
     spec.on_tick(store, tick_time)
     assert store.time_ms == tick_time
@@ -497,8 +497,10 @@ def test_equivocators_do_not_supply_fast_lock_support(spec, tree):
     assert not store.locks
 
 
-@pytest.mark.parametrize(("clean_weight", "expected"), [(5, None), (6, "A1"), (0, "finalized")])
-def test_confirmed_head_matches_majority_walk(spec, tree, clean_weight, expected):
+@pytest.mark.parametrize(
+    ("non_equivocating_seats", "expected"), [(5, None), (6, "A1"), (0, "finalized")]
+)
+def test_confirmed_head_matches_majority_walk(spec, tree, non_equivocating_seats, expected):
     store, nodes = tree
     if expected == "finalized":
         store.finalized_checkpoint = spec.HeightCheckpoint(height=0, root=nodes["A1"].root)
@@ -510,10 +512,10 @@ def test_confirmed_head_matches_majority_walk(spec, tree, clean_weight, expected
         vote(spec, store, finalized, 0, slot=slot)
     else:
         slot = spec.Slot(10)
-        vote(spec, store, nodes["A1"], 0, weight=clean_weight)
-        vote(spec, store, nodes["A1"], 1, weight=4)
-        vote(spec, store, nodes["B1"], 1, weight=4)
-        vote(spec, store, nodes["B1"], 2, weight=1)
+        vote(spec, store, nodes["A1"], 0, seat_count=non_equivocating_seats)
+        vote(spec, store, nodes["A1"], 1, seat_count=4)
+        vote(spec, store, nodes["B1"], 1, seat_count=4)
+        vote(spec, store, nodes["B1"], 2, seat_count=1)
     votes, support = spec.get_head_votes_by_cutoff(store, slot, spec.INFINITE_TIME_MS)
     support = {v for v in support if v.supported_node != nodes["B1"]}
     equivocators = spec.get_equivocating_pubkeys(votes)
@@ -653,16 +655,16 @@ def test_proposal_unlock_does_not_change_vote_locks(spec, tree, late):
         assert voter.locks == {original if late else replace(original, node=nodes["P"])}
 
 
-def test_proposal_declaration_cap_prioritizes_weighted_voters(spec, tree):
+def test_proposal_declaration_cap_prioritizes_voters_with_seats(spec, tree):
     store, nodes = tree
     store.time_ms = at_slot(spec, 11)
     limit = 4 * spec.HEAD_VOTE_COMMITTEE_SIZE
     unresolved = spec.ForkChoiceNode(root=nodes["B"].root, payload_status=spec.PAYLOAD_STATUS_FULL)
     for index in range(limit):
-        vote(spec, store, nodes["A"], index, weight=0)
-    vote(spec, store, unresolved, limit, weight=5)
-    vote(spec, store, nodes["B1"], limit, weight=5)
-    vote(spec, store, nodes["B1"], limit + 1, weight=3)
+        vote(spec, store, nodes["A"], index, seat_count=0)
+    vote(spec, store, unresolved, limit, seat_count=5)
+    vote(spec, store, nodes["B1"], limit, seat_count=5)
+    vote(spec, store, nodes["B1"], limit + 1, seat_count=3)
 
     head, declarations, bits = spec.get_ac_proposal(store)
 
@@ -1124,7 +1126,7 @@ def test_scheduled_fast_lock_at_threshold(spec, tree, seat_offset, fast_lock):
     store.time_ms = at_slot(spec, 11)
     cutoff = store.time_ms + spec.get_support_cutoff_ms()
     seats = spec.HEAD_VOTE_FAST_LOCK_THRESHOLD + seat_offset
-    vote(spec, store, nodes["A"], 0, slot=10, weight=seats)
+    vote(spec, store, nodes["A"], 0, slot=10, seat_count=seats)
     spec.on_tick(store, cutoff - 1)
     assert not store.locks
     assert 10 not in store.saved_confirmations
@@ -1300,7 +1302,7 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
         # A valid opening but invalid signature is ignored before XMSS.
         invalid = message.copy()
         invalid.signature = spec.XMSSSignature()
-        with pytest.raises(spec.GossipIgnore, match="no head vote ticket"):
+        with pytest.raises(spec.GossipIgnore, match="no head vote seat"):
             spec.validate_head_vote_gossip(seen, store, invalid, store.time_ms, {})
         spec.on_head_vote_message(store, invalid)
         # An honestly signed declaration still cannot make this receiver ready.

@@ -153,7 +153,7 @@ validator that is not active has no attestation duty.
 
 For each slot, a validator evaluates its Merkle opening against the voted head's
 post-state with `get_head_vote_seat_count`. It casts one head vote if it wins
-any tickets, regardless of the number it wins.
+any seats, regardless of the number it wins.
 
 ### Lookahead
 
@@ -258,9 +258,8 @@ message pool. They need not match any declaration.
 
 Include at most `2 * HEAD_VOTE_COMMITTEE_SIZE` credentials across all aggregates
 in the block. Recheck each credential against the including chain's duty-slot
-dynasty and lotteries. A vote with positive weight on its voted head can have
-zero weight for inclusion when the two chains have different duty-slot
-dynasties.
+dynasty and lotteries. A vote that wins seats on its voted head can have no
+seats for inclusion when the two chains have different duty-slot dynasties.
 
 Each distinct timely voter earns the proposer an inclusion reward per winning
 ticket, regardless of the declaration support bits.
@@ -308,11 +307,14 @@ A validator on the head vote committee of `slot` creates, signs and broadcasts a
 
 Every node attempts `get_ac_vote_head(store)` after block, payload and head-vote
 receipts and at `get_head_vote_due_ms()` into the slot, even if none of its
-validators belongs to the head vote committee. Early preparation requires all
-eligible declarations across current-slot proposals in the FG tree to be held,
-and all marked eligible heads of at least one such proposal to be usable (see
-[`get_declared_votes_and_readiness`](./fork-choice/available-chain.md#new-get_declared_votes_and_readiness)).
-At the deadline the node prepares with the held declarations, omitting the rest.
+validators belongs to the head vote committee. To prepare early, the node needs
+a vote for every declaration across current-slot proposals in the FG tree (see
+[`get_vote_for_declaration`](./fork-choice/available-chain.md#new-get_vote_for_declaration)).
+[`get_proposal_votes_for_head_choice`](./fork-choice/available-chain.md#new-get_proposal_votes_for_head_choice)
+also requires at least one proposal to set support bits only on declarations
+whose votes satisfy
+[`can_support_declared_head`](./fork-choice/available-chain.md#new-can_support_declared_head).
+At the deadline the node prepares with the votes it has for declarations.
 Preparation caches one head per slot and unlocks using the frozen local view
 merged with current proposals. When a new prepared head becomes available,
 assigned validators immediately sign, process locally and broadcast their vote
@@ -342,7 +344,7 @@ The validator creates `head_vote_message` as a
 [`HeadVoteMessage`](./beacon-chain.md#headvotemessage):
 
 - Set `head_vote_message.proof` to `compute_vrf_proof(vrf_seed, slot)` for the
-  registered VRF tree. Check for positive weight against the voted head before
+  registered VRF tree. Check for at least one seat against the voted head before
   signing.
 - Set `head_vote_message.validator_index = validator_index`.
 - Set `head_vote_message.data = head_vote_data`.

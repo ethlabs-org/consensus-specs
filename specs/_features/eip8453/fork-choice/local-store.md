@@ -624,7 +624,7 @@ def on_payload_attestation_message(
 
 *Note*: Validates and stores a head vote on receipt. Its head must descend from
 the finalized checkpoint at admission. Tallies resolve support using the current
-frame and compute weight from the current tally state.
+frame and count seats from the current tally state.
 
 ```python
 def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
@@ -673,7 +673,7 @@ def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
         return
     assert is_valid_head_vote_opening(state, message)
     vote = get_ac_vote_from_message(state, message)
-    if not has_ac_admission_ticket(get_ac_tally_state(store), vote):
+    if not has_ac_admission_seat(get_ac_tally_state(store), vote):
         return
     assert is_valid_head_vote_signature(state, message)
     if early:
