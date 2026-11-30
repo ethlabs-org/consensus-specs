@@ -1,3 +1,4 @@
+from eth_consensus_specs.test.helpers.constants import EIP8453
 from eth_consensus_specs.test.helpers.forks import (
     is_post_altair,
     is_post_capella,
@@ -9,7 +10,7 @@ def get_process_calls(spec):
     # This sums up the aggregate of processing functions of all phases.
     # Note: make sure to explicitly remove/override a processing function in later phases,
     # or the old function will stick around.
-    return [
+    calls = [
         "process_justification_and_finalization",
         "process_inactivity_updates",  # altair
         "process_rewards_and_penalties",
@@ -39,8 +40,14 @@ def get_process_calls(spec):
         "process_proposer_lookahead",  # fulu
         "process_ptc_window",  # gloas
         "process_aggregation_committee_window",  # pq
+        "process_ac_snapshot_seed_update",  # eip8453
         "process_preregistration_expiry",  # eip8205
     ]
+    if spec.fork == EIP8453:
+        # These functions still exist, but only run at round boundaries.
+        calls.remove("process_inactivity_updates")
+        calls.remove("process_participation_flag_updates")
+    return calls
 
 
 def run_epoch_processing_to(spec, state, process_name: str, enable_slots_processing=True):

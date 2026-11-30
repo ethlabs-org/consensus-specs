@@ -20,6 +20,7 @@ EIP8025 = SpecForkName("eip8025")
 EIP8148 = SpecForkName("eip8148")
 EIP8205 = SpecForkName("eip8205")
 EIP8321 = SpecForkName("eip8321")
+EIP8453 = SpecForkName("eip8453")
 EIP8483 = SpecForkName("eip8483")
 PQ = SpecForkName("pq")
 
@@ -51,7 +52,7 @@ LIGHT_CLIENT_TESTING_FORKS = [item for item in MAINNET_FORKS if item != PHASE0] 
 # The forks that output to the test vectors.
 TESTGEN_FORKS = (*MAINNET_FORKS, GLOAS, HEZE, PQ)
 # Forks allowed in the test runner `--fork` flag, to fail fast in case of typos
-ALLOWED_TEST_RUNNER_FORKS = ALL_PHASES
+ALLOWED_TEST_RUNNER_FORKS = (*ALL_PHASES, EIP8453)
 
 # NOTE: the same definition as in `pysetup/md_doc_paths.py`
 PREVIOUS_FORK_OF = {
@@ -72,6 +73,7 @@ PREVIOUS_FORK_OF = {
     EIP8321: HEZE,
     EIP8483: GLOAS,
     PQ: EIP8483,
+    EIP8453: PQ,
 }
 
 # For fork transition tests

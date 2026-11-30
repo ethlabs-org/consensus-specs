@@ -1,6 +1,7 @@
 from hashlib import sha256
 
 from eth_consensus_specs.test.helpers.constants import (
+    EIP8453,
     PHASE0,
 )
 from eth_consensus_specs.test.helpers.execution_payload import (
@@ -164,7 +165,12 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
         if validator.effective_balance >= activation_threshold:
             validator.activation_eligibility_epoch = spec.GENESIS_EPOCH
             validator.activation_epoch = spec.GENESIS_EPOCH
-        if is_post_altair(spec):
+        if spec.fork == EIP8453:
+            state.round_participation.append(spec.ParticipationFlags(0))
+            state.target_participation.append(spec.Boolean(value=False))
+            state.progress_participation.append(spec.Boolean(value=False))
+            state.inactivity_scores.append(spec.Uint64(0))
+        elif is_post_altair(spec):
             state.previous_epoch_participation.append(spec.ParticipationFlags(0b0000_0000))
             state.current_epoch_participation.append(spec.ParticipationFlags(0b0000_0000))
             state.inactivity_scores.append(spec.Uint64(0))
@@ -255,6 +261,16 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
     if is_post_fulu(spec):
         # Initialize proposer lookahead list
         state.proposer_lookahead = initialize_proposer_lookahead(spec, state)
+
+    if spec.fork == EIP8453:
+        state.target_checkpoint = spec.HeightCheckpoint(height=1, root=spec.Root())
+        snapshot = spec.ACSnapshot(
+            weights=spec.get_ac_weights(state, spec.GENESIS_EPOCH),
+            seed=spec.get_randao_mix(state, spec.GENESIS_EPOCH),
+            seed_epoch=spec.GENESIS_EPOCH,
+        )
+        state.ac_snapshots[0] = snapshot
+        state.ac_snapshots[1] = snapshot
 
     return state
 
