@@ -177,8 +177,10 @@ without revisiting locks or votes already prepared at their scheduled times.
 
 ```python
 def get_ac_tally_state(store: Store) -> BeaconState:
-    root = store.ac_tally_root
-    return get_block_state(store, store.finalized_checkpoint.root if root is None else root)
+    ac_weights_root = store.ac_weights_root
+    if ac_weights_root is None:
+        return get_block_state(store, store.finalized_checkpoint.root)
+    return get_block_state(store, ac_weights_root)
 ```
 
 #### New `get_ac_vote_validator_index`

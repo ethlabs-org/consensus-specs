@@ -118,7 +118,8 @@ class Store:
     head_vote_messages: dict[Slot, list[HeadVoteMessage]]
     head_vote_message_receipt_times: dict[Root, Uint64]
     validated_head_votes: dict[Root, ACVote]
-    ac_tally_root: Root | None = None
+    # None after a PQ store upgrade until the first EIP8453 block is accepted.
+    ac_weights_root: Root | None = None
     prepared_head_vote: tuple[Slot, ForkChoiceNode] | None = None
     pending_head_votes: list[tuple[HeadVoteMessage, ACVote]] = field(default_factory=list)
 ```
@@ -167,7 +168,7 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         head_vote_messages={},
         head_vote_message_receipt_times={},
         validated_head_votes={},
-        ac_tally_root=anchor_root,
+        ac_weights_root=anchor_root,
     )
 ```
 
@@ -502,12 +503,12 @@ def on_block(store: Store, signed_block: SignedBeaconBlock | pq.SignedBeaconBloc
     store.blocks[block_root] = block
     # Add new state for this block to the store
     store.block_states[block_root] = state
-    tally_root = store.ac_tally_root
-    if tally_root is None or (state.dynasty, block_root) > (
-        get_block_state(store, tally_root).dynasty,
-        tally_root,
+    ac_weights_root = store.ac_weights_root
+    if ac_weights_root is None or (state.dynasty, block_root) > (
+        get_block_state(store, ac_weights_root).dynasty,
+        ac_weights_root,
     ):
-        store.ac_tally_root = block_root
+        store.ac_weights_root = block_root
     # Add a new PTC voting for this block to the store
     store.payload_timeliness_vote[block_root] = [None] * PTC_SIZE
     store.payload_data_availability_vote[block_root] = [None] * PTC_SIZE

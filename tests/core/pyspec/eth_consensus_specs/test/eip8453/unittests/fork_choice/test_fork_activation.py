@@ -153,10 +153,14 @@ def test_historical_head_with_no_eligible_ac_weight(spec, pq):
 
 def test_first_post_fork_block_import(spec, chain):
     store, _, _, signed_a, _, fork_slot = chain
+    assert spec.get_ac_tally_state(store) == spec.get_block_state(
+        store, store.finalized_checkpoint.root
+    )
     a_root = signed_a.message.hash_tree_root()
     signed_c = post_fork_block(spec, store, a_root, fork_slot)
     spec.on_block(store, signed_c)
     c_root = signed_c.message.hash_tree_root()
+    assert spec.get_ac_tally_state(store) == store.block_states[c_root]
     assert store.block_states[c_root].target_checkpoint == spec.HeightCheckpoint(
         height=1, root=a_root
     )

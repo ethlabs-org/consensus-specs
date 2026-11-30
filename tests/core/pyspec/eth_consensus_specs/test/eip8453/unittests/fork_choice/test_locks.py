@@ -1201,7 +1201,7 @@ def test_head_vote_receipt_respects_current_finalized_subtree(spec, tree):
     store, nodes = tree
     state = store.block_states[nodes["A"].root]
     add_elected_validator(spec, state)
-    store.ac_tally_root = nodes["A"].root
+    store.ac_weights_root = nodes["A"].root
 
     def message(status):
         data = spec.HeadVoteData(slot=11, beacon_block_root=nodes["A"].root, payload_status=status)
@@ -1295,7 +1295,7 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     assert spec.get_head_vote_weight(head, slot, spec.ValidatorIndex(0), proof) > 0
     tally = head.copy()
     tally.dynasty += gap
-    store.ac_tally_root = nodes["A"].root
+    store.ac_weights_root = nodes["A"].root
     store.block_states[nodes["A"].root] = tally
     data = spec.HeadVoteData(
         slot=slot, beacon_block_root=nodes["B"].root, payload_status=spec.PAYLOAD_STATUS_EMPTY
@@ -1456,7 +1456,7 @@ def test_cross_branch_head_vote_identity(spec, tree):
     votes, _ = spec.get_head_votes_by_cutoff(store, slot, infinite)
     assert {vote.supported_node for vote in votes} == {nodes["P"], nodes["A"], nodes["B"]}
     assert spec.get_equivocating_pubkeys(votes) == {spec.XMSSPubkey(spec.xmss.SkToPk(1))}
-    store.ac_tally_root = nodes["B"].root
+    store.ac_weights_root = nodes["B"].root
     assert spec.sum_head_vote_weights(store, votes, slot) == spec.HEAD_VOTE_COMMITTEE_SIZE
 
 
