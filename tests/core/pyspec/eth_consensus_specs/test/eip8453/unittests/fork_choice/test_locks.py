@@ -30,14 +30,14 @@ def finalized_subtree(spec, store):
 @pytest.fixture
 def tree(spec, monkeypatch):
     # Lock tests can specify exact ticket counts; authenticated votes use the sampler.
-    compute_weight = spec.compute_ac_opening_weight
+    compute_weight = spec.compute_weight_from_vrf_secret
 
     def compute_opening_weight(state, pubkey, slot, vrf_root, secret):
         if vrf_root == spec.Root():
             return spec.bytes_to_uint64(secret[:8])
         return compute_weight(state, pubkey, slot, vrf_root, secret)
 
-    monkeypatch.setattr(spec, "compute_ac_opening_weight", compute_opening_weight)
+    monkeypatch.setattr(spec, "compute_weight_from_vrf_secret", compute_opening_weight)
     # F -- P -- A -- A1
     #       \-- B -- B1
     blocks = {}
@@ -115,7 +115,9 @@ def vote(spec, store, node, validator, slot=10, received=None, weight=1):
         slot=message.data.slot,
         pubkey=spec.XMSSPubkey(validator.to_bytes(32, "little")),
         supported_node=node,
-        ticket_openings=frozenset({(spec.Root(), spec.Bytes32(weight.to_bytes(32, "little")))}),
+        vrf_roots_and_secrets=frozenset(
+            {(spec.Root(), spec.Bytes32(weight.to_bytes(32, "little")))}
+        ),
     )
 
 
@@ -703,7 +705,7 @@ def test_voter_unlock_uses_proposer_support_once(spec, tree, at_deadline):
         store.time_ms += spec.get_head_vote_due_ms() - 1
         assert spec.get_ac_vote_head(store) is None
         store.time_ms += 1
-        cast, support, _ = spec.get_declared_votes_and_readiness(
+        cast, support, _ = spec.get_proposal_votes_for_head_choice(
             store, finalized_subtree(spec, store), spec.Slot(11)
         )
         assert cast == support
@@ -752,13 +754,13 @@ def test_proposer_support_needs_known_verified_head(spec, tree):
         nodes,
         [(unknown, [0, 1], True), (full, [2, 3], True), (nodes["B"], [4, 5], True)],
     )
-    view = spec.get_declared_votes_and_readiness(
+    view = spec.get_proposal_votes_for_head_choice(
         store, finalized_subtree(spec, store), spec.Slot(11)
     )
     assert merged_voters(spec, view) == ({0, 1, 2, 3, 4, 5}, {4, 5})
     # Verifying the payload lets the proposer's support count for the full vote
     store.payloads[nodes["A"].root] = spec.ExecutionPayloadEnvelope()
-    view = spec.get_declared_votes_and_readiness(
+    view = spec.get_proposal_votes_for_head_choice(
         store, finalized_subtree(spec, store), spec.Slot(11)
     )
     assert merged_voters(spec, view) == ({0, 1, 2, 3, 4, 5}, {2, 3, 4, 5})
@@ -769,19 +771,19 @@ def test_declarations_keep_individual_support_bits(spec, tree):
     propose_votes(
         spec, store, nodes, [(nodes["B"], [0, 1, 2], True), (nodes["B"], [3, 4, 5], False)]
     )
-    view = spec.get_declared_votes_and_readiness(
+    view = spec.get_proposal_votes_for_head_choice(
         store, finalized_subtree(spec, store), spec.Slot(11)
     )
     assert merged_voters(spec, view) == ({0, 1, 2, 3, 4, 5}, {0, 1, 2})
 
 
-def test_pair_backed_declaration_matches_proposer_support(spec, tree, monkeypatch):
+def test_declaration_from_equivocation_matches_proposer_support(spec, tree, monkeypatch):
     store, nodes = tree
     store.time_ms = at_slot(spec, 11)
     propose_votes(spec, store, nodes, [(nodes["B"], [0], True)])
     store.block_states[nodes["B"].root].validators.append(spec.Validator())
     subtree = finalized_subtree(spec, store)
-    proposer_view = spec.get_declared_votes_and_readiness(store, subtree, spec.Slot(11))
+    proposer_view = spec.get_proposal_votes_for_head_choice(store, subtree, spec.Slot(11))
     store.head_vote_messages.clear()
     store.head_vote_message_receipt_times.clear()
     store.validated_head_votes.clear()
@@ -795,7 +797,9 @@ def test_pair_backed_declaration_matches_proposer_support(spec, tree, monkeypatc
         root = spec.hash_tree_root(message)
         store.validated_head_votes[root] = replace(
             store.validated_head_votes[root],
-            ticket_openings=frozenset({(commitment, spec.Bytes32(weight.to_bytes(32, "little")))}),
+            vrf_roots_and_secrets=frozenset(
+                {(commitment, spec.Bytes32(weight.to_bytes(32, "little")))}
+            ),
         )
     tally = spec.get_ac_tally_state(store)
     tally.validators.append(spec.Validator(vrf_root=commitments[0]))
@@ -807,7 +811,7 @@ def test_pair_backed_declaration_matches_proposer_support(spec, tree, monkeypatc
     receipts = dict(store.head_vote_message_receipt_times)
     validated = dict(store.validated_head_votes)
     assert spec.get_ac_vote_head(store) is not None
-    votes, support, ready = spec.get_declared_votes_and_readiness(store, subtree, spec.Slot(11))
+    votes, support, ready = spec.get_proposal_votes_for_head_choice(store, subtree, spec.Slot(11))
     assert ready
     local_view = spec.get_head_vote_messages_by_cutoff(store, spec.Slot(10), freeze, freeze)
     merged, support = spec.compute_merged_view(store, local_view, (votes, support))
@@ -830,7 +834,7 @@ def test_pair_backed_declaration_matches_proposer_support(spec, tree, monkeypatc
     assert [bool(bit) for bit in bits] == [True, True]
 
 
-def test_pair_backed_marked_support_waits_for_payload(spec, tree):
+def test_support_from_equivocation_waits_for_payload(spec, tree):
     store, nodes = tree
     store.time_ms = at_slot(spec, 11)
     full = replace(nodes["B"], payload_status=spec.PAYLOAD_STATUS_FULL)
@@ -841,7 +845,7 @@ def test_pair_backed_marked_support_waits_for_payload(spec, tree):
     store.validated_head_votes.clear()
     vote(spec, store, nodes["P"], 0)
     vote(spec, store, nodes["A"], 0)
-    votes, support, ready = spec.get_declared_votes_and_readiness(
+    votes, support, ready = spec.get_proposal_votes_for_head_choice(
         store, finalized_subtree(spec, store), spec.Slot(11)
     )
     assert {v.supported_node for v in votes} == {full}
@@ -851,7 +855,7 @@ def test_pair_backed_marked_support_waits_for_payload(spec, tree):
 
     store.payloads[full.root] = spec.ExecutionPayloadEnvelope()
     store.payload_receipt_times[full.root] = store.time_ms
-    votes, support, ready = spec.get_declared_votes_and_readiness(
+    votes, support, ready = spec.get_proposal_votes_for_head_choice(
         store, finalized_subtree(spec, store), spec.Slot(11)
     )
     assert {v.supported_node for v in support} == {full}
@@ -859,7 +863,7 @@ def test_pair_backed_marked_support_waits_for_payload(spec, tree):
 
 
 @pytest.mark.parametrize("head_slot", [10, 12])
-def test_pair_backed_marked_support_checks_declared_head_slot(spec, tree, head_slot):
+def test_support_from_equivocation_checks_declared_head_slot(spec, tree, head_slot):
     store, nodes = tree
     head = nodes["A1"]
     store.blocks[head.root].slot = spec.Slot(head_slot)
@@ -877,7 +881,7 @@ def test_pair_backed_marked_support_checks_declared_head_slot(spec, tree, head_s
 
     subtree = finalized_subtree(spec, store)
     assert head in subtree
-    votes, support, ready = spec.get_declared_votes_and_readiness(store, subtree, spec.Slot(11))
+    votes, support, ready = spec.get_proposal_votes_for_head_choice(store, subtree, spec.Slot(11))
     assert {v.supported_node for v in votes} == {head}
     assert not support
     assert not ready
@@ -886,7 +890,7 @@ def test_pair_backed_marked_support_checks_declared_head_slot(spec, tree, head_s
 def test_proposer_support_follows_bits_when_both_resolve_locally(spec, tree):
     store, nodes = tree
     propose_votes(spec, store, nodes, [(nodes["A"], [0, 1], False), (nodes["B"], [2, 3], True)])
-    proposer_view = spec.get_declared_votes_and_readiness(
+    proposer_view = spec.get_proposal_votes_for_head_choice(
         store, finalized_subtree(spec, store), spec.Slot(11)
     )
     assert merged_voters(spec, proposer_view) == ({0, 1, 2, 3}, {2, 3})
@@ -918,7 +922,7 @@ def test_unheld_declaration_delays_ready_sibling(spec, tree):
     )
     sibling.body.head_vote_support_bits.append(True)
     store.block_states[nodes["A1"].root] = store.block_states[nodes["B1"].root].copy()
-    votes, support, ready = spec.get_declared_votes_and_readiness(
+    votes, support, ready = spec.get_proposal_votes_for_head_choice(
         store, finalized_subtree(spec, store), spec.Slot(11)
     )
     assert not ready
@@ -1183,7 +1187,7 @@ def test_responsive_vote_accepts_other_in_frame_proposer(spec, tree):
     proposal.proposer_index = 2
     # An empty proposal is ready even before any previous-slot votes are held.
     assert not proposal.body.head_vote_declarations
-    _, _, ready = spec.get_declared_votes_and_readiness(
+    _, _, ready = spec.get_proposal_votes_for_head_choice(
         store, finalized_subtree(spec, store), spec.Slot(11)
     )
     assert ready
@@ -1226,7 +1230,7 @@ def test_matched_proposer_support_requires_frame_membership(spec, tree, in_frame
     if not in_frame:
         store.finalized_checkpoint = spec.HeightCheckpoint(height=0, root=nodes["B"].root)
         store.justified_checkpoint = store.finalized_checkpoint.copy()
-    votes, support, ready = spec.get_declared_votes_and_readiness(
+    votes, support, ready = spec.get_proposal_votes_for_head_choice(
         store, finalized_subtree(spec, store), spec.Slot(11)
     )
     assert {v.supported_node for v in votes} == {head}
@@ -1537,7 +1541,7 @@ def test_vote_resolution_enforces_status_in_both_arrival_orders(
         )
     )
     proposal.body.head_vote_support_bits.append(True)
-    votes, support, ready = spec.get_declared_votes_and_readiness(
+    votes, support, ready = spec.get_proposal_votes_for_head_choice(
         store, finalized_subtree(spec, store), spec.Slot(12)
     )
     expected = {store.validated_head_votes[spec.hash_tree_root(message)]} if valid else set()

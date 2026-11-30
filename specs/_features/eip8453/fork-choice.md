@@ -147,7 +147,7 @@ def get_ac_proposal(
 ### New `get_ac_vote_head`
 
 *Note*: Prepares the head once
-[`get_declared_votes_and_readiness`](./fork-choice/available-chain.md#new-get_declared_votes_and_readiness)
+[`get_proposal_votes_for_head_choice`](./fork-choice/available-chain.md#new-get_proposal_votes_for_head_choice)
 reports ready, or at the head-vote deadline without requiring readiness. Returns
 `None` before readiness or after a missed deadline. The prepared result remains
 stable for the slot. Merges the frozen local P2P view with views from current
@@ -163,10 +163,10 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
     if elapsed > get_head_vote_due_ms():
         return None
     fg_frame = get_fg_frame(store)
-    declared_votes, declared_support, ready = get_declared_votes_and_readiness(
-        store, fg_frame.tree, current_slot
+    declared_votes, declared_votes_supporting_heads, can_vote_before_deadline = (
+        get_proposal_votes_for_head_choice(store, fg_frame.tree, current_slot)
     )
-    if elapsed < get_head_vote_due_ms() and not ready:
+    if elapsed < get_head_vote_due_ms() and not can_vote_before_deadline:
         return None
 
     if current_slot == GENESIS_SLOT:
@@ -183,7 +183,7 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         resolution_threshold_ms=view_freeze_ms,
     )
     # Proposer view
-    proposer_view = (declared_votes, declared_support)
+    proposer_view = (declared_votes, declared_votes_supporting_heads)
     # Merge views
     votes, support_votes = compute_merged_view(store, local_view, proposer_view)
     unlock(store, fg_frame, current_slot - 1, votes, support_votes)

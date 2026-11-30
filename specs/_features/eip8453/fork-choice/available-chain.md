@@ -19,14 +19,17 @@
     - [New `get_ac_vote`](#new-get_ac_vote)
     - [New `get_ac_tally_state`](#new-get_ac_tally_state)
     - [New `get_ac_vote_validator_index`](#new-get_ac_vote_validator_index)
-    - [New `compute_ac_opening_weight`](#new-compute_ac_opening_weight)
+    - [New `compute_weight_from_vrf_secret`](#new-compute_weight_from_vrf_secret)
     - [New `compute_ac_vote_weight`](#new-compute_ac_vote_weight)
     - [New `has_ac_admission_ticket`](#new-has_ac_admission_ticket)
     - [New `sum_head_vote_weights`](#new-sum_head_vote_weights)
     - [New `get_block_and_payload_receipt_time`](#new-get_block_and_payload_receipt_time)
     - [New `get_vote_resolution_time`](#new-get_vote_resolution_time)
     - [New `get_head_vote_messages_by_cutoff`](#new-get_head_vote_messages_by_cutoff)
-    - [New `get_declared_votes_and_readiness`](#new-get_declared_votes_and_readiness)
+    - [New `index_local_head_votes`](#new-index_local_head_votes)
+    - [New `get_vote_for_declaration`](#new-get_vote_for_declaration)
+    - [New `can_support_declared_head`](#new-can_support_declared_head)
+    - [New `get_proposal_votes_for_head_choice`](#new-get_proposal_votes_for_head_choice)
     - [New `compute_merged_view`](#new-compute_merged_view)
     - [New `get_head_votes_by_cutoff`](#new-get_head_votes_by_cutoff)
     - [New `get_equivocating_pubkeys`](#new-get_equivocating_pubkeys)
@@ -142,7 +145,7 @@ class ACVote:
     slot: Slot
     pubkey: XMSSPubkey
     supported_node: ForkChoiceNode
-    ticket_openings: frozenset[tuple[Root, Bytes32]] = field(compare=False)
+    vrf_roots_and_secrets: frozenset[tuple[Root, Bytes32]] = field(compare=False)
 ```
 
 #### New `get_ac_vote`
@@ -159,7 +162,7 @@ def get_ac_vote(state: BeaconState, message: HeadVoteMessage) -> ACVote:
         slot=data.slot,
         pubkey=validator.pubkey,
         supported_node=supported_node,
-        ticket_openings=frozenset({(validator.vrf_root, message.proof[0])}),
+        vrf_roots_and_secrets=frozenset({(validator.vrf_root, message.proof[0])}),
     )
 ```
 
@@ -193,10 +196,10 @@ def get_ac_vote_validator_index(
     return None
 ```
 
-#### New `compute_ac_opening_weight`
+#### New `compute_weight_from_vrf_secret`
 
 ```python
-def compute_ac_opening_weight(
+def compute_weight_from_vrf_secret(
     state: BeaconState, pubkey: XMSSPubkey, slot: Slot, vrf_root: Root, secret: Bytes32
 ) -> Uint64:
     index = get_ac_vote_validator_index(state, pubkey, vrf_root)
@@ -210,14 +213,14 @@ def compute_ac_opening_weight(
 The tally uses its current dynasty, even for a vote from the preceding slot.
 With the same snapshot history, adjacent dynasties replace the draws for
 `HEAD_VOTE_SEATS_PER_DYNASTY` seat indices. Each version of each lane has one
-ticket in expectation. A pair-backed declaration takes the maximum weight of its
-backing openings, as when a tally counts an equivocator once.
+ticket in expectation. For a declaration supported by conflicting signed votes,
+use the maximum applicable weight so the validator contributes only once.
 
 ```python
 def compute_ac_vote_weight(state: BeaconState, vote: ACVote) -> Uint64:
     return max(
-        compute_ac_opening_weight(state, vote.pubkey, vote.slot, vrf_root, secret)
-        for vrf_root, secret in vote.ticket_openings
+        compute_weight_from_vrf_secret(state, vote.pubkey, vote.slot, vrf_root, secret)
+        for vrf_root, secret in vote.vrf_roots_and_secrets
     )
 ```
 
@@ -229,7 +232,7 @@ without contributing to a current tally.
 
 ```python
 def has_ac_admission_ticket(state: BeaconState, vote: ACVote) -> bool:
-    ((vrf_root, secret),) = vote.ticket_openings
+    ((vrf_root, secret),) = vote.vrf_roots_and_secrets
     index = get_ac_vote_validator_index(state, vote.pubkey, vrf_root)
     if index is None:
         return False
@@ -347,103 +350,145 @@ def get_head_vote_messages_by_cutoff(
     return vote_messages, support_indices
 ```
 
-#### New `get_declared_votes_and_readiness`
+#### New `index_local_head_votes`
 
-*Note*: An exact authenticated vote or two distinct authenticated votes by the
-declared key back the declaration, regardless of current ticket counts. The
-declaration enters the view under its own head, with support if marked and
-usable. Its ticket evidence comes from the pool votes that back it.
+```python
+def index_local_head_votes(
+    store: Store, slot: Slot
+) -> tuple[dict[HeadVoteDeclaration, ACVote], dict[XMSSPubkey, set[ACVote]]]:
+    """
+    Index the slot's authenticated votes by exact declaration and by signing key.
+    """
+    local_votes_by_declaration: dict[HeadVoteDeclaration, ACVote] = {}
+    votes_by_validator: dict[XMSSPubkey, set[ACVote]] = {}
+    for message in store.head_vote_messages.get(slot, []):
+        vote = store.validated_head_votes[hash_tree_root(message)]
+        declaration = HeadVoteDeclaration(
+            validator_index=message.validator_index,
+            beacon_block_root=message.data.beacon_block_root,
+            payload_status=message.data.payload_status,
+        )
+        local_votes_by_declaration[declaration] = vote
+        votes_by_validator.setdefault(vote.pubkey, set()).add(vote)
+    conflicting_votes_by_validator = {
+        pubkey: votes for pubkey, votes in votes_by_validator.items() if len(votes) == 2
+    }
+    return local_votes_by_declaration, conflicting_votes_by_validator
+```
 
-An exact match inherits the block-slot and payload-status checks from pool
-admission. A declaration backed by two other votes checks those conditions on
-its own head. Both paths require the supported node in the current frame.
+#### New `get_vote_for_declaration`
 
-Early readiness requires backing for every declaration across current-slot
-proposals and usable heads for all marked declarations of at least one proposal.
-A timely vote held by the proposer can fall outside the receiver's admission
+```python
+def get_vote_for_declaration(
+    store: Store,
+    slot: Slot,
+    declaration: HeadVoteDeclaration,
+    local_votes_by_declaration: dict[HeadVoteDeclaration, ACVote],
+    conflicting_votes_by_validator: dict[XMSSPubkey, set[ACVote]],
+) -> ACVote | None:
+    if declaration in local_votes_by_declaration:
+        return local_votes_by_declaration[declaration]
+
+    root = declaration.beacon_block_root
+    if root not in store.block_states:
+        return None
+    validators = get_block_state(store, root).validators
+    if declaration.validator_index >= len(validators):
+        return None
+    pubkey = validators[declaration.validator_index].pubkey
+    if pubkey not in conflicting_votes_by_validator:
+        return None
+
+    first_vote, second_vote = conflicting_votes_by_validator[pubkey]
+    return ACVote(
+        slot=slot,
+        pubkey=pubkey,
+        supported_node=ForkChoiceNode(root=root, payload_status=declaration.payload_status),
+        vrf_roots_and_secrets=first_vote.vrf_roots_and_secrets | second_vote.vrf_roots_and_secrets,
+    )
+```
+
+#### New `can_support_declared_head`
+
+```python
+def can_support_declared_head(
+    store: Store, tree: Sequence[ForkChoiceNode], vote: ACVote, have_signed_vote: bool
+) -> bool:
+    head = vote.supported_node
+    if head not in tree:
+        return False
+    if have_signed_vote:
+        return True  # Admission already checked this head's slot and payload status.
+    head_slot = store.blocks[head.root].slot
+    return head_slot <= vote.slot and (head_slot == vote.slot) == (
+        head.payload_status == PAYLOAD_STATUS_PENDING
+    )
+```
+
+#### New `get_proposal_votes_for_head_choice`
+
+Each proposal declares votes from the preceding slot. Before the deadline, the
+receiver needs a vote for every declaration across all proposals. At least one
+proposal must also have support for every head whose support bit it sets. A
+timely vote held by the proposer can fall outside the receiver's admission
 window. In that case the receiver can wait until the head-vote deadline even if
 it received the declared message.
 
 ```python
-def get_declared_votes_and_readiness(
+def get_proposal_votes_for_head_choice(
     store: Store, tree: Sequence[ForkChoiceNode], slot: Slot
 ) -> tuple[set[ACVote], set[ACVote], bool]:
-    votes: set[ACVote] = set()
-    support: set[ACVote] = set()
-    all_held = True
-    ready_proposal = False
     if slot == GENESIS_SLOT:
-        return votes, support, False
+        return set(), set(), False
+    proposals = [
+        cast("BeaconBlock", store.blocks[root])
+        for root in {node.root for node in tree}
+        if store.blocks[root].slot == slot
+    ]
     vote_slot = Slot(slot - 1)
-    signed: dict[tuple[ValidatorIndex, Root], ACVote] = {}
-    by_pubkey: dict[XMSSPubkey, set[ACVote]] = {}
-    for message in store.head_vote_messages.get(vote_slot, []):
-        vote = store.validated_head_votes[hash_tree_root(message)]
-        signed[(message.validator_index, hash_tree_root(message.data))] = vote
-        if vote.pubkey not in by_pubkey:
-            by_pubkey[vote.pubkey] = set()
-        by_pubkey[vote.pubkey].add(vote)
-    for root in {node.root for node in tree}:
-        block = store.blocks[root]
-        if block.slot != slot:
-            continue
-        block = cast("BeaconBlock", block)
-        ready = True
-        for declaration, marked in zip(
-            block.body.head_vote_declarations, block.body.head_vote_support_bits, strict=True
+    local_votes_by_declaration, conflicting_votes_by_validator = index_local_head_votes(
+        store, vote_slot
+    )
+    declared_votes: set[ACVote] = set()
+    declared_votes_supporting_heads: set[ACVote] = set()
+    have_votes_for_all_declarations = True
+    some_proposal_has_all_requested_support = False
+    for proposal in proposals:
+        proposal_has_all_requested_support = True
+        for declaration, support_requested in zip(
+            proposal.body.head_vote_declarations, proposal.body.head_vote_support_bits, strict=True
         ):
-            index = declaration.validator_index
-            data = HeadVoteData(
-                slot=vote_slot,
-                beacon_block_root=declaration.beacon_block_root,
-                payload_status=declaration.payload_status,
+            vote = get_vote_for_declaration(
+                store,
+                vote_slot,
+                declaration,
+                local_votes_by_declaration,
+                conflicting_votes_by_validator,
             )
-            vote = signed.get((index, hash_tree_root(data)))
-            matched = vote is not None
             if vote is None:
-                if data.beacon_block_root not in store.block_states:
-                    all_held = False
-                    continue
-                state = get_block_state(store, data.beacon_block_root)
-                if index >= len(state.validators):
-                    all_held = False
-                    continue
-                pubkey = state.validators[index].pubkey
-                evidence = by_pubkey.get(pubkey, set())
-                if len(evidence) != 2:
-                    all_held = False
-                    continue
-                vote = ACVote(
-                    slot=vote_slot,
-                    pubkey=pubkey,
-                    supported_node=ForkChoiceNode(
-                        root=data.beacon_block_root, payload_status=data.payload_status
-                    ),
-                    ticket_openings=frozenset(
-                        opening for witness in evidence for opening in witness.ticket_openings
-                    ),
-                )
-            votes.add(vote)
-            if marked:
-                usable = vote.supported_node in tree
-                if usable and not matched:
-                    block_slot = store.blocks[data.beacon_block_root].slot
-                    usable = block_slot <= vote_slot and (
-                        (block_slot == vote_slot) == (data.payload_status == PAYLOAD_STATUS_PENDING)
-                    )
-                if usable:
-                    support.add(vote)
+                have_votes_for_all_declarations = False
+            else:
+                declared_votes.add(vote)
+            if support_requested:
+                if vote is not None and can_support_declared_head(
+                    store, tree, vote, declaration in local_votes_by_declaration
+                ):
+                    declared_votes_supporting_heads.add(vote)
                 else:
-                    ready = False
-        ready_proposal |= ready
-    return votes, support, all_held and ready_proposal
+                    proposal_has_all_requested_support = False
+        some_proposal_has_all_requested_support |= proposal_has_all_requested_support
+    can_vote_before_deadline = (
+        have_votes_for_all_declarations and some_proposal_has_all_requested_support
+    )
+    return declared_votes, declared_votes_supporting_heads, can_vote_before_deadline
 ```
 
 #### New `compute_merged_view`
 
 *Note*: Merges votes by their logical identity and combines their support. An
-exact pool match supplies the same ticket evidence in both views. Pair backing
-uses the declaration only when the exact vote is absent from the pool.
+exact pool match supplies the same VRF root and secret in both views.
+Conflicting votes are used only when the exact signed vote is absent from the
+pool.
 
 ```python
 def compute_merged_view(
