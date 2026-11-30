@@ -1168,7 +1168,7 @@ def test_queued_vote_preserves_authenticated_opening(spec, tree):
     state = store.block_states[nodes["A"].root]
     add_elected_validator(spec, state)
     message.proof = spec.VRFProof(data=get_vrf_proof(0, message.data.slot))
-    admitted = spec.get_ac_vote(state, message)
+    admitted = spec.get_ac_vote_from_message(state, message)
     store.pending_head_votes = [(message, admitted)]
     spec.on_tick(store, at_slot(spec, 12) + spec.get_head_vote_due_ms())
     assert not store.pending_head_votes

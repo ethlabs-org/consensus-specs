@@ -671,7 +671,7 @@ def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
     if data in previous or len(previous) >= 2:
         return
     assert is_valid_head_vote_opening(state, message)
-    vote = get_ac_vote(state, message)
+    vote = get_ac_vote_from_message(state, message)
     if not has_ac_admission_ticket(get_ac_tally_state(store), vote):
         return
     assert is_valid_head_vote_signature(state, message)

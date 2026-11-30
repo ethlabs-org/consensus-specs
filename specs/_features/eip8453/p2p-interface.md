@@ -562,7 +562,7 @@ def validate_head_vote_gossip(
         raise GossipReject("invalid head vote opening")
 
     # [IGNORE] The opening wins in the local current or previous dynasty
-    vote = get_ac_vote(state, head_vote_message)
+    vote = get_ac_vote_from_message(state, head_vote_message)
     if not has_ac_admission_ticket(get_ac_tally_state(store), vote):
         raise GossipIgnore("no head vote ticket in the local admission window")
 

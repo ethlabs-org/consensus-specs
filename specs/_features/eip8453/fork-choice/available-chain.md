@@ -16,7 +16,7 @@
   - [New `get_view_freeze_ms`](#new-get_view_freeze_ms)
   - [Head votes and locks](#head-votes-and-locks)
     - [New `ACVote`](#new-acvote)
-    - [New `get_ac_vote`](#new-get_ac_vote)
+    - [New `get_ac_vote_from_message`](#new-get_ac_vote_from_message)
     - [New `get_ac_tally_state`](#new-get_ac_tally_state)
     - [New `get_ac_vote_validator_index`](#new-get_ac_vote_validator_index)
     - [New `compute_weight_from_vrf_secret`](#new-compute_weight_from_vrf_secret)
@@ -148,10 +148,10 @@ class ACVote:
     vrf_roots_and_secrets: frozenset[tuple[Root, Bytes32]] = field(compare=False)
 ```
 
-#### New `get_ac_vote`
+#### New `get_ac_vote_from_message`
 
 ```python
-def get_ac_vote(state: BeaconState, message: HeadVoteMessage) -> ACVote:
+def get_ac_vote_from_message(state: BeaconState, message: HeadVoteMessage) -> ACVote:
     data = message.data
     validator = state.validators[message.validator_index]
     supported_node = ForkChoiceNode(
