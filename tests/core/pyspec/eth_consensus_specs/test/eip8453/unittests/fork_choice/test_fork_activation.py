@@ -153,14 +153,14 @@ def test_historical_head_with_no_eligible_ac_weight(spec, pq):
 
 def test_first_post_fork_block_import(spec, chain):
     store, _, _, signed_a, _, fork_slot = chain
-    assert spec.get_ac_tally_state(store) == spec.get_block_state(
+    assert spec.get_ac_committees_state(store) == spec.get_block_state(
         store, store.finalized_checkpoint.root
     )
     a_root = signed_a.message.hash_tree_root()
     signed_c = post_fork_block(spec, store, a_root, fork_slot)
     spec.on_block(store, signed_c)
     c_root = signed_c.message.hash_tree_root()
-    assert spec.get_ac_tally_state(store) == store.block_states[c_root]
+    assert spec.get_ac_committees_state(store) == store.block_states[c_root]
     assert store.block_states[c_root].target_checkpoint == spec.HeightCheckpoint(
         height=1, root=a_root
     )
@@ -277,12 +277,12 @@ def test_head_vote_with_pq_head(spec, chain):
     store, _, _, signed_a, _, fork_slot = chain
     a_root = signed_a.message.hash_tree_root()
     upgraded = spec.get_block_state(store, a_root)
-    tally_state = spec.get_block_state(store, store.finalized_checkpoint.root)
+    ac_committees_state = spec.get_block_state(store, store.finalized_checkpoint.root)
     validator, opening = next(
         (index, proof)
-        for index in range(len(tally_state.validators))
+        for index in range(len(ac_committees_state.validators))
         if spec.get_head_vote_seat_count(
-            tally_state,
+            ac_committees_state,
             fork_slot,
             spec.ValidatorIndex(index),
             proof := spec.VRFProof(data=get_vrf_proof(index, fork_slot)),

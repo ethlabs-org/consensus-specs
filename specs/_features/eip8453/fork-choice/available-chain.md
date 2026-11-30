@@ -17,7 +17,7 @@
   - [Head votes and locks](#head-votes-and-locks)
     - [New `ACVote`](#new-acvote)
     - [New `get_ac_vote_from_message`](#new-get_ac_vote_from_message)
-    - [New `get_ac_tally_state`](#new-get_ac_tally_state)
+    - [New `get_ac_committees_state`](#new-get_ac_committees_state)
     - [New `get_ac_vote_validator_index`](#new-get_ac_vote_validator_index)
     - [New `compute_ac_vote_seat_count`](#new-compute_ac_vote_seat_count)
     - [New `has_ac_admission_seat`](#new-has_ac_admission_seat)
@@ -167,7 +167,10 @@ def get_ac_vote_from_message(state: BeaconState, message: HeadVoteMessage) -> AC
     )
 ```
 
-#### New `get_ac_tally_state`
+#### New `get_ac_committees_state`
+
+The dynasty and snapshots determine AC seats. The registry maps each vote's
+signing key and registered VRF root to the validator index used in the draw.
 
 Use the accepted EIP8453 post-state with the highest dynasty, breaking ties by
 block root. This high-water mark includes accepted blocks that later fail the FG
@@ -177,17 +180,18 @@ state is not pinned to a slot. Importing a block can change the next tally,
 without revisiting locks or votes already prepared at their scheduled times.
 
 ```python
-def get_ac_tally_state(store: Store) -> BeaconState:
-    ac_weights_root = store.ac_weights_root
-    if ac_weights_root is None:
+def get_ac_committees_state(store: Store) -> BeaconState:
+    ac_committees_root = store.ac_committees_root
+    if ac_committees_root is None:
         return get_block_state(store, store.finalized_checkpoint.root)
-    return get_block_state(store, ac_weights_root)
+    return get_block_state(store, ac_committees_root)
 ```
 
 #### New `get_ac_vote_validator_index`
 
-The voted head authenticated the key and opening; the tally state's registry
-supplies the index for the lottery when both the key and commitment match.
+The voted head authenticated the key and opening; the AC committees state's
+registry supplies the index for the lottery when both the key and commitment
+match.
 
 ```python
 def get_ac_vote_validator_index(
@@ -216,9 +220,9 @@ def compute_ac_vote_seat_count(state: BeaconState, vote: ACVote) -> Uint64:
 
 #### New `has_ac_admission_seat`
 
-Check the local tally state's current and previous lotteries for a vote from a
-signed message, which has one opening. A previous-only winner can propagate
-without contributing to a current tally.
+Check the local AC committees state's current and previous lotteries for a vote
+from a signed message, which has one opening. A previous-only winner can
+propagate without contributing to a current tally.
 
 ```python
 def has_ac_admission_seat(state: BeaconState, vote: ACVote) -> bool:
@@ -240,7 +244,7 @@ voted for multiple heads.
 def count_head_vote_seats(
     store: Store, votes: Sequence[ACVote] | set[ACVote], slot: Slot
 ) -> Uint64:
-    state = get_ac_tally_state(store)
+    state = get_ac_committees_state(store)
     # A validator's votes in one slot share its VRF root and secret, so any one
     # of them gives its seat count.
     vote_by_pubkey = {vote.pubkey: vote for vote in votes if vote.slot == slot}

@@ -1181,7 +1181,7 @@ def test_head_vote_receipt_respects_current_finalized_subtree(spec, tree):
     store, nodes = tree
     state = store.block_states[nodes["A"].root]
     add_elected_validator(spec, state)
-    store.ac_weights_root = nodes["A"].root
+    store.ac_committees_root = nodes["A"].root
 
     def message(status):
         data = spec.HeadVoteData(slot=11, beacon_block_root=nodes["A"].root, payload_status=status)
@@ -1275,7 +1275,7 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     assert spec.get_head_vote_seat_count(head, slot, spec.ValidatorIndex(0), proof) > 0
     tally = head.copy()
     tally.dynasty += gap
-    store.ac_weights_root = nodes["A"].root
+    store.ac_committees_root = nodes["A"].root
     store.block_states[nodes["A"].root] = tally
     data = spec.HeadVoteData(
         slot=slot, beacon_block_root=nodes["B"].root, payload_status=spec.PAYLOAD_STATUS_EMPTY
@@ -1371,12 +1371,14 @@ def test_admitted_vote_is_reweighed_when_max_dynasty_advances(spec, tree, monkey
     for block_slot in (11, 10):
         block = spec.BeaconBlock(slot=block_slot, parent_root=nodes["A"].root)
         spec.on_block(store, spec.SignedBeaconBlock(message=block))
-        assert spec.get_ac_tally_state(store).dynasty == 1
+        assert spec.get_ac_committees_state(store).dynasty == 1
         assert spec.count_head_vote_seats(store, votes, slot) == draws.count(0)
 
 
 @pytest.mark.parametrize("larger_first", [False, True])
-def test_tally_state_breaks_equal_dynasty_ties_by_root(spec, tree, monkeypatch, larger_first):
+def test_ac_committees_state_breaks_equal_dynasty_ties_by_root(
+    spec, tree, monkeypatch, larger_first
+):
     store, nodes = tree
 
     def transition(post, signed, validate_result):
@@ -1390,7 +1392,7 @@ def test_tally_state_breaks_equal_dynasty_ties_by_root(spec, tree, monkeypatch, 
         spec.on_block(store, spec.SignedBeaconBlock(message=block))
 
     assert (
-        spec.get_ac_tally_state(store).dynasty_start_slot
+        spec.get_ac_committees_state(store).dynasty_start_slot
         == max(blocks, key=spec.hash_tree_root).slot
     )
 
@@ -1436,7 +1438,7 @@ def test_cross_branch_head_vote_identity(spec, tree):
     votes, _ = spec.get_head_votes_by_cutoff(store, slot, infinite)
     assert {vote.supported_node for vote in votes} == {nodes["P"], nodes["A"], nodes["B"]}
     assert spec.get_equivocating_pubkeys(votes) == {spec.XMSSPubkey(spec.xmss.SkToPk(1))}
-    store.ac_weights_root = nodes["B"].root
+    store.ac_committees_root = nodes["B"].root
     assert spec.count_head_vote_seats(store, votes, slot) == spec.HEAD_VOTE_COMMITTEE_SIZE
 
 

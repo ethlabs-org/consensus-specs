@@ -73,9 +73,9 @@ support bits. The proposal walk and its anchor use a temporary unlocked view;
 the node retains its original locks for voting. The receipt and resolution
 thresholds are infinite, so whether a vote is support depends only on its data
 and the store, not on when the vote or its block was received. If the
-declaration cap is exceeded, votes by pubkeys with seats in the current tally
-state, including their equivocation evidence, take priority. Within each
-priority group, declarations keep pool order.
+declaration cap is exceeded, votes by pubkeys with seats in the current AC
+committees state, including their equivocation evidence, take priority. Within
+each priority group, declarations keep pool order.
 
 See
 [the Lean proposal construction](https://github.com/ethlabs-org/verified-consensus/commit/43a5db7af687087aad91520567199df476404743)
@@ -120,12 +120,14 @@ def get_ac_proposal(
     vote_indices = list(range(len(vote_messages)))
     declaration_limit = 4 * HEAD_VOTE_COMMITTEE_SIZE
     if len(vote_indices) > declaration_limit:
-        tally_state = get_ac_tally_state(store)
+        ac_committees_state = get_ac_committees_state(store)
         pool_votes = [
             store.validated_head_votes[hash_tree_root(message)] for message in vote_messages
         ]
         pubkeys_with_seats = {
-            vote.pubkey for vote in votes if compute_ac_vote_seat_count(tally_state, vote) > 0
+            vote.pubkey
+            for vote in votes
+            if compute_ac_vote_seat_count(ac_committees_state, vote) > 0
         }
         vote_indices.sort(
             key=lambda vote_index: pool_votes[vote_index].pubkey not in pubkeys_with_seats

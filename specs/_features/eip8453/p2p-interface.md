@@ -563,7 +563,7 @@ def validate_head_vote_gossip(
 
     # [IGNORE] The opening wins in the local current or previous dynasty
     vote = get_ac_vote_from_message(state, head_vote_message)
-    if not has_ac_admission_seat(get_ac_tally_state(store), vote):
+    if not has_ac_admission_seat(get_ac_committees_state(store), vote):
         raise GossipIgnore("no head vote seat in the local admission window")
 
     # [REJECT] The vote has a valid signature on the voted head

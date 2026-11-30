@@ -119,7 +119,7 @@ class Store:
     head_vote_message_receipt_times: dict[Root, Uint64]
     validated_head_votes: dict[Root, ACVote]
     # None after a PQ store upgrade until the first EIP8453 block is accepted.
-    ac_weights_root: Root | None = None
+    ac_committees_root: Root | None = None
     prepared_head_vote: tuple[Slot, ForkChoiceNode] | None = None
     pending_head_votes: list[tuple[HeadVoteMessage, ACVote]] = field(default_factory=list)
 ```
@@ -168,7 +168,7 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         head_vote_messages={},
         head_vote_message_receipt_times={},
         validated_head_votes={},
-        ac_weights_root=anchor_root,
+        ac_committees_root=anchor_root,
     )
 ```
 
@@ -503,12 +503,12 @@ def on_block(store: Store, signed_block: SignedBeaconBlock | pq.SignedBeaconBloc
     store.blocks[block_root] = block
     # Add new state for this block to the store
     store.block_states[block_root] = state
-    ac_weights_root = store.ac_weights_root
-    if ac_weights_root is None or (state.dynasty, block_root) > (
-        get_block_state(store, ac_weights_root).dynasty,
-        ac_weights_root,
+    ac_committees_root = store.ac_committees_root
+    if ac_committees_root is None or (state.dynasty, block_root) > (
+        get_block_state(store, ac_committees_root).dynasty,
+        ac_committees_root,
     ):
-        store.ac_weights_root = block_root
+        store.ac_committees_root = block_root
     # Add a new PTC voting for this block to the store
     store.payload_timeliness_vote[block_root] = [None] * PTC_SIZE
     store.payload_data_availability_vote[block_root] = [None] * PTC_SIZE
@@ -624,7 +624,7 @@ def on_payload_attestation_message(
 
 *Note*: Validates and stores a head vote on receipt. Its head must descend from
 the finalized checkpoint at admission. Tallies resolve support using the current
-frame and count seats from the current tally state.
+frame and count seats from the current AC committees state.
 
 ```python
 def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
@@ -673,7 +673,7 @@ def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
         return
     assert is_valid_head_vote_opening(state, message)
     vote = get_ac_vote_from_message(state, message)
-    if not has_ac_admission_seat(get_ac_tally_state(store), vote):
+    if not has_ac_admission_seat(get_ac_committees_state(store), vote):
         return
     assert is_valid_head_vote_signature(state, message)
     if early:
