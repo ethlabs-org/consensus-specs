@@ -134,9 +134,9 @@ def get_view_freeze_ms() -> Uint64:
 
 #### New `ACVote`
 
-*Note*: The slot, signing key and head identify the logical vote. Ticket
-openings are evidence from authenticated pool messages, separate from that
-identity.
+*Note*: The slot, signing key and head identify the vote. A validator's
+registration is final before use, and its registered VRF root never changes. All
+votes by one signing key in a slot therefore carry the same root and secret.
 
 ```python
 @dataclass(eq=True, frozen=True)
@@ -144,7 +144,8 @@ class ACVote:
     slot: Slot
     pubkey: XMSSPubkey
     supported_node: ForkChoiceNode
-    vrf_roots_and_secrets: frozenset[tuple[Root, Bytes32]] = field(compare=False)
+    vrf_root: Root = field(compare=False)
+    secret: Bytes32 = field(compare=False)
 ```
 
 #### New `get_ac_vote_from_message`
@@ -161,7 +162,8 @@ def get_ac_vote_from_message(state: BeaconState, message: HeadVoteMessage) -> AC
         slot=data.slot,
         pubkey=validator.pubkey,
         supported_node=supported_node,
-        vrf_roots_and_secrets=frozenset({(validator.vrf_root, message.proof[0])}),
+        vrf_root=validator.vrf_root,
+        secret=message.proof[0],
     )
 ```
 
@@ -202,20 +204,20 @@ def get_ac_vote_validator_index(
 The tally uses its current dynasty, even for a vote from the preceding slot.
 With the same snapshot history, adjacent dynasties replace the draws for
 `HEAD_VOTE_SEATS_PER_DYNASTY` seat indices. Each version of each lane has one
-ticket in expectation. For a declaration supported by conflicting signed votes,
-use the largest applicable seat count so the validator contributes only once.
+ticket in expectation.
 
 ```python
 def compute_ac_vote_seat_count(state: BeaconState, vote: ACVote) -> Uint64:
-    seat_count = 0
-    for vrf_root, secret in vote.vrf_roots_and_secrets:
-        index = get_ac_vote_validator_index(state, vote.pubkey, vrf_root)
-        if index is not None:
-            seats = compute_ac_seat_indices(
-                state.ac_snapshots, state.dynasty, vote.slot, index, secret
+    index = get_ac_vote_validator_index(state, vote.pubkey, vote.vrf_root)
+    if index is None:
+        return Uint64(0)
+    return Uint64(
+        len(
+            compute_ac_seat_indices(
+                state.ac_snapshots, state.dynasty, vote.slot, index, vote.secret
             )
-            seat_count = max(seat_count, len(seats))
-    return Uint64(seat_count)
+        )
+    )
 ```
 
 #### New `has_ac_admission_ticket`
@@ -226,37 +228,35 @@ without contributing to a current tally.
 
 ```python
 def has_ac_admission_ticket(state: BeaconState, vote: ACVote) -> bool:
-    ((vrf_root, secret),) = vote.vrf_roots_and_secrets
-    index = get_ac_vote_validator_index(state, vote.pubkey, vrf_root)
+    index = get_ac_vote_validator_index(state, vote.pubkey, vote.vrf_root)
     if index is None:
         return False
     return bool(
-        compute_ac_seat_indices(state.ac_snapshots, state.dynasty, vote.slot, index, secret)
+        compute_ac_seat_indices(state.ac_snapshots, state.dynasty, vote.slot, index, vote.secret)
     ) or (
         state.dynasty > 0
         and bool(
-            compute_ac_seat_indices(state.ac_snapshots, state.dynasty - 1, vote.slot, index, secret)
+            compute_ac_seat_indices(
+                state.ac_snapshots, state.dynasty - 1, vote.slot, index, vote.secret
+            )
         )
     )
 ```
 
 #### New `count_head_vote_seats`
 
-Each vote names one head. When an equivocation rule counts a voter once in a
-tally, use the largest seat count among that voter's applicable votes.
+Each vote names one head. Count a validator's seats once per slot, even if it
+voted for multiple heads.
 
 ```python
 def count_head_vote_seats(
     store: Store, votes: Sequence[ACVote] | set[ACVote], slot: Slot
 ) -> Uint64:
     state = get_ac_tally_state(store)
-    seats_by_pubkey: dict[XMSSPubkey, Uint64] = {}
-    for vote in votes:
-        if vote.slot == slot:
-            seats_by_pubkey[vote.pubkey] = max(
-                seats_by_pubkey.get(vote.pubkey, Uint64(0)), compute_ac_vote_seat_count(state, vote)
-            )
-    return Uint64(sum(seats_by_pubkey.values()))
+    # A validator's votes in one slot share its VRF root and secret, so any one
+    # of them gives its seat count.
+    vote_by_pubkey = {vote.pubkey: vote for vote in votes if vote.slot == slot}
+    return Uint64(sum(compute_ac_vote_seat_count(state, vote) for vote in vote_by_pubkey.values()))
 ```
 
 #### New `get_block_and_payload_receipt_time`
@@ -374,7 +374,6 @@ def index_local_head_votes(
 ```python
 def get_vote_for_declaration(
     store: Store,
-    slot: Slot,
     declaration: HeadVoteDeclaration,
     local_votes_by_declaration: dict[HeadVoteDeclaration, ACVote],
     conflicting_votes_by_validator: dict[XMSSPubkey, set[ACVote]],
@@ -392,12 +391,14 @@ def get_vote_for_declaration(
     if pubkey not in conflicting_votes_by_validator:
         return None
 
-    first_vote, second_vote = conflicting_votes_by_validator[pubkey]
+    # Both conflicting votes share the slot, key, VRF root and secret.
+    signed_vote = next(iter(conflicting_votes_by_validator[pubkey]))
     return ACVote(
-        slot=slot,
+        slot=signed_vote.slot,
         pubkey=pubkey,
         supported_node=ForkChoiceNode(root=root, payload_status=declaration.payload_status),
-        vrf_roots_and_secrets=first_vote.vrf_roots_and_secrets | second_vote.vrf_roots_and_secrets,
+        vrf_root=signed_vote.vrf_root,
+        secret=signed_vote.secret,
     )
 ```
 
@@ -453,7 +454,6 @@ def get_proposal_votes_for_head_choice(
         ):
             vote = get_vote_for_declaration(
                 store,
-                vote_slot,
                 declaration,
                 local_votes_by_declaration,
                 conflicting_votes_by_validator,
@@ -1069,7 +1069,7 @@ def update_confirmation(store: Store, slot: Slot) -> None:
 
 *Note*: Equivocators count as opposition to every node. Other validators count
 when their resolved vote supports a conflicting node. Count each validator's
-maximum applicable ticket weight.
+seats once.
 
 ```python
 def get_opposition_weight(

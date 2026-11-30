@@ -33,8 +33,8 @@ def tree(spec, monkeypatch):
     compute_seat_count = spec.compute_ac_vote_seat_count
 
     def vote_seat_count(state, vote):
-        if all(root == spec.Root() for root, _ in vote.vrf_roots_and_secrets):
-            return max(spec.bytes_to_uint64(secret[:8]) for _, secret in vote.vrf_roots_and_secrets)
+        if vote.vrf_root == spec.Root():
+            return spec.bytes_to_uint64(vote.secret[:8])
         return compute_seat_count(state, vote)
 
     monkeypatch.setattr(spec, "compute_ac_vote_seat_count", vote_seat_count)
@@ -115,9 +115,8 @@ def vote(spec, store, node, validator, slot=10, received=None, weight=1):
         slot=message.data.slot,
         pubkey=spec.XMSSPubkey(validator.to_bytes(32, "little")),
         supported_node=node,
-        vrf_roots_and_secrets=frozenset(
-            {(spec.Root(), spec.Bytes32(weight.to_bytes(32, "little")))}
-        ),
+        vrf_root=spec.Root(),
+        secret=spec.Bytes32(weight.to_bytes(32, "little")),
     )
 
 
@@ -512,7 +511,7 @@ def test_confirmed_head_matches_majority_walk(spec, tree, clean_weight, expected
     else:
         slot = spec.Slot(10)
         vote(spec, store, nodes["A1"], 0, weight=clean_weight)
-        vote(spec, store, nodes["A1"], 1, weight=2)
+        vote(spec, store, nodes["A1"], 1, weight=4)
         vote(spec, store, nodes["B1"], 1, weight=4)
         vote(spec, store, nodes["B1"], 2, weight=1)
     votes, support = spec.get_head_votes_by_cutoff(store, slot, spec.INFINITE_TIME_MS)
@@ -661,7 +660,7 @@ def test_proposal_declaration_cap_prioritizes_weighted_voters(spec, tree):
     unresolved = spec.ForkChoiceNode(root=nodes["B"].root, payload_status=spec.PAYLOAD_STATUS_FULL)
     for index in range(limit):
         vote(spec, store, nodes["A"], index, weight=0)
-    vote(spec, store, unresolved, limit, weight=0)
+    vote(spec, store, unresolved, limit, weight=5)
     vote(spec, store, nodes["B1"], limit, weight=5)
     vote(spec, store, nodes["B1"], limit + 1, weight=3)
 
@@ -777,7 +776,7 @@ def test_declarations_keep_individual_support_bits(spec, tree):
     assert merged_voters(spec, view) == ({0, 1, 2, 3, 4, 5}, {0, 1, 2})
 
 
-def test_declaration_from_equivocation_matches_proposer_support(spec, tree, monkeypatch):
+def test_declaration_from_equivocation_matches_proposer_support(spec, tree):
     store, nodes = tree
     store.time_ms = at_slot(spec, 11)
     propose_votes(spec, store, nodes, [(nodes["B"], [0], True)])
@@ -788,28 +787,10 @@ def test_declaration_from_equivocation_matches_proposer_support(spec, tree, monk
     store.head_vote_message_receipt_times.clear()
     store.validated_head_votes.clear()
     freeze = at_slot(spec, 10) + spec.get_view_freeze_ms()
-    vote(spec, store, nodes["P"], 0, received=freeze, weight=3)
+    vote(spec, store, nodes["P"], 0, received=freeze)
     assert spec.get_ac_vote_head(store) is None
-    vote(spec, store, nodes["A"], 0, received=freeze, weight=2)
+    vote(spec, store, nodes["A"], 0, received=freeze)
     messages = list(store.head_vote_messages[10])
-    commitments = [spec.Root(bytes([i]) * 32) for i in (1, 2, 3)]
-    for message, commitment, weight in zip(messages, commitments[:2], (5, 2), strict=True):
-        root = spec.hash_tree_root(message)
-        store.validated_head_votes[root] = replace(
-            store.validated_head_votes[root],
-            vrf_roots_and_secrets=frozenset(
-                {(commitment, spec.Bytes32(weight.to_bytes(32, "little")))}
-            ),
-        )
-    tally = spec.get_ac_tally_state(store)
-    tally.validators.append(spec.Validator(vrf_root=commitments[0]))
-    monkeypatch.setattr(
-        spec,
-        "compute_ac_seat_indices",
-        lambda snapshots, dynasty, slot, index, secret: (
-            [spec.Uint64(0)] * spec.bytes_to_uint64(secret[:8])
-        ),
-    )
     receipts = dict(store.head_vote_message_receipt_times)
     validated = dict(store.validated_head_votes)
     assert spec.get_ac_vote_head(store) is not None
@@ -820,13 +801,8 @@ def test_declaration_from_equivocation_matches_proposer_support(spec, tree, monk
     assert (merged, support) == proposer_view[:2]
     assert not spec.get_equivocating_pubkeys(merged)
     assert {v.supported_node for v in support} == {nodes["B"]}
-    for commitment, expected in zip(commitments, (5, 2, 0), strict=True):
-        tally.validators[0].vrf_root = commitment
-        assert (
-            spec.compute_head_walk_score(store, merged, support, spec.Slot(10), nodes["B"])
-            == expected
-        )
-        assert spec.compute_head_walk_score(store, merged, support, spec.Slot(10), nodes["A"]) == 0
+    assert spec.compute_head_walk_score(store, merged, support, spec.Slot(10), nodes["B"]) == 1
+    assert spec.compute_head_walk_score(store, merged, support, spec.Slot(10), nodes["A"]) == 0
     assert store.head_vote_messages == {10: messages}
     assert store.head_vote_message_receipt_times == receipts
     assert store.validated_head_votes == validated
