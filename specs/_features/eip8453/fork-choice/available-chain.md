@@ -18,7 +18,6 @@
     - [New `ACVote`](#new-acvote)
     - [New `get_ac_vote_from_message`](#new-get_ac_vote_from_message)
     - [New `get_ac_committees_state`](#new-get_ac_committees_state)
-    - [New `get_ac_vote_validator_index`](#new-get_ac_vote_validator_index)
     - [New `compute_ac_vote_seat_count`](#new-compute_ac_vote_seat_count)
     - [New `has_ac_admission_seat`](#new-has_ac_admission_seat)
     - [New `count_head_vote_seats`](#new-count_head_vote_seats)
@@ -135,8 +134,9 @@ def get_view_freeze_ms() -> Uint64:
 #### New `ACVote`
 
 *Note*: The slot, signing key and head identify the vote. A validator's
-registration is final before use, and its registered VRF root never changes. All
-votes by one signing key in a slot therefore carry the same root and secret.
+registration is final before use: its index, signing key and registered VRF root
+are fixed. All votes by one signing key in a slot have the same index and
+secret.
 
 ```python
 @dataclass(eq=True, frozen=True)
@@ -144,7 +144,7 @@ class ACVote:
     slot: Slot
     pubkey: XMSSPubkey
     supported_node: ForkChoiceNode
-    vrf_root: Root = field(compare=False)
+    validator_index: ValidatorIndex = field(compare=False)
     secret: Bytes32 = field(compare=False)
 ```
 
@@ -162,15 +162,14 @@ def get_ac_vote_from_message(state: BeaconState, message: HeadVoteMessage) -> AC
         slot=data.slot,
         pubkey=validator.pubkey,
         supported_node=supported_node,
-        vrf_root=validator.vrf_root,
+        validator_index=message.validator_index,
         secret=message.proof[0],
     )
 ```
 
 #### New `get_ac_committees_state`
 
-The dynasty and snapshots determine AC seats. The registry maps each vote's
-signing key and registered VRF root to the validator index used in the draw.
+The dynasty and snapshots determine AC seats for the vote's validator index.
 
 Use the accepted EIP8453 post-state with the highest dynasty, breaking ties by
 block root. This high-water mark includes accepted blocks that later fail the FG
@@ -187,22 +186,6 @@ def get_ac_committees_state(store: Store) -> BeaconState:
     return get_block_state(store, ac_committees_root)
 ```
 
-#### New `get_ac_vote_validator_index`
-
-The voted head authenticated the key and opening; the AC committees state's
-registry supplies the index for the lottery when both the key and commitment
-match.
-
-```python
-def get_ac_vote_validator_index(
-    state: BeaconState, pubkey: XMSSPubkey, vrf_root: Root
-) -> ValidatorIndex | None:
-    for index, validator in enumerate(state.validators):
-        if validator.pubkey == pubkey:
-            return ValidatorIndex(index) if validator.vrf_root == vrf_root else None
-    return None
-```
-
 #### New `compute_ac_vote_seat_count`
 
 The tally uses its current dynasty, even for a vote from the preceding slot.
@@ -212,10 +195,7 @@ expectation in each snapshot.
 
 ```python
 def compute_ac_vote_seat_count(state: BeaconState, vote: ACVote) -> Uint64:
-    validator_index = get_ac_vote_validator_index(state, vote.pubkey, vote.vrf_root)
-    if validator_index is None:
-        return Uint64(0)
-    return count_ac_seats(state, state.dynasty, vote.slot, validator_index, vote.secret)
+    return count_ac_seats(state, state.dynasty, vote.slot, vote.validator_index, vote.secret)
 ```
 
 #### New `has_ac_admission_seat`
@@ -226,12 +206,12 @@ propagate without contributing to a current tally.
 
 ```python
 def has_ac_admission_seat(state: BeaconState, vote: ACVote) -> bool:
-    validator_index = get_ac_vote_validator_index(state, vote.pubkey, vote.vrf_root)
-    if validator_index is None:
-        return False
-    return count_ac_seats(state, state.dynasty, vote.slot, validator_index, vote.secret) > 0 or (
+    return count_ac_seats(
+        state, state.dynasty, vote.slot, vote.validator_index, vote.secret
+    ) > 0 or (
         state.dynasty > 0
-        and count_ac_seats(state, state.dynasty - 1, vote.slot, validator_index, vote.secret) > 0
+        and count_ac_seats(state, state.dynasty - 1, vote.slot, vote.validator_index, vote.secret)
+        > 0
     )
 ```
 
@@ -245,7 +225,7 @@ def count_head_vote_seats(
     store: Store, votes: Sequence[ACVote] | set[ACVote], slot: Slot
 ) -> Uint64:
     state = get_ac_committees_state(store)
-    # A validator's votes in one slot share its VRF root and secret, so any one
+    # A validator's votes in one slot share its index and secret, so any one
     # of them gives its seat count.
     vote_by_pubkey = {vote.pubkey: vote for vote in votes if vote.slot == slot}
     return Uint64(sum(compute_ac_vote_seat_count(state, vote) for vote in vote_by_pubkey.values()))
@@ -383,13 +363,13 @@ def get_vote_for_declaration(
     if pubkey not in conflicting_votes_by_validator:
         return None
 
-    # Both conflicting votes share the slot, key, VRF root and secret.
+    # Both conflicting votes share the slot, key, index and secret.
     signed_vote = next(iter(conflicting_votes_by_validator[pubkey]))
     return ACVote(
         slot=signed_vote.slot,
         pubkey=pubkey,
         supported_node=ForkChoiceNode(root=root, payload_status=declaration.payload_status),
-        vrf_root=signed_vote.vrf_root,
+        validator_index=signed_vote.validator_index,
         secret=signed_vote.secret,
     )
 ```
@@ -471,7 +451,7 @@ def get_proposal_votes_for_head_choice(
 #### New `compute_merged_view`
 
 *Note*: Merges votes by their logical identity and combines their support. An
-exact pool match supplies the same VRF root and secret in both views.
+exact pool match supplies the same validator index and secret in both views.
 Conflicting votes are used only when the exact signed vote is absent from the
 pool.
 

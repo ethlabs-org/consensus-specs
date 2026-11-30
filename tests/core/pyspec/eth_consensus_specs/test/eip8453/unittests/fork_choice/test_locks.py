@@ -29,11 +29,11 @@ def finalized_subtree(spec, store):
 
 @pytest.fixture
 def tree(spec, monkeypatch):
-    # Lock tests can specify exact ticket counts; authenticated votes use the sampler.
+    # Synthetic votes encode the validator index as the key and the seat count as the secret.
     compute_seat_count = spec.compute_ac_vote_seat_count
 
     def vote_seat_count(state, vote):
-        if vote.vrf_root == spec.Root():
+        if vote.pubkey == spec.XMSSPubkey(int(vote.validator_index).to_bytes(32, "little")):
             return spec.bytes_to_uint64(vote.secret[:8])
         return compute_seat_count(state, vote)
 
@@ -115,7 +115,7 @@ def vote(spec, store, node, validator, slot=10, received=None, seat_count=1):
         slot=message.data.slot,
         pubkey=spec.XMSSPubkey(validator.to_bytes(32, "little")),
         supported_node=node,
-        vrf_root=spec.Root(),
+        validator_index=spec.ValidatorIndex(validator),
         secret=spec.Bytes32(seat_count.to_bytes(32, "little")),
     )
 
@@ -1349,14 +1349,13 @@ def test_admitted_vote_is_reweighed_when_max_dynasty_advances(spec, tree, monkey
     # The imported branch wins the tally view, not the vote's signed branch.
     # Set a later dynasty start to distinguish current-dynasty from duty-slot lookup.
     parent = store.block_states[nodes["A"].root] = state.copy()
-    parent.validators = spec.Validators(data=[spec.Validator(), state.validators[0]])
     parent.ac_snapshots[0] = spec.ACSnapshot()
     for seed in range(32):
         parent.ac_snapshots[1] = spec.ACSnapshot(
-            weights=spec.ACWeights(data=[0, 1]), seed=spec.Bytes32(seed.to_bytes(32, "little"))
+            weights=spec.ACWeights(data=[1]), seed=spec.Bytes32(seed.to_bytes(32, "little"))
         )
         draws = spec.compute_ac_snapshot_seat_indices(
-            parent.ac_snapshots[1], spec.Uint64(1), slot, spec.ValidatorIndex(1), proof[0]
+            parent.ac_snapshots[1], spec.Uint64(1), slot, message.validator_index, proof[0]
         )
         if 0 in draws:
             break
@@ -1408,16 +1407,13 @@ def test_cross_branch_head_vote_identity(spec, tree):
             spec.Validator(pubkey=spec.xmss.SkToPk(key), vrf_root=get_vrf_root(key - 1))
         )
     tally.ac_snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=[1, 1]))
-    for name, index, key in [("A", 0, 1), ("B", 1, 1), ("A1", 2, 1), ("P", 0, 2)]:
+    for name, index in [("A", 1), ("B", 1), ("A1", 1), ("P", 0)]:
         node = nodes[name]
         store.blocks[node.root].parent_root = nodes["F"].root
-        state = spec.BeaconState(slot=store.blocks[node.root].slot)
-        for prefix in range(index):
-            state.validators.append(spec.Validator(pubkey=spec.xmss.SkToPk(10 + prefix)))
-        state.validators.append(
-            spec.Validator(pubkey=spec.xmss.SkToPk(key), vrf_root=get_vrf_root(key - 1))
-        )
-        state.ac_snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=[0] * index + [1]))
+        state = tally.copy()
+        state.slot = store.blocks[node.root].slot
+        if name == "B":
+            state.ac_snapshots[0].weights = spec.ACWeights(data=[0, 1])
         store.block_states[node.root] = state
         data = spec.HeadVoteData(
             slot=slot, beacon_block_root=node.root, payload_status=node.payload_status
@@ -1425,8 +1421,8 @@ def test_cross_branch_head_vote_identity(spec, tree):
         message = spec.HeadVoteMessage(
             validator_index=index,
             data=data,
-            proof=spec.VRFProof(data=get_vrf_proof(key - 1, data.slot)),
-            signature=spec.get_head_vote_signature(state, data, key),
+            proof=spec.VRFProof(data=get_vrf_proof(index, data.slot)),
+            signature=spec.get_head_vote_signature(state, data, index + 1),
         )
         if name == "A1":
             with pytest.raises(spec.GossipIgnore):
@@ -1437,8 +1433,12 @@ def test_cross_branch_head_vote_identity(spec, tree):
     infinite = spec.INFINITE_TIME_MS
     votes, _ = spec.get_head_votes_by_cutoff(store, slot, infinite)
     assert {vote.supported_node for vote in votes} == {nodes["P"], nodes["A"], nodes["B"]}
-    assert spec.get_equivocating_pubkeys(votes) == {spec.XMSSPubkey(spec.xmss.SkToPk(1))}
+    equivocator = spec.XMSSPubkey(spec.xmss.SkToPk(2))
+    assert spec.get_equivocating_pubkeys(votes) == {equivocator}
     store.ac_committees_root = nodes["B"].root
+    assert (
+        spec.count_head_vote_seats(store, {v for v in votes if v.pubkey != equivocator}, slot) == 0
+    )
     assert spec.count_head_vote_seats(store, votes, slot) == spec.HEAD_VOTE_COMMITTEE_SIZE
 
 
