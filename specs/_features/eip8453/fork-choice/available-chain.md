@@ -52,6 +52,7 @@
     - [New `record_head_vote_message`](#new-record_head_vote_message)
   - [`on_tick` helpers](#on_tick-helpers)
     - [New `update_confirmation`](#new-update_confirmation)
+    - [New `get_opposition_weight`](#new-get_opposition_weight)
     - [New `unlock`](#new-unlock)
   - [`on_head_vote_message` helpers](#on_head_vote_message-helpers)
     - [New `is_valid_head_vote_opening`](#new-is_valid_head_vote_opening)
@@ -1026,11 +1027,32 @@ def update_confirmation(store: Store, slot: Slot) -> None:
     )
 ```
 
-#### New `unlock`
+#### New `get_opposition_weight`
 
 *Note*: Equivocators count as opposition to every node. Other validators count
 when their resolved vote supports a conflicting node. Count each validator's
 maximum applicable ticket weight.
+
+```python
+def get_opposition_weight(
+    store: Store,
+    tree: Sequence[ForkChoiceNode],
+    slot: Slot,
+    node: ForkChoiceNode,
+    equivocating_votes: set[ACVote],
+    support_votes: set[ACVote],
+) -> Uint64:
+    conflicting_votes = {
+        vote
+        for vote in support_votes
+        if vote.slot == slot
+        and vote.supported_node in tree
+        and not is_compatible(store, vote.supported_node, node)
+    }
+    return sum_head_vote_weights(store, equivocating_votes | conflicting_votes, slot)
+```
+
+#### New `unlock`
 
 ```python
 def unlock(
@@ -1044,24 +1066,18 @@ def unlock(
     Move live locks using the supplied vote and support view.
     """
     equivocating_pubkeys = get_equivocating_pubkeys(votes)
-
-    def reaches_unlock_threshold(node: ForkChoiceNode) -> bool:
-        opposing_votes = {vote for vote in votes if vote.pubkey in equivocating_pubkeys}
-        opposing_votes |= {
-            vote
-            for vote in support_votes
-            if vote.slot == slot
-            and vote.supported_node in fg_frame.tree
-            and not is_compatible(store, vote.supported_node, node)
-        }
-        return sum_head_vote_weights(store, opposing_votes, slot) >= HEAD_VOTE_UNLOCK_THRESHOLD
+    equivocating_votes = {vote for vote in votes if vote.pubkey in equivocating_pubkeys}
 
     locks = set()
     for lock in get_live_locks(store, fg_frame):
         fallback_path = {
             ancestor
             for ancestor in fg_frame.tree
-            if is_ancestor(store, lock.node, ancestor) and not reaches_unlock_threshold(ancestor)
+            if is_ancestor(store, lock.node, ancestor)
+            and get_opposition_weight(
+                store, fg_frame.tree, slot, ancestor, equivocating_votes, support_votes
+            )
+            < HEAD_VOTE_UNLOCK_THRESHOLD
         }
         node = (
             get_deepest_node(store, fallback_path)
