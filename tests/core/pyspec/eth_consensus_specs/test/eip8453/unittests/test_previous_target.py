@@ -99,7 +99,7 @@ def test_previous_target_counts_only_for_pending_finality(spec, state):
     # No progress, target, flag or balance change
     assert state.progress_participation == before.progress_participation
     assert state.target_participation == before.target_participation
-    assert state.round_participation == before.round_participation
+    assert state.rewarded_flags == before.rewarded_flags
     assert state.balances == before.balances
 
 
@@ -140,13 +140,28 @@ def test_current_target_without_pending_pair_is_valid(spec, state):
     assert state.pending_finality == before.pending_finality
 
 
-def test_current_target_still_credits_flags(spec, state):
+@pytest.fixture
+def state_with_reward_duty(spec, state):
+    # Open a duty for committee zero with the fixture's target and pending pair.
+    duty_slot = spec.compute_attestation_committee_slot(
+        spec.get_current_round(state) + 1, spec.CommitteeIndex(0)
+    )
+    pair = state.justified_checkpoint.copy()
+    state.justified_checkpoint = state.finalized_checkpoint.copy()
+    spec.process_slots(state, duty_slot - 1)
+    state.justified_checkpoint = pair
+    spec.process_slots(state, duty_slot + 2)
+    return state, duty_slot
+
+
+def test_current_target_still_credits_flags(spec, state_with_reward_duty):
+    state, _ = state_with_reward_duty
     data = spec.AttestationData(
         target=state.target_checkpoint, timeout=False, finality=checkpoint(spec, 1, 1)
     )
     before = state.copy()
     spec.process_attestation(state, full_attestation(spec, state, data))
-    assert state.round_participation != before.round_participation
+    assert state.rewarded_flags != before.rewarded_flags
     assert state.target_participation != before.target_participation
 
 
@@ -173,7 +188,7 @@ def test_previous_target_uses_its_epoch_committees(spec, state):
     assert late not in signers
 
 
-def apply_rows(spec, state, previous_first):
+def apply_rows(spec, state, first_duty_slot, previous_first):
     """
     Apply a previous-target row and a current-target row with the same pending
     pair in the given order. Return the proposer reward they paid.
@@ -188,17 +203,26 @@ def apply_rows(spec, state, previous_first):
     before = state.balances[proposer]
     for data in rows:
         spec.process_attestation(state, full_attestation(spec, state, data))
+    # Each completed duty since the pair became pending can earn a flag.
+    eligible = {
+        index
+        for slot in range(first_duty_slot, state.slot)
+        for index in spec.get_fg_duty_positions(state, spec.Slot(slot))
+    }
     signers = spec.get_attesting_indices(state, full_attestation(spec, state, current))
     for index in signers:
-        assert spec.has_flag(state.round_participation[index], spec.FINALITY_FLAG_INDEX)
+        assert spec.has_flag(state.rewarded_flags[index], spec.FINALITY_FLAG_INDEX) == (
+            index in eligible
+        )
         assert state.pending_finality[0].participation[index]
     return state.balances[proposer] - before
 
 
-def test_current_row_earns_finality_flag_in_either_order(spec, state):
+def test_current_row_earns_finality_flag_in_either_order(spec, state_with_reward_duty):
+    state, first_duty_slot = state_with_reward_duty
     first, second = state.copy(), state.copy()
-    previous_first_reward = apply_rows(spec, first, previous_first=True)
-    current_first_reward = apply_rows(spec, second, previous_first=False)
+    previous_first_reward = apply_rows(spec, first, first_duty_slot, previous_first=True)
+    current_first_reward = apply_rows(spec, second, first_duty_slot, previous_first=False)
     assert previous_first_reward > 0
     assert previous_first_reward == current_first_reward
     # A repeated current row in the same round pays nothing more

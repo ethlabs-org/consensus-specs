@@ -199,6 +199,7 @@ def full_attestation(spec, state, data):
         aggregation_bits=spec.AggregationBits(data=[True] * size),
         data=data,
         committee_bits=committee_bits,
+        epoch=epoch,
     )
 
 

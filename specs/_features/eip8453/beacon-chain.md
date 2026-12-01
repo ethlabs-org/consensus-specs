@@ -2424,14 +2424,16 @@ def process_head_vote_rewards(state: BeaconState, head_votes: HeadVotes, parent_
         correct_status = PAYLOAD_STATUS_EMPTY
     correct_indices: set[ValidatorIndex] = set()
     other_indices: set[ValidatorIndex] = set()
-    weights = {}
+    seat_counts = {}
     for vote in timely_votes:
         indices = []
         for credential in vote.credentials:
             index = credential.validator_index
             indices.append(index)
-            if index not in weights:
-                weights[index] = get_head_vote_weight(state, vote_slot, index, credential.proof)
+            if index not in seat_counts:
+                seat_counts[index] = get_head_vote_seat_count(
+                    state, vote_slot, index, credential.proof
+                )
         if (
             vote.data.beacon_block_root == correct_root
             and vote.data.payload_status == correct_status
@@ -2449,8 +2451,8 @@ def process_head_vote_rewards(state: BeaconState, head_votes: HeadVotes, parent_
 
     for index in rewarded_indices:
         if not state.validators[index].slashed:
-            increase_balance(state, index, reward * weights[index])
-    included_seats = sum(weights[index] for index in included_indices)
+            increase_balance(state, index, reward * seat_counts[index])
+    included_seats = sum(seat_counts[index] for index in included_indices)
     increase_balance(state, get_beacon_proposer_index(state), reward * included_seats)
 ```
 

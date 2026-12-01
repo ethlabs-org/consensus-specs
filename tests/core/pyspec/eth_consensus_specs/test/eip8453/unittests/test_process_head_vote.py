@@ -338,6 +338,33 @@ def test_ac_two_dynasty_cycle_waits_for_finalized_seal(spec, state, monkeypatch)
     assert state.ac_snapshots[2].seed == mix
 
 
+@pytest.mark.parametrize("age", [1, 2])
+def test_head_vote_rewards_pay_once_per_timely_seat(spec, state, age):
+    proposer = spec.get_beacon_proposer_index(state)
+    voter = spec.ValidatorIndex(1 if proposer == 0 else 0)
+    # One validator wins every seat. Two copies of its aggregate still pay once.
+    state.ac_snapshots[0].weights = spec.ACWeights(data=[0] * voter + [1])
+    slot = state.slot - age
+    state.block_roots[slot] = spec.Root(b"\x22" * 32)
+    vote = signed_vote(spec, state, slot, spec.PAYLOAD_STATUS_PENDING, count=1)
+    body = spec.BeaconBlockBody(head_votes=spec.HeadVotes(data=[vote, vote]))
+    body.proof = prove_head_votes(spec, state, body.head_votes)
+
+    increments = spec.get_total_active_balance(state) // spec.EFFECTIVE_BALANCE_INCREMENT
+    per_seat = (
+        spec.get_round_base_reward_per_increment(state)
+        * increments
+        * spec.HEAD_VOTE_WEIGHT
+        // (spec.WEIGHT_DENOMINATOR * int(spec.SLOTS_PER_ROUND) * spec.HEAD_VOTE_COMMITTEE_SIZE)
+    )
+    assert per_seat > 0
+    expected = per_seat * spec.HEAD_VOTE_COMMITTEE_SIZE if age == 1 else 0
+    before = state.balances.copy()
+    spec.process_operations(state, body, parent_slot=slot)
+    assert state.balances[voter] - before[voter] == expected
+    assert state.balances[proposer] - before[proposer] == expected
+
+
 def test_same_slot_vote_records_participation(spec, state):
     # Give slot 2 its own block so that its votes are for the block of their slot
     state.block_roots[2 % spec.SLOTS_PER_HISTORICAL_ROOT] = spec.Root(b"\x22" * 32)
@@ -492,11 +519,11 @@ def test_operations_check_declarations(spec, state, heads, support, valid):
         )
     body.head_vote_support_bits = spec.HeadVoteSupportBits(data=support)
     if valid:
-        spec.process_operations(state, body)
+        spec.process_operations(state, body, state.latest_block_header.slot)
         assert not any(any(bits) for bits in state.head_vote_participation)
     else:
         with pytest.raises(AssertionError):
-            spec.process_operations(state, body)
+            spec.process_operations(state, body, state.latest_block_header.slot)
 
 
 @pytest.mark.parametrize("shortfall", [0, 1])
@@ -536,7 +563,7 @@ def test_declaration_slot_and_full_pool_bound(spec, state, monkeypatch):
     monkeypatch.setattr(spec, "config", spec.config._replace(EIP8453_FORK_EPOCH=1))
     state.slot = spec.Slot(spec.SLOTS_PER_EPOCH)
     body = spec.BeaconBlockBody()
-    spec.process_operations(state, body)
+    spec.process_operations(state, body, state.latest_block_header.slot)
     for index in range(2 * spec.HEAD_VOTE_COMMITTEE_SIZE):
         for status in (spec.PAYLOAD_STATUS_EMPTY, spec.PAYLOAD_STATUS_FULL):
             body.head_vote_declarations.append(
@@ -544,13 +571,13 @@ def test_declaration_slot_and_full_pool_bound(spec, state, monkeypatch):
             )
             body.head_vote_support_bits.append(False)
     with pytest.raises(AssertionError):
-        spec.process_operations(state, body)
+        spec.process_operations(state, body, state.latest_block_header.slot)
     state.slot += 1
-    spec.process_operations(state, body)
+    spec.process_operations(state, body, state.latest_block_header.slot)
     body.head_vote_declarations.append(spec.HeadVoteDeclaration(validator_index=index + 1))
     body.head_vote_support_bits.append(False)
     with pytest.raises(AssertionError):
-        spec.process_operations(state, body)
+        spec.process_operations(state, body, state.latest_block_header.slot)
 
 
 def test_block_credential_limit_counts_across_aggregates(spec, state, monkeypatch):
@@ -564,13 +591,13 @@ def test_block_credential_limit_counts_across_aggregates(spec, state, monkeypatc
     for _ in range(4):
         body.head_votes.append(vote)
     spec.verify_block_body_operation_limits(body)
-    spec.process_operations(state.copy(), body)
+    spec.process_operations(state.copy(), body, state.latest_block_header.slot)
 
     body.head_votes.append(signed_vote(spec, state, 1, count=1))
     with pytest.raises(spec.GossipReject, match="too many head vote credentials"):
         spec.verify_block_body_operation_limits(body)
     with pytest.raises(AssertionError):
-        spec.process_operations(state.copy(), body)
+        spec.process_operations(state.copy(), body, state.latest_block_header.slot)
 
 
 def test_block_proof_covers_aggregates_not_declarations(spec, state):
@@ -585,12 +612,12 @@ def test_block_proof_covers_aggregates_not_declarations(spec, state):
     )
     body.head_vote_support_bits = spec.HeadVoteSupportBits(data=[True])
     body.proof = prove_head_votes(spec, state, body.head_votes)
-    spec.process_operations(state.copy(), body)
+    spec.process_operations(state.copy(), body, state.latest_block_header.slot)
 
     # Keep the nonempty proof but change the aggregate's signing identity.
     other = next(islice(elected_messages(spec, state, vote.data), 1, None))
     body.head_votes[0] = spec.get_aggregate_head_vote(state, [other])
     with pytest.raises(AssertionError):
-        spec.process_operations(state.copy(), body)
+        spec.process_operations(state.copy(), body, state.latest_block_header.slot)
     body.proof = prove_head_votes(spec, state, body.head_votes)
-    spec.process_operations(state, body)
+    spec.process_operations(state, body, state.latest_block_header.slot)

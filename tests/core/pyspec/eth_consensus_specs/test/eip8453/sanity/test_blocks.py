@@ -22,6 +22,7 @@ def get_full_attestation(spec, state, data, round):
         data=data,
         committee_bits=committee_bits,
         round=round,
+        epoch=epoch,
     )
 
 
@@ -73,5 +74,5 @@ def test_full_target_vote_justifies_height(spec, state):
     assert state.previous_target_checkpoint == target
     # Progress starts afresh at the new height
     assert not any(state.progress_participation)
-    for index in range(len(state.validators)):
-        assert spec.has_flag(state.round_participation[index], spec.PROGRESS_FLAG_INDEX)
+    # Justifying the target clears its reward flags before the new height starts.
+    assert not any(state.rewarded_flags)

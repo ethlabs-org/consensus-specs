@@ -166,7 +166,7 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
             validator.activation_eligibility_epoch = spec.GENESIS_EPOCH
             validator.activation_epoch = spec.GENESIS_EPOCH
         if spec.fork == EIP8453:
-            state.round_participation.append(spec.ParticipationFlags(0))
+            state.rewarded_flags.append(spec.ParticipationFlags(0))
             state.target_participation.append(spec.Boolean(value=False))
             state.progress_participation.append(spec.Boolean(value=False))
             state.inactivity_scores.append(spec.Uint64(0))
