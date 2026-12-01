@@ -102,7 +102,7 @@ def get_ac_proposal(
     )
     proposal_store = replace(store)
     unlock(proposal_store, fg_frame, current_slot - 1, votes, support_votes)
-    ptc_ballots = get_ptc_ballots_by_cutoff(store, current_slot - 1)
+    ptc_votes = get_ptc_votes_by_cutoff(store, current_slot - 1)
     head = get_head_in_tree(
         store=proposal_store,
         fg_frame=fg_frame,
@@ -111,7 +111,7 @@ def get_ac_proposal(
         support_votes=support_votes,
         slot=current_slot - 1,
         # [New in EIP8453]
-        ptc_ballots=ptc_ballots,
+        ptc_votes=ptc_votes,
     )
 
     # Convert a pending head to empty for proposal construction
@@ -143,7 +143,7 @@ def get_ac_proposal(
             )
         )
         support_bits.append(Boolean(vote in support_votes))
-    ptc_declarations = PTCVoteDeclarations(data=sorted(ptc_ballots, key=hash_tree_root))
+    ptc_declarations = PTCVoteDeclarations(data=sorted(ptc_votes, key=hash_tree_root))
     return head, declarations, support_bits, ptc_declarations
 ```
 
@@ -152,7 +152,7 @@ def get_ac_proposal(
 *Note*: Prepares the head once
 [`get_proposal_votes_for_head_choice`](./fork-choice/available-chain.md#new-get_proposal_votes_for_head_choice)
 and
-[`get_merged_ptc_ballots`](./fork-choice/available-chain.md#new-get_merged_ptc_ballots)
+[`get_merged_ptc_votes`](./fork-choice/available-chain.md#new-get_merged_ptc_votes)
 report ready, or at the head-vote deadline without requiring readiness. Returns
 `None` before readiness or after a missed deadline. The prepared result remains
 stable for the slot. Merges the frozen local P2P view with views from current
@@ -172,7 +172,7 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         get_proposal_votes_for_head_choice(store, fg_frame.tree, current_slot)
     )
     # [New in EIP8453]
-    ptc_ballots, ptc_ready = get_merged_ptc_ballots(store, fg_frame.tree, current_slot)
+    ptc_votes, ptc_ready = get_merged_ptc_votes(store, fg_frame.tree, current_slot)
     if elapsed < get_head_vote_due_ms() and not (can_vote_before_deadline and ptc_ready):
         return None
 
@@ -208,7 +208,7 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         support_votes=support_votes,
         slot=current_slot - 1,
         # [New in EIP8453]
-        ptc_ballots=ptc_ballots,
+        ptc_votes=ptc_votes,
     )
 
     # Current-slot votes name the block without deciding its payload.
@@ -287,7 +287,7 @@ def get_head(store: Store) -> ForkChoiceNode:
     fg_frame = get_fg_frame(store)
     votes, support_votes = get_head_votes_by_cutoff(store, slot, INFINITE_TIME_MS, INFINITE_TIME_MS)
     # [New in EIP8453]
-    ptc_ballots, _ = get_merged_ptc_ballots(store, fg_frame.tree, current_slot)
+    ptc_votes, _ = get_merged_ptc_votes(store, fg_frame.tree, current_slot)
     head = get_head_in_tree(
         store=store,
         fg_frame=fg_frame,
@@ -295,7 +295,7 @@ def get_head(store: Store) -> ForkChoiceNode:
         votes=votes,
         support_votes=support_votes,
         slot=slot,
-        ptc_ballots=ptc_ballots,
+        ptc_votes=ptc_votes,
     )
 
     # Never return pending

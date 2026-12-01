@@ -97,7 +97,7 @@ def ptc_vote(spec, store, root, validator, timely, late=False):
     )
 
 
-# (validator, timely, late) ballots of the PTC for X
+# (validator, timely, late) votes of the PTC for X
 CASES = {
     # A timely majority of 3 of 5 participants, one of them received after the
     # view freeze, so voters need the proposer's declaration of it

@@ -584,7 +584,7 @@ class HeadVoteDeclaration(Container):
 ### New `PTCVoteDeclaration`
 
 *Note*: The enclosing block fixes the vote slot to its previous slot. A
-declaration names a ballot; it is not evidence that the validator signed it.
+declaration names a vote; it is not evidence that the validator signed it.
 
 ```python
 class PTCVoteDeclaration(Container):
@@ -1300,7 +1300,7 @@ def is_valid_ptc_vote_declarations(body: BeaconBlockBody, slot: Slot) -> bool:
         return len(declarations) == 0
     if len(declarations) > 2 * PTC_SIZE or len(set(declarations)) != len(declarations):
         return False
-    validators = [ballot.validator_index for ballot in declarations]
+    validators = [vote.validator_index for vote in declarations]
     return all(validators.count(index) <= 2 for index in set(validators))
 ```
 

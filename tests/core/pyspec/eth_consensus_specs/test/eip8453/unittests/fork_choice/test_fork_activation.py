@@ -217,7 +217,7 @@ def test_late_pre_fork_parent_is_imported_with_pq_rules(spec, pq, chain):
     spec.on_block(store, signed_b)
     assert isinstance(store.block_states[b_root], pq.BeaconState)
     # PQ blocks carry no PTC votes
-    assert not store.ptc_ballots
+    assert not store.ptc_votes
     signed_c = post_fork_block(spec, store, b_root, fork_slot)
     spec.on_block(store, signed_c)
     c_root = signed_c.message.hash_tree_root()
@@ -234,7 +234,7 @@ def test_pre_fork_ptc_votes_are_not_counted(spec, pq, chain):
     pq_store.payload_timeliness_vote[a_root] = [True] * pq.PTC_SIZE
     pq_store.payload_data_availability_vote[a_root] = [True] * pq.PTC_SIZE
     store = spec.upgrade_store_to_eip8453(pq_store)
-    assert not store.ptc_ballots
+    assert not store.ptc_votes
     assert not hasattr(store, "payload_timeliness_vote")
     # Nor is a PTC vote for a block before the fork from the wire
     ptc = pq.get_ptc(store.block_states[a_root], pq.Slot(1))
@@ -246,7 +246,7 @@ def test_pre_fork_ptc_votes_are_not_counted(spec, pq, chain):
     )
     with pytest.raises(AssertionError):
         spec.on_payload_attestation_message(store, message)
-    assert not store.ptc_ballots
+    assert not store.ptc_votes
 
 
 def test_block_schema_follows_the_fork_slot(spec, pq, chain):
