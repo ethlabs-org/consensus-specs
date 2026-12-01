@@ -10,16 +10,10 @@
 - [Helpers](#helpers)
   - [Modified `Store`](#modified-store)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
-  - [New `upgrade_store_to_eip8453`](#new-upgrade_store_to_eip8453)
   - [New `is_ancestor_root`](#new-is_ancestor_root)
   - [New `get_deepest_node`](#new-get_deepest_node)
   - [New `is_compatible`](#new-is_compatible)
   - [New `get_subtree`](#new-get_subtree)
-  - [Modified `get_parent_payload_status`](#modified-get_parent_payload_status)
-  - [Modified `is_parent_node_full`](#modified-is_parent_node_full)
-  - [New `get_upgraded_state`](#new-get_upgraded_state)
-  - [New `get_block_state`](#new-get_block_state)
-  - [New `get_block_pre_state`](#new-get_block_pre_state)
   - [Store mutators](#store-mutators)
     - [New `record_ptc_message`](#new-record_ptc_message)
     - [New `record_block_receipt_time`](#new-record_block_receipt_time)
@@ -49,14 +43,6 @@ no signature and are used only if the store holds the signed vote.
 Joining and restart handling are left to clients, outside these handlers. Before
 serving duties after joining or restarting, set `deep_since_ms` to the current
 wall-clock time in milliseconds, even when restoring a saved store.
-
-At the fork, a node converts its PQ store with `upgrade_store_to_eip8453`. The
-store keeps the blocks and post-states it holds, and the post-states of blocks
-before the fork stay PQ states. EIP8453 fork choice reads every stored state
-through `get_block_state`, which upgrades a PQ state with `get_upgraded_state`.
-`on_block` applies the first block after the fork to the upgraded parent state,
-and imports a block from before the fork that arrives late with the PQ state
-transition.
 
 - [Available chain](./available-chain.md): head voting, confirmation and locks.
 - [Finality gadget](./finality-gadget.md): fork-choice viability and FG source
@@ -92,10 +78,8 @@ class Store:
     # Removed `proposer_boost_root`
     # [Modified in EIP8453]
     # Removed `equivocating_indices`
-    # [Modified in EIP8453]
-    # Blocks before the fork keep their PQ blocks and post-states
-    blocks: dict[Root, BeaconBlock | pq.BeaconBlock]
-    block_states: dict[Root, BeaconState | pq.BeaconState]
+    blocks: dict[Root, BeaconBlock]
+    block_states: dict[Root, BeaconState]
     # [Modified in EIP8453]
     # Removed `block_timeliness`
     # [Modified in EIP8453]
@@ -104,9 +88,7 @@ class Store:
     # Removed `latest_messages`
     # [Modified in EIP8453]
     # Removed `unrealized_justifications`
-    # [Modified in EIP8453]
-    # Payloads of blocks before the fork keep their PQ envelopes
-    payloads: dict[Root, ExecutionPayloadEnvelope | pq.ExecutionPayloadEnvelope]
+    payloads: dict[Root, ExecutionPayloadEnvelope]
     # [Modified in EIP8453]
     # Removed `payload_timeliness_vote`
     # [Modified in EIP8453]
@@ -160,54 +142,6 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         deep_since_ms=time_ms,
         block_receipt_times={anchor_root: time_ms},
         payload_receipt_times={},
-        latest_confirmed=ForkChoiceNode(
-            root=finalized_checkpoint.root, payload_status=PAYLOAD_STATUS_PENDING
-        ),
-        saved_confirmations={},
-        locks=set(),
-        head_votes={},
-        head_vote_receipt_times={},
-    )
-```
-
-### New `upgrade_store_to_eip8453`
-
-*Note*: The finality gadget starts at height 0 from the last finalized Casper
-FFG checkpoint, as in `upgrade_to_eip8453`, so the store's justified and
-finalized checkpoints are that block at height 0. Every block before the fork is
-the target of height 1 on its own branch. Blocks before the fork count as
-received at the start of their slot. The AC starts with no locks, confirmations
-or head votes.
-
-```python
-def upgrade_store_to_eip8453(pre: pq.Store) -> Store:
-    """
-    Return the EIP8453 fork choice store converted from the PQ store ``pre``
-    at the fork.
-    """
-    finalized_checkpoint = HeightCheckpoint(height=Height(0), root=pre.finalized_checkpoint.root)
-    return Store(
-        time_ms=pre.time_ms,
-        genesis_time_ms=pre.genesis_time_ms,
-        justified_checkpoint=finalized_checkpoint,
-        finalized_checkpoint=finalized_checkpoint,
-        blocks=dict(pre.blocks),
-        block_states=dict(pre.block_states),
-        payloads=dict(pre.payloads),
-        # [Modified in EIP8453]
-        # PTC votes for blocks before the fork are not counted
-        # [Modified in PQ]
-        # Removed `payload_inclusion_list_satisfaction`
-        max_height=Height(1),
-        deep_since_ms=pre.time_ms,
-        block_receipt_times={
-            root: compute_time_at_slot_ms(pre.genesis_time_ms, block.slot)
-            for root, block in pre.blocks.items()
-        },
-        payload_receipt_times={
-            root: compute_time_at_slot_ms(pre.genesis_time_ms, pre.blocks[root].slot)
-            for root in pre.payloads
-        },
         latest_confirmed=ForkChoiceNode(
             root=finalized_checkpoint.root, payload_status=PAYLOAD_STATUS_PENDING
         ),
@@ -277,80 +211,6 @@ def get_subtree(store: Store, subtree_root: ForkChoiceNode) -> Sequence[ForkChoi
     for child in get_node_children(store, subtree_root):
         subtree.extend(get_subtree(store, child))
     return subtree
-```
-
-### Modified `get_parent_payload_status`
-
-```python
-def get_parent_payload_status(
-    store: Store,
-    # [Modified in EIP8453]
-    block: BeaconBlock | pq.BeaconBlock,
-) -> PayloadStatus:
-    parent = store.blocks[block.parent_root]
-    parent_block_hash = block.body.signed_execution_payload_bid.message.parent_block_hash
-    message_block_hash = parent.body.signed_execution_payload_bid.message.block_hash
-    return PAYLOAD_STATUS_FULL if parent_block_hash == message_block_hash else PAYLOAD_STATUS_EMPTY
-```
-
-### Modified `is_parent_node_full`
-
-```python
-def is_parent_node_full(
-    store: Store,
-    # [Modified in EIP8453]
-    block: BeaconBlock | pq.BeaconBlock,
-) -> bool:
-    return get_parent_payload_status(store, block) == PAYLOAD_STATUS_FULL
-```
-
-### New `get_upgraded_state`
-
-*Note*: The upgrade replays the slots from the state's slot to the fork, up to
-an epoch near the fork. Readers such as `get_fg_frame` can access stored states
-repeatedly, so implementations should cache their upgraded versions.
-
-```python
-def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
-    """
-    Return ``state``, advanced to the EIP8453 fork and upgraded if it is a PQ
-    state.
-    """
-    if not isinstance(state, pq.BeaconState):
-        return state
-    pre = state.copy()
-    fork_slot = compute_start_slot_at_epoch(Epoch(EIP8453_FORK_EPOCH))
-    if pre.slot < fork_slot:
-        pq.process_slots(pre, fork_slot)
-    return upgrade_to_eip8453(pre)
-```
-
-### New `get_block_state`
-
-*Note*: The returned state can be the stored state itself. Callers must not
-mutate it; a caller that changes it works on a copy.
-
-```python
-def get_block_state(store: Store, root: Root) -> BeaconState:
-    """
-    Return the post-state of the block at ``root``, upgraded at the EIP-8453
-    fork.
-    """
-    return get_upgraded_state(store.block_states[root])
-```
-
-### New `get_block_pre_state`
-
-```python
-def get_block_pre_state(store: Store, block: BeaconBlock) -> BeaconState:
-    """
-    Return the post-state of the parent of ``block``, upgraded at the EIP-8453
-    fork and advanced to the slot of ``block``.
-    """
-    state = get_block_state(store, block.parent_root).copy()
-    if state.slot < block.slot:
-        process_slots(state, block.slot)
-    return state
 ```
 
 ### Store mutators
@@ -458,11 +318,11 @@ def on_tick(store: Store, time_ms: Uint64) -> None:
 
 ### Modified `on_block`
 
-*Note*: On importing a EIP8453 block, update finality, record its receipt time
-and re-evaluate head vote preparation. PQ blocks carry no payload attestations.
+*Note*: On importing a block, update finality, record its receipt time and
+re-evaluate head vote preparation.
 
 ```python
-def on_block(store: Store, signed_block: SignedBeaconBlock | pq.SignedBeaconBlock) -> None:
+def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
     """
     Run ``on_block`` upon receiving a new block.
     """
@@ -489,27 +349,8 @@ def on_block(store: Store, signed_block: SignedBeaconBlock | pq.SignedBeaconBloc
     # Run finalized check over the parent to avoid circular dependency.
     assert is_ancestor_root(store, block.parent_root, store.finalized_checkpoint.root)
 
-    # [New in EIP8453]
-    # A block from before the fork that arrives late is processed with the PQ
-    # state transition, and its PQ post-state is stored like those of the
-    # blocks before the fork
-    if compute_epoch_at_slot(block.slot) < EIP8453_FORK_EPOCH:
-        assert isinstance(signed_block, pq.SignedBeaconBlock)
-        pre_fork_state = store.block_states[block.parent_root].copy()
-        assert isinstance(pre_fork_state, pq.BeaconState)
-        pq.state_transition(pre_fork_state, signed_block, validate_result=True)
-        store.blocks[block_root] = signed_block.message
-        store.block_states[block_root] = pre_fork_state
-        record_block_receipt_time(store, block_root)
-        return
-
-    # A block at or after the fork is a EIP8453 block
-    assert isinstance(signed_block, SignedBeaconBlock)
-    block = signed_block.message
-
-    # [Modified in EIP8453]
-    # Make a copy of the parent's state, upgraded at the EIP8453 fork
-    state = get_block_state(store, block.parent_root).copy()
+    # Make a copy of the state to avoid mutability issues
+    state = store.block_states[block.parent_root].copy()
 
     # Check the block is valid and compute the post-state
     state_transition(state, signed_block, validate_result=True)
@@ -537,9 +378,7 @@ def on_block(store: Store, signed_block: SignedBeaconBlock | pq.SignedBeaconBloc
 
 ```python
 def on_execution_payload_envelope(
-    store: Store,
-    # [Modified in EIP8453]
-    signed_envelope: SignedExecutionPayloadEnvelope | pq.SignedExecutionPayloadEnvelope,
+    store: Store, signed_envelope: SignedExecutionPayloadEnvelope
 ) -> None:
     """
     Run ``on_execution_payload_envelope`` upon receiving a new execution payload envelope.
@@ -555,14 +394,7 @@ def on_execution_payload_envelope(
     state = store.block_states[envelope.beacon_block_root]
 
     # Verify the execution payload envelope
-    # [Modified in EIP8453]
-    # The payload of a block before the fork is verified with the PQ rules
-    if isinstance(state, pq.BeaconState):
-        assert isinstance(signed_envelope, pq.SignedExecutionPayloadEnvelope)
-        pq.verify_execution_payload_envelope(state, signed_envelope, pq.EXECUTION_ENGINE)
-    else:
-        assert isinstance(signed_envelope, SignedExecutionPayloadEnvelope)
-        verify_execution_payload_envelope(state, signed_envelope, EXECUTION_ENGINE)
+    verify_execution_payload_envelope(state, signed_envelope, EXECUTION_ENGINE)
 
     # [New in EIP8453]
     # Record payload receipt time
@@ -594,10 +426,6 @@ def on_payload_attestation_message(
     # PTC votes can only change the vote for their assigned beacon block, return early otherwise
     if data.slot != state.slot:
         return
-
-    # [Modified in EIP8453]
-    # PTC votes for blocks before the fork are not counted
-    assert isinstance(state, BeaconState)
 
     # Check that the attester is from the PTC
     assert ptc_message.validator_index in get_ptc(state, data.slot)
@@ -655,7 +483,7 @@ def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
     elif data.slot not in [previous_slot, current_slot]:
         return
 
-    state = get_block_state(store, data.beacon_block_root)
+    state = store.block_states[data.beacon_block_root]
     assert message.validator_index < len(state.validators)
     vote = get_ac_vote_from_message(state, message)
     if early:

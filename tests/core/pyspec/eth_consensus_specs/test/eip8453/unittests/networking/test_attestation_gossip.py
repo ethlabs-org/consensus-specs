@@ -335,34 +335,21 @@ def fork_transition(spec, monkeypatch):
     return pq_state, pq_root, upgraded, fork_slot
 
 
-def add_block(spec, store, root, slot, block_state):
-    store.blocks[root] = spec.BeaconBlock(slot=slot)
-    store.block_states[root] = block_state
-
-
-def test_height_one_with_pre_fork_head_is_accepted(spec, monkeypatch, fork_transition):
-    pq_state, pq_root, upgraded, fork_slot = fork_transition
-    store = make_store(spec, pq_root, pq_state)
-    store.blocks[pq_root] = spec.BeaconBlock(slot=pq_state.slot)
-    data = current_data(spec, upgraded)
-    slot = fork_slot + 2 * spec.SLOTS_PER_ROUND
-    attestation = sign(spec, upgraded, data, slot=slot)
-    seen = validate(spec, monkeypatch, store, attestation, pq_root, slot=slot)
-    assert len(seen.attestation_validator_rounds) == 1
-
-
 def test_height_one_with_post_fork_head(spec, monkeypatch, fork_transition):
-    pq_state, pq_root, upgraded, fork_slot = fork_transition
+    _, pq_root, upgraded, fork_slot = fork_transition
     head_state = upgraded.copy()
     spec.process_slots(head_state, fork_slot + 1)
     head = spec.Root(b"\x05" * 32)
+    # The target of height 1 is the last PQ block, which the store does not hold
     store = make_store(spec, head, head_state)
-    add_block(spec, store, pq_root, pq_state.slot, pq_state)
+    assert head_state.target_checkpoint == spec.HeightCheckpoint(height=1, root=pq_root)
     slot = fork_slot + 2 * spec.SLOTS_PER_ROUND
     data = current_data(spec, head_state)
-    validate(spec, monkeypatch, store, sign(spec, head_state, data, slot=slot), head, slot=slot)
-    # A pre-fork block is the target of height 1 only
-    data.target.height = spec.Height(2)
+    attestation = sign(spec, head_state, data, slot=slot)
+    seen = validate(spec, monkeypatch, store, attestation, head, slot=slot)
+    assert len(seen.attestation_validator_rounds) == 1
+    # A stored block that did not open height 2 is not its target
+    data.target = spec.HeightCheckpoint(height=2, root=head)
     with pytest.raises(spec.GossipReject, match="did not open the target height"):
         validate(spec, monkeypatch, store, sign(spec, head_state, data, slot=slot), head, slot=slot)
 

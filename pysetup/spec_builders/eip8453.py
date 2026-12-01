@@ -10,24 +10,8 @@ class EIP8453SpecBuilder(BaseSpecBuilder):
     def imports(cls, preset_name: str):
         return f"""
 from dataclasses import replace
-from typing import cast
 
 from eth_consensus_specs.pq import {preset_name} as pq
-"""
-
-    @classmethod
-    def sundry_functions(cls) -> str:
-        return """
-_get_upgraded_state = get_upgraded_state
-_get_upgraded_pq_state = cache_this(
-    lambda state: (state.hash_tree_root(), repr(config), repr(pq.config)),
-    _get_upgraded_state, lru_size=64)
-
-
-def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
-    if isinstance(state, pq.BeaconState):
-        return _get_upgraded_pq_state(state).copy()
-    return state
 """
 
     @classmethod

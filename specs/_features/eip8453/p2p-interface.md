@@ -167,7 +167,7 @@ def is_bid_compatible_with_head(store: Store, bid: ExecutionPayloadBid) -> bool:
 ### Modified `get_max_payload_gas_limit`
 
 ```python
-def get_max_payload_gas_limit(store: Store, block: BeaconBlock | pq.BeaconBlock) -> Uint64:
+def get_max_payload_gas_limit(store: Store, block: BeaconBlock) -> Uint64:
     """
     Return the highest gas limit the EIP-1559 transition rule allows for the
     execution payload of ``block``, given the gas limit of the parent payload,
@@ -328,18 +328,6 @@ are new:
 | `head_vote`               | `HeadVoteMessage`              |
 | `attestation_{subnet_id}` | `SingleAttestation` (modified) |
 
-*Note*: At the EIP8453 fork, nodes stop serving and validating the PQ topics
-when they convert their fork choice store, at the start of the fork slot (see
-[Upgrading the fork choice store](./fork.md#upgrading-the-fork-choice-store)),
-in place of the inherited guidance to unsubscribe from pre-fork topics two
-epochs after the fork. PQ gossip validation reads PQ fork choice checkpoints,
-which the converted store does not hold. Blocks and execution payload envelopes
-from before the fork that are still missing, such as the envelope of the last
-block before the fork, are fetched by request/response, including
-`ExecutionPayloadEnvelopesByRoot`. After the conversion, messages on the PQ
-topics are IGNOREd, not REJECTed, and peers that still propagate messages there
-MUST NOT be scored negatively.
-
 #### Global topics
 
 ##### Modified `beacon_block`
@@ -376,8 +364,7 @@ def validate_beacon_block_gossip(
     if compute_epoch_at_slot(block.slot) < EIP8453_FORK_EPOCH:
         raise GossipIgnore("block is from a slot before the eip8453 fork")
 
-    # [Modified in EIP8453]
-    state = get_block_state(store, get_head(store).root)
+    state = store.block_states[get_head(store).root]
 
     # [Modified in EIP8453]
     # [IGNORE] The block is from a slot greater than the latest finalized slot
@@ -416,7 +403,7 @@ def validate_beacon_block_gossip(
     # [Modified in EIP8453]
     # The proposer's key is read from the parent's state, before it is advanced:
     # keys never change and indices are never reused on a branch
-    parent_state = get_block_state(store, block.parent_root)
+    parent_state = store.block_states[block.parent_root]
 
     # [IGNORE] The proposer is in the registry of the parent's state
     # (MAY be validated against the parent's state advanced to the block's slot)
@@ -451,18 +438,16 @@ def validate_beacon_block_gossip(
     if bid.parent_block_root != block.parent_root:
         raise GossipReject("bid's parent does not equal block's parent")
 
-    # [Modified in EIP8453]
-    # The parent's state advanced to the block's slot selects the proposer
-    parent_state = get_block_pre_state(store, block)
-
     # [REJECT] The block is proposed by the expected proposer for the slot
-    expected_proposer = get_beacon_proposer_index(parent_state)
+    pre_state = store.block_states[block.parent_root].copy()
+    process_slots(pre_state, block.slot)
+    expected_proposer = get_beacon_proposer_index(pre_state)
     if block.proposer_index != expected_proposer:
         raise GossipReject("block proposer_index does not match expected proposer")
 
     # [REJECT] If the parent is not full, the bid builds on the parent's execution head
     if not is_parent_node_full(store, block):
-        if bid.parent_block_hash != parent_state.latest_block_hash:
+        if bid.parent_block_hash != pre_state.latest_block_hash:
             raise GossipReject("bid does not build on the parent's execution head")
 
     # Mark this block as seen
@@ -554,7 +539,7 @@ def validate_head_vote_gossip(
     # The payload status is consistent with the block being voted for
     verify_head_vote_payload_status(store, data, block_payload_statuses)
 
-    state = get_block_state(store, block_root)
+    state = store.block_states[block_root]
     # [REJECT] The validator index exists in the voted head's registry
     if validator_index >= len(state.validators):
         raise GossipReject("head vote validator index out of range")
@@ -642,8 +627,7 @@ def validate_proposer_slashing_gossip(
     if header_1 == header_2:
         raise GossipReject("headers are not different")
 
-    # [Modified in EIP8453]
-    state = get_block_state(store, get_head(store).root)
+    state = store.block_states[get_head(store).root]
 
     # [REJECT] The proposer index is a valid validator index
     if proposer_index >= len(state.validators):
@@ -717,8 +701,7 @@ def validate_payload_attestation_message_gossip(
     if store.blocks[data.beacon_block_root].slot != data.slot:
         raise GossipIgnore("payload attestation's block is not at the assigned slot")
 
-    # [Modified in EIP8453]
-    state = get_block_state(store, get_head(store).root)
+    state = store.block_states[get_head(store).root]
 
     # [REJECT] The validator index is valid
     if validator_index >= len(state.validators):
@@ -804,8 +787,7 @@ def validate_execution_payload_bid_gossip(
     if bid.parent_block_root not in store.block_states:
         raise GossipIgnore("bid's parent block post-state is unavailable")
 
-    # [Modified in EIP8453]
-    state = get_block_state(store, bid.parent_block_root)
+    state = store.block_states[bid.parent_block_root]
 
     # [IGNORE] The bid's slot is within the parent's proposer lookahead
     if proposal_epoch > get_current_epoch(state) + MIN_SEED_LOOKAHEAD:
@@ -942,8 +924,7 @@ def validate_proposer_preferences_gossip(
     if not is_valid_dependent_root(store, preferences.dependent_root, dependent_slot):
         raise GossipIgnore("dependent block is not a possible dependent block")
 
-    # [Modified in EIP8453]
-    state = get_block_state(store, preferences.dependent_root).copy()
+    state = store.block_states[preferences.dependent_root].copy()
     if state.slot < lookahead_start_slot:
         process_slots(state, lookahead_start_slot)
 
@@ -1031,19 +1012,16 @@ def validate_attestation_gossip(
         raise GossipReject("attestation data is not well formed")
 
     # [REJECT] The target block, if it has been validated, opened the target height
-    # (the target of height 1 is set by the upgrade to EIP-8453, and only blocks
-    # at or after the fork open later heights)
-    if data.target.height > Height(1) and data.target.root in store.block_states:
+    if data.target.root in store.block_states:
         target_state = store.block_states[data.target.root]
         if (
-            isinstance(target_state, pq.BeaconState)
-            or target_state.target_checkpoint.root != Root()
+            target_state.target_checkpoint.root != Root()
             or target_state.target_checkpoint.height != data.target.height
         ):
             raise GossipReject("target block did not open the target height")
 
     head = get_head(store)
-    state = get_block_state(store, head.root)
+    state = store.block_states[head.root]
     target = state.target_checkpoint.copy()
     if target.root == Root():
         # The head block is the target of the head state's height

@@ -8,7 +8,6 @@
 - [Configs](#configs)
 - [Fork to EIP8453](#fork-to-eip8453)
   - [Fork trigger](#fork-trigger)
-  - [Upgrading the fork choice store](#upgrading-the-fork-choice-store)
   - [Upgrading the state](#upgrading-the-state)
 
 <!-- mdformat-toc end -->
@@ -33,27 +32,6 @@ Warning: this configuration is not definitive.
 
 The fork is triggered at epoch `EIP8453_FORK_EPOCH`.
 
-### Upgrading the fork choice store
-
-When its clock reaches the start of the fork slot, and before it runs any
-EIP8453 fork choice handler, gossip validation or duty, a node converts its PQ
-fork choice store with
-[`upgrade_store_to_eip8453`](./fork-choice/local-store.md#new-upgrade_store_to_eip8453).
-Its justified and finalized checkpoints become the last finalized Casper FFG
-checkpoint at height 0, matching the upgraded state. It keeps its blocks and
-their post-states, and the post-states of blocks before the fork stay PQ states.
-EIP8453 fork choice, gossip and duties read stored states through
-[`get_block_state`](./fork-choice/local-store.md#new-get_block_state), which
-upgrades a PQ state with `get_upgraded_state`. A block or execution payload
-envelope for a block before the fork that arrives after the conversion is
-processed with the PQ rules against the block's PQ state. Nodes stop serving and
-validating the PQ gossip topics at the conversion, since PQ gossip validation
-reads PQ fork choice checkpoints, and fetch blocks and execution payload
-envelopes from before the fork that are still missing by request/response,
-including `ExecutionPayloadEnvelopesByRoot`. Messages on the PQ topics after the
-conversion are IGNOREd, not REJECTed, and peers that still propagate them are
-not scored negatively.
-
 ### Upgrading the state
 
 If `state.slot % SLOTS_PER_EPOCH == 0` and
@@ -73,13 +51,8 @@ that mix. Their snapshot numbers distinguish their draws. The third entry
 captures its first snapshot on entry to the last dynasty of the first cycle.
 
 The AC bootstrap captures eligible weight from registered validators at the
-fork. For a vote on a pre-fork head, the head's upgraded state authenticates the
-voter and opening. The receiver checks admission against the current and
-previous dynasties of its
-[AC snapshots and dynasty](./fork-choice/available-chain.md#new-get_ac_snapshots_and_dynasty)
-and counts seats in its current dynasty only. Its note assumes an earlier fork
-introduces `ac_snapshots` and `dynasty`. Proposer and payload timeliness
-committee lookahead retain their own requirements during epoch processing.
+fork. Proposer and payload timeliness committee lookahead retain their own
+requirements during epoch processing.
 
 ```python
 def upgrade_to_eip8453(pre: pq.BeaconState) -> BeaconState:

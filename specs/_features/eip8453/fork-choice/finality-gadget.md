@@ -85,7 +85,7 @@ def is_fg_viable_block(store: Store, block_root: Root) -> bool:
     one below it when the justified checkpoint is at a lower height than the
     block or the block descends from or equals the justified checkpoint's block.
     """
-    height = get_block_state(store, block_root).target_checkpoint.height
+    height = store.block_states[block_root].target_checkpoint.height
     if height >= store.max_height:
         return True
     return height + 1 == store.max_height and (

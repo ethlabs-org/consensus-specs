@@ -110,7 +110,6 @@
   - [Beacon state mutators](#beacon-state-mutators)
     - [New `process_fg_rewards`](#new-process_fg_rewards)
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
-  - [Modified `state_transition`](#modified-state_transition)
   - [Modified `process_slots`](#modified-process_slots)
   - [Modified `process_slot`](#modified-process_slot)
   - [Slot incentive processing](#slot-incentive-processing)
@@ -1048,8 +1047,8 @@ fractional part. Rejection sampling draws a uniform residue modulo `W`. Each
 ticket independently chooses a seat index uniformly, with replacement. A
 validator's seat count is its ticket count. Repeated seat indices count as
 separate tickets. A validator with zero weight receives no seats, including when
-an upgraded historical head has no eligible validators. Clients may cache the
-total weight for each snapshot.
+the snapshot holds no eligible weight, as after an upgrade with no active
+validators. Clients may cache the total weight for each snapshot.
 
 ```python
 def compute_ac_snapshot_seat_indices(
@@ -1899,31 +1898,6 @@ def process_fg_rewards(
 ```
 
 ## Beacon chain state transition function
-
-### Modified `state_transition`
-
-*Note*: The upgraded state of the last block before the EIP8453 fork is already
-at the fork slot, where the first block after the fork can be. Slots are
-processed only up to the block's slot.
-
-```python
-def state_transition(
-    state: BeaconState, signed_block: SignedBeaconBlock, validate_result: bool = True
-) -> None:
-    block = signed_block.message
-    # [Modified in EIP8453]
-    # Process slots (including those with no blocks) since block
-    if state.slot < block.slot:
-        process_slots(state, block.slot)
-    # Verify signature
-    if validate_result:
-        assert verify_block_signature(state, signed_block)
-    # Process block
-    process_block(state, block)
-    # Verify state root
-    if validate_result:
-        assert block.state_root == hash_tree_root(state)
-```
 
 ### Modified `process_slots`
 

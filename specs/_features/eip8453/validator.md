@@ -189,8 +189,6 @@ payload, whose envelope supplies the parent execution requests.
 
 ##### Modified `prepare_execution_payload`
 
-The PQ parent and EIP8453 use the same execution requests and payload envelope.
-
 ```python
 def prepare_execution_payload(
     # [New in Gloas:EIP7732]
@@ -210,9 +208,6 @@ def prepare_execution_payload(
     # [Modified in EIP8453]
     if head.payload_status == PAYLOAD_STATUS_FULL:
         envelope = store.payloads[head.root]
-        # [New in EIP8453]
-        # The full payload of the parent is a PQ payload
-        assert isinstance(envelope, ExecutionPayloadEnvelope)
         # Make a copy of the state to avoid mutability issues
         state = state.copy()
         # Apply parent payload before computing withdrawals
@@ -414,11 +409,9 @@ Let `source_state` be the state after processing `source`:
 If `target.root == Root()` because `source` advanced the height, set
 `target.root = source.root`.
 
-Let `entry_state = get_block_state(store, target.root)`, the state after
-processing the block `target.root`, in which the chain of `source` entered the
-height of `target`. At height 1 the target is the last block before the fork,
-whose stored state is a PQ state that `get_block_state` reads through the
-upgrade.
+Let `entry_state = store.block_states[target.root]`, the state after processing
+the block `target.root`, in which the chain of `source` entered the height of
+`target`.
 
 *Note*: Both the height pair and the finality pair come from the chain of the
 source. The candidate finality pairs are read from `entry_state`, so they do not
