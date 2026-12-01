@@ -38,7 +38,6 @@
   - [Modified `should_extend_payload`](#modified-should_extend_payload)
   - [Modified `get_payload_status_tiebreaker`](#modified-get_payload_status_tiebreaker)
   - [New `is_eligible_for_head_walk`](#new-is_eligible_for_head_walk)
-  - [New `get_head_walk_anchor`](#new-get_head_walk_anchor)
   - [New `get_head_in_tree`](#new-get_head_in_tree)
 - [Voter's merged view](#voters-merged-view)
   - [New `index_local_head_votes`](#new-index_local_head_votes)
@@ -662,23 +661,10 @@ def is_eligible_for_head_walk(
     return 2 * score > voting_seat_count
 ```
 
-### New `get_head_walk_anchor`
-
-*Note*: Use the full FG frame even when the caller selects votes and blocks from
-a restricted view.
-
-```python
-def get_head_walk_anchor(store: Store, fg_frame: FGFrame) -> ForkChoiceNode:
-    """
-    Return the highest live lock node, or the finalized node if there is no lock.
-    """
-    return get_highest_live_lock_node(store, fg_frame)
-```
-
 ### New `get_head_in_tree`
 
-*Note*: The anchor always uses the full FG frame, even when the walk is
-restricted to a smaller viable subtree.
+*Note*: The walk starts at the highest live lock of the full FG frame, even when
+it is restricted to a smaller viable subtree.
 
 ```python
 def get_head_in_tree(
@@ -694,7 +680,7 @@ def get_head_in_tree(
     Return the head reached by a GHOST walk in the supplied viable subtree,
     using the PTC votes that decide the previous slot's payload.
     """
-    head = get_head_walk_anchor(store, fg_frame)
+    head = get_highest_live_lock_node(store, fg_frame)
     while True:
         eligible_children = [
             child

@@ -318,7 +318,7 @@ def test_live_locks_move_to_viable_ancestor_and_stay_there(spec, tree):
     frame = replace(full_frame, viable_heads={nodes["B"]})
     moved = replace(original, node=nodes["P"])
     assert spec.get_live_locks(store, frame) == {moved}
-    assert spec.get_head_walk_anchor(store, frame) == nodes["P"]
+    assert spec.get_highest_live_lock_node(store, frame) == nodes["P"]
     assert spec.is_compatible(store, moved.node, nodes["B"])
     # Even an empty lock update must store the moved node.
     spec.add_locks(store, frame, set())
@@ -337,7 +337,7 @@ def test_fg_viability_at_frontier(spec, tree, justified):
         store.block_states[nodes[name].root].target_checkpoint.height = spec.Height(height)
 
     frame = spec.get_fg_frame(store)
-    assert spec.get_head_walk_anchor(store, frame) == frame.finalized_node
+    assert spec.get_highest_live_lock_node(store, frame) == frame.finalized_node
     expected_heads = {nodes[name].root for name in ("A", "A1", "B1")}
     if justified == "F":
         expected_heads.add(nodes["B"].root)
@@ -353,7 +353,7 @@ def test_fg_viability_at_frontier(spec, tree, justified):
     store.block_states[nodes["A1"].root].target_checkpoint.height = spec.Height(2)
     store.block_states[nodes["B1"].root].target_checkpoint.height = spec.Height(1)
     assert spec.has_viable_descendant(store, nodes["B"].root) == (justified == "F")
-    assert spec.get_head_walk_anchor(store, spec.get_fg_frame(store)) == frame.finalized_node
+    assert spec.get_highest_live_lock_node(store, spec.get_fg_frame(store)) == frame.finalized_node
 
 
 @pytest.mark.parametrize("branch", ["A", "B"])
@@ -371,8 +371,6 @@ def test_highest_live_lock_matches_chain_veto_and_anchor(spec, tree, branch):
     for node in frame.tree:
         old_veto = any(not spec.is_compatible(store, item.node, node) for item in live_locks)
         assert (not spec.is_compatible(store, highest, node)) == old_veto
-
-    assert spec.get_head_walk_anchor(store, frame) == highest
 
 
 def test_unlock_at_threshold_moves_to_common_ancestor_preserving_fields(spec, tree):
