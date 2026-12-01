@@ -207,15 +207,17 @@ to a current tally.
 
 ```python
 def has_ac_admission_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: ACVote) -> bool:
-    return compute_ac_seat_count(
+    current_dynasty_seat_count = compute_ac_seat_count(
         snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
-    ) > 0 or (
-        dynasty > 0
-        and compute_ac_seat_count(
-            snapshots, dynasty - 1, vote.slot, vote.validator_index, vote.secret
-        )
-        > 0
     )
+    if current_dynasty_seat_count > 0:
+        return True
+    if dynasty == 0:
+        return False
+    previous_dynasty_seat_count = compute_ac_seat_count(
+        snapshots, dynasty - 1, vote.slot, vote.validator_index, vote.secret
+    )
+    return previous_dynasty_seat_count > 0
 ```
 
 #### New `count_head_vote_seats`
@@ -276,9 +278,6 @@ def get_vote_resolution_time(
     Return the resolution time of the vote.
     """
     block_root = supported_node.root
-
-    # on_head_vote_message admits only heads at or before the vote slot, with
-    # PENDING exactly for the vote's own-slot block.
 
     # Votes must support received blocks belonging to the FG frame
     if block_root not in store.blocks or not is_ancestor_root(
