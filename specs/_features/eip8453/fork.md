@@ -77,11 +77,9 @@ fork. For a vote on a pre-fork head, the head's upgraded state authenticates the
 voter and opening. The receiver checks admission against the current and
 previous dynasties of its
 [AC snapshots and dynasty](./fork-choice/available-chain.md#new-get_ac_snapshots_and_dynasty)
-and counts seats in its current dynasty only. Before the first accepted EIP8453
-block, they come from the upgraded finalized state. See its TODO: dynasty-0
-seats can differ between pre-fork branches until the fork gives every branch the
-same starting snapshots. Proposer and payload timeliness committee lookahead
-retain their own requirements during epoch processing.
+and counts seats in its current dynasty only. Its note assumes an earlier fork
+introduces `ac_snapshots` and `dynasty`. Proposer and payload timeliness
+committee lookahead retain their own requirements during epoch processing.
 
 ```python
 def upgrade_to_eip8453(pre: pq.BeaconState) -> BeaconState:

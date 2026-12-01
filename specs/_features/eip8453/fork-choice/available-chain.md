@@ -175,31 +175,29 @@ def get_ac_vote_from_message(state: BeaconState, message: HeadVoteMessage) -> AC
 AC seats depend only on the snapshots and the dynasty that indexes them, so this
 returns both. Use the snapshots and dynasty of any accepted EIP8453 post-state
 with the highest dynasty, including blocks that later fail the FG height filter;
-the filter still controls which heads receive support. Dynasty-0 states share
-the starting snapshots. A later dynasty activates a snapshot only after a
-finalized block follows its seal, so states of one dynasty share their active
-snapshots. Before the first EIP8453 block, use the upgraded finalized state. The
-result is not pinned to a slot. Importing a block can change the next tally,
-without revisiting locks or votes already prepared at their scheduled times.
-Clients may cache the highest dynasty and its snapshots, updated on block
-import.
+the filter still controls which heads receive support. A dynasty activates a
+snapshot only after a finalized block follows its seal, so states of one dynasty
+share their active snapshots, the only entries seats read. The result is not
+pinned to a slot. Importing a block can change the next tally, without
+revisiting locks or votes already prepared at their scheduled times. Clients may
+cache the highest dynasty and its snapshots, updated on block import.
 
-*TODO*: Dynasty-0 states give the same seats only if `upgrade_to_eip8453` gives
-every branch the same starting snapshots. Until it does, a dynasty-0 vote cast
-on one pre-fork branch can be weighed with another branch's starting snapshots.
+*Note*: This assumes the fork comes in two parts: an earlier fork introduces
+`ac_snapshots` and `dynasty`, so blocks before this fork already carry them and
+the store always holds a state to read them from. As written, a store converted
+from PQ holds no EIP8453 state until its first EIP8453 block is imported, and
+until then `get_head`, block and head-vote gossip validation, and head-vote
+handling cannot run, so this fork cannot be crossed on its own.
 
 ```python
 def get_ac_snapshots_and_dynasty(store: Store) -> tuple[ACSnapshots, Dynasty]:
-    # Pre-fork blocks keep PQ states; they are dynasty 0 and would need an upgrade.
+    # Pre-fork blocks keep PQ states, which have no AC snapshots
     states = [
         state for state in store.block_states.values() if not isinstance(state, pq.BeaconState)
     ]
-    if states:
-        # Every state of one dynasty has the same snapshots, so any of the
-        # highest dynasty will do.
-        state = max(states, key=lambda state: state.dynasty)
-    else:
-        state = get_block_state(store, store.finalized_checkpoint.root)
+    # Every state of one dynasty has the same active snapshots, so any of the
+    # highest dynasty will do
+    state = max(states, key=lambda state: state.dynasty)
     return state.ac_snapshots, state.dynasty
 ```
 

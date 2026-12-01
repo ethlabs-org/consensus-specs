@@ -99,15 +99,17 @@ def assert_viable_with_anchor_head(spec, store, root):
 
 
 def test_store_conversion_anchors_at_casper_finality(spec, chain):
-    store, pq_store, genesis_block, signed_a, _, _ = chain
+    store, pq_store, genesis_block, signed_a, _, fork_slot = chain
     anchor = spec.HeightCheckpoint(height=0, root=pq_store.finalized_checkpoint.root)
     assert anchor.root == genesis_block.hash_tree_root()
     assert store.finalized_checkpoint == anchor
     assert store.justified_checkpoint == anchor
     assert store.max_height == 1
-    # The head is not finalized
+    # The head is not finalized. AC seats need an EIP8453 state, so import the
+    # first post-fork block before asking for the head.
     a_root = signed_a.message.hash_tree_root()
     assert a_root != store.finalized_checkpoint.root
+    spec.on_block(store, post_fork_block(spec, store, a_root, fork_slot))
     assert spec.get_head(store).root == anchor.root
     upgraded = spec.get_block_state(store, a_root)
     assert upgraded.target_checkpoint == spec.HeightCheckpoint(height=1, root=a_root)
@@ -153,8 +155,6 @@ def test_historical_head_with_no_eligible_ac_weight(spec, pq):
 
 def test_first_post_fork_block_import(spec, chain):
     store, _, _, signed_a, _, fork_slot = chain
-    finalized_state = spec.get_block_state(store, store.finalized_checkpoint.root)
-    assert spec.get_ac_snapshots_and_dynasty(store) == (finalized_state.ac_snapshots, 0)
     a_root = signed_a.message.hash_tree_root()
     signed_c = post_fork_block(spec, store, a_root, fork_slot)
     spec.on_block(store, signed_c)
@@ -275,11 +275,14 @@ def test_block_schema_follows_the_fork_slot(spec, pq, chain):
 
 
 def test_first_post_fork_block_passes_gossip_from_genesis_finality(spec, chain):
-    store, _, _, signed_a, _, fork_slot = chain
+    store, _, genesis_block, signed_a, _, fork_slot = chain
     # Casper has not finalized past genesis, so the state's finalized root is
     # the zero root
     a_root = signed_a.message.hash_tree_root()
     assert spec.get_block_state(store, a_root).finalized_checkpoint.root == spec.Root()
+    # AC seats need an EIP8453 state; import a crossing block on another branch
+    genesis_root = genesis_block.hash_tree_root()
+    spec.on_block(store, post_fork_block(spec, store, genesis_root, fork_slot))
     signed_c = post_fork_block(spec, store, a_root, fork_slot)
     spec.validate_beacon_block_gossip(make_seen(spec), store, signed_c, store.time_ms)
 
@@ -296,13 +299,15 @@ def test_head_vote_with_pq_head(spec, chain):
     store, _, _, signed_a, _, fork_slot = chain
     a_root = signed_a.message.hash_tree_root()
     upgraded = spec.get_block_state(store, a_root)
-    # Before any EIP-8453 block, the store uses the upgraded finalized state
-    finalized_state = spec.get_block_state(store, store.finalized_checkpoint.root)
+    # AC seats need an EIP8453 state; the first post-fork block crosses from a
+    signed_c = post_fork_block(spec, store, a_root, fork_slot)
+    spec.on_block(store, signed_c)
+    c_state = store.block_states[signed_c.message.hash_tree_root()]
     validator, opening = next(
         (index, proof)
-        for index in range(len(finalized_state.validators))
+        for index in range(len(c_state.validators))
         if spec.get_head_vote_seat_count(
-            finalized_state,
+            c_state,
             fork_slot,
             spec.ValidatorIndex(index),
             proof := spec.VRFProof(data=get_vrf_proof(index, fork_slot)),
