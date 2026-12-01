@@ -653,9 +653,33 @@ def test_ac_vote_head_viable_tree_fallback(spec, tree, receipt_offset, with_payl
     # The restricted tree is nonempty even when none of its nodes is viable.
     assert restricted
     assert bool(spec.get_viable_subtree(store, frame, restricted)) == (receipt_offset < 0)
-    # Without votes, a full node from an earlier slot is not entered
+    # Both leaves follow a parent block that is not a viable head, so without votes
+    # a held payload wins the tie with the empty node
     expected = nodes["A1"] if receipt_offset < 0 else nodes["B1"]
+    if with_payload:
+        expected = replace(expected, payload_status=spec.PAYLOAD_STATUS_FULL)
     assert spec.get_ac_vote_head(store) == expected
+
+
+def test_full_node_after_non_viable_parent_needs_no_majority(spec, tree):
+    store, nodes = tree
+    # A1 is a viable head whose parent block A is not
+    store.max_height = spec.Height(2)
+    store.block_states[nodes["A1"].root].target_checkpoint.height = spec.Height(2)
+    store.payloads[nodes["A1"].root] = spec.ExecutionPayloadEnvelope()
+    store.payload_receipt_times[nodes["A1"].root] = spec.Uint64(0)
+    pending = replace(nodes["A1"], payload_status=spec.PAYLOAD_STATUS_PENDING)
+    full = replace(nodes["A1"], payload_status=spec.PAYLOAD_STATUS_FULL)
+    store.locks = {lock(spec, pending)}
+    frame = spec.get_fg_frame(store)
+    assert replace(nodes["A"], payload_status=spec.PAYLOAD_STATUS_PENDING) not in frame.viable_heads
+    assert full in frame.viable_heads
+    # The block is two or more slots old and nobody voted, yet full is eligible
+    slot = spec.Slot(10)
+    assert spec.is_eligible_for_head_walk(store, frame, set(), set(), slot, full)
+    # Full and empty tie at zero, and the payload-status tiebreak takes full
+    viable_tree = spec.get_viable_subtree(store, frame, frame.tree)
+    assert spec.get_head_in_tree(store, frame, viable_tree, set(), set(), slot, set()) == full
 
 
 def test_ac_vote_head_keeps_payload_restriction(spec, tree):
