@@ -32,7 +32,6 @@
   - [New `ACLock`](#new-aclock)
   - [New `get_live_locks`](#new-get_live_locks)
   - [New `get_highest_live_lock_node`](#new-get_highest_live_lock_node)
-  - [New `conflicts_with_lock`](#new-conflicts_with_lock)
   - [New `add_locks`](#new-add_locks)
   - [New `unlock`](#new-unlock)
 - [Head walk](#head-walk)
@@ -511,15 +510,6 @@ def get_highest_live_lock_node(store: Store, fg_frame: FGFrame) -> ForkChoiceNod
     return get_deepest_node(store, {lock.node for lock in live_locks})
 ```
 
-### New `conflicts_with_lock`
-
-```python
-def conflicts_with_lock(
-    store: Store, highest_lock_node: ForkChoiceNode, node: ForkChoiceNode
-) -> bool:
-    return not is_compatible(store, highest_lock_node, node)
-```
-
 ### New `add_locks`
 
 ```python
@@ -965,7 +955,7 @@ def get_lock_path_candidates(
         for node in tree
         if is_ancestor(store, confirmed, node)
         and store.blocks[node.root].slot > GENESIS_SLOT
-        and not conflicts_with_lock(store, highest_lock_node, node)
+        and is_compatible(store, highest_lock_node, node)
     }
 ```
 
@@ -1068,7 +1058,7 @@ def update_locks_and_confirmation(
     Record the candidate and separate fast and slow locks, even when confirmation is vetoed.
     """
     store.saved_confirmations[slot] = confirmed
-    vetoed = conflicts_with_lock(store, highest_lock_node, confirmed)
+    vetoed = not is_compatible(store, highest_lock_node, confirmed)
 
     locks = set()
     if fast_lock is not None:

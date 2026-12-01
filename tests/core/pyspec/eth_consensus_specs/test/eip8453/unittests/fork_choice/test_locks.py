@@ -319,7 +319,7 @@ def test_live_locks_move_to_viable_ancestor_and_stay_there(spec, tree):
     moved = replace(original, node=nodes["P"])
     assert spec.get_live_locks(store, frame) == {moved}
     assert spec.get_head_walk_anchor(store, frame) == nodes["P"]
-    assert not spec.conflicts_with_lock(store, moved.node, nodes["B"])
+    assert spec.is_compatible(store, moved.node, nodes["B"])
     # Even an empty lock update must store the moved node.
     spec.add_locks(store, frame, set())
     assert spec.get_live_locks(store, full_frame) == {moved}
@@ -370,7 +370,7 @@ def test_highest_live_lock_matches_chain_veto_and_anchor(spec, tree, branch):
     assert highest == nodes[branch]
     for node in frame.tree:
         old_veto = any(not spec.is_compatible(store, item.node, node) for item in live_locks)
-        assert spec.conflicts_with_lock(store, highest, node) == old_veto
+        assert (not spec.is_compatible(store, highest, node)) == old_veto
 
     assert spec.get_head_walk_anchor(store, frame) == highest
 
