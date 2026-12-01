@@ -482,7 +482,7 @@ def get_live_locks(store: Store, fg_frame: FGFrame) -> set[ACLock]:
             }
             live_locks.add(
                 ACLock(
-                    node=get_deepest_node(store, viable_ancestors),
+                    node=get_highest_node(store, viable_ancestors),
                     vote_slot=lock.vote_slot,
                     fast=lock.fast,
                     expiry_slot=lock.expiry_slot,
@@ -506,7 +506,7 @@ def get_highest_live_lock_node(store: Store, fg_frame: FGFrame) -> ForkChoiceNod
     live_locks = get_live_locks(store, fg_frame)
     if len(live_locks) == 0:
         return fg_frame.finalized_node
-    return get_deepest_node(store, {lock.node for lock in live_locks})
+    return get_highest_node(store, {lock.node for lock in live_locks})
 ```
 
 ### New `add_locks`
@@ -548,7 +548,7 @@ def unlock(
             < HEAD_VOTE_UNLOCK_THRESHOLD
         }
         node = (
-            get_deepest_node(store, fallback_path)
+            get_highest_node(store, fallback_path)
             if len(fallback_path) > 0
             else fg_frame.finalized_node
         )
@@ -909,7 +909,7 @@ def get_confirmed_head(
     slot: Slot,
 ) -> ForkChoiceNode | None:
     """
-    Return the deepest node with a strict majority of participating seats,
+    Return the highest node with a strict majority of participating seats,
     or ``None`` if no node has sufficient support.
     """
     voting_seat_count = count_head_vote_seats(store, votes, slot)
@@ -919,14 +919,14 @@ def get_confirmed_head(
         if 2 * count_non_equivocating_support_seats(store, votes, support_votes, slot, node)
         > voting_seat_count
     }
-    return get_deepest_node(store, candidates) if candidates else None
+    return get_highest_node(store, candidates) if candidates else None
 ```
 
 ### New `get_lock_path_candidates`
 
 *Note*: Returns the nodes on the path to `confirmed` within the FG frame,
 excluding genesis and nodes that conflict with the highest live lock. A lock is
-the deepest candidate that passes its own test.
+the highest candidate that passes its own test.
 
 ```python
 def get_lock_path_candidates(
@@ -950,7 +950,7 @@ def get_lock_path_candidates(
 ### New `compute_fast_lock`
 
 *Note*: Selects non-genesis nodes on the path to `confirmed` within the FG frame
-whose confirmation support reaches the fast-lock seat threshold. The deepest
+whose confirmation support reaches the fast-lock seat threshold. The highest
 selected node is the fast lock.
 
 ```python
@@ -972,7 +972,7 @@ def compute_fast_lock(
         if count_non_equivocating_support_seats(store, votes, support_votes, slot, node)
         >= HEAD_VOTE_FAST_LOCK_THRESHOLD
     }
-    return get_deepest_node(store, path) if len(path) > 0 else None
+    return get_highest_node(store, path) if len(path) > 0 else None
 ```
 
 ### New `compute_slow_lock`
@@ -984,7 +984,7 @@ def compute_fast_lock(
 - A non-genesis node in the FG frame that is an ancestor of or equal to both the
   current candidate and every saved confirmation in that window.
 
-The deepest such node is the slow lock.
+The highest such node is the slow lock.
 
 ```python
 def compute_slow_lock(
@@ -1000,19 +1000,23 @@ def compute_slow_lock(
     if slot + 1 < SLOW_LOCK_WINDOW:
         return None
 
-    previous_slots = range(slot + 1 - SLOW_LOCK_WINDOW, slot)
+    previous_slots = [Slot(j) for j in range(slot + 1 - SLOW_LOCK_WINDOW, slot)]
     if not all(
-        Slot(j) in store.saved_confirmations and store.saved_confirmations[Slot(j)] in tree
-        for j in previous_slots
+        previous_slot in store.saved_confirmations
+        and store.saved_confirmations[previous_slot] in tree
+        for previous_slot in previous_slots
     ):
         return None
 
     path = {
         node
         for node in get_lock_path_candidates(store, tree, highest_lock_node, confirmed)
-        if all(is_ancestor(store, store.saved_confirmations[Slot(j)], node) for j in previous_slots)
+        if all(
+            is_ancestor(store, store.saved_confirmations[previous_slot], node)
+            for previous_slot in previous_slots
+        )
     }
-    return get_deepest_node(store, path) if len(path) > 0 else None
+    return get_highest_node(store, path) if len(path) > 0 else None
 ```
 
 ### New `compute_fast_lock_expiry`

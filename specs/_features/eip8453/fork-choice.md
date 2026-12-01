@@ -22,8 +22,8 @@ The fork-choice APIs use the [local store](./fork-choice/local-store.md), the
 ### New `get_ac_frame`
 
 *Notes*: At or after the support cutoff, returns the FG confirmation node. It is
-the deepest viable effective live fast-lock node whose vote slot is at least the
-current slot minus two. Otherwise it is the deepest viable non-genesis ancestor
+the highest viable effective live fast-lock node whose vote slot is at least the
+current slot minus two. Otherwise it is the highest viable non-genesis ancestor
 of the highest effective live lock (including that lock itself) accepted locally
 by the start of the slot `DEEP_FG_SOURCE_SLOTS` ago. Time before joining,
 restart, or fork activation does not count. With no such node, return `None`.
@@ -47,7 +47,7 @@ def get_ac_frame(store: Store) -> ForkChoiceNode | None:
         if lock.fast and current_slot <= lock.vote_slot + 2 and lock.node in viable_subtree
     }
     if candidates:
-        return get_deepest_node(store, candidates)
+        return get_highest_node(store, candidates)
 
     # Remove the live-lock check once Lean's `deepAnchor` uses the finalized-node fallback
     if len(live_locks) == 0 or current_slot < DEEP_FG_SOURCE_SLOTS:
@@ -63,7 +63,7 @@ def get_ac_frame(store: Store) -> ForkChoiceNode | None:
         and is_ancestor(store, anchor, node)
         and get_node_receipt_time(store, node) <= cutoff
     }
-    return get_deepest_node(store, deep) if deep else None
+    return get_highest_node(store, deep) if deep else None
 ```
 
 ### New `get_ac_proposal`
@@ -249,7 +249,7 @@ def get_confirmed_execution_block_hash(store: Store) -> Hash32:
 
 ### New `get_confirmed_node`
 
-*Note*: Returns the deepest common ancestor of the current head and the latest
+*Note*: Returns the highest common ancestor of the current head and the latest
 confirmed node, using the finalized node when the latter is outside the FG
 frame. Ancestry includes payload status, so the result can be pending.
 
@@ -262,7 +262,7 @@ def get_confirmed_node(store: Store) -> ForkChoiceNode:
         else fg_frame.finalized_node
     )
     head = get_head(store)
-    return get_deepest_node(
+    return get_highest_node(
         store,
         {
             node

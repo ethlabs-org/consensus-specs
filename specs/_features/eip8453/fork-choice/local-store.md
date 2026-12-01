@@ -14,7 +14,7 @@
   - [Modified `Store`](#modified-store)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [New `is_ancestor_root`](#new-is_ancestor_root)
-  - [New `get_deepest_node`](#new-get_deepest_node)
+  - [New `get_highest_node`](#new-get_highest_node)
   - [New `is_compatible`](#new-is_compatible)
   - [New `get_subtree`](#new-get_subtree)
   - [Store mutators](#store-mutators)
@@ -189,14 +189,14 @@ def is_ancestor_root(store: Store, root: Root, ancestor: Root) -> bool:
     return is_ancestor(store, node, ancestor_node)
 ```
 
-### New `get_deepest_node`
+### New `get_highest_node`
 
 *Note*: This helper has no root tie-break. Use it to select a node only from a
 chain or a compatible set. Callers comparing conflicting nodes must be
 independent of which tied node is returned, as in `is_compatible`.
 
 ```python
-def get_deepest_node(store: Store, nodes: set[ForkChoiceNode]) -> ForkChoiceNode:
+def get_highest_node(store: Store, nodes: set[ForkChoiceNode]) -> ForkChoiceNode:
     """
     Return the node in ``nodes`` with the highest slot and payload status.
     """
@@ -218,7 +218,7 @@ def is_compatible(store: Store, node_1: ForkChoiceNode, node_2: ForkChoiceNode) 
     """
     Return ``True`` if ``node_1`` and ``node_2`` belong to the same chain.
     """
-    if get_deepest_node(store, {node_1, node_2}) == node_1:
+    if get_highest_node(store, {node_1, node_2}) == node_1:
         return is_ancestor(store, node_1, node_2)
     else:
         return is_ancestor(store, node_2, node_1)
