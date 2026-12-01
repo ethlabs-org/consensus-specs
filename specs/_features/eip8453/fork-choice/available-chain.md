@@ -27,7 +27,7 @@
     - [New `get_vote_for_declaration`](#new-get_vote_for_declaration)
     - [New `can_support_declared_head`](#new-can_support_declared_head)
     - [New `get_proposal_votes_for_head_choice`](#new-get_proposal_votes_for_head_choice)
-    - [New `compute_merged_view`](#new-compute_merged_view)
+    - [New `get_votes_from_messages`](#new-get_votes_from_messages)
     - [New `get_ptc_ballots_by_cutoff`](#new-get_ptc_ballots_by_cutoff)
     - [New `get_merged_ptc_ballots`](#new-get_merged_ptc_ballots)
     - [New `get_head_votes_by_cutoff`](#new-get_head_votes_by_cutoff)
@@ -459,33 +459,23 @@ def get_proposal_votes_for_head_choice(
     return declared_votes, declared_votes_supporting_heads, can_vote_before_deadline
 ```
 
-#### New `compute_merged_view`
-
-*Note*: Merges votes by their logical identity and combines their support. An
-exact pool match supplies the same validator index and secret in both views.
-Conflicting votes are used only when the exact signed vote is absent from the
-pool.
+#### New `get_votes_from_messages`
 
 ```python
-def compute_merged_view(
-    store: Store,
-    votes_from_messages: tuple[list[HeadVoteMessage], list[int]],
-    votes_from_blocks: tuple[set[ACVote], set[ACVote]],
+def get_votes_from_messages(
+    store: Store, vote_messages: Sequence[HeadVoteMessage], support_indices: Sequence[int]
 ) -> tuple[set[ACVote], set[ACVote]]:
     """
-    Return the merged vote set and its supporting subset.
+    Return the votes of ``vote_messages`` and the subset at ``support_indices``.
     """
     votes: set[ACVote] = set()
     support_votes: set[ACVote] = set()
-
-    # Process p2p message votes
-    for index, message_vote in enumerate(votes_from_messages[0]):
-        vote = store.validated_head_votes[hash_tree_root(message_vote)]
+    for index, message in enumerate(vote_messages):
+        vote = store.validated_head_votes[hash_tree_root(message)]
         votes.add(vote)
-        if index in votes_from_messages[1]:
+        if index in support_indices:
             support_votes.add(vote)
-
-    return votes | votes_from_blocks[0], support_votes | votes_from_blocks[1]
+    return votes, support_votes
 ```
 
 #### New `get_ptc_ballots_by_cutoff`
@@ -543,10 +533,10 @@ def get_head_votes_by_cutoff(
     Return all signed pool votes for ``slot`` and the subset resolved before the
     resolution threshold.
     """
-    votes_from_messages = get_head_vote_messages_by_cutoff(
+    vote_messages, support_indices = get_head_vote_messages_by_cutoff(
         store, slot, INFINITE_TIME_MS, resolution_threshold_ms
     )
-    return compute_merged_view(store, votes_from_messages, (set(), set()))
+    return get_votes_from_messages(store, vote_messages, support_indices)
 ```
 
 #### New `get_equivocating_pubkeys`

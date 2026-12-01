@@ -798,8 +798,12 @@ def test_declaration_from_equivocation_matches_proposer_support(spec, tree):
     assert spec.get_ac_vote_head(store) is not None
     votes, support, ready = spec.get_proposal_votes_for_head_choice(store, subtree, spec.Slot(11))
     assert ready
-    local_view = spec.get_head_vote_messages_by_cutoff(store, spec.Slot(10), freeze, freeze)
-    merged, support = spec.compute_merged_view(store, local_view, (votes, support))
+    local_messages, local_indices = spec.get_head_vote_messages_by_cutoff(
+        store, spec.Slot(10), freeze, freeze
+    )
+    merged, local_support = spec.get_votes_from_messages(store, local_messages, local_indices)
+    merged |= votes
+    support = local_support | support
     assert (merged, support) == proposer_view[:2]
     assert not spec.get_equivocating_pubkeys(merged)
     assert {v.supported_node for v in support} == {nodes["B"]}

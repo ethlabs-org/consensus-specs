@@ -101,9 +101,7 @@ def get_ac_proposal(
     )
 
     # Build the view from P2P messages only
-    votes, support_votes = compute_merged_view(
-        store, (vote_messages, support_indices), (set(), set())
-    )
+    votes, support_votes = get_votes_from_messages(store, vote_messages, support_indices)
     proposal_store = replace(store)
     unlock(proposal_store, fg_frame, current_slot - 1, votes, support_votes)
     ptc_ballots = get_ptc_ballots_by_cutoff(store, current_slot - 1)
@@ -193,16 +191,18 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         compute_time_at_slot_ms(store.genesis_time_ms, current_slot - 1) + get_view_freeze_ms()
     )
     # Local view
-    local_view = get_head_vote_messages_by_cutoff(
+    vote_messages, support_indices = get_head_vote_messages_by_cutoff(
         store,
         current_slot - 1,
         receipt_threshold_ms=view_freeze_ms,
         resolution_threshold_ms=view_freeze_ms,
     )
-    # Proposer view
-    proposer_view = (declared_votes, declared_votes_supporting_heads)
-    # Merge views
-    votes, support_votes = compute_merged_view(store, local_view, proposer_view)
+    votes, support_votes = get_votes_from_messages(store, vote_messages, support_indices)
+    # Merge with the proposer view. An exact pool match is the same vote in both
+    # views; the proposer view uses a conflicting vote only when the exact signed
+    # vote is absent from the pool.
+    votes |= declared_votes
+    support_votes |= declared_votes_supporting_heads
     unlock(store, fg_frame, current_slot - 1, votes, support_votes)
 
     voter_tree = get_voter_subtree(store, fg_frame.tree, current_slot)
