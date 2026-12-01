@@ -58,9 +58,7 @@ def make_store(spec):
         ),
         saved_confirmations={},
         locks=set(),
-        head_vote_messages={},
-        head_vote_message_receipt_times={},
-        validated_head_votes={},
+        head_votes={},
     )
     f_root = add_block(spec, store, "F", None, 0)
     store.finalized_checkpoint = store.justified_checkpoint = spec.HeightCheckpoint(root=f_root)

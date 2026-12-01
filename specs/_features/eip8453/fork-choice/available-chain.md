@@ -22,12 +22,10 @@
     - [New `count_head_vote_seats`](#new-count_head_vote_seats)
     - [New `get_node_receipt_time`](#new-get_node_receipt_time)
     - [New `get_vote_resolution_time`](#new-get_vote_resolution_time)
-    - [New `get_head_vote_messages_by_cutoff`](#new-get_head_vote_messages_by_cutoff)
     - [New `index_local_head_votes`](#new-index_local_head_votes)
     - [New `get_vote_for_declaration`](#new-get_vote_for_declaration)
     - [New `can_support_declared_head`](#new-can_support_declared_head)
     - [New `get_proposal_votes_for_head_choice`](#new-get_proposal_votes_for_head_choice)
-    - [New `get_votes_from_messages`](#new-get_votes_from_messages)
     - [New `get_ptc_ballots_by_cutoff`](#new-get_ptc_ballots_by_cutoff)
     - [New `get_merged_ptc_ballots`](#new-get_merged_ptc_ballots)
     - [New `get_head_votes_by_cutoff`](#new-get_head_votes_by_cutoff)
@@ -53,7 +51,7 @@
   - [Store mutators](#store-mutators)
     - [New `add_locks`](#new-add_locks)
     - [New `update_locks_and_confirmation`](#new-update_locks_and_confirmation)
-    - [New `record_head_vote_message`](#new-record_head_vote_message)
+    - [New `record_head_vote`](#new-record_head_vote)
   - [`on_tick` helpers](#on_tick-helpers)
     - [New `update_confirmation`](#new-update_confirmation)
     - [New `count_opposing_seats`](#new-count_opposing_seats)
@@ -292,40 +290,6 @@ def get_vote_resolution_time(
     return max(vote_receipt_time, get_node_receipt_time(store, supported_node))
 ```
 
-#### New `get_head_vote_messages_by_cutoff`
-
-*Note*: Builds an AC view from P2P messages using locally observed receipt and
-resolution times.
-
-```python
-def get_head_vote_messages_by_cutoff(
-    store: Store, vote_slot: Slot, receipt_threshold_ms: Uint64, resolution_threshold_ms: Uint64
-) -> tuple[list[HeadVoteMessage], list[int]]:
-    """
-    Return messages for ``vote_slot`` received before ``receipt_threshold_ms``,
-    and indices of those votes that are resolved before ``resolution_threshold_ms``.
-    """
-    vote_messages: list[HeadVoteMessage] = []
-    support_indices: list[int] = []
-
-    for message in store.head_vote_messages.get(vote_slot, []):
-        data = message.data
-        message_root = hash_tree_root(message)
-        message_receipt_ms = store.head_vote_message_receipt_times[message_root]
-        # Include messages received before the receipt threshold
-        if message_receipt_ms < receipt_threshold_ms:
-            vote_messages.append(message)
-            supported_node = ForkChoiceNode(
-                root=data.beacon_block_root, payload_status=data.payload_status
-            )
-            # Record the indices of included messages whose votes resolve before the support threshold
-            resolution_time = get_vote_resolution_time(store, supported_node, message_receipt_ms)
-            if resolution_time < resolution_threshold_ms:
-                support_indices.append(len(vote_messages) - 1)
-
-    return vote_messages, support_indices
-```
-
 #### New `index_local_head_votes`
 
 ```python
@@ -337,12 +301,11 @@ def index_local_head_votes(
     """
     local_votes_by_declaration: dict[HeadVoteDeclaration, ACVote] = {}
     votes_by_validator: dict[XMSSPubkey, set[ACVote]] = {}
-    for message in store.head_vote_messages.get(slot, []):
-        vote = store.validated_head_votes[hash_tree_root(message)]
+    for vote in store.head_votes.get(slot, {}):
         declaration = HeadVoteDeclaration(
-            validator_index=message.validator_index,
-            beacon_block_root=message.data.beacon_block_root,
-            payload_status=message.data.payload_status,
+            validator_index=vote.validator_index,
+            beacon_block_root=vote.supported_node.root,
+            payload_status=vote.supported_node.payload_status,
         )
         local_votes_by_declaration[declaration] = vote
         votes_by_validator.setdefault(vote.pubkey, set()).add(vote)
@@ -459,25 +422,6 @@ def get_proposal_votes_for_head_choice(
     return declared_votes, declared_votes_supporting_heads, can_vote_before_deadline
 ```
 
-#### New `get_votes_from_messages`
-
-```python
-def get_votes_from_messages(
-    store: Store, vote_messages: Sequence[HeadVoteMessage], support_indices: Sequence[int]
-) -> tuple[set[ACVote], set[ACVote]]:
-    """
-    Return the votes of ``vote_messages`` and the subset at ``support_indices``.
-    """
-    votes: set[ACVote] = set()
-    support_votes: set[ACVote] = set()
-    for index, message in enumerate(vote_messages):
-        vote = store.validated_head_votes[hash_tree_root(message)]
-        votes.add(vote)
-        if index in support_indices:
-            support_votes.add(vote)
-    return votes, support_votes
-```
-
 #### New `get_ptc_ballots_by_cutoff`
 
 ```python
@@ -525,18 +469,26 @@ def get_merged_ptc_ballots(
 
 #### New `get_head_votes_by_cutoff`
 
+*Note*: Builds an AC view from the slot's votes using locally observed receipt
+and resolution times.
+
 ```python
 def get_head_votes_by_cutoff(
-    store: Store, slot: Slot, resolution_threshold_ms: Uint64
+    store: Store, slot: Slot, receipt_threshold_ms: Uint64, resolution_threshold_ms: Uint64
 ) -> tuple[set[ACVote], set[ACVote]]:
     """
-    Return all signed pool votes for ``slot`` and the subset resolved before the
-    resolution threshold.
+    Return the votes for ``slot`` received before ``receipt_threshold_ms``, and
+    the subset resolved before ``resolution_threshold_ms``.
     """
-    vote_messages, support_indices = get_head_vote_messages_by_cutoff(
-        store, slot, INFINITE_TIME_MS, resolution_threshold_ms
-    )
-    return get_votes_from_messages(store, vote_messages, support_indices)
+    votes: set[ACVote] = set()
+    support_votes: set[ACVote] = set()
+    for vote, receipt_time in store.head_votes.get(slot, {}).items():
+        if receipt_time < receipt_threshold_ms:
+            votes.add(vote)
+            resolution_time = get_vote_resolution_time(store, vote.supported_node, receipt_time)
+            if resolution_time < resolution_threshold_ms:
+                support_votes.add(vote)
+    return votes, support_votes
 ```
 
 #### New `get_equivocating_pubkeys`
@@ -1078,21 +1030,15 @@ def update_locks_and_confirmation(
     add_locks(store, fg_frame, locks)
 ```
 
-#### New `record_head_vote_message`
+#### New `record_head_vote`
 
 ```python
-def record_head_vote_message(store: Store, message: HeadVoteMessage, vote: ACVote) -> None:
+def record_head_vote(store: Store, vote: ACVote) -> None:
     """
-    Store the vote with its receipt time, authenticated key and opening.
+    Store the vote with the time it was first received.
     """
-    slot_pool = store.head_vote_messages.get(message.data.slot, [])
-    slot_pool.append(message)
-    store.head_vote_messages[message.data.slot] = slot_pool
-
-    # Add receipt time
-    message_root = hash_tree_root(message)
-    store.head_vote_message_receipt_times[message_root] = store.time_ms
-    store.validated_head_votes[message_root] = vote
+    pool = store.head_votes.setdefault(vote.slot, {})
+    pool.setdefault(vote, store.time_ms)
 ```
 
 ### `on_tick` helpers
@@ -1114,7 +1060,9 @@ def update_confirmation(store: Store, slot: Slot) -> None:
     support_cutoff_ms = (
         compute_time_at_slot_ms(store.genesis_time_ms, slot) + get_support_cutoff_ms()
     )
-    votes, support_votes = get_head_votes_by_cutoff(store, slot, support_cutoff_ms)
+    votes, support_votes = get_head_votes_by_cutoff(
+        store, slot, INFINITE_TIME_MS, support_cutoff_ms
+    )
     confirmed = get_confirmed_head(store, fg_frame.tree, votes, support_votes, slot)
 
     # Return if there is no confirmation

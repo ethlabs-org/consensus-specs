@@ -119,11 +119,9 @@ class Store:
     latest_confirmed: ForkChoiceNode
     saved_confirmations: dict[Slot, ForkChoiceNode]
     locks: set[ACLock]
-    head_vote_messages: dict[Slot, list[HeadVoteMessage]]
-    head_vote_message_receipt_times: dict[Root, Uint64]
-    validated_head_votes: dict[Root, ACVote]
+    head_votes: dict[Slot, dict[ACVote, Uint64]]
     prepared_head_vote: tuple[Slot, ForkChoiceNode] | None = None
-    pending_head_votes: list[tuple[HeadVoteMessage, ACVote]] = field(default_factory=list)
+    pending_head_votes: list[ACVote] = field(default_factory=list)
     ptc_ballots: dict[Slot, dict[PTCVoteDeclaration, Uint64]] = field(default_factory=dict)
 ```
 
@@ -165,9 +163,7 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         ),
         saved_confirmations={},
         locks=set(),
-        head_vote_messages={},
-        head_vote_message_receipt_times={},
-        validated_head_votes={},
+        head_votes={},
     )
 ```
 
@@ -214,9 +210,7 @@ def upgrade_store_to_eip8453(pre: pq.Store) -> Store:
         ),
         saved_confirmations={},
         locks=set(),
-        head_vote_messages={},
-        head_vote_message_receipt_times={},
-        validated_head_votes={},
+        head_votes={},
     )
 ```
 
@@ -420,20 +414,7 @@ def on_tick(store: Store, time_ms: Uint64) -> None:
     time_into_slot_ms = (time_ms - store.genesis_time_ms) % SLOT_DURATION_MS
     slot = compute_slot_at_time_ms(store.genesis_time_ms, time_ms)
     previous_slot = saturating_sub(slot, 1)
-    store.head_vote_messages = {
-        s: votes for s, votes in store.head_vote_messages.items() if s >= previous_slot
-    }
-    retained_roots = {
-        hash_tree_root(vote) for votes in store.head_vote_messages.values() for vote in votes
-    }
-    store.head_vote_message_receipt_times = {
-        root: time
-        for root, time in store.head_vote_message_receipt_times.items()
-        if root in retained_roots
-    }
-    store.validated_head_votes = {
-        root: vote for root, vote in store.validated_head_votes.items() if root in retained_roots
-    }
+    store.head_votes = {s: votes for s, votes in store.head_votes.items() if s >= previous_slot}
     store.ptc_ballots = {
         s: ballots for s, ballots in store.ptc_ballots.items() if s >= previous_slot
     }
@@ -445,11 +426,11 @@ def on_tick(store: Store, time_ms: Uint64) -> None:
 
     pending = store.pending_head_votes
     store.pending_head_votes = []
-    for message, vote in pending:
-        if message.data.slot > slot:
-            store.pending_head_votes.append((message, vote))
-        elif message.data.slot >= previous_slot:
-            record_head_vote_message(store, message, vote)
+    for vote in pending:
+        if vote.slot > slot:
+            store.pending_head_votes.append(vote)
+        elif vote.slot >= previous_slot:
+            record_head_vote(store, vote)
             get_ac_vote_head(store)
 
     if time_into_slot_ms == get_head_vote_due_ms():
@@ -660,30 +641,20 @@ def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
 
     state = get_block_state(store, data.beacon_block_root)
     assert message.validator_index < len(state.validators)
-    pubkey = state.validators[message.validator_index].pubkey
-    if early:
-        pool = store.pending_head_votes
-    else:
-        pool = [
-            (prior, store.validated_head_votes[hash_tree_root(prior)])
-            for prior in store.head_vote_messages.get(data.slot, [])
-        ]
-    previous = [
-        prior.data for prior, vote in pool if vote.pubkey == pubkey and vote.slot == data.slot
-    ]
-    if data in previous or len(previous) >= 2:
+    vote = get_ac_vote_from_message(state, message)
+    pool = store.pending_head_votes if early else store.head_votes.get(data.slot, {})
+    previous = [prior for prior in pool if prior.pubkey == vote.pubkey and prior.slot == vote.slot]
+    if vote in previous or len(previous) >= 2:
         return
     assert is_valid_head_vote_opening(state, message)
-    vote = get_ac_vote_from_message(state, message)
     snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
     if not has_ac_admission_seat(snapshots, dynasty, vote):
         return
     assert is_valid_head_vote_signature(state, message)
     if early:
-        store.pending_head_votes.append((message, vote))
+        store.pending_head_votes.append(vote)
         return
 
-    # Record the message
-    record_head_vote_message(store, message, vote)
+    record_head_vote(store, vote)
     get_ac_vote_head(store)
 ```

@@ -93,15 +93,13 @@ def get_ac_proposal(
     assert current_slot > GENESIS_SLOT
 
     fg_frame = get_fg_frame(store)
-    vote_messages, support_indices = get_head_vote_messages_by_cutoff(
+    # Build the view from P2P votes only
+    votes, support_votes = get_head_votes_by_cutoff(
         store,
         current_slot - 1,
         receipt_threshold_ms=INFINITE_TIME_MS,
         resolution_threshold_ms=INFINITE_TIME_MS,
     )
-
-    # Build the view from P2P messages only
-    votes, support_votes = get_votes_from_messages(store, vote_messages, support_indices)
     proposal_store = replace(store)
     unlock(proposal_store, fg_frame, current_slot - 1, votes, support_votes)
     ptc_ballots = get_ptc_ballots_by_cutoff(store, current_slot - 1)
@@ -120,13 +118,10 @@ def get_ac_proposal(
     if head.payload_status == PAYLOAD_STATUS_PENDING:
         head = ForkChoiceNode(root=head.root, payload_status=PAYLOAD_STATUS_EMPTY)
 
-    vote_indices = list(range(len(vote_messages)))
+    pool = list(store.head_votes.get(current_slot - 1, {}))  # In admission order
     declaration_limit = 4 * HEAD_VOTE_COMMITTEE_SIZE
-    if len(vote_indices) > declaration_limit:
+    if len(pool) > declaration_limit:
         snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
-        pool_votes = [
-            store.validated_head_votes[hash_tree_root(message)] for message in vote_messages
-        ]
         pubkeys_with_seats = {
             vote.pubkey
             for vote in votes
@@ -135,22 +130,19 @@ def get_ac_proposal(
             )
             > 0
         }
-        vote_indices.sort(
-            key=lambda vote_index: pool_votes[vote_index].pubkey not in pubkeys_with_seats
-        )
+        pool.sort(key=lambda vote: vote.pubkey not in pubkeys_with_seats)
 
     declarations = HeadVoteDeclarations()
     support_bits = HeadVoteSupportBits()
-    for vote_index in vote_indices[:declaration_limit]:
-        message = vote_messages[vote_index]
+    for vote in pool[:declaration_limit]:
         declarations.append(
             HeadVoteDeclaration(
-                validator_index=message.validator_index,
-                beacon_block_root=message.data.beacon_block_root,
-                payload_status=message.data.payload_status,
+                validator_index=vote.validator_index,
+                beacon_block_root=vote.supported_node.root,
+                payload_status=vote.supported_node.payload_status,
             )
         )
-        support_bits.append(Boolean(vote_index in support_indices))
+        support_bits.append(Boolean(vote in support_votes))
     ptc_declarations = PTCVoteDeclarations(data=sorted(ptc_ballots, key=hash_tree_root))
     return head, declarations, support_bits, ptc_declarations
 ```
@@ -191,13 +183,12 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         compute_time_at_slot_ms(store.genesis_time_ms, current_slot - 1) + get_view_freeze_ms()
     )
     # Local view
-    vote_messages, support_indices = get_head_vote_messages_by_cutoff(
+    votes, support_votes = get_head_votes_by_cutoff(
         store,
         current_slot - 1,
         receipt_threshold_ms=view_freeze_ms,
         resolution_threshold_ms=view_freeze_ms,
     )
-    votes, support_votes = get_votes_from_messages(store, vote_messages, support_indices)
     # Merge with the proposer view. An exact pool match is the same vote in both
     # views; the proposer view uses a conflicting vote only when the exact signed
     # vote is absent from the pool.
@@ -294,7 +285,7 @@ def get_head(store: Store) -> ForkChoiceNode:
         slot = current_slot - 1
 
     fg_frame = get_fg_frame(store)
-    votes, support_votes = get_head_votes_by_cutoff(store, slot, INFINITE_TIME_MS)
+    votes, support_votes = get_head_votes_by_cutoff(store, slot, INFINITE_TIME_MS, INFINITE_TIME_MS)
     # [New in EIP8453]
     ptc_ballots, _ = get_merged_ptc_ballots(store, fg_frame.tree, current_slot)
     head = get_head_in_tree(
