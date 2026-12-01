@@ -36,7 +36,6 @@
     - [New `compute_fast_lock_expiry`](#new-compute_fast_lock_expiry)
     - [Modified `should_extend_payload`](#modified-should_extend_payload)
     - [Modified `get_payload_status_tiebreaker`](#modified-get_payload_status_tiebreaker)
-    - [New `compute_ghost_head`](#new-compute_ghost_head)
     - [New `compute_head_walk_score`](#new-compute_head_walk_score)
     - [New `is_eligible_for_head_walk`](#new-is_eligible_for_head_walk)
     - [New `get_head_walk_anchor`](#new-get_head_walk_anchor)
@@ -44,7 +43,7 @@
     - [New `get_voter_subtree`](#new-get_voter_subtree)
     - [New `count_non_equivocating_support_seats`](#new-count_non_equivocating_support_seats)
     - [New `get_confirmed_head`](#new-get_confirmed_head)
-    - [New `compute_confirmed_lock`](#new-compute_confirmed_lock)
+    - [New `get_lock_path_candidates`](#new-get_lock_path_candidates)
     - [New `compute_fast_lock`](#new-compute_fast_lock)
     - [New `compute_slow_lock`](#new-compute_slow_lock)
   - [Store mutators](#store-mutators)
@@ -619,41 +618,6 @@ def get_payload_status_tiebreaker(
         return node.payload_status
 ```
 
-#### New `compute_ghost_head`
-
-```python
-def compute_ghost_head(
-    store: Store,
-    anchor: ForkChoiceNode,
-    tree: Sequence[ForkChoiceNode],
-    get_score: Callable[[ForkChoiceNode], Uint64],
-    is_eligible: Callable[[ForkChoiceNode], bool],
-    ptc_votes: set[PTCVoteDeclaration],
-) -> ForkChoiceNode:
-    """
-    Return the head reached by a GHOST walk from ``anchor``,
-    using the supplied scoring and eligibility functions, and the PTC votes
-    that decide the previous slot's payload.
-    """
-    head = anchor
-    while True:
-        eligible_children = [
-            child
-            for child in get_node_children(store, head)
-            if child in tree and is_eligible(child)
-        ]
-        if len(eligible_children) == 0:
-            return head
-        head = max(
-            eligible_children,
-            key=lambda child: (
-                get_score(child),
-                child.root,
-                get_payload_status_tiebreaker(store, child, ptc_votes),
-            ),
-        )
-```
-
 #### New `compute_head_walk_score`
 
 *Note*: Equivocating validators contribute their support to every node. The
@@ -758,19 +722,27 @@ def get_head_in_tree(
     ptc_votes: set[PTCVoteDeclaration],
 ) -> ForkChoiceNode:
     """
-    Return the head reached in the supplied viable subtree.
+    Return the head reached by a GHOST walk in the supplied viable subtree,
+    using the PTC votes that decide the previous slot's payload.
     """
-    anchor = get_head_walk_anchor(store, fg_frame)
-    return compute_ghost_head(
-        store=store,
-        anchor=anchor,
-        tree=viable_tree,
-        get_score=lambda node: compute_head_walk_score(store, votes, support_votes, slot, node),
-        is_eligible=lambda node: is_eligible_for_head_walk(
-            store, fg_frame, votes, support_votes, slot, node
-        ),
-        ptc_votes=ptc_votes,
-    )
+    head = get_head_walk_anchor(store, fg_frame)
+    while True:
+        eligible_children = [
+            child
+            for child in get_node_children(store, head)
+            if child in viable_tree
+            and is_eligible_for_head_walk(store, fg_frame, votes, support_votes, slot, child)
+        ]
+        if len(eligible_children) == 0:
+            return head
+        head = max(
+            eligible_children,
+            key=lambda child: (
+                compute_head_walk_score(store, votes, support_votes, slot, child),
+                child.root,
+                get_payload_status_tiebreaker(store, child, ptc_votes),
+            ),
+        )
 ```
 
 #### New `get_voter_subtree`
@@ -852,33 +824,29 @@ def get_confirmed_head(
     return get_deepest_node(store, candidates) if candidates else None
 ```
 
-#### New `compute_confirmed_lock`
+#### New `get_lock_path_candidates`
 
-*Note*: Computes the confirmed path and the lock as the deepest node in the
-confirmed path. Candidate nodes are selected from the FG frame, excluding
-genesis and nodes that conflict with the highest live lock.
+*Note*: Returns the nodes on the path to `confirmed` within the FG frame,
+excluding genesis and nodes that conflict with the highest live lock. A lock is
+the deepest candidate that passes its own test.
 
 ```python
-def compute_confirmed_lock(
+def get_lock_path_candidates(
     store: Store,
     tree: Sequence[ForkChoiceNode],
     highest_lock_node: ForkChoiceNode | None,
     confirmed: ForkChoiceNode,
-    test_predicate: Callable[[ForkChoiceNode], bool],
-) -> ForkChoiceNode | None:
+) -> set[ForkChoiceNode]:
     """
-    Return the deepest selected path node, or ``None``.
+    Return the path nodes that a lock may be on.
     """
-    path = {
+    return {
         node
         for node in tree
         if is_ancestor(store, confirmed, node)
         and store.blocks[node.root].slot > GENESIS_SLOT
         and not conflicts_with_lock(store, highest_lock_node, node)
-        and test_predicate(node)
     }
-
-    return get_deepest_node(store, path) if len(path) > 0 else None
 ```
 
 #### New `compute_fast_lock`
@@ -900,16 +868,13 @@ def compute_fast_lock(
     """
     Return the fast lock, or ``None``.
     """
-    return compute_confirmed_lock(
-        store=store,
-        tree=tree,
-        highest_lock_node=highest_lock_node,
-        confirmed=confirmed,
-        test_predicate=lambda node: (
-            count_non_equivocating_support_seats(store, votes, support_votes, slot, node)
-            >= HEAD_VOTE_FAST_LOCK_THRESHOLD
-        ),
-    )
+    path = {
+        node
+        for node in get_lock_path_candidates(store, tree, highest_lock_node, confirmed)
+        if count_non_equivocating_support_seats(store, votes, support_votes, slot, node)
+        >= HEAD_VOTE_FAST_LOCK_THRESHOLD
+    }
+    return get_deepest_node(store, path) if len(path) > 0 else None
 ```
 
 #### New `compute_slow_lock`
@@ -944,16 +909,12 @@ def compute_slow_lock(
     ):
         return None
 
-    slow_lock = compute_confirmed_lock(
-        store=store,
-        tree=tree,
-        highest_lock_node=highest_lock_node,
-        confirmed=confirmed,
-        test_predicate=lambda node: all(
-            is_ancestor(store, store.saved_confirmations[Slot(j)], node) for j in previous_slots
-        ),
-    )
-    return slow_lock
+    path = {
+        node
+        for node in get_lock_path_candidates(store, tree, highest_lock_node, confirmed)
+        if all(is_ancestor(store, store.saved_confirmations[Slot(j)], node) for j in previous_slots)
+    }
+    return get_deepest_node(store, path) if len(path) > 0 else None
 ```
 
 ### Store mutators

@@ -554,7 +554,24 @@ def test_confirmed_head_matches_majority_walk(spec, tree, non_equivocating_seats
     def has_majority(node):
         return 2 * score(node) > total
 
-    old_head = spec.compute_ghost_head(store, finalized, subtree, score, has_majority, set())
+    # The old confirmation walk: follow the highest-scoring majority child
+    old_head = finalized
+    while True:
+        children = [
+            child
+            for child in spec.get_node_children(store, old_head)
+            if child in subtree and has_majority(child)
+        ]
+        if len(children) == 0:
+            break
+        old_head = max(
+            children,
+            key=lambda child: (
+                score(child),
+                child.root,
+                spec.get_payload_status_tiebreaker(store, child, set()),
+            ),
+        )
     old_head = old_head if has_majority(old_head) else None
     expected_head = finalized if expected == "finalized" else nodes.get(expected)
     assert (
