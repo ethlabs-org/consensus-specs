@@ -161,14 +161,12 @@ def get_ac_proposal(
 ### New `get_ac_vote_head`
 
 *Note*: Prepares the head once
-[`get_proposal_votes_for_head_choice`](./fork-choice/available-chain.md#new-get_proposal_votes_for_head_choice)
-and
-[`get_merged_ptc_votes`](./fork-choice/available-chain.md#new-get_merged_ptc_votes)
-report ready, or at the head-vote deadline without requiring readiness. Returns
-`None` before readiness or after a missed deadline. The prepared result remains
-stable for the slot. Merges the frozen local P2P view with views from current
-slot proposals, then walks the voter's viable subtree, falling back to the full
-FG tree if that subtree is empty.
+[`is_vote_ready`](./fork-choice/available-chain.md#new-is_vote_ready) holds, or
+at the head-vote deadline without requiring readiness. Returns `None` before
+readiness or after a missed deadline. The prepared result remains stable for the
+slot. Merges the frozen local P2P view with views from current slot proposals,
+then walks the voter's viable subtree, falling back to the full FG tree if that
+subtree is empty.
 
 ```python
 def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
@@ -179,32 +177,13 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
     if elapsed > get_head_vote_due_ms():
         return None
     fg_frame = get_fg_frame(store)
-    declared_votes, declared_votes_supporting_heads, can_vote_before_deadline = (
-        get_proposal_votes_for_head_choice(store, fg_frame.tree, current_slot)
-    )
-    # [New in EIP8453]
-    ptc_votes, ptc_ready = get_merged_ptc_votes(store, fg_frame.tree, current_slot)
-    if elapsed < get_head_vote_due_ms() and not (can_vote_before_deadline and ptc_ready):
+    if elapsed < get_head_vote_due_ms() and not is_vote_ready(store, fg_frame.tree, current_slot):
         return None
 
     if current_slot == GENESIS_SLOT:
         store.prepared_head_vote = (current_slot, fg_frame.finalized_node)
         return fg_frame.finalized_node
-    view_freeze_ms = (
-        compute_time_at_slot_ms(store.genesis_time_ms, current_slot - 1) + get_view_freeze_ms()
-    )
-    # Local view
-    votes, support_votes = get_head_votes_by_cutoff(
-        store,
-        current_slot - 1,
-        receipt_threshold_ms=view_freeze_ms,
-        resolution_threshold_ms=view_freeze_ms,
-    )
-    # Merge with the proposer view. An exact pool match is the same vote in both
-    # views; the proposer view uses a conflicting vote only when the exact signed
-    # vote is absent from the pool.
-    votes |= declared_votes
-    support_votes |= declared_votes_supporting_heads
+    votes, support_votes = get_merged_head_votes(store, fg_frame.tree, current_slot)
     unlock(store, fg_frame, current_slot - 1, votes, support_votes)
 
     voter_tree = get_voter_subtree(store, fg_frame.tree, current_slot)
@@ -219,7 +198,7 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         support_votes=support_votes,
         slot=current_slot - 1,
         # [New in EIP8453]
-        ptc_votes=ptc_votes,
+        ptc_votes=get_merged_ptc_votes(store, fg_frame.tree, current_slot),
     )
 
     # Current-slot votes name the block without deciding its payload.
@@ -298,7 +277,7 @@ def get_head(store: Store) -> ForkChoiceNode:
     fg_frame = get_fg_frame(store)
     votes, support_votes = get_head_votes_by_cutoff(store, slot, INFINITE_TIME_MS, INFINITE_TIME_MS)
     # [New in EIP8453]
-    ptc_votes, _ = get_merged_ptc_votes(store, fg_frame.tree, current_slot)
+    ptc_votes = get_merged_ptc_votes(store, fg_frame.tree, current_slot)
     head = get_head_in_tree(
         store=store,
         fg_frame=fg_frame,

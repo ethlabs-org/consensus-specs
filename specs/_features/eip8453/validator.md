@@ -325,21 +325,18 @@ A validator on the head vote committee of `slot` creates, signs and broadcasts a
 
 Every node attempts `get_ac_vote_head(store)` after block, payload and head-vote
 receipts and at `get_head_vote_due_ms()` into the slot, even if none of its
-validators belongs to the head vote committee. To prepare early, the node needs
-a vote for every declaration across current-slot proposals in the FG tree (see
-[`get_vote_for_declaration`](./fork-choice/available-chain.md#new-get_vote_for_declaration)).
-[`get_proposal_votes_for_head_choice`](./fork-choice/available-chain.md#new-get_proposal_votes_for_head_choice)
-also requires at least one proposal to set support bits only on declarations
-whose votes satisfy
-[`can_support_declared_head`](./fork-choice/available-chain.md#new-can_support_declared_head).
-At the deadline the node prepares with the votes it has for declarations.
-Preparation caches one head per slot and unlocks using the frozen local view
-merged with current proposals. When a new prepared head becomes available,
-assigned validators immediately sign, process locally and broadcast their vote
-once. Unselected validators do not sign, self-admit or emit a vote. Repeated
-requests in the same slot return the prepared head without unlocking again. A
-`None` result means preparation is not ready yet or the deadline was missed. A
-validator must never sign two different head votes for one slot.
+validators belongs to the head vote committee. To prepare early,
+[`is_vote_ready`](./fork-choice/available-chain.md#new-is_vote_ready) must hold:
+the node needs a vote for every declaration across current-slot proposals in the
+FG tree, and at least one proposal must set support bits only on heads the node
+can support. At the deadline the node prepares with the votes it has for
+declarations. Preparation caches one head per slot and unlocks using the frozen
+local view merged with current proposals. When a new prepared head becomes
+available, assigned validators immediately sign, process locally and broadcast
+their vote once. Unselected validators do not sign, self-admit or emit a vote.
+Repeated requests in the same slot return the prepared head without unlocking
+again. A `None` result means preparation is not ready yet or the deadline was
+missed. A validator must never sign two different head votes for one slot.
 
 #### Head vote data
 

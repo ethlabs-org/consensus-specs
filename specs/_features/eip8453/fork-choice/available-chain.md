@@ -40,11 +40,13 @@
   - [New `is_eligible_for_head_walk`](#new-is_eligible_for_head_walk)
   - [New `get_head_in_tree`](#new-get_head_in_tree)
 - [Voter's merged view](#voters-merged-view)
-  - [New `index_local_head_votes`](#new-index_local_head_votes)
+  - [New `get_slot_proposals`](#new-get_slot_proposals)
   - [New `get_vote_for_declaration`](#new-get_vote_for_declaration)
   - [New `can_support_declared_head`](#new-can_support_declared_head)
-  - [New `get_proposal_votes_for_head_choice`](#new-get_proposal_votes_for_head_choice)
+  - [New `get_ptc_votes_for_declaration`](#new-get_ptc_votes_for_declaration)
+  - [New `get_merged_head_votes`](#new-get_merged_head_votes)
   - [New `get_merged_ptc_votes`](#new-get_merged_ptc_votes)
+  - [New `is_vote_ready`](#new-is_vote_ready)
   - [New `get_voter_subtree`](#new-get_voter_subtree)
 - [Confirmation and new locks](#confirmation-and-new-locks)
   - [New `get_confirmed_head`](#new-get_confirmed_head)
@@ -703,172 +705,194 @@ def get_head_in_tree(
 
 ## Voter's merged view
 
-### New `index_local_head_votes`
+### New `get_slot_proposals`
 
 ```python
-def index_local_head_votes(
-    store: Store, slot: Slot
-) -> tuple[dict[HeadVoteDeclaration, ACVote], dict[XMSSPubkey, list[ACVote]]]:
+def get_slot_proposals(
+    store: Store, tree: Sequence[ForkChoiceNode], slot: Slot
+) -> Sequence[BeaconBlock]:
     """
-    Index the slot's authenticated votes by exact declaration and by signing key.
+    Return the blocks of ``slot`` in ``tree``.
     """
-    if slot not in store.head_votes:
-        return {}, {}
-    local_votes_by_declaration: dict[HeadVoteDeclaration, ACVote] = {}
-    votes_by_validator: dict[XMSSPubkey, list[ACVote]] = {}
-    for vote in store.head_votes[slot]:
-        declaration = HeadVoteDeclaration(
-            validator_index=vote.validator_index,
-            beacon_block_root=vote.supported_node.root,
-            payload_status=vote.supported_node.payload_status,
-        )
-        local_votes_by_declaration[declaration] = vote
-        if vote.pubkey not in votes_by_validator:
-            votes_by_validator[vote.pubkey] = []
-        votes_by_validator[vote.pubkey].append(vote)
-    conflicting_votes_by_validator = {
-        pubkey: votes for pubkey, votes in votes_by_validator.items() if len(votes) == 2
-    }
-    return local_votes_by_declaration, conflicting_votes_by_validator
+    roots = {node.root for node in tree if store.blocks[node.root].slot == slot}
+    return [store.blocks[root] for root in roots]
 ```
 
 ### New `get_vote_for_declaration`
 
+*Note*: A declaration is not evidence that the validator signed the vote it
+names. The voter takes the vote only if it holds that vote, or holds two votes
+by the validator, which prove it equivocated.
+
 ```python
 def get_vote_for_declaration(
-    store: Store,
-    declaration: HeadVoteDeclaration,
-    local_votes_by_declaration: dict[HeadVoteDeclaration, ACVote],
-    conflicting_votes_by_validator: dict[XMSSPubkey, list[ACVote]],
+    store: Store, vote_slot: Slot, declaration: HeadVoteDeclaration
 ) -> ACVote | None:
-    if declaration in local_votes_by_declaration:
-        return local_votes_by_declaration[declaration]
-
-    root = declaration.beacon_block_root
-    if root not in store.block_states:
+    """
+    Return the vote that ``declaration`` names if this node holds it. If the
+    validator equivocated, return its vote for the declared head instead.
+    Otherwise return ``None``.
+    """
+    if vote_slot not in store.head_votes:
         return None
-    validators = store.block_states[root].validators
-    if declaration.validator_index >= len(validators):
+    declared_head = ForkChoiceNode(
+        root=declaration.beacon_block_root, payload_status=declaration.payload_status
+    )
+    validator_votes = [
+        vote
+        for vote in store.head_votes[vote_slot]
+        if vote.validator_index == declaration.validator_index
+    ]
+    for vote in validator_votes:
+        if vote.supported_node == declared_head:
+            return vote
+    # The pool keeps at most two votes per validator and slot
+    if len(validator_votes) < 2:
         return None
-    pubkey = validators[declaration.validator_index].pubkey
-    if pubkey not in conflicting_votes_by_validator:
-        return None
-
-    # Both conflicting votes share the slot, key, index and secret.
-    signed_vote = conflicting_votes_by_validator[pubkey][0]
+    # An equivocator's votes share the slot, signing key, index and secret
+    held_vote = validator_votes[0]
     return ACVote(
-        slot=signed_vote.slot,
-        pubkey=pubkey,
-        supported_node=ForkChoiceNode(root=root, payload_status=declaration.payload_status),
-        validator_index=signed_vote.validator_index,
-        secret=signed_vote.secret,
+        slot=held_vote.slot,
+        pubkey=held_vote.pubkey,
+        supported_node=declared_head,
+        validator_index=held_vote.validator_index,
+        secret=held_vote.secret,
     )
 ```
 
 ### New `can_support_declared_head`
 
 ```python
-def can_support_declared_head(
-    store: Store, tree: Sequence[ForkChoiceNode], vote: ACVote, have_signed_vote: bool
-) -> bool:
+def can_support_declared_head(store: Store, tree: Sequence[ForkChoiceNode], vote: ACVote) -> bool:
+    """
+    Return ``True`` if ``tree`` holds the head of ``vote`` and the head's slot and
+    payload status are valid for the vote, as admission checks for a signed vote.
+    """
     head = vote.supported_node
     if head not in tree:
         return False
-    if have_signed_vote:
-        return True  # Admission already checked this head's slot and payload status.
     head_slot = store.blocks[head.root].slot
-    return head_slot <= vote.slot and (head_slot == vote.slot) == (
-        head.payload_status == PAYLOAD_STATUS_PENDING
-    )
+    if head_slot == vote.slot:
+        return head.payload_status == PAYLOAD_STATUS_PENDING
+    return head_slot < vote.slot and head.payload_status != PAYLOAD_STATUS_PENDING
 ```
 
-### New `get_proposal_votes_for_head_choice`
-
-Each proposal declares votes from the preceding slot. Before the deadline, the
-receiver needs a vote for every declaration across all proposals. At least one
-proposal must also have support for every head whose support bit it sets. A
-timely vote held by the proposer can fall outside the receiver's admission
-window. In that case the receiver can wait until the head-vote deadline even if
-it received the declared message.
+### New `get_ptc_votes_for_declaration`
 
 ```python
-def get_proposal_votes_for_head_choice(
+def get_ptc_votes_for_declaration(
+    store: Store, vote_slot: Slot, declaration: PTCVoteDeclaration
+) -> set[PTCVoteDeclaration]:
+    """
+    Return the held PTC vote that ``declaration`` names, or both held votes of
+    its validator if it equivocated, or the empty set.
+    """
+    pool_votes = get_ptc_votes_by_cutoff(store, vote_slot)
+    if declaration in pool_votes:
+        return {declaration}
+    validator_votes = {
+        vote for vote in pool_votes if vote.validator_index == declaration.validator_index
+    }
+    # The pool keeps at most two votes per validator and slot
+    if len(validator_votes) == 2:
+        return validator_votes
+    return set()
+```
+
+### New `get_merged_head_votes`
+
+*Note*: Merges the voter's frozen local view with the votes declared by
+current-slot proposals. A held vote is the same element in both views.
+
+```python
+def get_merged_head_votes(
     store: Store, tree: Sequence[ForkChoiceNode], slot: Slot
-) -> tuple[set[ACVote], set[ACVote], bool]:
-    if slot == GENESIS_SLOT:
-        return set(), set(), False
-    proposals = [
-        store.blocks[root]
-        for root in {node.root for node in tree}
-        if store.blocks[root].slot == slot
-    ]
+) -> tuple[set[ACVote], set[ACVote]]:
+    """
+    Return the votes of the slot before ``slot`` received before its view
+    freeze, plus the votes declared by proposals of ``slot`` in ``tree``. The
+    second set holds the support: local votes resolved before the freeze, and
+    declared votes whose support bit is set and whose head ``tree`` can support.
+    """
     vote_slot = Slot(slot - 1)
-    local_votes_by_declaration, conflicting_votes_by_validator = index_local_head_votes(
-        store, vote_slot
+    view_freeze_ms = (
+        compute_time_at_slot_ms(store.genesis_time_ms, vote_slot) + get_view_freeze_ms()
     )
-    declared_votes: set[ACVote] = set()
-    declared_votes_supporting_heads: set[ACVote] = set()
-    have_votes_for_all_declarations = True
-    some_proposal_has_all_requested_support = False
-    for proposal in proposals:
-        proposal_has_all_requested_support = True
+    votes, support_votes = get_head_votes_by_cutoff(
+        store, vote_slot, view_freeze_ms, view_freeze_ms
+    )
+    for proposal in get_slot_proposals(store, tree, slot):
         for declaration, support_requested in zip(
             proposal.body.head_vote_declarations, proposal.body.head_vote_support_bits, strict=True
         ):
-            vote = get_vote_for_declaration(
-                store,
-                declaration,
-                local_votes_by_declaration,
-                conflicting_votes_by_validator,
-            )
+            vote = get_vote_for_declaration(store, vote_slot, declaration)
             if vote is None:
-                have_votes_for_all_declarations = False
-            else:
-                declared_votes.add(vote)
-            if support_requested:
-                if vote is not None and can_support_declared_head(
-                    store, tree, vote, declaration in local_votes_by_declaration
-                ):
-                    declared_votes_supporting_heads.add(vote)
-                else:
-                    proposal_has_all_requested_support = False
-        some_proposal_has_all_requested_support |= proposal_has_all_requested_support
-    can_vote_before_deadline = (
-        have_votes_for_all_declarations and some_proposal_has_all_requested_support
-    )
-    return declared_votes, declared_votes_supporting_heads, can_vote_before_deadline
+                continue
+            votes.add(vote)
+            if support_requested and can_support_declared_head(store, tree, vote):
+                support_votes.add(vote)
+    return votes, support_votes
 ```
 
 ### New `get_merged_ptc_votes`
 
-Start with the previous slot's frozen votes. Add locally verified votes matching
-declarations from any current-slot proposal, even if received late. For a
-missing match, two conflicting votes from the validator suffice instead. The
-view is ready when every declaration has one of these forms of evidence.
+*Note*: Starts with the previous slot's frozen PTC votes and adds the votes for
+the declarations of current-slot proposals, even if received late.
 
 ```python
 def get_merged_ptc_votes(
     store: Store, tree: Sequence[ForkChoiceNode], slot: Slot
-) -> tuple[set[PTCVoteDeclaration], bool]:
+) -> set[PTCVoteDeclaration]:
+    """
+    Return the PTC votes of the slot before ``slot`` received before its view
+    freeze, plus the votes for the declarations of proposals of ``slot`` in
+    ``tree``.
+    """
+    vote_slot = Slot(slot - 1)
+    view_freeze_ms = (
+        compute_time_at_slot_ms(store.genesis_time_ms, vote_slot) + get_view_freeze_ms()
+    )
+    votes = get_ptc_votes_by_cutoff(store, vote_slot, view_freeze_ms)
+    for proposal in get_slot_proposals(store, tree, slot):
+        for declaration in proposal.body.ptc_vote_declarations:
+            votes |= get_ptc_votes_for_declaration(store, vote_slot, declaration)
+    return votes
+```
+
+### New `is_vote_ready`
+
+*Note*: Each proposal declares votes from the preceding slot. Before the
+head-vote due, the voter needs a vote for every head and PTC declaration across
+all proposals. At least one proposal must also set support bits only on heads
+the voter can support. A timely vote held by the proposer can fall outside the
+voter's admission window. In that case the voter can wait until the head-vote
+due even if it received the declared message.
+
+```python
+def is_vote_ready(store: Store, tree: Sequence[ForkChoiceNode], slot: Slot) -> bool:
+    """
+    Return ``True`` if the voter in ``slot`` may vote before the head-vote due.
+    """
     if slot == GENESIS_SLOT:
-        return set(), True
-    held = get_ptc_votes_by_cutoff(store, slot - 1)
-    freeze_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot - 1) + get_view_freeze_ms()
-    declared = {
-        vote
-        for node in tree
-        if store.blocks[node.root].slot == slot
-        for vote in store.blocks[node.root].body.ptc_vote_declarations
-    }
-    votes = get_ptc_votes_by_cutoff(store, slot - 1, freeze_ms) | (declared & held)
-    ready = True
-    for missing in declared - held:
-        evidence = {vote for vote in held if vote.validator_index == missing.validator_index}
-        if len(evidence) == 2:
-            votes |= evidence
-        else:
-            ready = False
-    return votes, ready
+        return False
+    vote_slot = Slot(slot - 1)
+    has_supported_proposal = False
+    for proposal in get_slot_proposals(store, tree, slot):
+        for declaration in proposal.body.ptc_vote_declarations:
+            if len(get_ptc_votes_for_declaration(store, vote_slot, declaration)) == 0:
+                return False
+        supports_all_requested_heads = True
+        for declaration, support_requested in zip(
+            proposal.body.head_vote_declarations, proposal.body.head_vote_support_bits, strict=True
+        ):
+            vote = get_vote_for_declaration(store, vote_slot, declaration)
+            if vote is None:
+                return False
+            if support_requested and not can_support_declared_head(store, tree, vote):
+                supports_all_requested_heads = False
+        if supports_all_requested_heads:
+            has_supported_proposal = True
+    return has_supported_proposal
 ```
 
 ### New `get_voter_subtree`
