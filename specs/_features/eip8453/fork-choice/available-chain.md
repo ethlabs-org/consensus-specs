@@ -18,7 +18,7 @@
     - [New `ACVote`](#new-acvote)
     - [New `get_ac_vote_from_message`](#new-get_ac_vote_from_message)
     - [New `get_ac_snapshots_and_dynasty`](#new-get_ac_snapshots_and_dynasty)
-    - [New `has_ac_admission_seat`](#new-has_ac_admission_seat)
+    - [New `has_ac_seat`](#new-has_ac_seat)
     - [New `count_head_vote_seats`](#new-count_head_vote_seats)
     - [New `get_node_receipt_time`](#new-get_node_receipt_time)
     - [New `get_vote_resolution_time`](#new-get_vote_resolution_time)
@@ -199,14 +199,14 @@ def get_ac_snapshots_and_dynasty(store: Store) -> tuple[ACSnapshots, Dynasty]:
     return state.ac_snapshots, state.dynasty
 ```
 
-#### New `has_ac_admission_seat`
+#### New `has_ac_seat`
 
 Check the local current and previous lotteries for a vote from a signed message,
 which has one opening. A previous-only winner can propagate without contributing
 to a current tally.
 
 ```python
-def has_ac_admission_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: ACVote) -> bool:
+def has_ac_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: ACVote) -> bool:
     current_dynasty_seat_count = compute_ac_seat_count(
         snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
     )
@@ -298,16 +298,20 @@ def index_local_head_votes(
     """
     Index the slot's authenticated votes by exact declaration and by signing key.
     """
+    if slot not in store.head_votes:
+        return {}, {}
     local_votes_by_declaration: dict[HeadVoteDeclaration, ACVote] = {}
     votes_by_validator: dict[XMSSPubkey, set[ACVote]] = {}
-    for vote in store.head_votes.get(slot, {}):
+    for vote in store.head_votes[slot]:
         declaration = HeadVoteDeclaration(
             validator_index=vote.validator_index,
             beacon_block_root=vote.supported_node.root,
             payload_status=vote.supported_node.payload_status,
         )
         local_votes_by_declaration[declaration] = vote
-        votes_by_validator.setdefault(vote.pubkey, set()).add(vote)
+        if vote.pubkey not in votes_by_validator:
+            votes_by_validator[vote.pubkey] = set()
+        votes_by_validator[vote.pubkey].add(vote)
     conflicting_votes_by_validator = {
         pubkey: votes for pubkey, votes in votes_by_validator.items() if len(votes) == 2
     }
@@ -427,9 +431,9 @@ def get_proposal_votes_for_head_choice(
 def get_ptc_votes_by_cutoff(
     store: Store, slot: Slot, receipt_threshold_ms: Uint64 = INFINITE_TIME_MS
 ) -> set[PTCVoteDeclaration]:
-    return {
-        vote for vote, time in store.ptc_votes.get(slot, {}).items() if time < receipt_threshold_ms
-    }
+    if slot not in store.ptc_votes:
+        return set()
+    return {vote for vote, time in store.ptc_votes[slot].items() if time < receipt_threshold_ms}
 ```
 
 #### New `get_merged_ptc_votes`
@@ -479,7 +483,9 @@ def get_head_votes_by_cutoff(
     """
     votes: set[ACVote] = set()
     support_votes: set[ACVote] = set()
-    for vote, receipt_time in store.head_votes.get(slot, {}).items():
+    if slot not in store.head_votes:
+        return votes, support_votes
+    for vote, receipt_time in store.head_votes[slot].items():
         if receipt_time < receipt_threshold_ms:
             votes.add(vote)
             resolution_time = get_vote_resolution_time(store, vote.supported_node, receipt_time)
@@ -1030,8 +1036,11 @@ def record_head_vote(store: Store, vote: ACVote) -> None:
     """
     Store the vote with the time it was first received.
     """
-    slot_pool = store.head_votes.setdefault(vote.slot, {})
-    slot_pool.setdefault(vote, store.time_ms)
+    if vote.slot not in store.head_votes:
+        store.head_votes[vote.slot] = {}
+    slot_pool = store.head_votes[vote.slot]
+    if vote not in slot_pool:
+        slot_pool[vote] = store.time_ms
 ```
 
 ### `on_tick` helpers

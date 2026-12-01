@@ -119,7 +119,10 @@ def get_ac_proposal(
         head = ForkChoiceNode(root=head.root, payload_status=PAYLOAD_STATUS_EMPTY)
 
     # In admission order
-    pool_votes = list(store.head_votes.get(current_slot - 1, {}))
+    if current_slot - 1 in store.head_votes:
+        pool_votes = list(store.head_votes[current_slot - 1])
+    else:
+        pool_votes = []
     vote_indices = list(range(len(pool_votes)))
     declaration_limit = 4 * HEAD_VOTE_COMMITTEE_SIZE
     if len(vote_indices) > declaration_limit:

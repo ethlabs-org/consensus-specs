@@ -1857,9 +1857,9 @@ def process_fg_rewards(
             continue
         positions = current_positions if age == 0 else get_fg_duty_positions(state, voting_slot)
         for index in indices:
-            pos = positions.get(index)
-            if pos is None or state.validators[index].slashed:
+            if index not in positions or state.validators[index].slashed:
                 continue
+            pos = positions[index]
             flags = row.flags[pos]
             if data.target == row.target and not (
                 has_flag(flags, ACTIVITY_FLAG_INDEX) or has_flag(flags, PROGRESS_FLAG_INDEX)
@@ -1890,8 +1890,8 @@ def process_fg_rewards(
                     or (component == FINALITY_FLAG_INDEX and data.finality == current.finality)
                 ):
                     state.rewarded_flags[index] |= flags
-                    current_pos = current_positions.get(index)
-                    if current_pos is not None:
+                    if index in current_positions:
+                        current_pos = current_positions[index]
                         current.flags[current_pos] |= flags
     if proposer_reward > 0:
         increase_balance(state, get_beacon_proposer_index(state), proposer_reward)

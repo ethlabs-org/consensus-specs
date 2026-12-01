@@ -435,13 +435,11 @@ state has finalized it. Otherwise it offers the newest pending justification of
 ```python
 def is_finality_pair_permitted(record: FinalitySigningRecord, checkpoint: HeightCheckpoint) -> bool:
     height, root = checkpoint.height, checkpoint.root
-    previous_target = record.targets.get(height)
-    if previous_target is not None and previous_target != root:
+    if height in record.targets and record.targets[height] != root:
         return False
-    if record.timeouts.get(height):
+    if height in record.timeouts:
         return False
-    lock = record.finality_locks.get(height)
-    return lock is None or lock == root
+    return height not in record.finality_locks or record.finality_locks[height] == root
 ```
 
 ```python
@@ -471,15 +469,13 @@ def get_height_vote(
     height, root = target.height, target.root
     if height == 0 or root == Root():
         return None
-    lock = record.finality_locks.get(height)
-    if lock is not None and lock != root:
+    if height in record.finality_locks and record.finality_locks[height] != root:
         return None
-    previous_target = record.targets.get(height)
-    if previous_target is not None and previous_target == root:
+    if height in record.targets and record.targets[height] == root:
         return None
-    if root in record.timeouts.get(height, set()):
+    if height in record.timeouts and root in record.timeouts[height]:
         return None
-    return target.copy(), previous_target is not None
+    return target.copy(), height in record.targets
 ```
 
 ##### Construct data

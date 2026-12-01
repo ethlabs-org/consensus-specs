@@ -358,7 +358,9 @@ prove an equivocation, with the time each was first received.
 
 ```python
 def record_ptc_message(store: Store, message: PayloadAttestationMessage) -> None:
-    pool = store.ptc_votes.setdefault(message.data.slot, {})
+    if message.data.slot not in store.ptc_votes:
+        store.ptc_votes[message.data.slot] = {}
+    pool = store.ptc_votes[message.data.slot]
     vote = PTCVoteDeclaration(
         validator_index=message.validator_index,
         beacon_block_root=message.data.beacon_block_root,
@@ -366,8 +368,8 @@ def record_ptc_message(store: Store, message: PayloadAttestationMessage) -> None
         blob_data_available=message.data.blob_data_available,
     )
     previous = [prior for prior in pool if prior.validator_index == vote.validator_index]
-    if len(previous) < 2:
-        pool.setdefault(vote, store.time_ms)
+    if len(previous) < 2 and vote not in pool:
+        pool[vote] = store.time_ms
 ```
 
 #### New `record_block_receipt_time`
@@ -640,13 +642,18 @@ def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
     state = get_block_state(store, data.beacon_block_root)
     assert message.validator_index < len(state.validators)
     vote = get_ac_vote_from_message(state, message)
-    pool = store.pending_head_votes if early else store.head_votes.get(data.slot, {})
+    if early:
+        pool = store.pending_head_votes
+    elif data.slot in store.head_votes:
+        pool = store.head_votes[data.slot]
+    else:
+        pool = {}
     previous = [prior for prior in pool if prior.pubkey == vote.pubkey and prior.slot == vote.slot]
     if vote in previous or len(previous) >= 2:
         return
     assert is_valid_head_vote_opening(state, message)
     snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
-    if not has_ac_admission_seat(snapshots, dynasty, vote):
+    if not has_ac_seat(snapshots, dynasty, vote):
         return
     assert is_valid_head_vote_signature(state, message)
     if early:
