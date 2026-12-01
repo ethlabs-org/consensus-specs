@@ -30,7 +30,6 @@
     - [New `get_merged_ptc_votes`](#new-get_merged_ptc_votes)
     - [New `get_head_votes_by_cutoff`](#new-get_head_votes_by_cutoff)
     - [New `get_equivocating_pubkeys`](#new-get_equivocating_pubkeys)
-    - [New `get_viable_ancestor`](#new-get_viable_ancestor)
     - [New `get_live_locks`](#new-get_live_locks)
     - [New `get_highest_live_lock_node`](#new-get_highest_live_lock_node)
     - [New `conflicts_with_lock`](#new-conflicts_with_lock)
@@ -283,14 +282,14 @@ def get_vote_resolution_time(store: Store, vote: ACVote) -> Uint64:
 ```python
 def index_local_head_votes(
     store: Store, slot: Slot
-) -> tuple[dict[HeadVoteDeclaration, ACVote], dict[XMSSPubkey, set[ACVote]]]:
+) -> tuple[dict[HeadVoteDeclaration, ACVote], dict[XMSSPubkey, list[ACVote]]]:
     """
     Index the slot's authenticated votes by exact declaration and by signing key.
     """
     if slot not in store.head_votes:
         return {}, {}
     local_votes_by_declaration: dict[HeadVoteDeclaration, ACVote] = {}
-    votes_by_validator: dict[XMSSPubkey, set[ACVote]] = {}
+    votes_by_validator: dict[XMSSPubkey, list[ACVote]] = {}
     for vote in store.head_votes[slot]:
         declaration = HeadVoteDeclaration(
             validator_index=vote.validator_index,
@@ -299,8 +298,8 @@ def index_local_head_votes(
         )
         local_votes_by_declaration[declaration] = vote
         if vote.pubkey not in votes_by_validator:
-            votes_by_validator[vote.pubkey] = set()
-        votes_by_validator[vote.pubkey].add(vote)
+            votes_by_validator[vote.pubkey] = []
+        votes_by_validator[vote.pubkey].append(vote)
     conflicting_votes_by_validator = {
         pubkey: votes for pubkey, votes in votes_by_validator.items() if len(votes) == 2
     }
@@ -314,7 +313,7 @@ def get_vote_for_declaration(
     store: Store,
     declaration: HeadVoteDeclaration,
     local_votes_by_declaration: dict[HeadVoteDeclaration, ACVote],
-    conflicting_votes_by_validator: dict[XMSSPubkey, set[ACVote]],
+    conflicting_votes_by_validator: dict[XMSSPubkey, list[ACVote]],
 ) -> ACVote | None:
     if declaration in local_votes_by_declaration:
         return local_votes_by_declaration[declaration]
@@ -330,7 +329,7 @@ def get_vote_for_declaration(
         return None
 
     # Both conflicting votes share the slot, key, index and secret.
-    signed_vote = next(iter(conflicting_votes_by_validator[pubkey]))
+    signed_vote = conflicting_votes_by_validator[pubkey][0]
     return ACVote(
         slot=signed_vote.slot,
         pubkey=pubkey,
@@ -503,27 +502,13 @@ def get_equivocating_pubkeys(votes: set[ACVote]) -> set[XMSSPubkey]:
     return equivocating
 ```
 
-#### New `get_viable_ancestor`
-
-*Note*: `node` is in the finalized node's subtree, the store always holds a
-viable head there, and `get_viable_subtree` keeps every ancestor of a viable
-head, so the finalized node is always among `ancestors`.
-
-```python
-def get_viable_ancestor(
-    store: Store, viable_tree: Sequence[ForkChoiceNode], node: ForkChoiceNode
-) -> ForkChoiceNode:
-    """
-    Return the deepest ancestor in the viable subtree.
-    """
-    ancestors = {ancestor for ancestor in viable_tree if is_ancestor(store, node, ancestor)}
-    return get_deepest_node(store, ancestors)
-```
-
 #### New `get_live_locks`
 
 *Note*: Every lock read uses its viable ancestor. Lock updates store this
-ancestor so that a later change to the FG frame cannot restore the old node.
+ancestor so that a later change to the FG frame cannot restore the old node. A
+live lock's node is in the finalized node's subtree, the store always holds a
+viable head there, and `get_viable_subtree` keeps every ancestor of a viable
+head, so the finalized node is always among `viable_ancestors`.
 
 ```python
 def get_live_locks(store: Store, fg_frame: FGFrame) -> set[ACLock]:
@@ -531,17 +516,23 @@ def get_live_locks(store: Store, fg_frame: FGFrame) -> set[ACLock]:
     Return unexpired locks in the frame, each moved to its viable ancestor.
     """
     viable_tree = get_viable_subtree(store, fg_frame, fg_frame.tree)
-    return {
-        ACLock(
-            node=get_viable_ancestor(store, viable_tree, lock.node),
-            vote_slot=lock.vote_slot,
-            fast=lock.fast,
-            expiry_slot=lock.expiry_slot,
-        )
-        for lock in store.locks
-        if lock.node in fg_frame.tree
-        and store.time_ms < compute_time_at_slot_ms(store.genesis_time_ms, lock.expiry_slot + 1)
-    }
+    live_locks: set[ACLock] = set()
+    for lock in store.locks:
+        if lock.node in fg_frame.tree and store.time_ms < compute_time_at_slot_ms(
+            store.genesis_time_ms, lock.expiry_slot + 1
+        ):
+            viable_ancestors = {
+                ancestor for ancestor in viable_tree if is_ancestor(store, lock.node, ancestor)
+            }
+            live_locks.add(
+                ACLock(
+                    node=get_deepest_node(store, viable_ancestors),
+                    vote_slot=lock.vote_slot,
+                    fast=lock.fast,
+                    expiry_slot=lock.expiry_slot,
+                )
+            )
+    return live_locks
 ```
 
 #### New `get_highest_live_lock_node`
