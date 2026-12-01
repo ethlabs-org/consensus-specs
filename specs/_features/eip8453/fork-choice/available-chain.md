@@ -18,7 +18,6 @@
     - [New `ACVote`](#new-acvote)
     - [New `get_ac_vote_from_message`](#new-get_ac_vote_from_message)
     - [New `get_ac_committees_state`](#new-get_ac_committees_state)
-    - [New `compute_ac_vote_seat_count`](#new-compute_ac_vote_seat_count)
     - [New `has_ac_admission_seat`](#new-has_ac_admission_seat)
     - [New `count_head_vote_seats`](#new-count_head_vote_seats)
     - [New `get_block_and_payload_receipt_time`](#new-get_block_and_payload_receipt_time)
@@ -190,18 +189,6 @@ def get_ac_committees_state(store: Store) -> BeaconState:
     return get_block_state(store, ac_committees_root)
 ```
 
-#### New `compute_ac_vote_seat_count`
-
-The tally uses its current dynasty, even for a vote from the preceding slot.
-With the same snapshot history, adjacent dynasties replace the draws for
-`HEAD_VOTE_SEATS_PER_DYNASTY` seat indices. Each seat index is drawn once in
-expectation in each snapshot.
-
-```python
-def compute_ac_vote_seat_count(state: BeaconState, vote: ACVote) -> Uint64:
-    return count_ac_seats(state, state.dynasty, vote.slot, vote.validator_index, vote.secret)
-```
-
 #### New `has_ac_admission_seat`
 
 Check the local AC committees state's current and previous lotteries for a vote
@@ -210,11 +197,17 @@ propagate without contributing to a current tally.
 
 ```python
 def has_ac_admission_seat(state: BeaconState, vote: ACVote) -> bool:
-    return count_ac_seats(
-        state, state.dynasty, vote.slot, vote.validator_index, vote.secret
+    return len(
+        compute_ac_seat_indices(
+            state.ac_snapshots, state.dynasty, vote.slot, vote.validator_index, vote.secret
+        )
     ) > 0 or (
         state.dynasty > 0
-        and count_ac_seats(state, state.dynasty - 1, vote.slot, vote.validator_index, vote.secret)
+        and len(
+            compute_ac_seat_indices(
+                state.ac_snapshots, state.dynasty - 1, vote.slot, vote.validator_index, vote.secret
+            )
+        )
         > 0
     )
 ```
@@ -222,7 +215,10 @@ def has_ac_admission_seat(state: BeaconState, vote: ACVote) -> bool:
 #### New `count_head_vote_seats`
 
 Each vote names one head. Count a validator's seats once per slot, even if it
-voted for multiple heads.
+voted for multiple heads. The tally uses its current dynasty, even for a vote
+from the preceding slot. With the same snapshot history, adjacent dynasties
+replace the draws for `HEAD_VOTE_SEATS_PER_DYNASTY` seat indices. Each seat
+index is drawn once in expectation in each snapshot.
 
 ```python
 def count_head_vote_seats(
@@ -232,7 +228,14 @@ def count_head_vote_seats(
     # A validator's votes in one slot share its index and secret, so any one
     # of them gives its seat count.
     vote_by_pubkey = {vote.pubkey: vote for vote in votes if vote.slot == slot}
-    return Uint64(sum(compute_ac_vote_seat_count(state, vote) for vote in vote_by_pubkey.values()))
+    seat_count = 0
+    for vote in vote_by_pubkey.values():
+        seat_count += len(
+            compute_ac_seat_indices(
+                state.ac_snapshots, state.dynasty, vote.slot, vote.validator_index, vote.secret
+            )
+        )
+    return Uint64(seat_count)
 ```
 
 #### New `get_block_and_payload_receipt_time`

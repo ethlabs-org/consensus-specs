@@ -5,7 +5,11 @@ from importlib import import_module
 import pytest
 
 from eth_consensus_specs.test import context
-from eth_consensus_specs.test.eip8453.unittests.fork_choice.test_locks import at_slot, vote
+from eth_consensus_specs.test.eip8453.unittests.fork_choice.test_locks import (
+    at_slot,
+    patch_synthetic_seats,
+    vote,
+)
 
 pytestmark = pytest.mark.usefixtures("fake_xmss")
 
@@ -17,15 +21,7 @@ SLOT = 11
 def spec(preset, monkeypatch):
     spec = import_module(f"eth_consensus_specs.eip8453.{context.DEFAULT_TEST_PRESET}")
     monkeypatch.setattr(spec, "config", spec.config._replace(EIP8453_FORK_EPOCH=0))
-    # Head votes carry their seat count in place of a VRF opening
-    compute_seat_count = spec.compute_ac_vote_seat_count
-
-    def vote_seat_count(state, vote):
-        if vote.pubkey == spec.XMSSPubkey(int(vote.validator_index).to_bytes(32, "little")):
-            return spec.bytes_to_uint64(vote.secret[:8])
-        return compute_seat_count(state, vote)
-
-    monkeypatch.setattr(spec, "compute_ac_vote_seat_count", vote_seat_count)
+    patch_synthetic_seats(spec, monkeypatch)
     return spec
 
 

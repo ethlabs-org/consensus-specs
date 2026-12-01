@@ -27,17 +27,21 @@ def finalized_subtree(spec, store):
     return spec.get_fg_frame(store).tree
 
 
+def patch_synthetic_seats(spec, monkeypatch):
+    # Synthetic votes encode their seat count in the low eight bytes of the secret.
+    compute_indices = spec.compute_ac_seat_indices
+
+    def seat_indices(snapshots, dynasty, slot, validator_index, secret):
+        if secret[8:] == bytes(24):
+            return list(range(spec.bytes_to_uint64(secret[:8])))
+        return compute_indices(snapshots, dynasty, slot, validator_index, secret)
+
+    monkeypatch.setattr(spec, "compute_ac_seat_indices", seat_indices)
+
+
 @pytest.fixture
 def tree(spec, monkeypatch):
-    # Synthetic votes encode the validator index as the key and the seat count as the secret.
-    compute_seat_count = spec.compute_ac_vote_seat_count
-
-    def vote_seat_count(state, vote):
-        if vote.pubkey == spec.XMSSPubkey(int(vote.validator_index).to_bytes(32, "little")):
-            return spec.bytes_to_uint64(vote.secret[:8])
-        return compute_seat_count(state, vote)
-
-    monkeypatch.setattr(spec, "compute_ac_vote_seat_count", vote_seat_count)
+    patch_synthetic_seats(spec, monkeypatch)
     # F -- P -- A -- A1
     #       \-- B -- B1
     blocks = {}

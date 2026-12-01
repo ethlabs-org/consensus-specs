@@ -132,7 +132,16 @@ def get_ac_proposal(
         pubkeys_with_seats = {
             vote.pubkey
             for vote in votes
-            if compute_ac_vote_seat_count(ac_committees_state, vote) > 0
+            if len(
+                compute_ac_seat_indices(
+                    ac_committees_state.ac_snapshots,
+                    ac_committees_state.dynasty,
+                    vote.slot,
+                    vote.validator_index,
+                    vote.secret,
+                )
+            )
+            > 0
         }
         vote_indices.sort(
             key=lambda vote_index: pool_votes[vote_index].pubkey not in pubkeys_with_seats
