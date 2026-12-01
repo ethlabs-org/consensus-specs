@@ -1672,23 +1672,19 @@ def compute_ac_seat_count(
     validator_index: ValidatorIndex,
     secret: Bytes32,
 ) -> Uint64:
-    snapshot_number = Uint64(dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
-    snapshot_boundary_index = (dynasty % AC_SNAPSHOT_CYCLE_LENGTH) * HEAD_VOTE_SEATS_PER_DYNASTY
-    seat_count = Uint64(0)
-    for seat_index in compute_ac_snapshot_seat_indices(
-        snapshots[snapshot_number % len(snapshots)], snapshot_number, slot, validator_index, secret
-    ):
-        if seat_index >= snapshot_boundary_index:
-            seat_count += 1
-    if snapshot_boundary_index == 0:
-        return seat_count
-    snapshot_number += 1
-    for seat_index in compute_ac_snapshot_seat_indices(
-        snapshots[snapshot_number % len(snapshots)], snapshot_number, slot, validator_index, secret
-    ):
-        if seat_index < snapshot_boundary_index:
-            seat_count += 1
-    return seat_count
+    old_number = Uint64(dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
+    new_number = old_number + 1
+    boundary = (dynasty % AC_SNAPSHOT_CYCLE_LENGTH) * HEAD_VOTE_SEATS_PER_DYNASTY
+    old_indices = compute_ac_snapshot_seat_indices(
+        snapshots[old_number % len(snapshots)], old_number, slot, validator_index, secret
+    )
+    new_indices = compute_ac_snapshot_seat_indices(
+        snapshots[new_number % len(snapshots)], new_number, slot, validator_index, secret
+    )
+    indices = [index for index in old_indices if index >= boundary] + [
+        index for index in new_indices if index < boundary
+    ]
+    return Uint64(len(indices))
 ```
 
 #### New `get_head_vote_seat_count`
