@@ -9,54 +9,53 @@
   - [Time](#time)
 - [Configs](#configs)
   - [Misc](#misc)
-- [Helpers](#helpers)
+- [Head votes](#head-votes)
+  - [New `ACVote`](#new-acvote)
+  - [New `get_ac_vote_from_message`](#new-get_ac_vote_from_message)
+  - [New `is_valid_head_vote_opening`](#new-is_valid_head_vote_opening)
+  - [New `is_valid_head_vote_signature`](#new-is_valid_head_vote_signature)
+  - [New `get_ac_snapshots_and_dynasty`](#new-get_ac_snapshots_and_dynasty)
+  - [New `has_ac_seat`](#new-has_ac_seat)
+  - [New `record_head_vote`](#new-record_head_vote)
+- [Vote views at a cutoff](#vote-views-at-a-cutoff)
+  - [New `get_node_receipt_time`](#new-get_node_receipt_time)
+  - [New `get_vote_resolution_time`](#new-get_vote_resolution_time)
+  - [New `get_head_votes_by_cutoff`](#new-get_head_votes_by_cutoff)
+  - [New `get_ptc_votes_by_cutoff`](#new-get_ptc_votes_by_cutoff)
+- [Seat tallies](#seat-tallies)
+  - [New `count_head_vote_seats`](#new-count_head_vote_seats)
+  - [New `get_equivocating_pubkeys`](#new-get_equivocating_pubkeys)
+  - [New `count_non_equivocating_support_seats`](#new-count_non_equivocating_support_seats)
+  - [New `compute_head_walk_score`](#new-compute_head_walk_score)
+  - [New `count_opposing_seats`](#new-count_opposing_seats)
+- [Lock state](#lock-state)
   - [New `ACLock`](#new-aclock)
-  - [New `get_head_vote_due_ms`](#new-get_head_vote_due_ms)
-  - [New `get_support_cutoff_ms`](#new-get_support_cutoff_ms)
-  - [New `get_view_freeze_ms`](#new-get_view_freeze_ms)
-  - [Head votes and locks](#head-votes-and-locks)
-    - [New `ACVote`](#new-acvote)
-    - [New `get_ac_vote_from_message`](#new-get_ac_vote_from_message)
-    - [New `get_ac_snapshots_and_dynasty`](#new-get_ac_snapshots_and_dynasty)
-    - [New `has_ac_seat`](#new-has_ac_seat)
-    - [New `count_head_vote_seats`](#new-count_head_vote_seats)
-    - [New `get_node_receipt_time`](#new-get_node_receipt_time)
-    - [New `get_vote_resolution_time`](#new-get_vote_resolution_time)
-    - [New `index_local_head_votes`](#new-index_local_head_votes)
-    - [New `get_vote_for_declaration`](#new-get_vote_for_declaration)
-    - [New `can_support_declared_head`](#new-can_support_declared_head)
-    - [New `get_proposal_votes_for_head_choice`](#new-get_proposal_votes_for_head_choice)
-    - [New `get_ptc_votes_by_cutoff`](#new-get_ptc_votes_by_cutoff)
-    - [New `get_merged_ptc_votes`](#new-get_merged_ptc_votes)
-    - [New `get_head_votes_by_cutoff`](#new-get_head_votes_by_cutoff)
-    - [New `get_equivocating_pubkeys`](#new-get_equivocating_pubkeys)
-    - [New `get_live_locks`](#new-get_live_locks)
-    - [New `get_highest_live_lock_node`](#new-get_highest_live_lock_node)
-    - [New `conflicts_with_lock`](#new-conflicts_with_lock)
-    - [New `compute_fast_lock_expiry`](#new-compute_fast_lock_expiry)
-    - [Modified `should_extend_payload`](#modified-should_extend_payload)
-    - [Modified `get_payload_status_tiebreaker`](#modified-get_payload_status_tiebreaker)
-    - [New `compute_head_walk_score`](#new-compute_head_walk_score)
-    - [New `is_eligible_for_head_walk`](#new-is_eligible_for_head_walk)
-    - [New `get_head_walk_anchor`](#new-get_head_walk_anchor)
-    - [New `get_head_in_tree`](#new-get_head_in_tree)
-    - [New `get_voter_subtree`](#new-get_voter_subtree)
-    - [New `count_non_equivocating_support_seats`](#new-count_non_equivocating_support_seats)
-    - [New `get_confirmed_head`](#new-get_confirmed_head)
-    - [New `get_lock_path_candidates`](#new-get_lock_path_candidates)
-    - [New `compute_fast_lock`](#new-compute_fast_lock)
-    - [New `compute_slow_lock`](#new-compute_slow_lock)
-  - [Store mutators](#store-mutators)
-    - [New `add_locks`](#new-add_locks)
-    - [New `update_locks_and_confirmation`](#new-update_locks_and_confirmation)
-    - [New `record_head_vote`](#new-record_head_vote)
-  - [`on_tick` helpers](#on_tick-helpers)
-    - [New `update_confirmation`](#new-update_confirmation)
-    - [New `count_opposing_seats`](#new-count_opposing_seats)
-    - [New `unlock`](#new-unlock)
-  - [`on_head_vote_message` helpers](#on_head_vote_message-helpers)
-    - [New `is_valid_head_vote_opening`](#new-is_valid_head_vote_opening)
-    - [New `is_valid_head_vote_signature`](#new-is_valid_head_vote_signature)
+  - [New `get_live_locks`](#new-get_live_locks)
+  - [New `get_highest_live_lock_node`](#new-get_highest_live_lock_node)
+  - [New `conflicts_with_lock`](#new-conflicts_with_lock)
+  - [New `add_locks`](#new-add_locks)
+  - [New `unlock`](#new-unlock)
+- [Head walk](#head-walk)
+  - [Modified `should_extend_payload`](#modified-should_extend_payload)
+  - [Modified `get_payload_status_tiebreaker`](#modified-get_payload_status_tiebreaker)
+  - [New `is_eligible_for_head_walk`](#new-is_eligible_for_head_walk)
+  - [New `get_head_walk_anchor`](#new-get_head_walk_anchor)
+  - [New `get_head_in_tree`](#new-get_head_in_tree)
+- [Voter's merged view](#voters-merged-view)
+  - [New `index_local_head_votes`](#new-index_local_head_votes)
+  - [New `get_vote_for_declaration`](#new-get_vote_for_declaration)
+  - [New `can_support_declared_head`](#new-can_support_declared_head)
+  - [New `get_proposal_votes_for_head_choice`](#new-get_proposal_votes_for_head_choice)
+  - [New `get_merged_ptc_votes`](#new-get_merged_ptc_votes)
+  - [New `get_voter_subtree`](#new-get_voter_subtree)
+- [Confirmation and new locks](#confirmation-and-new-locks)
+  - [New `get_confirmed_head`](#new-get_confirmed_head)
+  - [New `get_lock_path_candidates`](#new-get_lock_path_candidates)
+  - [New `compute_fast_lock`](#new-compute_fast_lock)
+  - [New `compute_slow_lock`](#new-compute_slow_lock)
+  - [New `compute_fast_lock_expiry`](#new-compute_fast_lock_expiry)
+  - [New `update_locks_and_confirmation`](#new-update_locks_and_confirmation)
+  - [New `update_confirmation`](#new-update_confirmation)
 
 <!-- mdformat-toc end -->
 
@@ -66,6 +65,34 @@ The available chain uses the shared
 [fork-choice store](./local-store.md#modified-store) and the
 [FG frame](./finality-gadget.md#new-get_fg_frame). Its live locks anchor the
 [FG source](../fork-choice.md#new-get_ac_frame).
+
+Each section uses only the sections before it:
+
+- [Head votes](#head-votes): the vote, its admission checks and seats, and the
+  vote pool.
+- [Vote views at a cutoff](#vote-views-at-a-cutoff): the votes received, and
+  those resolved as support, before given times.
+- [Seat tallies](#seat-tallies): seat counts over a view: participation,
+  support, head-walk score and opposition.
+- [Lock state](#lock-state): live locks, their viable ancestors, adding locks
+  and unlocking.
+- [Head walk](#head-walk): the GHOST walk from the highest live lock, with the
+  PTC payload tiebreak.
+- [Voter's merged view](#voters-merged-view): what the head voter adds from
+  current-slot proposals, and when that view is ready; `get_head` also uses its
+  PTC merge.
+- [Confirmation and new locks](#confirmation-and-new-locks): the node with a
+  majority of support, and the fast and slow locks it creates.
+
+The duties that use these sections:
+
+| Duty                                                         | Runs                             | Votes                                                                    | Locks          |
+| ------------------------------------------------------------ | -------------------------------- | ------------------------------------------------------------------------ | -------------- |
+| [`get_head`](../fork-choice.md#modified-get_head)            | Any time                         | Current slot from the support cutoff, else previous slot; all held votes | Reads          |
+| [`get_ac_proposal`](../fork-choice.md#new-get_ac_proposal)   | Slot start                       | Previous slot; all held votes                                            | Unlocks a copy |
+| [`get_ac_vote_head`](../fork-choice.md#new-get_ac_vote_head) | When ready, by the head-vote due | Previous slot, frozen at its view freeze, plus proposal declarations     | Unlocks        |
+| [`update_confirmation`](#new-update_confirmation)            | Support cutoff, from `on_tick`   | Previous slot; support resolved before that slot's support cutoff        | Adds locks     |
+| [`get_ac_frame`](../fork-choice.md#new-get_ac_frame)         | From the support cutoff          | None                                                                     | Reads          |
 
 ## Constants
 
@@ -89,48 +116,9 @@ Slot timing uses the
 
 Both `SLOW_LOCK_WINDOW` and `FAST_LOCK_EXTENSION` must be at least two.
 
-## Helpers
+## Head votes
 
-### New `ACLock`
-
-*Note*: A lock records its node, vote slot, whether it is fast, and its last
-live slot. It expires at the start of `expiry_slot + 1`. Moving the lock to an
-ancestor preserves its other fields. Fast and slow locks remain separate, even
-when they lock the same node or have the same expiry.
-
-```python
-@dataclass(eq=True, frozen=True)
-class ACLock:
-    node: ForkChoiceNode
-    vote_slot: Slot
-    fast: bool
-    expiry_slot: Slot
-```
-
-### New `get_head_vote_due_ms`
-
-```python
-def get_head_vote_due_ms() -> Uint64:
-    return get_slot_component_duration_ms(HEAD_VOTE_DUE_BPS)
-```
-
-### New `get_support_cutoff_ms`
-
-```python
-def get_support_cutoff_ms() -> Uint64:
-    return get_slot_component_duration_ms(SUPPORT_CUTOFF_BPS)
-```
-
-### New `get_view_freeze_ms`
-
-```python
-def get_view_freeze_ms() -> Uint64:
-    return get_slot_component_duration_ms(VIEW_FREEZE_BPS)
-```
-
-### Head votes and locks
-
-#### New `ACVote`
+### New `ACVote`
 
 *Note*: The slot, signing key and head identify the vote. A validator's
 registration is final before use: its index, signing key and registered VRF root
@@ -147,7 +135,7 @@ class ACVote:
     secret: Bytes32 = field(compare=False)
 ```
 
-#### New `get_ac_vote_from_message`
+### New `get_ac_vote_from_message`
 
 ```python
 def get_ac_vote_from_message(state: BeaconState, message: HeadVoteMessage) -> ACVote:
@@ -166,7 +154,31 @@ def get_ac_vote_from_message(state: BeaconState, message: HeadVoteMessage) -> AC
     )
 ```
 
-#### New `get_ac_snapshots_and_dynasty`
+### New `is_valid_head_vote_opening`
+
+```python
+def is_valid_head_vote_opening(state: BeaconState, message: HeadVoteMessage) -> bool:
+    if not is_head_vote_payload_status_valid(state, message.data):
+        return False
+    if compute_epoch_at_slot(message.data.slot) < EIP8453_FORK_EPOCH:
+        return False
+    if message.validator_index >= len(state.validators):
+        return False
+    return is_valid_vrf_proof(state, message.validator_index, message.data.slot, message.proof)
+```
+
+### New `is_valid_head_vote_signature`
+
+```python
+def is_valid_head_vote_signature(state: BeaconState, message: HeadVoteMessage) -> bool:
+    domain = get_domain(state, DOMAIN_HEAD_VOTE, compute_epoch_at_slot(message.data.slot))
+    signing_root = compute_signing_root(message.data, domain)
+    leaf_index = compute_xmss_leaf_index(message.data.slot, LEAF_OFFSET_HEAD_VOTE)
+    pubkey = state.validators[message.validator_index].pubkey
+    return xmss_verify(pubkey, leaf_index, signing_root, message.signature)
+```
+
+### New `get_ac_snapshots_and_dynasty`
 
 AC seats depend only on the snapshots and the dynasty that indexes them, so this
 returns both. Use the snapshots and dynasty of any accepted post-state with the
@@ -186,7 +198,7 @@ def get_ac_snapshots_and_dynasty(store: Store) -> tuple[ACSnapshots, Dynasty]:
     return state.ac_snapshots, state.dynasty
 ```
 
-#### New `has_ac_seat`
+### New `has_ac_seat`
 
 Check the local current and previous lotteries for a vote from a signed message,
 which has one opening. A previous-only winner can propagate without contributing
@@ -207,7 +219,112 @@ def has_ac_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: ACVote) -> bool:
     return previous_dynasty_seat_count > 0
 ```
 
-#### New `count_head_vote_seats`
+### New `record_head_vote`
+
+```python
+def record_head_vote(store: Store, vote: ACVote) -> None:
+    """
+    Store the vote with the time it was first received.
+    """
+    if vote.slot not in store.head_votes:
+        store.head_votes[vote.slot] = []
+    slot_pool = store.head_votes[vote.slot]
+    if vote not in slot_pool:
+        slot_pool.append(vote)
+        store.head_vote_receipt_times[vote] = store.time_ms
+```
+
+## Vote views at a cutoff
+
+### New `get_node_receipt_time`
+
+*Note*: An *empty* or *pending* node uses the beacon block’s receipt time. A
+*full* node uses the later of the beacon block and payload receipt times. A node
+whose block, or payload for a *full* node, has not been received returns
+`INFINITE_TIME_MS`.
+
+```python
+def get_node_receipt_time(store: Store, node: ForkChoiceNode) -> Uint64:
+    """
+    Return ``node`` receipt time.
+    """
+    if node.root not in store.block_receipt_times:
+        return INFINITE_TIME_MS
+    block_receipt_time = store.block_receipt_times[node.root]
+    if node.payload_status != PAYLOAD_STATUS_FULL:
+        return block_receipt_time
+    if node.root not in store.payload_receipt_times:
+        return INFINITE_TIME_MS
+    return max(block_receipt_time, store.payload_receipt_times[node.root])
+```
+
+### New `get_vote_resolution_time`
+
+*Note*: For unresolved votes `INFINITE_TIME_MS` is returned.
+
+```python
+def get_vote_resolution_time(store: Store, vote: ACVote) -> Uint64:
+    """
+    Return the resolution time of the vote.
+    """
+    supported_node = vote.supported_node
+    block_root = supported_node.root
+    vote_receipt_time = store.head_vote_receipt_times[vote]
+
+    # Votes must support received blocks belonging to the FG frame
+    if block_root not in store.blocks or not is_ancestor_root(
+        store, block_root, store.finalized_checkpoint.root
+    ):
+        return INFINITE_TIME_MS
+
+    # A full vote without a received payload has no receipt time and stays unresolved
+    return max(vote_receipt_time, get_node_receipt_time(store, supported_node))
+```
+
+### New `get_head_votes_by_cutoff`
+
+*Note*: Builds an AC view from the slot's votes using locally observed receipt
+and resolution times.
+
+```python
+def get_head_votes_by_cutoff(
+    store: Store, slot: Slot, receipt_threshold_ms: Uint64, resolution_threshold_ms: Uint64
+) -> tuple[set[ACVote], set[ACVote]]:
+    """
+    Return the votes for ``slot`` received before ``receipt_threshold_ms``, and
+    the subset resolved before ``resolution_threshold_ms``.
+    """
+    if slot not in store.head_votes:
+        return set(), set()
+    votes = {
+        vote
+        for vote in store.head_votes[slot]
+        if store.head_vote_receipt_times[vote] < receipt_threshold_ms
+    }
+    support_votes = {
+        vote for vote in votes if get_vote_resolution_time(store, vote) < resolution_threshold_ms
+    }
+    return votes, support_votes
+```
+
+### New `get_ptc_votes_by_cutoff`
+
+```python
+def get_ptc_votes_by_cutoff(
+    store: Store, slot: Slot, receipt_threshold_ms: Uint64 = INFINITE_TIME_MS
+) -> set[PTCVoteDeclaration]:
+    if slot not in store.ptc_votes:
+        return set()
+    return {
+        vote
+        for vote in store.ptc_votes[slot]
+        if store.ptc_vote_receipt_times[vote] < receipt_threshold_ms
+    }
+```
+
+## Seat tallies
+
+### New `count_head_vote_seats`
 
 Each vote names one head. Count a validator's seats once per slot, even if it
 voted for multiple heads. The tally uses its current dynasty, even for a vote
@@ -231,52 +348,383 @@ def count_head_vote_seats(
     return Uint64(seat_count)
 ```
 
-#### New `get_node_receipt_time`
-
-*Note*: An *empty* or *pending* node uses the beacon block’s receipt time. A
-*full* node uses the later of the beacon block and payload receipt times. A node
-whose block, or payload for a *full* node, has not been received returns
-`INFINITE_TIME_MS`.
+### New `get_equivocating_pubkeys`
 
 ```python
-def get_node_receipt_time(store: Store, node: ForkChoiceNode) -> Uint64:
+def get_equivocating_pubkeys(votes: set[ACVote]) -> set[XMSSPubkey]:
     """
-    Return ``node`` receipt time.
+    Return public keys of validators with multiple distinct votes.
     """
-    if node.root not in store.block_receipt_times:
-        return INFINITE_TIME_MS
-    block_receipt_time = store.block_receipt_times[node.root]
-    if node.payload_status != PAYLOAD_STATUS_FULL:
-        return block_receipt_time
-    if node.root not in store.payload_receipt_times:
-        return INFINITE_TIME_MS
-    return max(block_receipt_time, store.payload_receipt_times[node.root])
+    seen: set[XMSSPubkey] = set()
+    equivocating: set[XMSSPubkey] = set()
+    for vote in votes:
+        if vote.pubkey in seen:
+            equivocating.add(vote.pubkey)
+        seen.add(vote.pubkey)
+    return equivocating
 ```
 
-#### New `get_vote_resolution_time`
+### New `count_non_equivocating_support_seats`
 
-*Note*: For unresolved votes `INFINITE_TIME_MS` is returned.
+*Note*: Counts the seats of non-equivocating validators whose support votes name
+the node or one of its descendants.
 
 ```python
-def get_vote_resolution_time(store: Store, vote: ACVote) -> Uint64:
+def count_non_equivocating_support_seats(
+    store: Store,
+    votes: set[ACVote],
+    support_votes: set[ACVote],
+    slot: Slot,
+    node: ForkChoiceNode,
+) -> Uint64:
     """
-    Return the resolution time of the vote.
+    Count non-equivocating seats supporting ``node``.
     """
-    supported_node = vote.supported_node
-    block_root = supported_node.root
-    vote_receipt_time = store.head_vote_receipt_times[vote]
-
-    # Votes must support received blocks belonging to the FG frame
-    if block_root not in store.blocks or not is_ancestor_root(
-        store, block_root, store.finalized_checkpoint.root
-    ):
-        return INFINITE_TIME_MS
-
-    # A full vote without a received payload has no receipt time and stays unresolved
-    return max(vote_receipt_time, get_node_receipt_time(store, supported_node))
+    equivocating_pubkeys = get_equivocating_pubkeys(votes)
+    return count_head_vote_seats(
+        store,
+        [
+            vote
+            for vote in support_votes
+            if vote.pubkey not in equivocating_pubkeys
+            and is_ancestor(store, vote.supported_node, node)
+        ],
+        slot,
+    )
 ```
 
-#### New `index_local_head_votes`
+### New `compute_head_walk_score`
+
+*Note*: Equivocating validators contribute their support to every node. The
+node’s supporting score counts the committee seats of non-equivocating
+validators whose support vote is for the node or one of its descendants.
+
+```python
+def compute_head_walk_score(
+    store: Store,
+    votes: set[ACVote],
+    support_votes: set[ACVote],
+    slot: Slot,
+    node: ForkChoiceNode,
+) -> Uint64:
+    """
+    Count equivocating seats and non-equivocating seats supporting the node.
+    """
+    equivocating_pubkeys = get_equivocating_pubkeys(votes)
+    equivocating_votes = {vote for vote in votes if vote.pubkey in equivocating_pubkeys}
+    equivocating_seats = count_head_vote_seats(store, equivocating_votes, slot)
+    support_seats = count_non_equivocating_support_seats(store, votes, support_votes, slot, node)
+    return equivocating_seats + support_seats
+```
+
+### New `count_opposing_seats`
+
+*Note*: Equivocators count as opposition to every node. Other validators count
+when their resolved vote supports a conflicting node. Count each validator's
+seats once.
+
+```python
+def count_opposing_seats(
+    store: Store,
+    tree: Sequence[ForkChoiceNode],
+    slot: Slot,
+    node: ForkChoiceNode,
+    equivocating_votes: set[ACVote],
+    support_votes: set[ACVote],
+) -> Uint64:
+    conflicting_votes = {
+        vote
+        for vote in support_votes
+        if vote.slot == slot
+        and vote.supported_node in tree
+        and not is_compatible(store, vote.supported_node, node)
+    }
+    return count_head_vote_seats(store, equivocating_votes | conflicting_votes, slot)
+```
+
+## Lock state
+
+### New `ACLock`
+
+*Note*: A lock records its node, vote slot, whether it is fast, and its last
+live slot. It expires at the start of `expiry_slot + 1`. Moving the lock to an
+ancestor preserves its other fields. Fast and slow locks remain separate, even
+when they lock the same node or have the same expiry.
+
+```python
+@dataclass(eq=True, frozen=True)
+class ACLock:
+    node: ForkChoiceNode
+    vote_slot: Slot
+    fast: bool
+    expiry_slot: Slot
+```
+
+### New `get_live_locks`
+
+*Note*: Every lock read uses its viable ancestor. Lock updates store this
+ancestor so that a later change to the FG frame cannot restore the old node. A
+live lock's node is in the finalized node's subtree, the store always holds a
+viable head there, and `get_viable_subtree` keeps every ancestor of a viable
+head, so the finalized node is always among `viable_ancestors`.
+
+```python
+def get_live_locks(store: Store, fg_frame: FGFrame) -> set[ACLock]:
+    """
+    Return unexpired locks in the frame, each moved to its viable ancestor.
+    """
+    viable_tree = get_viable_subtree(store, fg_frame, fg_frame.tree)
+    live_locks: set[ACLock] = set()
+    for lock in store.locks:
+        if lock.node in fg_frame.tree and store.time_ms < compute_time_at_slot_ms(
+            store.genesis_time_ms, lock.expiry_slot + 1
+        ):
+            viable_ancestors = {
+                ancestor for ancestor in viable_tree if is_ancestor(store, lock.node, ancestor)
+            }
+            live_locks.add(
+                ACLock(
+                    node=get_deepest_node(store, viable_ancestors),
+                    vote_slot=lock.vote_slot,
+                    fast=lock.fast,
+                    expiry_slot=lock.expiry_slot,
+                )
+            )
+    return live_locks
+```
+
+### New `get_highest_live_lock_node`
+
+*Note*: Live lock nodes form a chain. Compatibility with the highest node
+therefore implies compatibility with every live lock. Without a live lock, the
+finalized node stands in: every node in the FG frame descends from it, so it
+conflicts with none.
+
+```python
+def get_highest_live_lock_node(store: Store, fg_frame: FGFrame) -> ForkChoiceNode:
+    """
+    Return the highest live lock node, or the finalized node if there is no live lock.
+    """
+    live_locks = get_live_locks(store, fg_frame)
+    if len(live_locks) == 0:
+        return fg_frame.finalized_node
+    return get_deepest_node(store, {lock.node for lock in live_locks})
+```
+
+### New `conflicts_with_lock`
+
+```python
+def conflicts_with_lock(
+    store: Store, highest_lock_node: ForkChoiceNode, node: ForkChoiceNode
+) -> bool:
+    return not is_compatible(store, highest_lock_node, node)
+```
+
+### New `add_locks`
+
+```python
+def add_locks(store: Store, fg_frame: FGFrame, locks: set[ACLock]) -> None:
+    """
+    Add locks, remove expired or out-of-frame locks, and store their viable ancestors.
+    """
+    store.locks |= locks
+    store.locks = get_live_locks(store, fg_frame)
+```
+
+### New `unlock`
+
+```python
+def unlock(
+    store: Store,
+    fg_frame: FGFrame,
+    slot: Slot,
+    votes: set[ACVote],
+    support_votes: set[ACVote],
+) -> None:
+    """
+    Move live locks using the supplied vote and support view.
+    """
+    equivocating_pubkeys = get_equivocating_pubkeys(votes)
+    equivocating_votes = {vote for vote in votes if vote.pubkey in equivocating_pubkeys}
+
+    locks = set()
+    for lock in get_live_locks(store, fg_frame):
+        fallback_path = {
+            ancestor
+            for ancestor in fg_frame.tree
+            if is_ancestor(store, lock.node, ancestor)
+            and count_opposing_seats(
+                store, fg_frame.tree, slot, ancestor, equivocating_votes, support_votes
+            )
+            < HEAD_VOTE_UNLOCK_THRESHOLD
+        }
+        node = (
+            get_deepest_node(store, fallback_path)
+            if len(fallback_path) > 0
+            else fg_frame.finalized_node
+        )
+        locks.add(
+            ACLock(
+                node=node, vote_slot=lock.vote_slot, fast=lock.fast, expiry_slot=lock.expiry_slot
+            )
+        )
+    store.locks = locks
+```
+
+## Head walk
+
+### Modified `should_extend_payload`
+
+*Note*: Extend a verified payload only if a strict majority of participating
+validators voted it present and its blob data available. An equivocator or a
+validator voting for another root counts once in the denominator and never in
+the numerator. Ties and empty views choose *empty*.
+
+```python
+def should_extend_payload(
+    store: Store,
+    root: Root,
+    # [New in EIP8453]
+    ptc_votes: set[PTCVoteDeclaration],
+) -> bool:
+    assert store.blocks[root].slot + 1 == get_current_slot(store)
+    if not is_payload_verified(store, root):
+        return False
+    # [Modified in EIP8453]
+    yes, no = set(), set()
+    for vote in ptc_votes:
+        if vote.beacon_block_root == root and vote.payload_present and vote.blob_data_available:
+            yes.add(vote.validator_index)
+        else:
+            no.add(vote.validator_index)
+    return len(yes - no) > len(no)
+```
+
+### Modified `get_payload_status_tiebreaker`
+
+```python
+def get_payload_status_tiebreaker(
+    store: Store,
+    node: ForkChoiceNode,
+    # [New in EIP8453]
+    ptc_votes: set[PTCVoteDeclaration],
+) -> Uint8:
+    if is_previous_slot_payload_decision(store, node):
+        # To decide on a payload from the previous slot, choose
+        # between FULL and EMPTY based on `should_extend_payload`
+        if node.payload_status == PAYLOAD_STATUS_EMPTY:
+            return Uint8(1)
+        # [Modified in EIP8453]
+        if should_extend_payload(store, node.root, ptc_votes):
+            return Uint8(2)
+        return Uint8(0)
+    else:
+        return node.payload_status
+```
+
+### New `is_eligible_for_head_walk`
+
+*Note*: A node is eligible for the head walk if it is a full or empty node from
+the previous slot, an empty node, a pending node whose parent block is not yet a
+viable head, a node whose block is from the current slot, or a node whose
+head-walk score exceeds half the participating seats. So from two slots after
+its block on, a full node needs that majority, and the walk otherwise takes the
+empty node.
+
+```python
+def is_eligible_for_head_walk(
+    store: Store,
+    fg_frame: FGFrame,
+    votes: set[ACVote],
+    support_votes: set[ACVote],
+    slot: Slot,
+    node: ForkChoiceNode,
+) -> bool:
+    """
+    Return ``True`` if the head walk may advance into ``node``.
+    """
+    block = store.blocks[node.root]
+
+    # Full or empty nodes from the previous slot are always eligible
+    if is_previous_slot_payload_decision(store, node):
+        return True
+
+    # [New in EIP8453]
+    # Empty is the fallback when full is not eligible
+    if node.payload_status == PAYLOAD_STATUS_EMPTY:
+        return True
+
+    parent = ForkChoiceNode(root=block.parent_root, payload_status=PAYLOAD_STATUS_PENDING)
+    # [Modified in EIP8453]
+    # A full node gets no waiver for a non-viable parent
+    if node.payload_status == PAYLOAD_STATUS_PENDING and parent not in fg_frame.viable_heads:
+        return True
+
+    if block.slot == get_current_slot(store):
+        return True
+
+    voting_seat_count = count_head_vote_seats(store, votes, slot)
+    score = compute_head_walk_score(store, votes, support_votes, slot, node)
+
+    # Require a strict majority of participating seats
+    return 2 * score > voting_seat_count
+```
+
+### New `get_head_walk_anchor`
+
+*Note*: Use the full FG frame even when the caller selects votes and blocks from
+a restricted view.
+
+```python
+def get_head_walk_anchor(store: Store, fg_frame: FGFrame) -> ForkChoiceNode:
+    """
+    Return the highest live lock node, or the finalized node if there is no lock.
+    """
+    return get_highest_live_lock_node(store, fg_frame)
+```
+
+### New `get_head_in_tree`
+
+*Note*: The anchor always uses the full FG frame, even when the walk is
+restricted to a smaller viable subtree.
+
+```python
+def get_head_in_tree(
+    store: Store,
+    fg_frame: FGFrame,
+    viable_tree: Sequence[ForkChoiceNode],
+    votes: set[ACVote],
+    support_votes: set[ACVote],
+    slot: Slot,
+    ptc_votes: set[PTCVoteDeclaration],
+) -> ForkChoiceNode:
+    """
+    Return the head reached by a GHOST walk in the supplied viable subtree,
+    using the PTC votes that decide the previous slot's payload.
+    """
+    head = get_head_walk_anchor(store, fg_frame)
+    while True:
+        eligible_children = [
+            child
+            for child in get_node_children(store, head)
+            if child in viable_tree
+            and is_eligible_for_head_walk(store, fg_frame, votes, support_votes, slot, child)
+        ]
+        if len(eligible_children) == 0:
+            return head
+        head = max(
+            eligible_children,
+            key=lambda child: (
+                compute_head_walk_score(store, votes, support_votes, slot, child),
+                child.root,
+                get_payload_status_tiebreaker(store, child, ptc_votes),
+            ),
+        )
+```
+
+## Voter's merged view
+
+### New `index_local_head_votes`
 
 ```python
 def index_local_head_votes(
@@ -305,7 +753,7 @@ def index_local_head_votes(
     return local_votes_by_declaration, conflicting_votes_by_validator
 ```
 
-#### New `get_vote_for_declaration`
+### New `get_vote_for_declaration`
 
 ```python
 def get_vote_for_declaration(
@@ -338,7 +786,7 @@ def get_vote_for_declaration(
     )
 ```
 
-#### New `can_support_declared_head`
+### New `can_support_declared_head`
 
 ```python
 def can_support_declared_head(
@@ -355,7 +803,7 @@ def can_support_declared_head(
     )
 ```
 
-#### New `get_proposal_votes_for_head_choice`
+### New `get_proposal_votes_for_head_choice`
 
 Each proposal declares votes from the preceding slot. Before the deadline, the
 receiver needs a vote for every declaration across all proposals. At least one
@@ -412,22 +860,7 @@ def get_proposal_votes_for_head_choice(
     return declared_votes, declared_votes_supporting_heads, can_vote_before_deadline
 ```
 
-#### New `get_ptc_votes_by_cutoff`
-
-```python
-def get_ptc_votes_by_cutoff(
-    store: Store, slot: Slot, receipt_threshold_ms: Uint64 = INFINITE_TIME_MS
-) -> set[PTCVoteDeclaration]:
-    if slot not in store.ptc_votes:
-        return set()
-    return {
-        vote
-        for vote in store.ptc_votes[slot]
-        if store.ptc_vote_receipt_times[vote] < receipt_threshold_ms
-    }
-```
-
-#### New `get_merged_ptc_votes`
+### New `get_merged_ptc_votes`
 
 Start with the previous slot's frozen votes. Add locally verified votes matching
 declarations from any current-slot proposal, even if received late. For a
@@ -459,296 +892,7 @@ def get_merged_ptc_votes(
     return votes, ready
 ```
 
-#### New `get_head_votes_by_cutoff`
-
-*Note*: Builds an AC view from the slot's votes using locally observed receipt
-and resolution times.
-
-```python
-def get_head_votes_by_cutoff(
-    store: Store, slot: Slot, receipt_threshold_ms: Uint64, resolution_threshold_ms: Uint64
-) -> tuple[set[ACVote], set[ACVote]]:
-    """
-    Return the votes for ``slot`` received before ``receipt_threshold_ms``, and
-    the subset resolved before ``resolution_threshold_ms``.
-    """
-    if slot not in store.head_votes:
-        return set(), set()
-    votes = {
-        vote
-        for vote in store.head_votes[slot]
-        if store.head_vote_receipt_times[vote] < receipt_threshold_ms
-    }
-    support_votes = {
-        vote for vote in votes if get_vote_resolution_time(store, vote) < resolution_threshold_ms
-    }
-    return votes, support_votes
-```
-
-#### New `get_equivocating_pubkeys`
-
-```python
-def get_equivocating_pubkeys(votes: set[ACVote]) -> set[XMSSPubkey]:
-    """
-    Return public keys of validators with multiple distinct votes.
-    """
-    seen: set[XMSSPubkey] = set()
-    equivocating: set[XMSSPubkey] = set()
-    for vote in votes:
-        if vote.pubkey in seen:
-            equivocating.add(vote.pubkey)
-        seen.add(vote.pubkey)
-    return equivocating
-```
-
-#### New `get_live_locks`
-
-*Note*: Every lock read uses its viable ancestor. Lock updates store this
-ancestor so that a later change to the FG frame cannot restore the old node. A
-live lock's node is in the finalized node's subtree, the store always holds a
-viable head there, and `get_viable_subtree` keeps every ancestor of a viable
-head, so the finalized node is always among `viable_ancestors`.
-
-```python
-def get_live_locks(store: Store, fg_frame: FGFrame) -> set[ACLock]:
-    """
-    Return unexpired locks in the frame, each moved to its viable ancestor.
-    """
-    viable_tree = get_viable_subtree(store, fg_frame, fg_frame.tree)
-    live_locks: set[ACLock] = set()
-    for lock in store.locks:
-        if lock.node in fg_frame.tree and store.time_ms < compute_time_at_slot_ms(
-            store.genesis_time_ms, lock.expiry_slot + 1
-        ):
-            viable_ancestors = {
-                ancestor for ancestor in viable_tree if is_ancestor(store, lock.node, ancestor)
-            }
-            live_locks.add(
-                ACLock(
-                    node=get_deepest_node(store, viable_ancestors),
-                    vote_slot=lock.vote_slot,
-                    fast=lock.fast,
-                    expiry_slot=lock.expiry_slot,
-                )
-            )
-    return live_locks
-```
-
-#### New `get_highest_live_lock_node`
-
-*Note*: Live lock nodes form a chain. Compatibility with the highest node
-therefore implies compatibility with every live lock. Without a live lock, the
-finalized node stands in: every node in the FG frame descends from it, so it
-conflicts with none.
-
-```python
-def get_highest_live_lock_node(store: Store, fg_frame: FGFrame) -> ForkChoiceNode:
-    """
-    Return the highest live lock node, or the finalized node if there is no live lock.
-    """
-    live_locks = get_live_locks(store, fg_frame)
-    if len(live_locks) == 0:
-        return fg_frame.finalized_node
-    return get_deepest_node(store, {lock.node for lock in live_locks})
-```
-
-#### New `conflicts_with_lock`
-
-```python
-def conflicts_with_lock(
-    store: Store, highest_lock_node: ForkChoiceNode, node: ForkChoiceNode
-) -> bool:
-    return not is_compatible(store, highest_lock_node, node)
-```
-
-#### New `compute_fast_lock_expiry`
-
-*Note*: At the update for vote slot `slot`, the store clock is in `slot + 1`, so
-each live lock expires in `slot + 1` or later. A lock moved to the finalized
-node still contributes.
-
-```python
-def compute_fast_lock_expiry(live_locks: set[ACLock], slot: Slot) -> Slot:
-    expiries = {lock.expiry_slot for lock in live_locks if lock.fast}
-    if len(expiries) == 0:
-        return slot + 2
-    return min(slot + SLOW_LOCK_WINDOW, max(expiries) + FAST_LOCK_EXTENSION)
-```
-
-#### Modified `should_extend_payload`
-
-*Note*: Extend a verified payload only if a strict majority of participating
-validators voted it present and its blob data available. An equivocator or a
-validator voting for another root counts once in the denominator and never in
-the numerator. Ties and empty views choose *empty*.
-
-```python
-def should_extend_payload(
-    store: Store,
-    root: Root,
-    # [New in EIP8453]
-    ptc_votes: set[PTCVoteDeclaration],
-) -> bool:
-    assert store.blocks[root].slot + 1 == get_current_slot(store)
-    if not is_payload_verified(store, root):
-        return False
-    # [Modified in EIP8453]
-    yes, no = set(), set()
-    for vote in ptc_votes:
-        if vote.beacon_block_root == root and vote.payload_present and vote.blob_data_available:
-            yes.add(vote.validator_index)
-        else:
-            no.add(vote.validator_index)
-    return len(yes - no) > len(no)
-```
-
-#### Modified `get_payload_status_tiebreaker`
-
-```python
-def get_payload_status_tiebreaker(
-    store: Store,
-    node: ForkChoiceNode,
-    # [New in EIP8453]
-    ptc_votes: set[PTCVoteDeclaration],
-) -> Uint8:
-    if is_previous_slot_payload_decision(store, node):
-        # To decide on a payload from the previous slot, choose
-        # between FULL and EMPTY based on `should_extend_payload`
-        if node.payload_status == PAYLOAD_STATUS_EMPTY:
-            return Uint8(1)
-        # [Modified in EIP8453]
-        if should_extend_payload(store, node.root, ptc_votes):
-            return Uint8(2)
-        return Uint8(0)
-    else:
-        return node.payload_status
-```
-
-#### New `compute_head_walk_score`
-
-*Note*: Equivocating validators contribute their support to every node. The
-node’s supporting score counts the committee seats of non-equivocating
-validators whose support vote is for the node or one of its descendants.
-
-```python
-def compute_head_walk_score(
-    store: Store,
-    votes: set[ACVote],
-    support_votes: set[ACVote],
-    slot: Slot,
-    node: ForkChoiceNode,
-) -> Uint64:
-    """
-    Count equivocating seats and non-equivocating seats supporting the node.
-    """
-    equivocating_pubkeys = get_equivocating_pubkeys(votes)
-    equivocating_votes = {vote for vote in votes if vote.pubkey in equivocating_pubkeys}
-    equivocating_seats = count_head_vote_seats(store, equivocating_votes, slot)
-    support_seats = count_non_equivocating_support_seats(store, votes, support_votes, slot, node)
-    return equivocating_seats + support_seats
-```
-
-#### New `is_eligible_for_head_walk`
-
-*Note*: A node is eligible for the head walk if it is a full or empty node from
-the previous slot, an empty node, a pending node whose parent block is not yet a
-viable head, a node whose block is from the current slot, or a node whose
-head-walk score exceeds half the participating seats. So from two slots after
-its block on, a full node needs that majority, and the walk otherwise takes the
-empty node.
-
-```python
-def is_eligible_for_head_walk(
-    store: Store,
-    fg_frame: FGFrame,
-    votes: set[ACVote],
-    support_votes: set[ACVote],
-    slot: Slot,
-    node: ForkChoiceNode,
-) -> bool:
-    """
-    Return ``True`` if the head walk may advance into ``node``.
-    """
-    block = store.blocks[node.root]
-
-    # Full or empty nodes from the previous slot are always eligible
-    if is_previous_slot_payload_decision(store, node):
-        return True
-
-    # [New in EIP8453]
-    # Empty is the fallback when full is not eligible
-    if node.payload_status == PAYLOAD_STATUS_EMPTY:
-        return True
-
-    parent = ForkChoiceNode(root=block.parent_root, payload_status=PAYLOAD_STATUS_PENDING)
-    # [Modified in EIP8453]
-    # A full node gets no waiver for a non-viable parent
-    if node.payload_status == PAYLOAD_STATUS_PENDING and parent not in fg_frame.viable_heads:
-        return True
-
-    if block.slot == get_current_slot(store):
-        return True
-
-    voting_seat_count = count_head_vote_seats(store, votes, slot)
-    score = compute_head_walk_score(store, votes, support_votes, slot, node)
-
-    # Require a strict majority of participating seats
-    return 2 * score > voting_seat_count
-```
-
-#### New `get_head_walk_anchor`
-
-*Note*: Use the full FG frame even when the caller selects votes and blocks from
-a restricted view.
-
-```python
-def get_head_walk_anchor(store: Store, fg_frame: FGFrame) -> ForkChoiceNode:
-    """
-    Return the highest live lock node, or the finalized node if there is no lock.
-    """
-    return get_highest_live_lock_node(store, fg_frame)
-```
-
-#### New `get_head_in_tree`
-
-*Note*: The anchor always uses the full FG frame, even when the walk is
-restricted to a smaller viable subtree.
-
-```python
-def get_head_in_tree(
-    store: Store,
-    fg_frame: FGFrame,
-    viable_tree: Sequence[ForkChoiceNode],
-    votes: set[ACVote],
-    support_votes: set[ACVote],
-    slot: Slot,
-    ptc_votes: set[PTCVoteDeclaration],
-) -> ForkChoiceNode:
-    """
-    Return the head reached by a GHOST walk in the supplied viable subtree,
-    using the PTC votes that decide the previous slot's payload.
-    """
-    head = get_head_walk_anchor(store, fg_frame)
-    while True:
-        eligible_children = [
-            child
-            for child in get_node_children(store, head)
-            if child in viable_tree
-            and is_eligible_for_head_walk(store, fg_frame, votes, support_votes, slot, child)
-        ]
-        if len(eligible_children) == 0:
-            return head
-        head = max(
-            eligible_children,
-            key=lambda child: (
-                compute_head_walk_score(store, votes, support_votes, slot, child),
-                child.root,
-                get_payload_status_tiebreaker(store, child, ptc_votes),
-            ),
-        )
-```
-
-#### New `get_voter_subtree`
+### New `get_voter_subtree`
 
 *Note*: Return a subtree of nodes received before the previous slot's
 view-freeze deadline, together with ancestors of proposals from the voting slot,
@@ -771,36 +915,9 @@ def get_voter_subtree(
     ]
 ```
 
-#### New `count_non_equivocating_support_seats`
+## Confirmation and new locks
 
-*Note*: Counts the seats of non-equivocating validators whose support votes name
-the node or one of its descendants.
-
-```python
-def count_non_equivocating_support_seats(
-    store: Store,
-    votes: set[ACVote],
-    support_votes: set[ACVote],
-    slot: Slot,
-    node: ForkChoiceNode,
-) -> Uint64:
-    """
-    Count non-equivocating seats supporting ``node``.
-    """
-    equivocating_pubkeys = get_equivocating_pubkeys(votes)
-    return count_head_vote_seats(
-        store,
-        [
-            vote
-            for vote in support_votes
-            if vote.pubkey not in equivocating_pubkeys
-            and is_ancestor(store, vote.supported_node, node)
-        ],
-        slot,
-    )
-```
-
-#### New `get_confirmed_head`
+### New `get_confirmed_head`
 
 *Note*: Nodes with a strict majority of participating seats form a single chain:
 non-equivocating support cannot extend two conflicting nodes.
@@ -827,7 +944,7 @@ def get_confirmed_head(
     return get_deepest_node(store, candidates) if candidates else None
 ```
 
-#### New `get_lock_path_candidates`
+### New `get_lock_path_candidates`
 
 *Note*: Returns the nodes on the path to `confirmed` within the FG frame,
 excluding genesis and nodes that conflict with the highest live lock. A lock is
@@ -852,7 +969,7 @@ def get_lock_path_candidates(
     }
 ```
 
-#### New `compute_fast_lock`
+### New `compute_fast_lock`
 
 *Note*: Selects non-genesis nodes on the path to `confirmed` within the FG frame
 whose confirmation support reaches the fast-lock seat threshold. The deepest
@@ -880,7 +997,7 @@ def compute_fast_lock(
     return get_deepest_node(store, path) if len(path) > 0 else None
 ```
 
-#### New `compute_slow_lock`
+### New `compute_slow_lock`
 
 *Note*: The slow lock requires:
 
@@ -920,20 +1037,21 @@ def compute_slow_lock(
     return get_deepest_node(store, path) if len(path) > 0 else None
 ```
 
-### Store mutators
+### New `compute_fast_lock_expiry`
 
-#### New `add_locks`
+*Note*: At the update for vote slot `slot`, the store clock is in `slot + 1`, so
+each live lock expires in `slot + 1` or later. A lock moved to the finalized
+node still contributes.
 
 ```python
-def add_locks(store: Store, fg_frame: FGFrame, locks: set[ACLock]) -> None:
-    """
-    Add locks, remove expired or out-of-frame locks, and store their viable ancestors.
-    """
-    store.locks |= locks
-    store.locks = get_live_locks(store, fg_frame)
+def compute_fast_lock_expiry(live_locks: set[ACLock], slot: Slot) -> Slot:
+    expiries = {lock.expiry_slot for lock in live_locks if lock.fast}
+    if len(expiries) == 0:
+        return slot + 2
+    return min(slot + SLOW_LOCK_WINDOW, max(expiries) + FAST_LOCK_EXTENSION)
 ```
 
-#### New `update_locks_and_confirmation`
+### New `update_locks_and_confirmation`
 
 ```python
 def update_locks_and_confirmation(
@@ -978,24 +1096,7 @@ def update_locks_and_confirmation(
     add_locks(store, fg_frame, locks)
 ```
 
-#### New `record_head_vote`
-
-```python
-def record_head_vote(store: Store, vote: ACVote) -> None:
-    """
-    Store the vote with the time it was first received.
-    """
-    if vote.slot not in store.head_votes:
-        store.head_votes[vote.slot] = []
-    slot_pool = store.head_votes[vote.slot]
-    if vote not in slot_pool:
-        slot_pool.append(vote)
-        store.head_vote_receipt_times[vote] = store.time_ms
-```
-
-### `on_tick` helpers
-
-#### New `update_confirmation`
+### New `update_confirmation`
 
 *Notes*: This function:
 
@@ -1046,95 +1147,4 @@ def update_confirmation(store: Store, slot: Slot) -> None:
         fast_lock,
         slow_lock,
     )
-```
-
-#### New `count_opposing_seats`
-
-*Note*: Equivocators count as opposition to every node. Other validators count
-when their resolved vote supports a conflicting node. Count each validator's
-seats once.
-
-```python
-def count_opposing_seats(
-    store: Store,
-    tree: Sequence[ForkChoiceNode],
-    slot: Slot,
-    node: ForkChoiceNode,
-    equivocating_votes: set[ACVote],
-    support_votes: set[ACVote],
-) -> Uint64:
-    conflicting_votes = {
-        vote
-        for vote in support_votes
-        if vote.slot == slot
-        and vote.supported_node in tree
-        and not is_compatible(store, vote.supported_node, node)
-    }
-    return count_head_vote_seats(store, equivocating_votes | conflicting_votes, slot)
-```
-
-#### New `unlock`
-
-```python
-def unlock(
-    store: Store,
-    fg_frame: FGFrame,
-    slot: Slot,
-    votes: set[ACVote],
-    support_votes: set[ACVote],
-) -> None:
-    """
-    Move live locks using the supplied vote and support view.
-    """
-    equivocating_pubkeys = get_equivocating_pubkeys(votes)
-    equivocating_votes = {vote for vote in votes if vote.pubkey in equivocating_pubkeys}
-
-    locks = set()
-    for lock in get_live_locks(store, fg_frame):
-        fallback_path = {
-            ancestor
-            for ancestor in fg_frame.tree
-            if is_ancestor(store, lock.node, ancestor)
-            and count_opposing_seats(
-                store, fg_frame.tree, slot, ancestor, equivocating_votes, support_votes
-            )
-            < HEAD_VOTE_UNLOCK_THRESHOLD
-        }
-        node = (
-            get_deepest_node(store, fallback_path)
-            if len(fallback_path) > 0
-            else fg_frame.finalized_node
-        )
-        locks.add(
-            ACLock(
-                node=node, vote_slot=lock.vote_slot, fast=lock.fast, expiry_slot=lock.expiry_slot
-            )
-        )
-    store.locks = locks
-```
-
-### `on_head_vote_message` helpers
-
-#### New `is_valid_head_vote_opening`
-
-```python
-def is_valid_head_vote_opening(state: BeaconState, message: HeadVoteMessage) -> bool:
-    if not is_head_vote_payload_status_valid(state, message.data):
-        return False
-    if compute_epoch_at_slot(message.data.slot) < EIP8453_FORK_EPOCH:
-        return False
-    if message.validator_index >= len(state.validators):
-        return False
-    return is_valid_vrf_proof(state, message.validator_index, message.data.slot, message.proof)
-```
-
-#### New `is_valid_head_vote_signature`
-
-```python
-def is_valid_head_vote_signature(state: BeaconState, message: HeadVoteMessage) -> bool:
-    domain = get_domain(state, DOMAIN_HEAD_VOTE, compute_epoch_at_slot(message.data.slot))
-    signing_root = compute_signing_root(message.data, domain)
-    leaf_index = compute_xmss_leaf_index(message.data.slot, LEAF_OFFSET_HEAD_VOTE)
-    pubkey = state.validators[message.validator_index].pubkey
-    return xmss_verify(pubkey, leaf_index, signing_root, message.signature)
 ```

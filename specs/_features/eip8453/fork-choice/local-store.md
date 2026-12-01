@@ -8,6 +8,9 @@
 - [Configs](#configs)
   - [Time parameters](#time-parameters)
 - [Helpers](#helpers)
+  - [New `get_head_vote_due_ms`](#new-get_head_vote_due_ms)
+  - [New `get_support_cutoff_ms`](#new-get_support_cutoff_ms)
+  - [New `get_view_freeze_ms`](#new-get_view_freeze_ms)
   - [Modified `Store`](#modified-store)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [New `is_ancestor_root`](#new-is_ancestor_root)
@@ -59,6 +62,27 @@ wall-clock time in milliseconds, even when restoring a saved store.
 | `VIEW_FREEZE_BPS`    | `Uint64(7500)` | 75% of `SLOT_DURATION_MS` |
 
 ## Helpers
+
+### New `get_head_vote_due_ms`
+
+```python
+def get_head_vote_due_ms() -> Uint64:
+    return get_slot_component_duration_ms(HEAD_VOTE_DUE_BPS)
+```
+
+### New `get_support_cutoff_ms`
+
+```python
+def get_support_cutoff_ms() -> Uint64:
+    return get_slot_component_duration_ms(SUPPORT_CUTOFF_BPS)
+```
+
+### New `get_view_freeze_ms`
+
+```python
+def get_view_freeze_ms() -> Uint64:
+    return get_slot_component_duration_ms(VIEW_FREEZE_BPS)
+```
 
 ### Modified `Store`
 
