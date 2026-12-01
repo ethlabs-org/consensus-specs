@@ -118,9 +118,11 @@ def get_ac_proposal(
     if head.payload_status == PAYLOAD_STATUS_PENDING:
         head = ForkChoiceNode(root=head.root, payload_status=PAYLOAD_STATUS_EMPTY)
 
-    pool = list(store.head_votes.get(current_slot - 1, {}))  # In admission order
+    # In admission order
+    pool_votes = list(store.head_votes.get(current_slot - 1, {}))
+    vote_indices = list(range(len(pool_votes)))
     declaration_limit = 4 * HEAD_VOTE_COMMITTEE_SIZE
-    if len(pool) > declaration_limit:
+    if len(vote_indices) > declaration_limit:
         snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
         pubkeys_with_seats = {
             vote.pubkey
@@ -130,11 +132,14 @@ def get_ac_proposal(
             )
             > 0
         }
-        pool.sort(key=lambda vote: vote.pubkey not in pubkeys_with_seats)
+        vote_indices.sort(
+            key=lambda vote_index: pool_votes[vote_index].pubkey not in pubkeys_with_seats
+        )
 
     declarations = HeadVoteDeclarations()
     support_bits = HeadVoteSupportBits()
-    for vote in pool[:declaration_limit]:
+    for vote_index in vote_indices[:declaration_limit]:
+        vote = pool_votes[vote_index]
         declarations.append(
             HeadVoteDeclaration(
                 validator_index=vote.validator_index,

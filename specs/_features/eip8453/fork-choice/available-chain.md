@@ -1031,8 +1031,8 @@ def record_head_vote(store: Store, vote: ACVote) -> None:
     """
     Store the vote with the time it was first received.
     """
-    pool = store.head_votes.setdefault(vote.slot, {})
-    pool.setdefault(vote, store.time_ms)
+    slot_pool = store.head_votes.setdefault(vote.slot, {})
+    slot_pool.setdefault(vote, store.time_ms)
 ```
 
 ### `on_tick` helpers
