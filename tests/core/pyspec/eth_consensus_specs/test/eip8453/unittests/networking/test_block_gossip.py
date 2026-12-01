@@ -83,6 +83,7 @@ def test_proposer_signature_uses_parent_branch_registry(spec, monkeypatch, align
         saved_confirmations={},
         locks=set(),
         head_votes={},
+        head_vote_receipt_times={},
     )
     head = spec.ForkChoiceNode(root=head_root, payload_status=spec.PAYLOAD_STATUS_EMPTY)
     monkeypatch.setattr(spec, "get_head", lambda _store: head)

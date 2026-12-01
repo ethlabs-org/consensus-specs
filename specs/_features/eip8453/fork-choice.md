@@ -120,7 +120,7 @@ def get_ac_proposal(
 
     # In admission order
     if current_slot - 1 in store.head_votes:
-        pool_votes = list(store.head_votes[current_slot - 1])
+        pool_votes = store.head_votes[current_slot - 1]
     else:
         pool_votes = []
     vote_indices = list(range(len(pool_votes)))

@@ -86,6 +86,7 @@ def tree(spec, monkeypatch):
         saved_confirmations={},
         locks=set(),
         head_votes={},
+        head_vote_receipt_times={},
     )
     return store, nodes
 
@@ -110,9 +111,11 @@ def vote(spec, store, node, validator, slot=10, received=None, seat_count=1):
         validator_index=spec.ValidatorIndex(validator),
         secret=spec.Bytes32(seat_count.to_bytes(32, "little")),
     )
-    store.head_votes.setdefault(slot, {})[ac_vote] = (
-        at_slot(spec, slot) if received is None else received
-    )
+    if slot not in store.head_votes:
+        store.head_votes[slot] = []
+    if ac_vote not in store.head_votes[slot]:
+        store.head_votes[slot].append(ac_vote)
+    store.head_vote_receipt_times[ac_vote] = at_slot(spec, slot) if received is None else received
 
 
 def held_votes(spec, store, messages):
@@ -804,11 +807,13 @@ def test_declaration_from_equivocation_matches_proposer_support(spec, tree):
     subtree = finalized_subtree(spec, store)
     proposer_view = spec.get_proposal_votes_for_head_choice(store, subtree, spec.Slot(11))
     store.head_votes.clear()
+    store.head_vote_receipt_times.clear()
     freeze = at_slot(spec, 10) + spec.get_view_freeze_ms()
     vote(spec, store, nodes["P"], 0, received=freeze)
     assert spec.get_ac_vote_head(store) is None
     vote(spec, store, nodes["A"], 0, received=freeze)
-    held = {slot: dict(votes) for slot, votes in store.head_votes.items()}
+    held = {slot: list(votes) for slot, votes in store.head_votes.items()}
+    receipts = dict(store.head_vote_receipt_times)
     assert spec.get_ac_vote_head(store) is not None
     votes, support, ready = spec.get_proposal_votes_for_head_choice(store, subtree, spec.Slot(11))
     assert ready
@@ -821,6 +826,7 @@ def test_declaration_from_equivocation_matches_proposer_support(spec, tree):
     assert spec.compute_head_walk_score(store, merged, support, spec.Slot(10), nodes["B"]) == 1
     assert spec.compute_head_walk_score(store, merged, support, spec.Slot(10), nodes["A"]) == 0
     assert store.head_votes == held
+    assert store.head_vote_receipt_times == receipts
     assert not store.pending_head_votes
     _, declarations, bits, _ = spec.get_ac_proposal(store)
     assert [d.beacon_block_root for d in declarations] == [nodes["P"].root, nodes["A"].root]
@@ -834,6 +840,7 @@ def test_support_from_equivocation_waits_for_payload(spec, tree):
     propose_votes(spec, store, nodes, [(full, [0], True)])
     store.block_states[nodes["B"].root].validators.append(spec.Validator())
     store.head_votes.clear()
+    store.head_vote_receipt_times.clear()
     vote(spec, store, nodes["P"], 0)
     vote(spec, store, nodes["A"], 0)
     votes, support, ready = spec.get_proposal_votes_for_head_choice(
@@ -1051,15 +1058,16 @@ def test_head_vote_admission_and_gossip_cap(spec, tree, monkeypatch, vote_slot):
     for message in messages[:2]:
         spec.validate_head_vote_gossip(seen, store, message, store.time_ms, {})
         spec.on_head_vote_message(store, message)
-    receipt_times = dict(store.head_votes[vote_slot])
+    receipt_times = dict(store.head_vote_receipt_times)
     for message in [messages[0], messages[2]]:
         with pytest.raises(spec.GossipIgnore):
             spec.validate_head_vote_gossip(seen, store, message, store.time_ms, {})
         spec.on_head_vote_message(store, message)
     assert list(store.head_votes[vote_slot]) == held_votes(spec, store, messages[:2])
-    assert store.head_votes[vote_slot] == receipt_times
+    assert store.head_vote_receipt_times == receipt_times
     spec.on_tick(store, at_slot(spec, vote_slot + 2) + spec.config.MAXIMUM_GOSSIP_CLOCK_DISPARITY)
     assert not store.head_votes
+    assert not store.head_vote_receipt_times
     with pytest.raises(spec.GossipIgnore):
         spec.validate_head_vote_gossip(seen, store, messages[0], store.time_ms, {})
     assert not seen.head_vote_validator_slots
@@ -1111,6 +1119,7 @@ def test_vote_readiness_waits_for_evidence_and_supported_heads(spec, tree, suppo
     store.blocks[nodes["B1"].root].proposer_index = 1
     if not held:
         store.head_votes.clear()
+        store.head_vote_receipt_times.clear()
     ready = held and not supported
     assert (spec.get_ac_vote_head(store) is not None) == ready
 

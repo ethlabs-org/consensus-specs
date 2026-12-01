@@ -271,13 +271,13 @@ def get_node_receipt_time(store: Store, node: ForkChoiceNode) -> Uint64:
 *Note*: For unresolved votes `INFINITE_TIME_MS` is returned.
 
 ```python
-def get_vote_resolution_time(
-    store: Store, supported_node: ForkChoiceNode, vote_receipt_time: Uint64
-) -> Uint64:
+def get_vote_resolution_time(store: Store, vote: ACVote) -> Uint64:
     """
     Return the resolution time of the vote.
     """
+    supported_node = vote.supported_node
     block_root = supported_node.root
+    vote_receipt_time = store.head_vote_receipt_times[vote]
 
     # Votes must support received blocks belonging to the FG frame
     if block_root not in store.blocks or not is_ancestor_root(
@@ -433,7 +433,11 @@ def get_ptc_votes_by_cutoff(
 ) -> set[PTCVoteDeclaration]:
     if slot not in store.ptc_votes:
         return set()
-    return {vote for vote, time in store.ptc_votes[slot].items() if time < receipt_threshold_ms}
+    return {
+        vote
+        for vote in store.ptc_votes[slot]
+        if store.ptc_vote_receipt_times[vote] < receipt_threshold_ms
+    }
 ```
 
 #### New `get_merged_ptc_votes`
@@ -481,16 +485,16 @@ def get_head_votes_by_cutoff(
     Return the votes for ``slot`` received before ``receipt_threshold_ms``, and
     the subset resolved before ``resolution_threshold_ms``.
     """
-    votes: set[ACVote] = set()
-    support_votes: set[ACVote] = set()
     if slot not in store.head_votes:
-        return votes, support_votes
-    for vote, receipt_time in store.head_votes[slot].items():
-        if receipt_time < receipt_threshold_ms:
-            votes.add(vote)
-            resolution_time = get_vote_resolution_time(store, vote.supported_node, receipt_time)
-            if resolution_time < resolution_threshold_ms:
-                support_votes.add(vote)
+        return set(), set()
+    votes = {
+        vote
+        for vote in store.head_votes[slot]
+        if store.head_vote_receipt_times[vote] < receipt_threshold_ms
+    }
+    support_votes = {
+        vote for vote in votes if get_vote_resolution_time(store, vote) < resolution_threshold_ms
+    }
     return votes, support_votes
 ```
 
@@ -512,18 +516,19 @@ def get_equivocating_pubkeys(votes: set[ACVote]) -> set[XMSSPubkey]:
 
 #### New `get_viable_ancestor`
 
+*Note*: `node` is in the finalized node's subtree, the store always holds a
+viable head there, and `get_viable_subtree` keeps every ancestor of a viable
+head, so the finalized node is always among `ancestors`.
+
 ```python
 def get_viable_ancestor(
-    store: Store,
-    fg_frame: FGFrame,
-    viable_tree: Sequence[ForkChoiceNode],
-    node: ForkChoiceNode,
+    store: Store, viable_tree: Sequence[ForkChoiceNode], node: ForkChoiceNode
 ) -> ForkChoiceNode:
     """
-    Return the deepest ancestor in the viable subtree, or the finalized node.
+    Return the deepest ancestor in the viable subtree.
     """
     ancestors = {ancestor for ancestor in viable_tree if is_ancestor(store, node, ancestor)}
-    return get_deepest_node(store, ancestors) if ancestors else fg_frame.finalized_node
+    return get_deepest_node(store, ancestors)
 ```
 
 #### New `get_live_locks`
@@ -539,7 +544,7 @@ def get_live_locks(store: Store, fg_frame: FGFrame) -> set[ACLock]:
     viable_tree = get_viable_subtree(store, fg_frame, fg_frame.tree)
     return {
         ACLock(
-            node=get_viable_ancestor(store, fg_frame, viable_tree, lock.node),
+            node=get_viable_ancestor(store, viable_tree, lock.node),
             vote_slot=lock.vote_slot,
             fast=lock.fast,
             expiry_slot=lock.expiry_slot,
@@ -1037,10 +1042,11 @@ def record_head_vote(store: Store, vote: ACVote) -> None:
     Store the vote with the time it was first received.
     """
     if vote.slot not in store.head_votes:
-        store.head_votes[vote.slot] = {}
+        store.head_votes[vote.slot] = []
     slot_pool = store.head_votes[vote.slot]
     if vote not in slot_pool:
-        slot_pool[vote] = store.time_ms
+        slot_pool.append(vote)
+        store.head_vote_receipt_times[vote] = store.time_ms
 ```
 
 ### `on_tick` helpers

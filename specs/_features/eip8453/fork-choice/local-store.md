@@ -119,10 +119,12 @@ class Store:
     latest_confirmed: ForkChoiceNode
     saved_confirmations: dict[Slot, ForkChoiceNode]
     locks: set[ACLock]
-    head_votes: dict[Slot, dict[ACVote, Uint64]]
+    head_votes: dict[Slot, list[ACVote]]
+    head_vote_receipt_times: dict[ACVote, Uint64]
     prepared_head_vote: tuple[Slot, ForkChoiceNode] | None = None
     pending_head_votes: list[ACVote] = field(default_factory=list)
-    ptc_votes: dict[Slot, dict[PTCVoteDeclaration, Uint64]] = field(default_factory=dict)
+    ptc_votes: dict[Slot, list[PTCVoteDeclaration]] = field(default_factory=dict)
+    ptc_vote_receipt_times: dict[PTCVoteDeclaration, Uint64] = field(default_factory=dict)
 ```
 
 ### Modified `get_forkchoice_store`
@@ -164,6 +166,7 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         saved_confirmations={},
         locks=set(),
         head_votes={},
+        head_vote_receipt_times={},
     )
 ```
 
@@ -211,6 +214,7 @@ def upgrade_store_to_eip8453(pre: pq.Store) -> Store:
         saved_confirmations={},
         locks=set(),
         head_votes={},
+        head_vote_receipt_times={},
     )
 ```
 
@@ -359,7 +363,7 @@ prove an equivocation, with the time each was first received.
 ```python
 def record_ptc_message(store: Store, message: PayloadAttestationMessage) -> None:
     if message.data.slot not in store.ptc_votes:
-        store.ptc_votes[message.data.slot] = {}
+        store.ptc_votes[message.data.slot] = []
     pool = store.ptc_votes[message.data.slot]
     vote = PTCVoteDeclaration(
         validator_index=message.validator_index,
@@ -369,7 +373,8 @@ def record_ptc_message(store: Store, message: PayloadAttestationMessage) -> None
     )
     previous = [prior for prior in pool if prior.validator_index == vote.validator_index]
     if len(previous) < 2 and vote not in pool:
-        pool[vote] = store.time_ms
+        pool.append(vote)
+        store.ptc_vote_receipt_times[vote] = store.time_ms
 ```
 
 #### New `record_block_receipt_time`
@@ -417,7 +422,18 @@ def on_tick(store: Store, time_ms: Uint64) -> None:
     slot = compute_slot_at_time_ms(store.genesis_time_ms, time_ms)
     previous_slot = saturating_sub(slot, 1)
     store.head_votes = {s: votes for s, votes in store.head_votes.items() if s >= previous_slot}
+    store.head_vote_receipt_times = {
+        vote: time
+        for vote, time in store.head_vote_receipt_times.items()
+        if vote.slot >= previous_slot
+    }
     store.ptc_votes = {s: votes for s, votes in store.ptc_votes.items() if s >= previous_slot}
+    # A PTC vote is recorded only for its block's slot
+    store.ptc_vote_receipt_times = {
+        vote: time
+        for vote, time in store.ptc_vote_receipt_times.items()
+        if store.blocks[vote.beacon_block_root].slot >= previous_slot
+    }
     store.saved_confirmations = {
         s: node
         for s, node in store.saved_confirmations.items()
@@ -647,7 +663,7 @@ def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
     elif data.slot in store.head_votes:
         pool = store.head_votes[data.slot]
     else:
-        pool = {}
+        pool = []
     previous = [prior for prior in pool if prior.pubkey == vote.pubkey and prior.slot == vote.slot]
     if vote in previous or len(previous) >= 2:
         return

@@ -59,6 +59,7 @@ def make_store(spec, head_root, head_state):
         saved_confirmations={},
         locks=set(),
         head_votes={},
+        head_vote_receipt_times={},
     )
 
 
