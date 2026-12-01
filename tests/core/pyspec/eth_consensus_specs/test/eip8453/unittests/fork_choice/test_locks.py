@@ -987,6 +987,21 @@ def test_deep_fg_source_ages_from_local_acceptance(spec, tree):
     assert spec.get_ac_frame(store) is None
 
 
+def test_deep_fg_source_without_live_lock_is_finalized_node(spec, tree):
+    store, nodes = tree
+    store.finalized_checkpoint = spec.HeightCheckpoint(height=0, root=nodes["P"].root)
+    store.justified_checkpoint = store.finalized_checkpoint.copy()
+    slot = spec.DEEP_FG_SOURCE_SLOTS + 8
+    store.time_ms = at_slot(spec, slot) + spec.get_support_cutoff_ms()
+    frame = spec.get_fg_frame(store)
+    assert len(spec.get_live_locks(store, frame)) == 0
+    # The non-genesis finalized node, accepted long ago, is the deep source
+    assert spec.get_ac_frame(store) == frame.finalized_node
+    # Not until the deep window has passed since the latest restart
+    store.deep_since_ms = store.time_ms
+    assert spec.get_ac_frame(store) is None
+
+
 def test_duplicate_envelope_preserves_deep_full_source(spec, tree, monkeypatch):
     store, nodes = tree
     full = replace(nodes["A"], payload_status=spec.PAYLOAD_STATUS_FULL)

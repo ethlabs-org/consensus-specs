@@ -25,8 +25,11 @@ The fork-choice APIs use the [local store](./fork-choice/local-store.md), the
 the highest viable effective live fast-lock node whose vote slot is at least the
 current slot minus two. Otherwise it is the highest viable non-genesis ancestor
 of the highest effective live lock (including that lock itself) accepted locally
-by the start of the slot `DEEP_FG_SOURCE_SLOTS` ago. Time before joining,
-restart, or fork activation does not count. With no such node, return `None`.
+by the start of the slot `DEEP_FG_SOURCE_SLOTS` ago. Without a live lock, the
+finalized node stands in for the lock, as in
+[the Lean source selection](https://github.com/ethlabs-org/verified-consensus/commit/477db78461bdfcb3b22f62ccd99d9738b60a3e06).
+Time before joining, restart, or fork activation does not count. With no such
+node, return `None`.
 
 The AC frame is used by validators at scheduled FG duties. Each duty reads the
 currently eligible source; publication is deduplicated by each validator's
@@ -49,8 +52,7 @@ def get_ac_frame(store: Store) -> ForkChoiceNode | None:
     if candidates:
         return get_highest_node(store, candidates)
 
-    # Remove the live-lock check once Lean's `deepAnchor` uses the finalized-node fallback
-    if len(live_locks) == 0 or current_slot < DEEP_FG_SOURCE_SLOTS:
+    if current_slot < DEEP_FG_SOURCE_SLOTS:
         return None
     anchor = get_highest_live_lock_node(store, fg_frame)
     cutoff = compute_time_at_slot_ms(store.genesis_time_ms, current_slot - DEEP_FG_SOURCE_SLOTS)
