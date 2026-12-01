@@ -49,9 +49,10 @@ def get_ac_frame(store: Store) -> ForkChoiceNode | None:
     if candidates:
         return get_deepest_node(store, candidates)
 
-    anchor = get_highest_live_lock_node(store, live_locks)
-    if anchor is None or current_slot < DEEP_FG_SOURCE_SLOTS:
+    # Remove the live-lock check once Lean's `deepAnchor` uses the finalized-node fallback
+    if len(live_locks) == 0 or current_slot < DEEP_FG_SOURCE_SLOTS:
         return None
+    anchor = get_highest_live_lock_node(store, fg_frame)
     cutoff = compute_time_at_slot_ms(store.genesis_time_ms, current_slot - DEEP_FG_SOURCE_SLOTS)
     if store.deep_since_ms > cutoff:
         return None

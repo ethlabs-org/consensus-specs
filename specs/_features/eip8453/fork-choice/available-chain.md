@@ -537,12 +537,18 @@ def get_live_locks(store: Store, fg_frame: FGFrame) -> set[ACLock]:
 #### New `get_highest_live_lock_node`
 
 *Note*: Live lock nodes form a chain. Compatibility with the highest node
-therefore implies compatibility with every live lock.
+therefore implies compatibility with every live lock. Without a live lock, the
+finalized node stands in: every node in the FG frame descends from it, so it
+conflicts with none.
 
 ```python
-def get_highest_live_lock_node(store: Store, live_locks: set[ACLock]) -> ForkChoiceNode | None:
-    if not live_locks:
-        return None
+def get_highest_live_lock_node(store: Store, fg_frame: FGFrame) -> ForkChoiceNode:
+    """
+    Return the highest live lock node, or the finalized node if there is no live lock.
+    """
+    live_locks = get_live_locks(store, fg_frame)
+    if len(live_locks) == 0:
+        return fg_frame.finalized_node
     return get_deepest_node(store, {lock.node for lock in live_locks})
 ```
 
@@ -550,9 +556,9 @@ def get_highest_live_lock_node(store: Store, live_locks: set[ACLock]) -> ForkCho
 
 ```python
 def conflicts_with_lock(
-    store: Store, highest_lock_node: ForkChoiceNode | None, node: ForkChoiceNode
+    store: Store, highest_lock_node: ForkChoiceNode, node: ForkChoiceNode
 ) -> bool:
-    return highest_lock_node is not None and not is_compatible(store, highest_lock_node, node)
+    return not is_compatible(store, highest_lock_node, node)
 ```
 
 #### New `compute_fast_lock_expiry`
@@ -700,10 +706,7 @@ def get_head_walk_anchor(store: Store, fg_frame: FGFrame) -> ForkChoiceNode:
     """
     Return the highest live lock node, or the finalized node if there is no lock.
     """
-    highest_lock_node = get_highest_live_lock_node(store, get_live_locks(store, fg_frame))
-    if highest_lock_node is None:
-        return fg_frame.finalized_node
-    return highest_lock_node
+    return get_highest_live_lock_node(store, fg_frame)
 ```
 
 #### New `get_head_in_tree`
@@ -834,7 +837,7 @@ the deepest candidate that passes its own test.
 def get_lock_path_candidates(
     store: Store,
     tree: Sequence[ForkChoiceNode],
-    highest_lock_node: ForkChoiceNode | None,
+    highest_lock_node: ForkChoiceNode,
     confirmed: ForkChoiceNode,
 ) -> set[ForkChoiceNode]:
     """
@@ -859,7 +862,7 @@ selected node is the fast lock.
 def compute_fast_lock(
     store: Store,
     tree: Sequence[ForkChoiceNode],
-    highest_lock_node: ForkChoiceNode | None,
+    highest_lock_node: ForkChoiceNode,
     votes: set[ACVote],
     support_votes: set[ACVote],
     slot: Slot,
@@ -892,7 +895,7 @@ The deepest such node is the slow lock.
 def compute_slow_lock(
     store: Store,
     tree: Sequence[ForkChoiceNode],
-    highest_lock_node: ForkChoiceNode | None,
+    highest_lock_node: ForkChoiceNode,
     slot: Slot,
     confirmed: ForkChoiceNode,
 ) -> ForkChoiceNode | None:
@@ -938,7 +941,7 @@ def update_locks_and_confirmation(
     slot: Slot,
     fg_frame: FGFrame,
     live_locks: set[ACLock],
-    highest_lock_node: ForkChoiceNode | None,
+    highest_lock_node: ForkChoiceNode,
     confirmed: ForkChoiceNode,
     fast_lock: ForkChoiceNode | None,
     slow_lock: ForkChoiceNode | None,
@@ -1020,7 +1023,7 @@ def update_confirmation(store: Store, slot: Slot) -> None:
         return
 
     live_locks = get_live_locks(store, fg_frame)
-    highest_lock_node = get_highest_live_lock_node(store, live_locks)
+    highest_lock_node = get_highest_live_lock_node(store, fg_frame)
     fast_lock = compute_fast_lock(
         store=store,
         tree=fg_frame.tree,

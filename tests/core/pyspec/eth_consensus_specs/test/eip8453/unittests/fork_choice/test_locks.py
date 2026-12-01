@@ -266,7 +266,11 @@ def test_missing_candidate_breaks_slow_streak(spec, tree, missing):
     store.saved_confirmations = dict.fromkeys(range(10, 41), nodes["A"])
     assert (
         spec.compute_slow_lock(
-            store, finalized_subtree(spec, store), None, spec.Slot(41), nodes["A"]
+            store,
+            finalized_subtree(spec, store),
+            spec.get_fg_frame(store).finalized_node,
+            spec.Slot(41),
+            nodes["A"],
         )
         == nodes["A"]
     )
@@ -276,7 +280,11 @@ def test_missing_candidate_breaks_slow_streak(spec, tree, missing):
         store.saved_confirmations[10] = replace(nodes["A"], root=spec.Root(b"\xff" * 32))
     assert (
         spec.compute_slow_lock(
-            store, finalized_subtree(spec, store), None, spec.Slot(41), nodes["A"]
+            store,
+            finalized_subtree(spec, store),
+            spec.get_fg_frame(store).finalized_node,
+            spec.Slot(41),
+            nodes["A"],
         )
         is None
     )
@@ -358,7 +366,7 @@ def test_highest_live_lock_matches_chain_veto_and_anchor(spec, tree, branch):
     }
     frame = spec.get_fg_frame(store)
     live_locks = spec.get_live_locks(store, frame)
-    highest = spec.get_highest_live_lock_node(store, live_locks)
+    highest = spec.get_highest_live_lock_node(store, frame)
     assert highest == nodes[branch]
     for node in frame.tree:
         old_veto = any(not spec.is_compatible(store, item.node, node) for item in live_locks)
