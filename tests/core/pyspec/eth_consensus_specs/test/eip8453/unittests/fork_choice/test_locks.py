@@ -153,11 +153,8 @@ def test_fast_expiry_matches_previous_rule_at_cutoff(spec, tree, expiry):
     vote(spec, store, nodes["A"], 0, slot=slot, seat_count=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
 
     # At the cutoff, a lock expiring in the vote slot has already expired.
-    previous_expiry = slot + 2
-    if expiry > slot:
-        previous_expiry = min(
-            slot + spec.SLOW_LOCK_WINDOW, max(slot + 2, expiry + spec.FAST_LOCK_EXTENSION)
-        )
+    latest_expiry = max(slot, expiry)
+    previous_expiry = min(slot + spec.SLOW_LOCK_WINDOW, latest_expiry + spec.FAST_LOCK_EXTENSION)
     spec.on_tick(store, at_slot(spec, slot + 1) + spec.get_support_cutoff_ms())
     assert {item for item in store.locks if item.vote_slot == slot} == {
         lock(spec, nodes["A"], slot=slot, expiry=previous_expiry)
@@ -179,7 +176,9 @@ def test_fast_expiry_paper_example_and_gap(spec, tree, monkeypatch):
 
 
 @pytest.mark.parametrize("kind", ["slow", "expired", "outside_frame", "unverified_full"])
-def test_fast_expiry_ignores_ineligible_locks(spec, tree, kind):
+def test_fast_expiry_ignores_ineligible_locks(spec, tree, monkeypatch, kind):
+    # A first fast lock gets the same extension as a renewal
+    monkeypatch.setattr(spec, "FAST_LOCK_EXTENSION", spec.Slot(3))
     store, nodes = tree
     existing = lock(spec, nodes["A"])
     if kind == "slow":
@@ -198,7 +197,7 @@ def test_fast_expiry_ignores_ineligible_locks(spec, tree, kind):
             spec.get_live_locks(store, spec.get_fg_frame(store)),
             spec.Slot(10),
         )
-        == 12
+        == 13
     )
 
 

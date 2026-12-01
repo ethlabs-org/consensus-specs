@@ -112,7 +112,8 @@ Slot timing uses the
 | `SLOW_LOCK_WINDOW`    | `Slot(2**5)` | Slow-confirmation window and max lock duration, in slots |
 | `FAST_LOCK_EXTENSION` | `Slot(2)`    | Slots added to the latest live fast expiry               |
 
-Both `SLOW_LOCK_WINDOW` and `FAST_LOCK_EXTENSION` must be at least two.
+Both `SLOW_LOCK_WINDOW` and `FAST_LOCK_EXTENSION` must be at least two, so that
+a lock written for vote slot `slot` stays live through slot `slot + 2`.
 
 ## Head votes
 
@@ -1021,16 +1022,17 @@ def compute_slow_lock(
 
 ### New `compute_fast_lock_expiry`
 
-*Note*: At the update for vote slot `slot`, the store clock is in `slot + 1`, so
-each live lock expires in `slot + 1` or later. A lock moved to the finalized
-node still contributes.
+*Note*: A new fast lock expires `FAST_LOCK_EXTENSION` slots after the latest
+expiry of the live fast locks, or after `slot` when there is none, and at most
+`SLOW_LOCK_WINDOW` slots after `slot`. A lock moved to the finalized node still
+contributes. At the update for vote slot `slot`, the store clock is in
+`slot + 1`, so each live lock expires in `slot + 1` or later.
 
 ```python
 def compute_fast_lock_expiry(live_locks: set[ACLock], slot: Slot) -> Slot:
     expiries = {lock.expiry_slot for lock in live_locks if lock.fast}
-    if len(expiries) == 0:
-        return slot + 2
-    return min(slot + SLOW_LOCK_WINDOW, max(expiries) + FAST_LOCK_EXTENSION)
+    extension_start = max(expiries) if len(expiries) > 0 else slot
+    return min(slot + SLOW_LOCK_WINDOW, extension_start + FAST_LOCK_EXTENSION)
 ```
 
 ### New `update_locks_and_confirmation`
