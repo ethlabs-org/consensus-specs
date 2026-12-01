@@ -132,14 +132,8 @@ def get_ac_proposal(
         pubkeys_with_seats = {
             vote.pubkey
             for vote in votes
-            if len(
-                compute_ac_seat_indices(
-                    snapshots,
-                    dynasty,
-                    vote.slot,
-                    vote.validator_index,
-                    vote.secret,
-                )
+            if compute_ac_seat_count(
+                snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
             )
             > 0
         }

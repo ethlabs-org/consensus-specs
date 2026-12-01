@@ -29,14 +29,14 @@ def finalized_subtree(spec, store):
 
 def patch_synthetic_seats(spec, monkeypatch):
     # Synthetic votes encode their seat count in the low eight bytes of the secret.
-    compute_indices = spec.compute_ac_seat_indices
+    compute_count = spec.compute_ac_seat_count
 
-    def seat_indices(snapshots, dynasty, slot, validator_index, secret):
+    def seat_count(snapshots, dynasty, slot, validator_index, secret):
         if secret[8:] == bytes(24):
-            return list(range(spec.bytes_to_uint64(secret[:8])))
-        return compute_indices(snapshots, dynasty, slot, validator_index, secret)
+            return spec.bytes_to_uint64(secret[:8])
+        return compute_count(snapshots, dynasty, slot, validator_index, secret)
 
-    monkeypatch.setattr(spec, "compute_ac_seat_indices", seat_indices)
+    monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
 
 
 @pytest.fixture

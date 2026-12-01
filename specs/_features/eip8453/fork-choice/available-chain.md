@@ -211,14 +211,12 @@ to a current tally.
 
 ```python
 def has_ac_admission_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: ACVote) -> bool:
-    return len(
-        compute_ac_seat_indices(snapshots, dynasty, vote.slot, vote.validator_index, vote.secret)
+    return compute_ac_seat_count(
+        snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
     ) > 0 or (
         dynasty > 0
-        and len(
-            compute_ac_seat_indices(
-                snapshots, dynasty - 1, vote.slot, vote.validator_index, vote.secret
-            )
+        and compute_ac_seat_count(
+            snapshots, dynasty - 1, vote.slot, vote.validator_index, vote.secret
         )
         > 0
     )
@@ -242,10 +240,8 @@ def count_head_vote_seats(
     vote_by_pubkey = {vote.pubkey: vote for vote in votes if vote.slot == slot}
     seat_count = 0
     for vote in vote_by_pubkey.values():
-        seat_count += len(
-            compute_ac_seat_indices(
-                snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
-            )
+        seat_count += compute_ac_seat_count(
+            snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
         )
     return Uint64(seat_count)
 ```

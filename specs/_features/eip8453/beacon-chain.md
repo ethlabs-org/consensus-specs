@@ -99,7 +99,7 @@
     - [New `get_fg_duty_positions`](#new-get_fg_duty_positions)
     - [New `get_aggregate_participants`](#new-get_aggregate_participants)
     - [New `is_last_ac_snapshot_dynasty`](#new-is_last_ac_snapshot_dynasty)
-    - [New `compute_ac_seat_indices`](#new-compute_ac_seat_indices)
+    - [New `compute_ac_seat_count`](#new-compute_ac_seat_count)
     - [New `get_head_vote_seat_count`](#new-get_head_vote_seat_count)
     - [New `get_validator_weight`](#new-get_validator_weight)
     - [New `get_total_weight`](#new-get_total_weight)
@@ -1654,38 +1654,41 @@ def is_last_ac_snapshot_dynasty(dynasty: Dynasty) -> bool:
     return dynasty % AC_SNAPSHOT_CYCLE_LENGTH == AC_SNAPSHOT_CYCLE_LENGTH - 1
 ```
 
-#### New `compute_ac_seat_indices`
+#### New `compute_ac_seat_count`
 
 For dynasty `d` and cycle length `C`, use snapshots numbered `d // C` and
 `d // C + 1`. The boundary index is `(d % C) * HEAD_VOTE_SEATS_PER_DYNASTY`.
 Seat indices below it use the newer snapshot; seat indices at or above it use
 the older snapshot. Storage uses the snapshot number modulo three. Draws use the
 full number, so seats staying with a snapshot retain their draws for the same
-slot across a rollover. The returned sequence retains one entry per winning
-seat, including repeated seat indices.
+slot across a rollover. The count includes one seat per winning ticket,
+including repeated seat indices.
 
 ```python
-def compute_ac_seat_indices(
+def compute_ac_seat_count(
     snapshots: ACSnapshots,
     dynasty: Dynasty,
     slot: Slot,
     validator_index: ValidatorIndex,
     secret: Bytes32,
-) -> Sequence[Uint64]:
+) -> Uint64:
     snapshot_number = Uint64(dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
     snapshot_boundary_index = (dynasty % AC_SNAPSHOT_CYCLE_LENGTH) * HEAD_VOTE_SEATS_PER_DYNASTY
-    old_seat_indices = compute_ac_snapshot_seat_indices(
+    seat_count = Uint64(0)
+    for seat_index in compute_ac_snapshot_seat_indices(
         snapshots[snapshot_number % len(snapshots)], snapshot_number, slot, validator_index, secret
-    )
+    ):
+        if seat_index >= snapshot_boundary_index:
+            seat_count += 1
     if snapshot_boundary_index == 0:
-        return old_seat_indices
+        return seat_count
     snapshot_number += 1
-    new_seat_indices = compute_ac_snapshot_seat_indices(
+    for seat_index in compute_ac_snapshot_seat_indices(
         snapshots[snapshot_number % len(snapshots)], snapshot_number, slot, validator_index, secret
-    )
-    return [
-        seat_index for seat_index in old_seat_indices if seat_index >= snapshot_boundary_index
-    ] + [seat_index for seat_index in new_seat_indices if seat_index < snapshot_boundary_index]
+    ):
+        if seat_index < snapshot_boundary_index:
+            seat_count += 1
+    return seat_count
 ```
 
 #### New `get_head_vote_seat_count`
@@ -1716,9 +1719,7 @@ def get_head_vote_seat_count(
         return Uint64(0)
 
     dynasty = state.dynasty if slot >= state.dynasty_start_slot else state.dynasty - 1
-    return Uint64(
-        len(compute_ac_seat_indices(state.ac_snapshots, dynasty, slot, validator_index, proof[0]))
-    )
+    return compute_ac_seat_count(state.ac_snapshots, dynasty, slot, validator_index, proof[0])
 ```
 
 #### New `get_validator_weight`

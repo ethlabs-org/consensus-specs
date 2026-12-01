@@ -169,32 +169,41 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     )
     assert len(seat_indices) == size
     boundary = size - rate
-    expected = [seat_index for seat_index in seat_indices if seat_index < boundary]
+    # Only new draws below the boundary count, once per ticket, including repeats.
+    new_seat_indices = [seat_index for seat_index in seat_indices if seat_index < boundary]
+    assert len(set(new_seat_indices)) < len(new_seat_indices)
+    expected = len(new_seat_indices)
     assert (
-        spec.compute_ac_seat_indices(
+        spec.compute_ac_seat_count(
             state.ac_snapshots, state.dynasty, slot, spec.ValidatorIndex(1), proof[0]
         )
         == expected
     )
-    assert spec.get_head_vote_seat_count(state, slot, spec.ValidatorIndex(1), proof) == len(
-        expected
-    )
+    assert spec.get_head_vote_seat_count(state, slot, spec.ValidatorIndex(1), proof) == expected
 
+    # Only old draws at or above the boundary count, including repeats.
     old_index = spec.ValidatorIndex(0)
-    old_secret = spec.VRFProof(data=get_vrf_proof(old_index, slot))[0]
-    old_seat_indices = spec.compute_ac_snapshot_seat_indices(
-        first, spec.Uint64(0), slot, old_index, old_secret
-    )
-    assert spec.compute_ac_seat_indices(
+    for seed in range(64):
+        old_secret = spec.Bytes32(seed.to_bytes(32, "little"))
+        old_seat_indices = spec.compute_ac_snapshot_seat_indices(
+            first, spec.Uint64(0), slot, old_index, old_secret
+        )
+        old_seats = [seat_index for seat_index in old_seat_indices if seat_index >= boundary]
+        has_repeat = len(set(old_seats)) < len(old_seats)
+        # Some old draws fall below the boundary, so ignoring the boundary fails.
+        drops_some = len(old_seats) < len(old_seat_indices)
+        if has_repeat and drops_some:
+            break
+    assert has_repeat
+    assert drops_some
+    assert spec.compute_ac_seat_count(
         state.ac_snapshots, state.dynasty, slot, old_index, old_secret
-    ) == [seat_index for seat_index in old_seat_indices if seat_index >= boundary]
+    ) == len(old_seats)
 
     spec.process_slots(state, slot + 2)
     spec.advance_dynasty(state)
     assert state.dynasty == cycle_length
-    assert spec.get_head_vote_seat_count(state, slot, spec.ValidatorIndex(1), proof) == len(
-        expected
-    )
+    assert spec.get_head_vote_seat_count(state, slot, spec.ValidatorIndex(1), proof) == expected
 
     # The pre-rollover duty remains eligible immediately after rollover.
     data = spec.HeadVoteData(
