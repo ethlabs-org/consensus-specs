@@ -60,7 +60,7 @@ def get_ac_frame(store: Store) -> ForkChoiceNode | None:
         for node in viable_subtree
         if store.blocks[node.root].slot > GENESIS_SLOT
         and is_ancestor(store, anchor, node)
-        and get_block_and_payload_receipt_time(store, node) <= cutoff
+        and get_node_receipt_time(store, node) <= cutoff
     }
     return get_deepest_node(store, deep) if deep else None
 ```

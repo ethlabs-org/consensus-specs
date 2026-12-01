@@ -20,7 +20,7 @@
     - [New `get_ac_snapshots_and_dynasty`](#new-get_ac_snapshots_and_dynasty)
     - [New `has_ac_admission_seat`](#new-has_ac_admission_seat)
     - [New `count_head_vote_seats`](#new-count_head_vote_seats)
-    - [New `get_block_and_payload_receipt_time`](#new-get_block_and_payload_receipt_time)
+    - [New `get_node_receipt_time`](#new-get_node_receipt_time)
     - [New `get_vote_resolution_time`](#new-get_vote_resolution_time)
     - [New `get_head_vote_messages_by_cutoff`](#new-get_head_vote_messages_by_cutoff)
     - [New `index_local_head_votes`](#new-index_local_head_votes)
@@ -244,20 +244,26 @@ def count_head_vote_seats(
     return Uint64(seat_count)
 ```
 
-#### New `get_block_and_payload_receipt_time`
+#### New `get_node_receipt_time`
 
 *Note*: An *empty* or *pending* node uses the beacon block’s receipt time. A
-*full* node uses the later of the beacon block and payload receipt times.
+*full* node uses the later of the beacon block and payload receipt times. A node
+whose block, or payload for a *full* node, has not been received returns
+`INFINITE_TIME_MS`.
 
 ```python
-def get_block_and_payload_receipt_time(store: Store, node: ForkChoiceNode) -> Uint64:
+def get_node_receipt_time(store: Store, node: ForkChoiceNode) -> Uint64:
     """
     Return ``node`` receipt time.
     """
-    if node.payload_status == PAYLOAD_STATUS_FULL:
-        return max(store.block_receipt_times[node.root], store.payload_receipt_times[node.root])
-    else:
-        return store.block_receipt_times[node.root]
+    if node.root not in store.block_receipt_times:
+        return INFINITE_TIME_MS
+    block_receipt_time = store.block_receipt_times[node.root]
+    if node.payload_status != PAYLOAD_STATUS_FULL:
+        return block_receipt_time
+    if node.root not in store.payload_receipt_times:
+        return INFINITE_TIME_MS
+    return max(block_receipt_time, store.payload_receipt_times[node.root])
 ```
 
 #### New `get_vote_resolution_time`
@@ -272,24 +278,18 @@ def get_vote_resolution_time(
     Return the resolution time of the vote.
     """
     block_root = supported_node.root
-    payload_status = supported_node.payload_status
-
-    # Votes must be for a known block
-    if block_root not in store.blocks:
-        return INFINITE_TIME_MS
 
     # on_head_vote_message admits only heads at or before the vote slot, with
     # PENDING exactly for the vote's own-slot block.
 
-    # Full votes require a verified payload
-    if payload_status == PAYLOAD_STATUS_FULL and not is_payload_verified(store, block_root):
+    # Votes must support received blocks belonging to the FG frame
+    if block_root not in store.blocks or not is_ancestor_root(
+        store, block_root, store.finalized_checkpoint.root
+    ):
         return INFINITE_TIME_MS
 
-    # Votes must support blocks belonging to the FG frame
-    if not is_ancestor_root(store, supported_node.root, store.finalized_checkpoint.root):
-        return INFINITE_TIME_MS
-
-    return max(vote_receipt_time, get_block_and_payload_receipt_time(store, supported_node))
+    # A full vote without a received payload has no receipt time and stays unresolved
+    return max(vote_receipt_time, get_node_receipt_time(store, supported_node))
 ```
 
 #### New `get_head_vote_messages_by_cutoff`
@@ -319,10 +319,8 @@ def get_head_vote_messages_by_cutoff(
                 root=data.beacon_block_root, payload_status=data.payload_status
             )
             # Record the indices of included messages whose votes resolve before the support threshold
-            if (
-                get_vote_resolution_time(store, supported_node, message_receipt_ms)
-                < resolution_threshold_ms
-            ):
+            resolution_time = get_vote_resolution_time(store, supported_node, message_receipt_ms)
+            if resolution_time < resolution_threshold_ms:
                 support_indices.append(len(vote_messages) - 1)
 
     return vote_messages, support_indices
@@ -867,7 +865,7 @@ def get_voter_subtree(
     return [
         node
         for node in tree
-        if get_block_and_payload_receipt_time(store, node) < view_freeze_ms
+        if get_node_receipt_time(store, node) < view_freeze_ms
         or any(is_ancestor(store, proposal, node) for proposal in slot_proposals)
     ]
 ```
