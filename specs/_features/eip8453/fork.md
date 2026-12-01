@@ -76,11 +76,12 @@ The AC bootstrap captures eligible weight from registered validators at the
 fork. For a vote on a pre-fork head, the head's upgraded state authenticates the
 voter and opening. The receiver checks admission against the current and
 previous dynasties of its
-[AC committees state](./fork-choice/available-chain.md#new-get_ac_committees_state)
+[AC snapshots and dynasty](./fork-choice/available-chain.md#new-get_ac_snapshots_and_dynasty)
 and counts seats in its current dynasty only. Before the first accepted EIP8453
-block, that state is the upgraded finalized state, which can have a different
-bootstrap lottery from the voted head. Proposer and payload timeliness committee
-lookahead retain their own requirements during epoch processing.
+block, they come from the upgraded finalized state. See its TODO: dynasty-0
+seats can differ between pre-fork branches until the fork gives every branch the
+same starting snapshots. Proposer and payload timeliness committee lookahead
+retain their own requirements during epoch processing.
 
 ```python
 def upgrade_to_eip8453(pre: pq.BeaconState) -> BeaconState:

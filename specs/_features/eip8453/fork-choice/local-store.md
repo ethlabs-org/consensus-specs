@@ -122,8 +122,6 @@ class Store:
     head_vote_messages: dict[Slot, list[HeadVoteMessage]]
     head_vote_message_receipt_times: dict[Root, Uint64]
     validated_head_votes: dict[Root, ACVote]
-    # None after a PQ store upgrade until the first EIP8453 block is accepted.
-    ac_committees_root: Root | None = None
     prepared_head_vote: tuple[Slot, ForkChoiceNode] | None = None
     pending_head_votes: list[tuple[HeadVoteMessage, ACVote]] = field(default_factory=list)
     ptc_ballots: dict[Slot, dict[PTCVoteDeclaration, Uint64]] = field(default_factory=dict)
@@ -170,7 +168,6 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         head_vote_messages={},
         head_vote_message_receipt_times={},
         validated_head_votes={},
-        ac_committees_root=anchor_root,
     )
 ```
 
@@ -524,12 +521,6 @@ def on_block(store: Store, signed_block: SignedBeaconBlock | pq.SignedBeaconBloc
     store.blocks[block_root] = block
     # Add new state for this block to the store
     store.block_states[block_root] = state
-    ac_committees_root = store.ac_committees_root
-    if ac_committees_root is None or (state.dynasty, block_root) > (
-        get_block_state(store, ac_committees_root).dynasty,
-        ac_committees_root,
-    ):
-        store.ac_committees_root = block_root
 
     # [Modified in EIP8453]
     update_finality(store, state)
@@ -635,7 +626,7 @@ def on_payload_attestation_message(
 
 *Note*: Validates and stores a head vote on receipt. Its head must descend from
 the finalized checkpoint at admission. Tallies resolve support using the current
-frame and count seats from the current AC committees state.
+frame and count seats from the current AC snapshots.
 
 ```python
 def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
@@ -684,7 +675,8 @@ def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
         return
     assert is_valid_head_vote_opening(state, message)
     vote = get_ac_vote_from_message(state, message)
-    if not has_ac_admission_seat(get_ac_committees_state(store), vote):
+    snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
+    if not has_ac_admission_seat(snapshots, dynasty, vote):
         return
     assert is_valid_head_vote_signature(state, message)
     if early:

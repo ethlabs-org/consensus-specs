@@ -17,7 +17,7 @@
   - [Head votes and locks](#head-votes-and-locks)
     - [New `ACVote`](#new-acvote)
     - [New `get_ac_vote_from_message`](#new-get_ac_vote_from_message)
-    - [New `get_ac_committees_state`](#new-get_ac_committees_state)
+    - [New `get_ac_snapshots_and_dynasty`](#new-get_ac_snapshots_and_dynasty)
     - [New `has_ac_admission_seat`](#new-has_ac_admission_seat)
     - [New `count_head_vote_seats`](#new-count_head_vote_seats)
     - [New `get_block_and_payload_receipt_time`](#new-get_block_and_payload_receipt_time)
@@ -170,42 +170,54 @@ def get_ac_vote_from_message(state: BeaconState, message: HeadVoteMessage) -> AC
     )
 ```
 
-#### New `get_ac_committees_state`
+#### New `get_ac_snapshots_and_dynasty`
 
-The dynasty and snapshots determine AC seats for the vote's validator index.
-
-Use the accepted EIP8453 post-state with the highest dynasty, breaking ties by
-block root. This high-water mark includes accepted blocks that later fail the FG
-height filter; the filter still controls which heads receive support. Before the
-first EIP8453 block, use the upgraded finalized state for dynasty zero. The
-state is not pinned to a slot. Importing a block can change the next tally,
+AC seats depend only on the snapshots and the dynasty that indexes them, so this
+returns both. Use the snapshots and dynasty of any accepted EIP8453 post-state
+with the highest dynasty, including blocks that later fail the FG height filter;
+the filter still controls which heads receive support. Dynasty-0 states share
+the starting snapshots. A later dynasty activates a snapshot only after a
+finalized block follows its seal, so states of one dynasty share their active
+snapshots. Before the first EIP8453 block, use the upgraded finalized state. The
+result is not pinned to a slot. Importing a block can change the next tally,
 without revisiting locks or votes already prepared at their scheduled times.
+Clients may cache the highest dynasty and its snapshots, updated on block
+import.
+
+*TODO*: Dynasty-0 states give the same seats only if `upgrade_to_eip8453` gives
+every branch the same starting snapshots. Until it does, a dynasty-0 vote cast
+on one pre-fork branch can be weighed with another branch's starting snapshots.
 
 ```python
-def get_ac_committees_state(store: Store) -> BeaconState:
-    ac_committees_root = store.ac_committees_root
-    if ac_committees_root is None:
-        return get_block_state(store, store.finalized_checkpoint.root)
-    return get_block_state(store, ac_committees_root)
+def get_ac_snapshots_and_dynasty(store: Store) -> tuple[ACSnapshots, Dynasty]:
+    # Pre-fork blocks keep PQ states; they are dynasty 0 and would need an upgrade.
+    states = [
+        state for state in store.block_states.values() if not isinstance(state, pq.BeaconState)
+    ]
+    if states:
+        # Every state of one dynasty has the same snapshots, so any of the
+        # highest dynasty will do.
+        state = max(states, key=lambda state: state.dynasty)
+    else:
+        state = get_block_state(store, store.finalized_checkpoint.root)
+    return state.ac_snapshots, state.dynasty
 ```
 
 #### New `has_ac_admission_seat`
 
-Check the local AC committees state's current and previous lotteries for a vote
-from a signed message, which has one opening. A previous-only winner can
-propagate without contributing to a current tally.
+Check the local current and previous lotteries for a vote from a signed message,
+which has one opening. A previous-only winner can propagate without contributing
+to a current tally.
 
 ```python
-def has_ac_admission_seat(state: BeaconState, vote: ACVote) -> bool:
+def has_ac_admission_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: ACVote) -> bool:
     return len(
-        compute_ac_seat_indices(
-            state.ac_snapshots, state.dynasty, vote.slot, vote.validator_index, vote.secret
-        )
+        compute_ac_seat_indices(snapshots, dynasty, vote.slot, vote.validator_index, vote.secret)
     ) > 0 or (
-        state.dynasty > 0
+        dynasty > 0
         and len(
             compute_ac_seat_indices(
-                state.ac_snapshots, state.dynasty - 1, vote.slot, vote.validator_index, vote.secret
+                snapshots, dynasty - 1, vote.slot, vote.validator_index, vote.secret
             )
         )
         > 0
@@ -224,7 +236,7 @@ index is drawn once in expectation in each snapshot.
 def count_head_vote_seats(
     store: Store, votes: Sequence[ACVote] | set[ACVote], slot: Slot
 ) -> Uint64:
-    state = get_ac_committees_state(store)
+    snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
     # A validator's votes in one slot share its index and secret, so any one
     # of them gives its seat count.
     vote_by_pubkey = {vote.pubkey: vote for vote in votes if vote.slot == slot}
@@ -232,7 +244,7 @@ def count_head_vote_seats(
     for vote in vote_by_pubkey.values():
         seat_count += len(
             compute_ac_seat_indices(
-                state.ac_snapshots, state.dynasty, vote.slot, vote.validator_index, vote.secret
+                snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
             )
         )
     return Uint64(seat_count)

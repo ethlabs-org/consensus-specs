@@ -125,7 +125,7 @@ def get_ac_proposal(
     vote_indices = list(range(len(vote_messages)))
     declaration_limit = 4 * HEAD_VOTE_COMMITTEE_SIZE
     if len(vote_indices) > declaration_limit:
-        ac_committees_state = get_ac_committees_state(store)
+        snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
         pool_votes = [
             store.validated_head_votes[hash_tree_root(message)] for message in vote_messages
         ]
@@ -134,8 +134,8 @@ def get_ac_proposal(
             for vote in votes
             if len(
                 compute_ac_seat_indices(
-                    ac_committees_state.ac_snapshots,
-                    ac_committees_state.dynasty,
+                    snapshots,
+                    dynasty,
                     vote.slot,
                     vote.validator_index,
                     vote.secret,

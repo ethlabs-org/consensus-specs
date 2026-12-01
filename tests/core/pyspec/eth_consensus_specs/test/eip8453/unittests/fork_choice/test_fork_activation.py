@@ -153,14 +153,14 @@ def test_historical_head_with_no_eligible_ac_weight(spec, pq):
 
 def test_first_post_fork_block_import(spec, chain):
     store, _, _, signed_a, _, fork_slot = chain
-    assert spec.get_ac_committees_state(store) == spec.get_block_state(
-        store, store.finalized_checkpoint.root
-    )
+    finalized_state = spec.get_block_state(store, store.finalized_checkpoint.root)
+    assert spec.get_ac_snapshots_and_dynasty(store) == (finalized_state.ac_snapshots, 0)
     a_root = signed_a.message.hash_tree_root()
     signed_c = post_fork_block(spec, store, a_root, fork_slot)
     spec.on_block(store, signed_c)
     c_root = signed_c.message.hash_tree_root()
-    assert spec.get_ac_committees_state(store) == store.block_states[c_root]
+    c_state = store.block_states[c_root]
+    assert spec.get_ac_snapshots_and_dynasty(store) == (c_state.ac_snapshots, 0)
     assert store.block_states[c_root].target_checkpoint == spec.HeightCheckpoint(
         height=1, root=a_root
     )
@@ -296,12 +296,13 @@ def test_head_vote_with_pq_head(spec, chain):
     store, _, _, signed_a, _, fork_slot = chain
     a_root = signed_a.message.hash_tree_root()
     upgraded = spec.get_block_state(store, a_root)
-    ac_committees_state = spec.get_block_state(store, store.finalized_checkpoint.root)
+    # Before any EIP-8453 block, the store uses the upgraded finalized state
+    finalized_state = spec.get_block_state(store, store.finalized_checkpoint.root)
     validator, opening = next(
         (index, proof)
-        for index in range(len(ac_committees_state.validators))
+        for index in range(len(finalized_state.validators))
         if spec.get_head_vote_seat_count(
-            ac_committees_state,
+            finalized_state,
             fork_slot,
             spec.ValidatorIndex(index),
             proof := spec.VRFProof(data=get_vrf_proof(index, fork_slot)),

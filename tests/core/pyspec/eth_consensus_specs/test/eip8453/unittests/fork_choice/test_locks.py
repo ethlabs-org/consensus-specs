@@ -1179,9 +1179,10 @@ def test_responsive_vote_accepts_other_in_frame_proposer(spec, tree):
 
 def test_head_vote_receipt_respects_current_finalized_subtree(spec, tree):
     store, nodes = tree
+    # Every state of one dynasty carries the same snapshots
+    for block_state in store.block_states.values():
+        add_elected_validator(spec, block_state)
     state = store.block_states[nodes["A"].root]
-    add_elected_validator(spec, state)
-    store.ac_committees_root = nodes["A"].root
 
     def message(status):
         data = spec.HeadVoteData(slot=11, beacon_block_root=nodes["A"].root, payload_status=status)
@@ -1274,8 +1275,8 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
             break
     assert spec.get_head_vote_seat_count(head, slot, spec.ValidatorIndex(0), proof) > 0
     tally = head.copy()
+    # The higher dynasty makes this the store's AC snapshots
     tally.dynasty += gap
-    store.ac_committees_root = nodes["A"].root
     store.block_states[nodes["A"].root] = tally
     data = spec.HeadVoteData(
         slot=slot, beacon_block_root=nodes["B"].root, payload_status=spec.PAYLOAD_STATUS_EMPTY
@@ -1327,8 +1328,11 @@ def test_admitted_vote_is_reweighed_when_max_dynasty_advances(spec, tree, monkey
     slot = spec.Slot(10)
     state = store.block_states[nodes["F"].root]
     add_elected_validator(spec, state)
+    # The voted branch has the same snapshots but no duty for the slot, so its
+    # duty lookup gives no seats while the store's snapshots do
     voted_state = state.copy()
-    voted_state.ac_snapshots[0] = spec.ACSnapshot()
+    voted_state.previous_dynasty_start_slot = slot + 1
+    voted_state.dynasty_start_slot = slot + 1
     store.block_states[nodes["B"].root] = voted_state
     data = spec.HeadVoteData(
         slot=slot, beacon_block_root=nodes["B"].root, payload_status=spec.PAYLOAD_STATUS_EMPTY
@@ -1346,8 +1350,9 @@ def test_admitted_vote_is_reweighed_when_max_dynasty_advances(spec, tree, monkey
     assert len(votes) == 1
     assert spec.count_head_vote_seats(store, votes, slot) == spec.HEAD_VOTE_COMMITTEE_SIZE
 
-    # The imported branch wins the tally view, not the vote's signed branch.
-    # Set a later dynasty start to distinguish current-dynasty from duty-slot lookup.
+    # A higher dynasty on the imported branch decides the tally, not the vote's
+    # signed branch. Set a later dynasty start to distinguish current-dynasty
+    # from duty-slot lookup.
     parent = store.block_states[nodes["A"].root] = state.copy()
     parent.ac_snapshots[0] = spec.ACSnapshot()
     for seed in range(32):
@@ -1370,30 +1375,31 @@ def test_admitted_vote_is_reweighed_when_max_dynasty_advances(spec, tree, monkey
     for block_slot in (11, 10):
         block = spec.BeaconBlock(slot=block_slot, parent_root=nodes["A"].root)
         spec.on_block(store, spec.SignedBeaconBlock(message=block))
-        assert spec.get_ac_committees_state(store).dynasty == 1
+        assert spec.get_ac_snapshots_and_dynasty(store)[1] == 1
         assert spec.count_head_vote_seats(store, votes, slot) == draws.count(0)
 
 
 @pytest.mark.parametrize("larger_first", [False, True])
-def test_ac_committees_state_breaks_equal_dynasty_ties_by_root(
-    spec, tree, monkeypatch, larger_first
-):
+def test_ac_snapshots_come_from_the_highest_dynasty(spec, tree, monkeypatch, larger_first):
     store, nodes = tree
+    parent = store.block_states[nodes["A"].root]
+    parent.ac_snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=[1]))
 
     def transition(post, signed, validate_result):
-        post.dynasty = spec.Dynasty(1)
+        # Blocks of one dynasty differ in fields the seats do not read
+        if signed.message.slot != 9:
+            post.dynasty = spec.Dynasty(1)
         post.dynasty_start_slot = signed.message.slot
 
     monkeypatch.setattr(spec, "state_transition", transition)
     blocks = [spec.BeaconBlock(slot=slot, parent_root=nodes["A"].root) for slot in (10, 11)]
     blocks.sort(key=spec.hash_tree_root, reverse=larger_first)
+    # A later block of a lower dynasty does not take over
+    blocks.append(spec.BeaconBlock(slot=9, parent_root=nodes["A"].root))
     for block in blocks:
         spec.on_block(store, spec.SignedBeaconBlock(message=block))
 
-    assert (
-        spec.get_ac_committees_state(store).dynasty_start_slot
-        == max(blocks, key=spec.hash_tree_root).slot
-    )
+    assert spec.get_ac_snapshots_and_dynasty(store) == (parent.ac_snapshots, 1)
 
 
 def test_cross_branch_head_vote_identity(spec, tree):
@@ -1412,8 +1418,6 @@ def test_cross_branch_head_vote_identity(spec, tree):
         store.blocks[node.root].parent_root = nodes["F"].root
         state = tally.copy()
         state.slot = store.blocks[node.root].slot
-        if name == "B":
-            state.ac_snapshots[0].weights = spec.ACWeights(data=[0, 1])
         store.block_states[node.root] = state
         data = spec.HeadVoteData(
             slot=slot, beacon_block_root=node.root, payload_status=node.payload_status
@@ -1435,7 +1439,9 @@ def test_cross_branch_head_vote_identity(spec, tree):
     assert {vote.supported_node for vote in votes} == {nodes["P"], nodes["A"], nodes["B"]}
     equivocator = spec.XMSSPubkey(spec.xmss.SkToPk(2))
     assert spec.get_equivocating_pubkeys(votes) == {equivocator}
-    store.ac_committees_root = nodes["B"].root
+    # Votes are weighed with the store's current snapshots at use, not at receipt
+    for block_state in store.block_states.values():
+        block_state.ac_snapshots[0].weights = spec.ACWeights(data=[0, 1])
     assert (
         spec.count_head_vote_seats(store, {v for v in votes if v.pubkey != equivocator}, slot) == 0
     )
