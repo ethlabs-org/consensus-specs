@@ -581,13 +581,15 @@ def should_extend_payload(
     if not is_payload_verified(store, root):
         return False
     # [Modified in EIP8453]
-    yes, no = set(), set()
+    present_and_available_voters: set[ValidatorIndex] = set()
+    other_voters: set[ValidatorIndex] = set()
     for vote in ptc_votes:
         if vote.beacon_block_root == root and vote.payload_present and vote.blob_data_available:
-            yes.add(vote.validator_index)
+            present_and_available_voters.add(vote.validator_index)
         else:
-            no.add(vote.validator_index)
-    return len(yes - no) > len(no)
+            other_voters.add(vote.validator_index)
+    # An equivocator in both sets counts only among the other voters
+    return len(present_and_available_voters - other_voters) > len(other_voters)
 ```
 
 ### Modified `get_payload_status_tiebreaker`
