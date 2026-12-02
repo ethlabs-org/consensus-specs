@@ -1527,11 +1527,18 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     slot = spec.Slot(10)
     proof = spec.VRFProof(data=get_vrf_proof(0, slot))
     head.dynasty = spec.Dynasty(spec.AC_SNAPSHOT_CYCLE_LENGTH - 1)
+
+    def head_dynasty_seat_count():
+        # Seats under the head's own dynasty, not the dynasty before it
+        return spec.compute_ac_seat_count(
+            head.ac_snapshots, head.dynasty, slot, spec.ValidatorIndex(0), proof[0]
+        )
+
     for seed in range(32):
         head.ac_snapshots[0].seed = spec.Bytes32(seed.to_bytes(32, "little"))
-        if spec.get_head_vote_seat_count(head, slot, spec.ValidatorIndex(0), proof) > 0:
+        if head_dynasty_seat_count() > 0:
             break
-    assert spec.get_head_vote_seat_count(head, slot, spec.ValidatorIndex(0), proof) > 0
+    assert head_dynasty_seat_count() > 0
     tally = head.copy()
     # The higher dynasty makes this the store's AC snapshots
     tally.dynasty += gap

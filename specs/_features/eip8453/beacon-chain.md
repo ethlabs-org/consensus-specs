@@ -1814,11 +1814,14 @@ def compute_ptc_seat_count(
 
 #### New `get_head_vote_seat_count`
 
-Validator duties use the voting head's post-state and the full duty slot,
-including when the head is older than the duty. Block inclusion uses the
-including chain's dynasty at the end of the duty slot, carried forward over
-empty slots. A duty before the previous dynasty contributes no seats for
-inclusion. Fork-choice tallies use the node's highest known dynasty instead.
+Validator duties use the voting head's post-state, including when the head is
+older than the duty. Block inclusion uses the including block's entering state.
+Seats count under the state's own dynasty or under the dynasty before it, so a
+vote cast or aggregated on a chain one dynasty behind stays eligible. A
+validator counts the larger of its two seat counts, never their sum. The first
+dynasty has no dynasty before it. A duty before the state's previous dynasty
+contributes no seats. Fork-choice tallies use the node's highest known dynasty
+instead.
 
 The draft uses the registered RANDAO tree. A proposer reveal also reveals the
 proposer's AC opening for that slot, and an AC vote reveals the voter's RANDAO
@@ -1839,8 +1842,15 @@ def get_head_vote_seat_count(
     if not is_valid_vrf_proof(state, validator_index, slot, proof):
         return Uint64(0)
 
-    dynasty = state.dynasty if slot >= state.dynasty_start_slot else state.dynasty - 1
-    return compute_ac_seat_count(state.ac_snapshots, dynasty, slot, validator_index, proof[0])
+    current_dynasty_seat_count = compute_ac_seat_count(
+        state.ac_snapshots, state.dynasty, slot, validator_index, proof[0]
+    )
+    if state.dynasty == 0:
+        return current_dynasty_seat_count
+    previous_dynasty_seat_count = compute_ac_seat_count(
+        state.ac_snapshots, state.dynasty - 1, slot, validator_index, proof[0]
+    )
+    return max(current_dynasty_seat_count, previous_dynasty_seat_count)
 ```
 
 #### New `get_validator_weight`
@@ -2492,9 +2502,11 @@ current or previous dynasty of the including block's entering state. Operations
 run before dynasty advancement, so an entry block may include a duty from the
 dynasty it makes ineligible for subsequent blocks. With a dynasty advance every
 two slots, this gives votes three or four slots for inclusion, depending on the
-duty slot. `process_stark` verifies the XMSS signatures; this operation checks
-the raw VRF Merkle openings. Every eligible voter can count once toward payment
-regardless of which seat indices they hold.
+duty slot. Each voter must win seats under the entering state's dynasty or the
+dynasty before it, see `get_head_vote_seat_count`. `process_stark` verifies the
+XMSS signatures; this operation checks the raw VRF Merkle openings. Every
+eligible voter can count once toward payment regardless of which seat indices
+they hold.
 
 ```python
 def process_head_vote(state: BeaconState, vote: HeadVote) -> None:

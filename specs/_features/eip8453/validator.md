@@ -155,8 +155,11 @@ validator that is not active has no attestation duty.
 ### Head vote committees
 
 For each slot, a validator evaluates its Merkle opening against the voted head's
-post-state with `get_head_vote_seat_count`. It casts one head vote if it wins
-any seats, regardless of the number it wins.
+post-state with `get_head_vote_seat_count`, which counts seats under the voted
+head's dynasty or the dynasty before it. It casts one head vote if it wins any
+seats, regardless of the number it wins. A vote with seats only under the
+dynasty before is aggregated only by an aggregator or proposer whose chain has
+that dynasty in effect at the vote's slot, see `get_aggregate_head_vote`.
 
 ### Payload timeliness committees
 
@@ -289,9 +292,16 @@ Proposers may retain these aggregates beyond the lifetime of the fork-choice
 message pool. They need not match any declaration.
 
 Include at most `2 * HEAD_VOTE_COMMITTEE_SIZE` credentials across all aggregates
-in the block. Recheck each credential against the including chain's duty-slot
-dynasty and lotteries. A vote that wins seats on its voted head can have no
-seats for inclusion when the two chains have different duty-slot dynasties.
+in the block. Recheck each credential against the entering state's dynasty and
+lotteries. A vote that wins seats on its voted head can have no seats for
+inclusion when the including block's entering state has a different dynasty from
+the voted head's.
+
+The proposer should build and prove these aggregates itself, with
+`get_aggregate_head_vote` on the entering state, from the head vote messages it
+kept, and use received aggregates only for votes it does not hold. Gossip
+forwards head vote messages only for the current and previous slot, so keep them
+for as long as their votes can be included.
 
 Each distinct timely voter earns the proposer an inclusion reward per winning
 ticket, regardless of the declaration support bits.
@@ -637,7 +647,10 @@ For FG attestations, the aggregators for committee `index` at its scheduled
 Construct `aggregate_vote` using `get_aggregate_head_vote` with head vote
 messages for the same slot, block root and payload status. A validator holding
 several seats in the committee contributes one signature and one voter toward
-the builder payment target.
+the builder payment target. Pass the post-state of the aggregator's head. An
+aggregate holds only voters with seats under the dynasty in effect at the vote's
+slot on the head's chain, not those with seats only under the dynasty before it,
+so that it stays includable on a chain one dynasty ahead.
 
 ```python
 def get_aggregate_head_vote(state: BeaconState, messages: Sequence[HeadVoteMessage]) -> HeadVote:
@@ -647,11 +660,18 @@ def get_aggregate_head_vote(state: BeaconState, messages: Sequence[HeadVoteMessa
     assert len(messages) > 0
     data = messages[0].data
     assert all(message.data == data for message in messages)
+    dynasty = state.dynasty if data.slot >= state.dynasty_start_slot else state.dynasty - 1
     ordered = sorted(messages, key=lambda message: message.validator_index)
     assert len({message.validator_index for message in ordered}) == len(ordered)
     for message in ordered:
         assert (
             get_head_vote_seat_count(state, data.slot, message.validator_index, message.proof) > 0
+        )
+        assert (
+            compute_ac_seat_count(
+                state.ac_snapshots, dynasty, data.slot, message.validator_index, message.proof[0]
+            )
+            > 0
         )
     return HeadVote(
         credentials=HeadVoteCredentials(
