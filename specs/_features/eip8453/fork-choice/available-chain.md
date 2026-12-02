@@ -477,20 +477,20 @@ def get_live_locks(store: Store, fg_frame: FGFrame) -> set[ACLock]:
     viable_tree = get_viable_subtree(store, fg_frame, fg_frame.tree)
     live_locks: set[ACLock] = set()
     for lock in store.locks:
-        if lock.node in fg_frame.tree and store.time_ms < compute_time_at_slot_ms(
-            store.genesis_time_ms, lock.expiry_slot + 1
-        ):
-            viable_ancestors = {
-                ancestor for ancestor in viable_tree if is_ancestor(store, lock.node, ancestor)
-            }
-            live_locks.add(
-                ACLock(
-                    node=get_highest_node(store, viable_ancestors),
-                    vote_slot=lock.vote_slot,
-                    fast=lock.fast,
-                    expiry_slot=lock.expiry_slot,
-                )
+        expiry_ms = compute_time_at_slot_ms(store.genesis_time_ms, lock.expiry_slot + 1)
+        if lock.node not in fg_frame.tree or store.time_ms >= expiry_ms:
+            continue
+        viable_ancestors = {
+            ancestor for ancestor in viable_tree if is_ancestor(store, lock.node, ancestor)
+        }
+        live_locks.add(
+            ACLock(
+                node=get_highest_node(store, viable_ancestors),
+                vote_slot=lock.vote_slot,
+                fast=lock.fast,
+                expiry_slot=lock.expiry_slot,
             )
+        )
     return live_locks
 ```
 
