@@ -461,7 +461,9 @@ def test_head_vote_status_uses_canonical_slot_evidence(spec, state, root_kind, s
     valid = root_kind == "sibling" or (root_kind == "same_slot") == (
         status == spec.PAYLOAD_STATUS_PENDING
     )
-    assert spec.is_valid_head_vote_opening(state, message) == valid
+    # Fork choice admits any payload status; the chain checks it against its history
+    assert spec.is_valid_head_vote_opening(state, message)
+    assert spec.is_head_vote_payload_status_valid(state, data) == valid
     aggregate = spec.HeadVote(
         data=data,
         credentials=spec.HeadVoteCredentials(
@@ -502,7 +504,9 @@ def test_genesis_vote_status_and_participation_require_canonical_root(
         proof=proof,
     )
     valid = not canonical or status == spec.PAYLOAD_STATUS_PENDING
-    assert spec.is_valid_head_vote_opening(state, message) == valid
+    # Fork choice admits any payload status; the chain checks it against its history
+    assert spec.is_valid_head_vote_opening(state, message)
+    assert spec.is_head_vote_payload_status_valid(state, data) == valid
     aggregate = spec.HeadVote(
         data=data,
         credentials=spec.HeadVoteCredentials(

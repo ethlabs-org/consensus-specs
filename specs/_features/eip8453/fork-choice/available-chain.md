@@ -162,7 +162,13 @@ def get_ac_vote_from_message(state: BeaconState, message: HeadVoteMessage) -> AC
 
 ```python
 def is_valid_head_vote_opening(state: BeaconState, message: HeadVoteMessage) -> bool:
-    if not is_head_vote_payload_status_valid(state, message.data):
+    # The head may be unknown, so only the payload status's range is checked
+    # here. Resolution checks it against the head's slot.
+    if message.data.payload_status not in (
+        PAYLOAD_STATUS_EMPTY,
+        PAYLOAD_STATUS_FULL,
+        PAYLOAD_STATUS_PENDING,
+    ):
         return False
     if compute_epoch_at_slot(message.data.slot) < EIP8453_FORK_EPOCH:
         return False
@@ -326,7 +332,10 @@ def get_node_receipt_time(store: Store, node: ForkChoiceNode) -> Uint64:
 
 ### New `get_vote_resolution_time`
 
-*Note*: For unresolved votes `INFINITE_TIME_MS` is returned.
+*Note*: A vote resolves once its head is received, descends from the finalized
+checkpoint, is no later than the vote, and has the payload status its slot
+requires: *pending* for a block of the vote's slot, *empty* or *full* for an
+earlier one. For unresolved votes `INFINITE_TIME_MS` is returned.
 
 ```python
 def get_vote_resolution_time(store: Store, vote: ACVote) -> Uint64:
@@ -341,6 +350,13 @@ def get_vote_resolution_time(store: Store, vote: ACVote) -> Uint64:
     if block_root not in store.blocks or not is_ancestor_root(
         store, block_root, store.finalized_checkpoint.root
     ):
+        return INFINITE_TIME_MS
+
+    # The head is no later than the vote, and the payload status fits its slot
+    head_slot = store.blocks[block_root].slot
+    if head_slot > vote.slot:
+        return INFINITE_TIME_MS
+    if (head_slot == vote.slot) != (supported_node.payload_status == PAYLOAD_STATUS_PENDING):
         return INFINITE_TIME_MS
 
     # A full vote without a received payload has no receipt time and stays unresolved

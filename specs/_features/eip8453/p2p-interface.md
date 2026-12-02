@@ -15,7 +15,6 @@
   - [Modified `verify_block_body_operation_limits`](#modified-verify_block_body_operation_limits)
   - [New `is_finalized_ancestor`](#new-is_finalized_ancestor)
   - [New `get_latest_attestation_committee_slot`](#new-get_latest_attestation_committee_slot)
-  - [New `verify_head_vote_payload_status`](#new-verify_head_vote_payload_status)
 - [The gossip domain: gossipsub](#the-gossip-domain-gossipsub)
   - [Topics and messages](#topics-and-messages)
     - [Global topics](#global-topics)
@@ -261,51 +260,6 @@ def get_latest_attestation_committee_slot(
     return slot
 ```
 
-### New `verify_head_vote_payload_status`
-
-```python
-def verify_head_vote_payload_status(
-    store: Store,
-    data: HeadVoteData,
-    block_payload_statuses: dict[Root, PayloadValidationStatus],
-) -> None:
-    """
-    Verify that the payload status of ``data`` is consistent with its block.
-    Raises GossipIgnore or GossipReject on validation failure.
-    """
-    block_root = data.beacon_block_root
-    block = store.blocks[block_root]
-
-    # [REJECT] A vote for the block of its own slot has a pending payload status
-    if block.slot == data.slot and data.payload_status != PAYLOAD_STATUS_PENDING:
-        raise GossipReject("same-slot head vote must have a pending payload status")
-
-    # [REJECT] A vote for an earlier block has an empty or full payload status
-    is_payload_decision = data.payload_status in (PAYLOAD_STATUS_EMPTY, PAYLOAD_STATUS_FULL)
-    if block.slot < data.slot and not is_payload_decision:
-        raise GossipReject("head vote for an earlier block must be empty or full")
-
-    if data.payload_status != PAYLOAD_STATUS_FULL:
-        return
-
-    # [IGNORE] The corresponding execution payload envelope has been seen and verified
-    # (MAY queue head votes for processing once the payload is retrieved and
-    # SHOULD request the payload envelope via ExecutionPayloadEnvelopesByRoot
-    # using data.beacon_block_root)
-    if not is_payload_verified(store, block_root):
-        raise GossipIgnore("execution payload envelope has not been seen")
-
-    validation_status = block_payload_statuses.get(block_root, PAYLOAD_STATUS_NOT_VALIDATED)
-
-    # [IGNORE] The voted execution payload is not optimistic
-    if validation_status == PAYLOAD_STATUS_NOT_VALIDATED:
-        raise GossipIgnore("voted payload is optimistic")
-
-    # [REJECT] The voted execution payload is processed and invalid
-    if validation_status == PAYLOAD_STATUS_INVALIDATED:
-        raise GossipReject("voted payload is invalid")
-```
-
 ## The gossip domain: gossipsub
 
 ### Topics and messages
@@ -472,9 +426,9 @@ two distinct valid vote data values per validator and slot, so one equivocation
 can propagate. The current/previous-slot window includes
 `MAXIMUM_GOSSIP_CLOCK_DISPARITY` at both boundaries. Up to three slots may be
 retained near a boundary, with at most six data roots per validator. Invalid
-messages do not consume this allowance. Unknown-block queues, if used, must be
-bounded per peer and globally and expire when the vote is no longer admissible;
-clients may drop queued messages under resource pressure.
+messages do not consume this allowance. A vote is forwarded whatever its head,
+including a head the node does not know. The finalized state checks the opening
+and the signature, since registrations are final before use.
 
 ```python
 def validate_head_vote_gossip(
@@ -482,7 +436,6 @@ def validate_head_vote_gossip(
     store: Store,
     head_vote_message: HeadVoteMessage,
     current_time_ms: Uint64,
-    block_payload_statuses: dict[Root, PayloadValidationStatus],
 ) -> None:
     """
     Validate a HeadVoteMessage for gossip propagation.
@@ -517,30 +470,10 @@ def validate_head_vote_gossip(
     if not previous_slot <= data.slot <= current_slot:
         raise GossipIgnore("head vote is not for the current or previous slot")
 
-    # [IGNORE] The block being voted for has been seen (via gossip or non-gossip sources)
-    # (MAY be queued until block is retrieved)
-    block_root = data.beacon_block_root
-    if block_root not in store.blocks:
-        raise GossipIgnore("block being voted for has not been seen")
-
-    # [REJECT] The block being voted for passes validation
-    if block_root not in store.block_states:
-        raise GossipReject("block being voted for failed validation")
-
-    # [REJECT] The block being voted for is not from a later slot than the head vote
-    if store.blocks[block_root].slot > data.slot:
-        raise GossipReject("block being voted for is from a later slot")
-
-    # [IGNORE] The finalized block is an ancestor of the block being voted for
-    finalized_root = store.finalized_checkpoint.root
-    if finalized_root != Root() and not is_ancestor_root(store, block_root, finalized_root):
-        raise GossipIgnore("finalized block is not an ancestor of the block being voted for")
-
-    # The payload status is consistent with the block being voted for
-    verify_head_vote_payload_status(store, data, block_payload_statuses)
-
-    state = store.block_states[block_root]
-    # [REJECT] The validator index exists in the voted head's registry
+    # [Modified in EIP8453]
+    # The block being voted for may be unknown
+    state = store.block_states[store.finalized_checkpoint.root]
+    # [REJECT] The validator index exists in the finalized registry
     if validator_index >= len(state.validators):
         raise GossipReject("head vote validator index out of range")
 
@@ -551,7 +484,7 @@ def validate_head_vote_gossip(
     if data_root in roots or len(roots) >= 2:
         raise GossipIgnore("duplicate head vote or two-vote limit reached")
 
-    # [REJECT] The vote has a valid opening on the voted head
+    # [REJECT] The vote has a valid opening
     if not is_valid_head_vote_opening(state, head_vote_message):
         raise GossipReject("invalid head vote opening")
 
@@ -561,7 +494,7 @@ def validate_head_vote_gossip(
     if not has_ac_seat(snapshots, dynasty, vote):
         raise GossipIgnore("no head vote seat in the local admission window")
 
-    # [REJECT] The vote has a valid signature on the voted head
+    # [REJECT] The vote has a valid signature
     if not is_valid_head_vote_signature(state, head_vote_message):
         raise GossipReject("invalid head vote signature")
 

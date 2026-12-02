@@ -472,32 +472,21 @@ def on_payload_attestation_message(
 
 ### New `on_head_vote_message`
 
-*Note*: Validates and stores a head vote on receipt. Its head must descend from
-the finalized checkpoint at admission. Tallies resolve support using the current
-frame and count seats from the current AC snapshots.
+*Note*: Validates and stores a head vote on receipt, whatever its head. The
+vote's own slot, not its head's, must be the current slot or the one before; a
+vote for the next slot waits for that slot. Registrations are final before use,
+so the finalized state checks the opening and the signature, and the seat is
+checked in the node's highest dynasty or the one before. The vote counts toward
+participation and equivocation at once, and toward support only once its head
+resolves, see
+[`get_vote_resolution_time`](./available-chain.md#new-get_vote_resolution_time).
 
 ```python
 def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
     current_slot = get_current_slot(store)
     previous_slot = saturating_sub(current_slot, 1)
     data = message.data
-    if (
-        data.beacon_block_root not in store.blocks
-        or data.beacon_block_root not in store.block_states
-    ):
-        return
-    finalized_root = store.finalized_checkpoint.root
-    if finalized_root != Root() and not is_ancestor_root(
-        store, data.beacon_block_root, finalized_root
-    ):
-        return
-    block_slot = store.blocks[data.beacon_block_root].slot
-    assert block_slot <= data.slot
-    if block_slot == data.slot:
-        assert data.payload_status == PAYLOAD_STATUS_PENDING
-    else:
-        assert data.payload_status in (PAYLOAD_STATUS_EMPTY, PAYLOAD_STATUS_FULL)
-
+    # The vote's own slot, not its head's, is the current slot or the one before
     early = data.slot == current_slot + 1
     if early:
         slot_start = compute_time_at_slot_ms(store.genesis_time_ms, message.data.slot)
@@ -506,7 +495,8 @@ def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
     elif data.slot not in [previous_slot, current_slot]:
         return
 
-    state = store.block_states[data.beacon_block_root]
+    # The head may be unknown
+    state = store.block_states[store.finalized_checkpoint.root]
     assert message.validator_index < len(state.validators)
     vote = get_ac_vote_from_message(state, message)
     if early:

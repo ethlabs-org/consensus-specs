@@ -1201,7 +1201,7 @@ def test_head_vote_admission_and_gossip_cap(spec, tree, monkeypatch, vote_slot):
     invalid = messages[0].copy()
     invalid.signature = spec.XMSSSignature()
     with pytest.raises(spec.GossipReject):
-        spec.validate_head_vote_gossip(seen, store, invalid, store.time_ms, {})
+        spec.validate_head_vote_gossip(seen, store, invalid, store.time_ms)
     with pytest.raises(AssertionError):
         spec.on_head_vote_message(store, invalid)
     assert not seen.head_vote_validator_slots
@@ -1209,11 +1209,11 @@ def test_head_vote_admission_and_gossip_cap(spec, tree, monkeypatch, vote_slot):
     if vote_slot == 11:
         store.time_ms = at_slot(spec, 11) - spec.config.MAXIMUM_GOSSIP_CLOCK_DISPARITY - 1
         with pytest.raises(spec.GossipIgnore):
-            spec.validate_head_vote_gossip(seen, store, messages[0], store.time_ms, {})
+            spec.validate_head_vote_gossip(seen, store, messages[0], store.time_ms)
         spec.on_head_vote_message(store, messages[0])
         assert not store.pending_head_votes
         store.time_ms += 1
-        spec.validate_head_vote_gossip(seen, store, messages[0], store.time_ms, {})
+        spec.validate_head_vote_gossip(seen, store, messages[0], store.time_ms)
         spec.on_head_vote_message(store, messages[0])
         assert store.pending_head_votes == held_votes(spec, store, messages[:1])
         assert not store.head_votes
@@ -1227,12 +1227,12 @@ def test_head_vote_admission_and_gossip_cap(spec, tree, monkeypatch, vote_slot):
         assert list(store.head_votes[11]) == held_votes(spec, store, messages[:1])
         seen.head_vote_validator_slots = {}
     for message in messages[:2]:
-        spec.validate_head_vote_gossip(seen, store, message, store.time_ms, {})
+        spec.validate_head_vote_gossip(seen, store, message, store.time_ms)
         spec.on_head_vote_message(store, message)
     receipt_times = dict(store.head_vote_receipt_times)
     for message in [messages[0], messages[2]]:
         with pytest.raises(spec.GossipIgnore):
-            spec.validate_head_vote_gossip(seen, store, message, store.time_ms, {})
+            spec.validate_head_vote_gossip(seen, store, message, store.time_ms)
         spec.on_head_vote_message(store, message)
     assert list(store.head_votes[vote_slot]) == held_votes(spec, store, messages[:2])
     assert store.head_vote_receipt_times == receipt_times
@@ -1240,7 +1240,7 @@ def test_head_vote_admission_and_gossip_cap(spec, tree, monkeypatch, vote_slot):
     assert not store.head_votes
     assert not store.head_vote_receipt_times
     with pytest.raises(spec.GossipIgnore):
-        spec.validate_head_vote_gossip(seen, store, messages[0], store.time_ms, {})
+        spec.validate_head_vote_gossip(seen, store, messages[0], store.time_ms)
     assert not seen.head_vote_validator_slots
 
 
@@ -1364,7 +1364,70 @@ def test_responsive_vote_accepts_other_in_frame_proposer(spec, tree):
     )
 
 
-def test_head_vote_receipt_respects_current_finalized_subtree(spec, tree):
+def test_unknown_head_vote_counts_as_participation_until_its_block_arrives(spec, tree):
+    store, nodes = tree
+    for block_state in store.block_states.values():
+        add_elected_validator(spec, block_state)
+    finalized_state = store.block_states[nodes["F"].root]
+    slot = spec.Slot(10)
+    # Validator 0 holds every seat of the snapshot. Another voter supports B with
+    # half as many seats.
+    seat_count = int(
+        spec.compute_ac_seat_count(
+            finalized_state.ac_snapshots,
+            spec.Dynasty(0),
+            slot,
+            spec.ValidatorIndex(0),
+            get_vrf_proof(0, slot)[0],
+        )
+    )
+    assert seat_count >= 2
+    b_seats = seat_count // 2
+    vote(spec, store, nodes["B"], 1, slot=slot, seat_count=b_seats)
+
+    def walk():
+        store.time_ms = at_slot(spec, 11)
+        fg_frame = spec.get_fg_frame(store)
+        votes, support = spec.get_merged_head_votes(store, fg_frame.tree, spec.Slot(11))
+        head, _ = spec.prepare_head_vote(store, fg_frame, votes, support, spec.Slot(11))
+        return head, spec.count_head_vote_seats(store, votes, slot)
+
+    head, participation = walk()
+    assert head.root == nodes["B"].root
+    assert participation == b_seats
+
+    # A vote for a block C that this node has not received yet
+    c_root = spec.Root(b"\xcc" * 32)
+    data = spec.HeadVoteData(
+        slot=slot, beacon_block_root=c_root, payload_status=spec.PAYLOAD_STATUS_EMPTY
+    )
+    message = spec.HeadVoteMessage(
+        validator_index=0,
+        data=data,
+        signature=spec.get_head_vote_signature(finalized_state, data, 1),
+        proof=spec.VRFProof(data=get_vrf_proof(0, slot)),
+    )
+    store.time_ms = at_slot(spec, slot) + 1
+    spec.on_head_vote_message(store, message)
+    # It joins the denominator without supporting anything, so B's support is
+    # no longer a majority and the walk stops before P
+    head, participation = walk()
+    assert head.root == nodes["F"].root
+    assert participation == b_seats + seat_count
+
+    # Once C arrives on B before the view freeze, the vote supports it, and with
+    # B's voter carries the walk through B to C
+    block = spec.BeaconBlock(slot=6, parent_root=nodes["B"].root)
+    block.body.signed_execution_payload_bid.message.block_hash = c_root
+    store.blocks[c_root] = block
+    store.block_states[c_root] = store.block_states[nodes["B"].root].copy()
+    store.block_receipt_times[c_root] = at_slot(spec, slot) + 2
+    head, participation = walk()
+    assert head == spec.ForkChoiceNode(root=c_root, payload_status=spec.PAYLOAD_STATUS_EMPTY)
+    assert participation == b_seats + seat_count
+
+
+def test_head_vote_resolution_respects_current_finalized_subtree(spec, tree):
     store, nodes = tree
     # Every state of one dynasty carries the same snapshots
     for block_state in store.block_states.values():
@@ -1380,11 +1443,19 @@ def test_head_vote_receipt_respects_current_finalized_subtree(spec, tree):
             proof=spec.VRFProof(data=get_vrf_proof(0, data.slot)),
         )
 
-    admitted = message(spec.PAYLOAD_STATUS_EMPTY)
-    spec.on_head_vote_message(store, admitted)
+    messages = [message(spec.PAYLOAD_STATUS_EMPTY)]
+    spec.on_head_vote_message(store, messages[0])
+    infinite = spec.INFINITE_TIME_MS
+    _, support = spec.get_head_votes_by_cutoff(store, spec.Slot(11), infinite, infinite)
+    assert support == set(held_votes(spec, store, messages))
+    # Once A leaves the finalized subtree, votes for it are held but unresolved
     store.finalized_checkpoint = spec.HeightCheckpoint(height=1, root=nodes["B"].root)
-    spec.on_head_vote_message(store, message(spec.PAYLOAD_STATUS_FULL))
-    assert list(store.head_votes[11]) == held_votes(spec, store, [admitted])
+    messages.append(message(spec.PAYLOAD_STATUS_FULL))
+    spec.on_head_vote_message(store, messages[1])
+    assert list(store.head_votes[11]) == held_votes(spec, store, messages)
+    votes, support = spec.get_head_votes_by_cutoff(store, spec.Slot(11), infinite, infinite)
+    assert len(votes) == 2
+    assert not support
 
 
 @pytest.mark.parametrize("in_frame", [False, True])
@@ -1437,7 +1508,7 @@ def test_head_vote_gossip_uses_stale_voted_head(spec, tree):
         proof=spec.VRFProof(data=get_vrf_proof(0, data.slot)),
     )
     seen = SimpleNamespace(head_vote_validator_slots={})
-    spec.validate_head_vote_gossip(seen, store, message, store.time_ms, {})
+    spec.validate_head_vote_gossip(seen, store, message, store.time_ms)
     assert seen.head_vote_validator_slots[(slot, state.validators[0].pubkey)] == {
         spec.hash_tree_root(data)
     }
@@ -1451,6 +1522,8 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     store, nodes = tree
     head = store.block_states[nodes["B"].root]
     add_elected_validator(spec, head)
+    # The validator's registration is finalized
+    add_elected_validator(spec, store.block_states[nodes["F"].root])
     slot = spec.Slot(10)
     proof = spec.VRFProof(data=get_vrf_proof(0, slot))
     head.dynasty = spec.Dynasty(spec.AC_SNAPSHOT_CYCLE_LENGTH - 1)
@@ -1489,7 +1562,7 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
         invalid = message.copy()
         invalid.signature = spec.XMSSSignature()
         with pytest.raises(spec.GossipIgnore, match="no head vote seat"):
-            spec.validate_head_vote_gossip(seen, store, invalid, store.time_ms, {})
+            spec.validate_head_vote_gossip(seen, store, invalid, store.time_ms)
         spec.on_head_vote_message(store, invalid)
         # An honestly signed declaration still gives this receiver no seat, so it
         # waits for the deadline.
@@ -1501,7 +1574,7 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
         assert spec.get_ac_vote_head(store) is not None
         return
 
-    spec.validate_head_vote_gossip(seen, store, message, store.time_ms, {})
+    spec.validate_head_vote_gossip(seen, store, message, store.time_ms)
     spec.on_head_vote_message(store, message)
     assert list(store.head_votes[slot]) == held_votes(spec, store, [message])
     assert spec.count_head_vote_seats(store, set(store.head_votes[slot]), slot) == 0
@@ -1625,9 +1698,9 @@ def test_cross_branch_head_vote_identity(spec, tree):
         )
         if name == "A1":
             with pytest.raises(spec.GossipIgnore):
-                spec.validate_head_vote_gossip(seen, store, message, store.time_ms, {})
+                spec.validate_head_vote_gossip(seen, store, message, store.time_ms)
         else:
-            spec.validate_head_vote_gossip(seen, store, message, store.time_ms, {})
+            spec.validate_head_vote_gossip(seen, store, message, store.time_ms)
         spec.on_head_vote_message(store, message)
     infinite = spec.INFINITE_TIME_MS
     votes, _ = spec.get_head_votes_by_cutoff(store, slot, infinite, infinite)
@@ -1643,8 +1716,10 @@ def test_cross_branch_head_vote_identity(spec, tree):
     assert spec.count_head_vote_seats(store, votes, slot) == spec.HEAD_VOTE_COMMITTEE_SIZE
 
 
-@pytest.mark.parametrize(("block_slot", "status"), [(11, 0), (11, 1), (11, 2), (4, 2), (4, 0)])
-def test_receipt_enforces_vote_slot_payload_status(spec, tree, monkeypatch, block_slot, status):
+@pytest.mark.parametrize(
+    ("block_slot", "status"), [(11, 0), (11, 1), (11, 2), (4, 2), (4, 0), (12, 2), (12, 0)]
+)
+def test_resolution_enforces_vote_slot_payload_status(spec, tree, monkeypatch, block_slot, status):
     store, nodes = tree
     monkeypatch.setattr(spec, "config", spec.config._replace(EIP8453_FORK_EPOCH=0))
     store.time_ms = at_slot(spec, 11) + 1
@@ -1659,16 +1734,17 @@ def test_receipt_enforces_vote_slot_payload_status(spec, tree, monkeypatch, bloc
         signature=spec.get_head_vote_signature(state, data, 1),
         proof=spec.VRFProof(data=get_vrf_proof(0, data.slot)),
     )
-    if (block_slot == 11) == (status == spec.PAYLOAD_STATUS_PENDING):
-        spec.on_head_vote_message(store, message)
-        assert list(store.head_votes[11]) == held_votes(spec, store, [message])
-        assert store.latest_confirmed == spec.get_fg_frame(store).finalized_node
-        assert not store.locks
-    else:
-        with pytest.raises(AssertionError):
-            spec.on_head_vote_message(store, message)
-        assert not store.head_votes
-        assert not store.locks
+    # Any head is admitted. It resolves only if it is no later than the vote and
+    # its payload status fits its slot; a later head stays unresolved.
+    spec.on_head_vote_message(store, message)
+    held = held_votes(spec, store, [message])
+    assert list(store.head_votes[11]) == held
+    valid = block_slot <= 11 and (block_slot == 11) == (status == spec.PAYLOAD_STATUS_PENDING)
+    infinite = spec.INFINITE_TIME_MS
+    _, support = spec.get_head_votes_by_cutoff(store, spec.Slot(11), infinite, infinite)
+    assert support == (set(held) if valid else set())
+    assert store.latest_confirmed == spec.get_fg_frame(store).finalized_node
+    assert not store.locks
 
 
 @pytest.mark.parametrize("block_slot", [10, 11])
@@ -1703,12 +1779,9 @@ def test_vote_resolution_enforces_status_in_both_arrival_orders(
         store.blocks[root] = block
         store.block_states[root] = post_state
         store.block_receipt_times[root] = store.time_ms + 1
-    if valid:
-        spec.on_head_vote_message(store, message)
-    else:
-        with pytest.raises(AssertionError):
-            spec.on_head_vote_message(store, message)
-    expected = set(held_votes(spec, store, [message])) if valid else set()
+    spec.on_head_vote_message(store, message)
+    held = set(held_votes(spec, store, [message]))
+    expected = held if valid else set()
     infinite = spec.INFINITE_TIME_MS
     assert spec.get_head_votes_by_cutoff(store, spec.Slot(11), infinite, infinite)[1] == expected
     proposal = store.blocks[nodes["B1"].root]
@@ -1721,7 +1794,8 @@ def test_vote_resolution_enforces_status_in_both_arrival_orders(
     proposal.body.head_vote_support_bits.append(True)
     subtree = finalized_subtree(spec, store)
     votes, support = spec.get_merged_head_votes(store, subtree, spec.Slot(12))
-    assert votes == support == expected
+    assert votes == held
+    assert support == expected
 
 
 def test_slow_lock_does_not_require_fast_threshold(spec, tree):
