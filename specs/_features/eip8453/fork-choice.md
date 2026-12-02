@@ -203,7 +203,8 @@ proposal, or at the head-vote deadline for any head. Before the deadline, a walk
 that ends elsewhere leaves the store unchanged, so the voter waits for more
 evidence instead of voting against the proposal. Returns `None` before then or
 after a missed deadline. The prepared result remains stable for the slot. Merges
-the frozen local P2P view with views from current slot proposals.
+the frozen local P2P view with views from current slot proposals. This matches
+[the Lean `tryVote`](https://github.com/ethlabs-org/verified-consensus/blob/0b2c36d337048bf67c01d25314ca4ce3d01004f7/ConsensusLean/Instances/Goldilocks/Spec/AC/Actions.lean#L53-L62).
 
 The walk counts seats under the voter's highest dynasty. If it does not reach a
 proposal, the voter walks again under the dynasty before, which a proposer that
