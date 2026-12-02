@@ -47,6 +47,7 @@
     - [`BeaconBlockBody`](#beaconblockbody)
     - [`BeaconState`](#beaconstate)
     - [`IndexedAttestation`](#indexedattestation)
+    - [`PayloadAttestationMessage`](#payloadattestationmessage)
     - [`SingleAttestation`](#singleattestation)
   - [New containers](#new-containers)
     - [`HeightCheckpoint`](#heightcheckpoint)
@@ -60,6 +61,9 @@
 - [Helpers](#helpers)
   - [Misc](#misc-1)
     - [Modified `is_valid_vrf_proof`](#modified-is_valid_vrf_proof)
+    - [New `is_valid_vrf_leaf_proof`](#new-is_valid_vrf_leaf_proof)
+    - [New `compute_ptc_vrf_leaf_index`](#new-compute_ptc_vrf_leaf_index)
+    - [New `is_valid_ptc_vrf_proof`](#new-is_valid_ptc_vrf_proof)
     - [Modified `compute_xmss_attestation_leaf_index`](#modified-compute_xmss_attestation_leaf_index)
     - [New `compute_round_at_slot`](#new-compute_round_at_slot)
     - [New `compute_start_slot_at_round`](#new-compute_start_slot_at_round)
@@ -99,7 +103,9 @@
     - [New `get_fg_duty_positions`](#new-get_fg_duty_positions)
     - [New `get_aggregate_participants`](#new-get_aggregate_participants)
     - [New `is_last_ac_snapshot_dynasty`](#new-is_last_ac_snapshot_dynasty)
+    - [New `compute_snapshot_seat_count`](#new-compute_snapshot_seat_count)
     - [New `compute_ac_seat_count`](#new-compute_ac_seat_count)
+    - [New `compute_ptc_seat_count`](#new-compute_ptc_seat_count)
     - [New `get_head_vote_seat_count`](#new-get_head_vote_seat_count)
     - [New `get_validator_weight`](#new-get_validator_weight)
     - [New `get_total_weight`](#new-get_total_weight)
@@ -450,6 +456,7 @@ to `4 + 4 + 2 * (24 + 3) = 62`. PQ has no sync committee duties.
 | `DOMAIN_HEAD_VOTE`           | `DomainType("0x12000000")` |
 | `DOMAIN_HEAD_VOTE_COMMITTEE` | `DomainType("0x13000000")` |
 | `DOMAIN_FINALITY_ATTESTER`   | `DomainType("0x14000000")` |
+| `DOMAIN_PTC_COMMITTEE`       | `DomainType("0x15000000")` |
 
 ### Misc
 
@@ -529,7 +536,9 @@ Presets must set `HEAD_VOTE_COMMITTEE_SIZE` to a power of two so seat assignment
 by reduction modulo the committee size is uniform. `HEAD_VOTE_SEATS_PER_DYNASTY`
 must be a positive divisor of `HEAD_VOTE_COMMITTEE_SIZE` and must not exceed
 `HEAD_VOTE_COMMITTEE_SIZE // 2`. Each snapshot cycle therefore has at least two
-dynasties.
+dynasties. Presets must set `PTC_SIZE` to a power of two and a multiple of
+`AC_SNAPSHOT_CYCLE_LENGTH`, so each dynasty replaces the same positive number of
+PTC seat indices.
 
 The active snapshots retain their frozen stake as the committee interpolates
 between them. Through a finality stall, the seat draws remain fresh each slot
@@ -781,6 +790,20 @@ class IndexedAttestation(ProgressiveContainer):
     round: Round
 ```
 
+#### `PayloadAttestationMessage`
+
+*Note*: The `proof` opens the validator's PTC secret for the slot, at the leaf
+[`compute_ptc_vrf_leaf_index`](#new-compute_ptc_vrf_leaf_index) of its VRF tree.
+
+```python
+class PayloadAttestationMessage(Container):
+    validator_index: ValidatorIndex
+    data: PayloadAttestationData
+    signature: XMSSSignature
+    # [New in EIP8453]
+    proof: VRFProof
+```
+
 #### `SingleAttestation`
 
 ```python
@@ -882,6 +905,10 @@ class HeadVoteMessage(Container):
 
 #### Modified `is_valid_vrf_proof`
 
+*Note*: The RANDAO reveal and the head vote open the leaf at index `slot`, in
+the lower half of the VRF tree. The upper half holds the PTC secrets, so these
+openings reveal nothing about PTC seats.
+
 ```python
 def is_valid_vrf_proof(
     state: BeaconState,
@@ -890,15 +917,57 @@ def is_valid_vrf_proof(
     proof: VRFProof,
 ) -> bool:
     # [Modified in EIP8453]
-    if slot >= 2**VRF_TREE_DEPTH:
+    if slot >= 2 ** (VRF_TREE_DEPTH - 1):
         return False
-    value = compute_vrf_leaf(proof[0], Uint64(slot))
+    return is_valid_vrf_leaf_proof(state, validator_index, Uint64(slot), proof)
+```
+
+#### New `is_valid_vrf_leaf_proof`
+
+```python
+def is_valid_vrf_leaf_proof(
+    state: BeaconState,
+    validator_index: ValidatorIndex,
+    leaf_index: Uint64,
+    proof: VRFProof,
+) -> bool:
+    """
+    Check that ``proof`` reveals the secret that the leaf at ``leaf_index`` of
+    the tree under the VRF root of the validator at ``validator_index`` commits
+    to.
+    """
+    value = compute_vrf_leaf(proof[0], leaf_index)
     for height in range(VRF_TREE_DEPTH):
-        if slot // (2**height) % 2:
+        if leaf_index // (2**height) % 2:
             value = keccak256(proof[height + 1] + value)
         else:
             value = keccak256(value + proof[height + 1])
     return value == state.validators[validator_index].vrf_root
+```
+
+#### New `compute_ptc_vrf_leaf_index`
+
+*Note*: Each slot has its own PTC secret in the upper half of the VRF tree,
+separate from the slot's secret in the lower half that the RANDAO reveal and the
+head vote open. A head vote therefore reveals nothing about PTC seats.
+
+```python
+def compute_ptc_vrf_leaf_index(slot: Slot) -> Uint64:
+    return Uint64(2 ** (VRF_TREE_DEPTH - 1) + slot)
+```
+
+#### New `is_valid_ptc_vrf_proof`
+
+```python
+def is_valid_ptc_vrf_proof(
+    state: BeaconState,
+    validator_index: ValidatorIndex,
+    slot: Slot,
+    proof: VRFProof,
+) -> bool:
+    if slot >= 2 ** (VRF_TREE_DEPTH - 1):
+        return False
+    return is_valid_vrf_leaf_proof(state, validator_index, compute_ptc_vrf_leaf_index(slot), proof)
 ```
 
 #### Modified `compute_xmss_attestation_leaf_index`
@@ -1041,9 +1110,9 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
 #### New `compute_ac_snapshot_seat_indices`
 
 For a validator of weight `w`, the target expected ticket count is `w * T / W`,
-where `T` is the seat count and `W` is the frozen total weight. The validator
-receives the integer part plus one ticket with probability equal to the
-fractional part. Rejection sampling draws a uniform residue modulo `W`. Each
+where `T` is the committee size and `W` is the frozen total weight. The
+validator receives the integer part plus one ticket with probability equal to
+the fractional part. Rejection sampling draws a uniform residue modulo `W`. Each
 ticket independently chooses a seat index uniformly, with replacement. A
 validator's seat count is its ticket count. Repeated seat indices count as
 separate tickets. A validator with zero weight receives no seats, including when
@@ -1057,6 +1126,8 @@ def compute_ac_snapshot_seat_indices(
     slot: Slot,
     validator_index: ValidatorIndex,
     secret: Bytes32,
+    domain: DomainType,
+    committee_size: Uint64,
 ) -> Sequence[Uint64]:
     if validator_index >= len(snapshot.weights):
         return []
@@ -1064,11 +1135,11 @@ def compute_ac_snapshot_seat_indices(
     if weight == 0:
         return []
     total = sum(Uint64(weight) for weight in snapshot.weights)
-    numerator = Uint64(weight) * HEAD_VOTE_COMMITTEE_SIZE
+    numerator = Uint64(weight) * committee_size
     count = numerator // total
     remainder = numerator % total
     seed = sha256(
-        DOMAIN_HEAD_VOTE_COMMITTEE
+        domain
         + snapshot.seed
         + uint_to_bytes(snapshot_number)
         + uint_to_bytes(slot)
@@ -1090,7 +1161,7 @@ def compute_ac_snapshot_seat_indices(
     return [
         Uint64(
             bytes_to_uint64(sha256(seed + b"\x01" + uint_to_bytes(Uint64(ticket)))[:8])
-            % HEAD_VOTE_COMMITTEE_SIZE
+            % committee_size
         )
         for ticket in range(count)
     ]
@@ -1653,15 +1724,54 @@ def is_last_ac_snapshot_dynasty(dynasty: Dynasty) -> bool:
     return dynasty % AC_SNAPSHOT_CYCLE_LENGTH == AC_SNAPSHOT_CYCLE_LENGTH - 1
 ```
 
-#### New `compute_ac_seat_count`
+#### New `compute_snapshot_seat_count`
 
 For dynasty `d` and cycle length `C`, use snapshots numbered `d // C` and
-`d // C + 1`. The boundary index is `(d % C) * HEAD_VOTE_SEATS_PER_DYNASTY`.
-Seat indices below it use the newer snapshot; seat indices at or above it use
-the older snapshot. Storage uses the snapshot number modulo three. Draws use the
+`d // C + 1`. The boundary index is `(d % C) * (committee_size // C)`. Seat
+indices below it use the newer snapshot; seat indices at or above it use the
+older snapshot. Storage uses the snapshot number modulo three. Draws use the
 full number, so seats staying with a snapshot retain their draws for the same
 slot across a rollover. The count includes one seat per winning ticket,
 including repeated seat indices.
+
+```python
+def compute_snapshot_seat_count(
+    snapshots: ACSnapshots,
+    dynasty: Dynasty,
+    slot: Slot,
+    validator_index: ValidatorIndex,
+    secret: Bytes32,
+    domain: DomainType,
+    committee_size: Uint64,
+) -> Uint64:
+    snapshot_number = Uint64(dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
+    seats_per_dynasty = committee_size // AC_SNAPSHOT_CYCLE_LENGTH
+    snapshot_boundary_index = (dynasty % AC_SNAPSHOT_CYCLE_LENGTH) * seats_per_dynasty
+    old_indices = compute_ac_snapshot_seat_indices(
+        snapshots[snapshot_number % len(snapshots)],
+        snapshot_number,
+        slot,
+        validator_index,
+        secret,
+        domain,
+        committee_size,
+    )
+    new_indices = compute_ac_snapshot_seat_indices(
+        snapshots[(snapshot_number + 1) % len(snapshots)],
+        snapshot_number + 1,
+        slot,
+        validator_index,
+        secret,
+        domain,
+        committee_size,
+    )
+    indices = [index for index in old_indices if index >= snapshot_boundary_index] + [
+        index for index in new_indices if index < snapshot_boundary_index
+    ]
+    return Uint64(len(indices))
+```
+
+#### New `compute_ac_seat_count`
 
 ```python
 def compute_ac_seat_count(
@@ -1671,22 +1781,33 @@ def compute_ac_seat_count(
     validator_index: ValidatorIndex,
     secret: Bytes32,
 ) -> Uint64:
-    snapshot_number = Uint64(dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
-    snapshot_boundary_index = (dynasty % AC_SNAPSHOT_CYCLE_LENGTH) * HEAD_VOTE_SEATS_PER_DYNASTY
-    old_indices = compute_ac_snapshot_seat_indices(
-        snapshots[snapshot_number % len(snapshots)], snapshot_number, slot, validator_index, secret
-    )
-    new_indices = compute_ac_snapshot_seat_indices(
-        snapshots[(snapshot_number + 1) % len(snapshots)],
-        snapshot_number + 1,
+    return compute_snapshot_seat_count(
+        snapshots,
+        dynasty,
         slot,
         validator_index,
         secret,
+        DOMAIN_HEAD_VOTE_COMMITTEE,
+        HEAD_VOTE_COMMITTEE_SIZE,
     )
-    indices = [index for index in old_indices if index >= snapshot_boundary_index] + [
-        index for index in new_indices if index < snapshot_boundary_index
-    ]
-    return Uint64(len(indices))
+```
+
+#### New `compute_ptc_seat_count`
+
+PTC seats are drawn from the same snapshots and dynasty as head vote seats, with
+their own domain and the PTC secret for the slot.
+
+```python
+def compute_ptc_seat_count(
+    snapshots: ACSnapshots,
+    dynasty: Dynasty,
+    slot: Slot,
+    validator_index: ValidatorIndex,
+    secret: Bytes32,
+) -> Uint64:
+    return compute_snapshot_seat_count(
+        snapshots, dynasty, slot, validator_index, secret, DOMAIN_PTC_COMMITTEE, PTC_SIZE
+    )
 ```
 
 #### New `get_head_vote_seat_count`

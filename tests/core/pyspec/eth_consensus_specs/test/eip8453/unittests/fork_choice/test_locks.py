@@ -37,6 +37,14 @@ def patch_synthetic_seats(spec, monkeypatch):
         return compute_count(snapshots, dynasty, slot, validator_index, secret)
 
     monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
+    compute_ptc_count = spec.compute_ptc_seat_count
+
+    def ptc_seat_count(snapshots, dynasty, slot, validator_index, secret):
+        if secret[8:] == bytes(24):
+            return spec.bytes_to_uint64(secret[:8])
+        return compute_ptc_count(snapshots, dynasty, slot, validator_index, secret)
+
+    monkeypatch.setattr(spec, "compute_ptc_seat_count", ptc_seat_count)
 
 
 @pytest.fixture
@@ -1541,7 +1549,13 @@ def test_admitted_vote_is_reweighed_when_max_dynasty_advances(spec, tree, monkey
             weights=spec.ACWeights(data=[1]), seed=spec.Bytes32(seed.to_bytes(32, "little"))
         )
         draws = spec.compute_ac_snapshot_seat_indices(
-            parent.ac_snapshots[1], spec.Uint64(1), slot, message.validator_index, proof[0]
+            parent.ac_snapshots[1],
+            spec.Uint64(1),
+            slot,
+            message.validator_index,
+            proof[0],
+            spec.DOMAIN_HEAD_VOTE_COMMITTEE,
+            spec.HEAD_VOTE_COMMITTEE_SIZE,
         )
         if 0 in draws:
             break

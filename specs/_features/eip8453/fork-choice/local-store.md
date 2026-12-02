@@ -129,8 +129,8 @@ class Store:
     head_vote_receipt_times: dict[ACVote, Uint64]
     prepared_head_vote: tuple[Slot, ForkChoiceNode] | None = None
     pending_head_votes: list[ACVote] = field(default_factory=list)
-    ptc_votes: dict[Slot, list[PTCVoteDeclaration]] = field(default_factory=dict)
-    ptc_vote_receipt_times: dict[PTCVoteDeclaration, Uint64] = field(default_factory=dict)
+    ptc_votes: dict[Slot, list[PTCVote]] = field(default_factory=dict)
+    ptc_vote_receipt_times: dict[PTCVote, Uint64] = field(default_factory=dict)
 ```
 
 ### Modified `get_forkchoice_store`
@@ -249,12 +249,7 @@ def record_ptc_message(store: Store, message: PayloadAttestationMessage) -> None
     if message.data.slot not in store.ptc_votes:
         store.ptc_votes[message.data.slot] = []
     pool = store.ptc_votes[message.data.slot]
-    vote = PTCVoteDeclaration(
-        validator_index=message.validator_index,
-        beacon_block_root=message.data.beacon_block_root,
-        payload_present=message.data.payload_present,
-        blob_data_available=message.data.blob_data_available,
-    )
+    vote = get_ptc_vote_from_message(message)
     previous = [prior for prior in pool if prior.validator_index == vote.validator_index]
     if len(previous) < 2 and vote not in pool:
         pool.append(vote)
@@ -312,11 +307,10 @@ def on_tick(store: Store, time_ms: Uint64) -> None:
         if vote.slot >= previous_slot
     }
     store.ptc_votes = {s: votes for s, votes in store.ptc_votes.items() if s >= previous_slot}
-    # A PTC vote is recorded only for its block's slot
     store.ptc_vote_receipt_times = {
         vote: time
         for vote, time in store.ptc_vote_receipt_times.items()
-        if store.blocks[vote.beacon_block_root].slot >= previous_slot
+        if vote.slot >= previous_slot
     }
     store.saved_confirmations = {
         s: node
@@ -443,23 +437,28 @@ def on_payload_attestation_message(
     """
     data = ptc_message.data
 
-    # PTC attestation must be for a known block. If block is unknown, delay consideration until the block is found
-    assert data.beacon_block_root in store.block_states
-    state = store.block_states[data.beacon_block_root]
-
-    # PTC votes can only change the vote for their assigned beacon block, return early otherwise
-    if data.slot != state.slot:
-        return
-
-    # Check that the attester is from the PTC
-    assert ptc_message.validator_index in get_ptc(state, data.slot)
-
     # [Modified in EIP8453]
     # Check that the attestation is for the current or previous slot. A
     # previous-slot vote counts only if it was received before the view freeze
     # or the next proposer declares it.
     current_slot = get_current_slot(store)
     assert data.slot in (current_slot, saturating_sub(current_slot, 1))
+
+    # [Modified in EIP8453]
+    # The attested block may be unknown. Registrations are final before use, so
+    # the finalized state checks the opening and the signature.
+    state = store.block_states[store.finalized_checkpoint.root]
+    assert ptc_message.validator_index < len(state.validators)
+    assert is_valid_ptc_vrf_proof(state, ptc_message.validator_index, data.slot, ptc_message.proof)
+
+    # [Modified in EIP8453]
+    # Check that the attester has a PTC seat in the node's highest dynasty or
+    # the one before
+    vote = get_ptc_vote_from_message(ptc_message)
+    snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
+    if not has_ptc_seat(snapshots, dynasty, vote):
+        return
+
     # Verify the signature
     domain = get_domain(state, DOMAIN_PTC_ATTESTER, compute_epoch_at_slot(data.slot))
     signing_root = compute_signing_root(data, domain)

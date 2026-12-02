@@ -13,6 +13,7 @@
 - [Validator assignments](#validator-assignments)
   - [Attestation committees](#attestation-committees)
   - [Head vote committees](#head-vote-committees)
+  - [Payload timeliness committees](#payload-timeliness-committees)
   - [Lookahead](#lookahead)
 - [Beacon chain responsibilities](#beacon-chain-responsibilities)
   - [Block and sidecar proposal](#block-and-sidecar-proposal)
@@ -156,6 +157,33 @@ validator that is not active has no attestation duty.
 For each slot, a validator evaluates its Merkle opening against the voted head's
 post-state with `get_head_vote_seat_count`. It casts one head vote if it wins
 any seats, regardless of the number it wins.
+
+### Payload timeliness committees
+
+*Note*: This replaces `get_ptc_assignment`. A validator is in the PTC of a slot
+if its PTC secret for the slot wins a seat, `has_ptc_seat`, in the node's
+highest dynasty or the one before, from `get_ac_snapshots_and_dynasty`. The PTC
+secret is a separate leaf of the VRF tree from the slot's head vote and RANDAO
+secret, so a head vote reveals nothing about PTC seats. The secret of each leaf
+must be derived independently, as `compute_vrf_secret` does, and never from
+another leaf's secret, such as by a hash chain.
+
+```python
+def compute_ptc_vrf_proof(vrf_seed: Bytes32, slot: Slot) -> VRFProof:
+    """
+    Return the PTC secret for ``slot`` of the VRF tree derived from ``vrf_seed``,
+    followed by the Merkle branch of its leaf.
+    """
+    leaf_index = compute_ptc_vrf_leaf_index(slot)
+    branch = [
+        compute_vrf_node(vrf_seed, Uint64(height), Uint64((leaf_index // 2**height) ^ 1))
+        for height in range(VRF_TREE_DEPTH)
+    ]
+    return VRFProof(data=[compute_vrf_secret(vrf_seed, leaf_index)] + branch)
+```
+
+A PTC member sets `PayloadAttestationMessage.proof` to
+`compute_ptc_vrf_proof(vrf_seed, slot)`.
 
 ### Lookahead
 

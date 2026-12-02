@@ -688,28 +688,28 @@ def validate_payload_attestation_message_gossip(
     if not is_within_slot_range(store, data.slot, Uint64(1), current_time_ms):
         raise GossipIgnore("payload attestation is not for the current or previous slot")
 
-    # [IGNORE] The payload attestation's block has been seen (via gossip or non-gossip sources)
-    # (MAY be queued until block is retrieved)
-    if data.beacon_block_root not in store.blocks:
-        raise GossipIgnore("payload attestation's block has not been seen")
-
-    # [REJECT] The payload attestation's block passes validation
-    if data.beacon_block_root not in store.block_states:
-        raise GossipReject("payload attestation's block failed validation")
-
-    # [IGNORE] The payload attestation's block is at the assigned slot
-    if store.blocks[data.beacon_block_root].slot != data.slot:
-        raise GossipIgnore("payload attestation's block is not at the assigned slot")
-
-    state = store.block_states[get_head(store).root]
+    # [Modified in EIP8453]
+    # The payload attestation's block may be unknown. Registrations are final
+    # before use, so the finalized state checks the opening and the signature.
+    state = store.block_states[store.finalized_checkpoint.root]
 
     # [REJECT] The validator index is valid
     if validator_index >= len(state.validators):
         raise GossipReject("validator index out of range")
 
-    # [REJECT] The validator is a member of the payload timeliness committee
-    if validator_index not in get_ptc(state, data.slot):
-        raise GossipReject("validator is not in the payload timeliness committee")
+    # [Modified in EIP8453]
+    # [REJECT] The proof opens the validator's PTC secret for the slot
+    if not is_valid_ptc_vrf_proof(
+        state, validator_index, data.slot, payload_attestation_message.proof
+    ):
+        raise GossipReject("invalid PTC opening")
+
+    # [Modified in EIP8453]
+    # [IGNORE] The opening wins a PTC seat in the local current or previous dynasty
+    vote = get_ptc_vote_from_message(payload_attestation_message)
+    snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
+    if not has_ptc_seat(snapshots, dynasty, vote):
+        raise GossipIgnore("no PTC seat in the local admission window")
 
     # [REJECT] The signature is valid
     validator = state.validators[validator_index]

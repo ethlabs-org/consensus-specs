@@ -155,7 +155,13 @@ def get_ac_proposal(
             )
         )
         support_bits.append(Boolean(vote in support_votes))
-    ptc_declarations = PTCVoteDeclarations(data=sorted(ptc_votes, key=hash_tree_root))
+    # The number of PTC members varies with the lottery, so cap the declarations
+    # at the block validity limit
+    ptc_declarations = PTCVoteDeclarations(
+        data=sorted([get_ptc_vote_declaration(vote) for vote in ptc_votes], key=hash_tree_root)[
+            : 2 * PTC_SIZE
+        ]
+    )
     return head, declarations, support_bits, ptc_declarations
 ```
 

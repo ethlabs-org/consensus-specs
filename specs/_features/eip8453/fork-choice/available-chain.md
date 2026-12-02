@@ -17,6 +17,10 @@
   - [New `get_ac_snapshots_and_dynasty`](#new-get_ac_snapshots_and_dynasty)
   - [New `has_ac_seat`](#new-has_ac_seat)
   - [New `record_head_vote`](#new-record_head_vote)
+  - [New `PTCVote`](#new-ptcvote)
+  - [New `get_ptc_vote_from_message`](#new-get_ptc_vote_from_message)
+  - [New `get_ptc_vote_declaration`](#new-get_ptc_vote_declaration)
+  - [New `has_ptc_seat`](#new-has_ptc_seat)
 - [Vote views at a cutoff](#vote-views-at-a-cutoff)
   - [New `get_node_receipt_time`](#new-get_node_receipt_time)
   - [New `get_vote_resolution_time`](#new-get_vote_resolution_time)
@@ -24,6 +28,7 @@
   - [New `get_ptc_votes_by_cutoff`](#new-get_ptc_votes_by_cutoff)
 - [Seat tallies](#seat-tallies)
   - [New `count_head_vote_seats`](#new-count_head_vote_seats)
+  - [New `count_ptc_seats`](#new-count_ptc_seats)
   - [New `get_equivocating_pubkeys`](#new-get_equivocating_pubkeys)
   - [New `count_non_equivocating_support_seats`](#new-count_non_equivocating_support_seats)
   - [New `compute_head_walk_score`](#new-compute_head_walk_score)
@@ -233,6 +238,68 @@ def record_head_vote(store: Store, vote: ACVote) -> None:
         store.head_vote_receipt_times[vote] = store.time_ms
 ```
 
+### New `PTCVote`
+
+*Note*: A held PTC vote with the PTC secret it opened, which its seats are drawn
+with. All votes by one validator in a slot have the same secret.
+
+```python
+@dataclass(eq=True, frozen=True)
+class PTCVote:
+    slot: Slot
+    validator_index: ValidatorIndex
+    beacon_block_root: Root
+    payload_present: Boolean
+    blob_data_available: Boolean
+    secret: Bytes32 = field(compare=False)
+```
+
+### New `get_ptc_vote_from_message`
+
+```python
+def get_ptc_vote_from_message(message: PayloadAttestationMessage) -> PTCVote:
+    return PTCVote(
+        slot=message.data.slot,
+        validator_index=message.validator_index,
+        beacon_block_root=message.data.beacon_block_root,
+        payload_present=message.data.payload_present,
+        blob_data_available=message.data.blob_data_available,
+        secret=message.proof[0],
+    )
+```
+
+### New `get_ptc_vote_declaration`
+
+```python
+def get_ptc_vote_declaration(vote: PTCVote) -> PTCVoteDeclaration:
+    return PTCVoteDeclaration(
+        validator_index=vote.validator_index,
+        beacon_block_root=vote.beacon_block_root,
+        payload_present=vote.payload_present,
+        blob_data_available=vote.blob_data_available,
+    )
+```
+
+### New `has_ptc_seat`
+
+Check the local current and previous PTC lotteries, as
+[`has_ac_seat`](#new-has_ac_seat) does for head votes.
+
+```python
+def has_ptc_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: PTCVote) -> bool:
+    current_dynasty_seat_count = compute_ptc_seat_count(
+        snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
+    )
+    if current_dynasty_seat_count > 0:
+        return True
+    if dynasty == 0:
+        return False
+    previous_dynasty_seat_count = compute_ptc_seat_count(
+        snapshots, dynasty - 1, vote.slot, vote.validator_index, vote.secret
+    )
+    return previous_dynasty_seat_count > 0
+```
+
 ## Vote views at a cutoff
 
 ### New `get_node_receipt_time`
@@ -311,7 +378,7 @@ def get_head_votes_by_cutoff(
 ```python
 def get_ptc_votes_by_cutoff(
     store: Store, slot: Slot, receipt_threshold_ms: Uint64 = INFINITE_TIME_MS
-) -> set[PTCVoteDeclaration]:
+) -> set[PTCVote]:
     if slot not in store.ptc_votes:
         return set()
     return {
@@ -350,6 +417,30 @@ def count_head_vote_seats(
     seat_count = 0
     for vote in vote_by_pubkey.values():
         seat_count += compute_ac_seat_count(
+            snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
+        )
+    return Uint64(seat_count)
+```
+
+### New `count_ptc_seats`
+
+Count a PTC member's seats once per slot, even if it voted twice. Like
+[`count_head_vote_seats`](#new-count_head_vote_seats), use the store's highest
+dynasty unless the caller names another.
+
+```python
+def count_ptc_seats(
+    store: Store, votes: Sequence[PTCVote], dynasty: Dynasty | None = None
+) -> Uint64:
+    snapshots, highest_dynasty = get_ac_snapshots_and_dynasty(store)
+    if dynasty is None:
+        dynasty = highest_dynasty
+    # A validator's votes in one slot share its secret, so any one of them
+    # gives its seat count.
+    vote_by_validator = {vote.validator_index: vote for vote in votes}
+    seat_count = 0
+    for vote in vote_by_validator.values():
+        seat_count += compute_ptc_seat_count(
             snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
         )
     return Uint64(seat_count)
@@ -580,31 +671,38 @@ def unlock(
 
 ### Modified `should_extend_payload`
 
-*Note*: Extend a verified payload only if a strict majority of participating
-validators voted it present and its blob data available. An equivocator or a
-validator voting for another root counts once in the denominator and never in
-the numerator. Ties and empty views choose *empty*.
+*Note*: Extend a verified payload only if a strict majority of participating PTC
+seats voted it present and its blob data available. An equivocator or a
+validator voting for another root, including a root the node does not know,
+counts its seats once in the denominator and never in the numerator. Seats come
+from `dynasty`, as in the head walk. Ties and empty views choose *empty*.
 
 ```python
 def should_extend_payload(
     store: Store,
     root: Root,
     # [New in EIP8453]
-    ptc_votes: set[PTCVoteDeclaration],
+    ptc_votes: set[PTCVote],
+    dynasty: Dynasty | None = None,
 ) -> bool:
     assert store.blocks[root].slot + 1 == get_current_slot(store)
     if not is_payload_verified(store, root):
         return False
     # [Modified in EIP8453]
-    present_and_available_voters: set[ValidatorIndex] = set()
-    other_voters: set[ValidatorIndex] = set()
-    for vote in ptc_votes:
-        if vote.beacon_block_root == root and vote.payload_present and vote.blob_data_available:
-            present_and_available_voters.add(vote.validator_index)
-        else:
-            other_voters.add(vote.validator_index)
-    # An equivocator in both sets counts only among the other voters
-    return len(present_and_available_voters - other_voters) > len(other_voters)
+    other_votes = [
+        vote
+        for vote in ptc_votes
+        if not (
+            vote.beacon_block_root == root and vote.payload_present and vote.blob_data_available
+        )
+    ]
+    other_voters = {vote.validator_index for vote in other_votes}
+    # An equivocator with votes on both sides counts only among the other voters
+    present_and_available_votes = [
+        vote for vote in ptc_votes if vote.validator_index not in other_voters
+    ]
+    present_and_available_seats = count_ptc_seats(store, present_and_available_votes, dynasty)
+    return present_and_available_seats > count_ptc_seats(store, other_votes, dynasty)
 ```
 
 ### Modified `get_payload_status_tiebreaker`
@@ -614,7 +712,8 @@ def get_payload_status_tiebreaker(
     store: Store,
     node: ForkChoiceNode,
     # [New in EIP8453]
-    ptc_votes: set[PTCVoteDeclaration],
+    ptc_votes: set[PTCVote],
+    dynasty: Dynasty | None = None,
 ) -> Uint8:
     if is_previous_slot_payload_decision(store, node):
         # To decide on a payload from the previous slot, choose
@@ -622,7 +721,7 @@ def get_payload_status_tiebreaker(
         if node.payload_status == PAYLOAD_STATUS_EMPTY:
             return Uint8(1)
         # [Modified in EIP8453]
-        if should_extend_payload(store, node.root, ptc_votes):
+        if should_extend_payload(store, node.root, ptc_votes, dynasty):
             return Uint8(2)
         return Uint8(0)
     else:
@@ -693,7 +792,7 @@ def get_head_in_tree(
     votes: set[ACVote],
     support_votes: set[ACVote],
     slot: Slot,
-    ptc_votes: set[PTCVoteDeclaration],
+    ptc_votes: set[PTCVote],
     dynasty: Dynasty | None = None,
 ) -> ForkChoiceNode:
     """
@@ -717,7 +816,7 @@ def get_head_in_tree(
             key=lambda child: (
                 compute_head_walk_score(store, votes, support_votes, slot, child, dynasty),
                 child.root,
-                get_payload_status_tiebreaker(store, child, ptc_votes),
+                get_payload_status_tiebreaker(store, child, ptc_votes, dynasty),
             ),
         )
 ```
@@ -801,14 +900,15 @@ def can_support_declared_head(store: Store, tree: Sequence[ForkChoiceNode], vote
 ```python
 def get_ptc_votes_for_declaration(
     store: Store, vote_slot: Slot, declaration: PTCVoteDeclaration
-) -> set[PTCVoteDeclaration]:
+) -> set[PTCVote]:
     """
     Return the held PTC vote that ``declaration`` names, or both held votes of
     its validator if it equivocated, or the empty set.
     """
     pool_votes = get_ptc_votes_by_cutoff(store, vote_slot)
-    if declaration in pool_votes:
-        return {declaration}
+    for vote in pool_votes:
+        if get_ptc_vote_declaration(vote) == declaration:
+            return {vote}
     validator_votes = {
         vote for vote in pool_votes if vote.validator_index == declaration.validator_index
     }
@@ -859,9 +959,7 @@ def get_merged_head_votes(
 the declarations of current-slot proposals, even if received late.
 
 ```python
-def get_merged_ptc_votes(
-    store: Store, tree: Sequence[ForkChoiceNode], slot: Slot
-) -> set[PTCVoteDeclaration]:
+def get_merged_ptc_votes(store: Store, tree: Sequence[ForkChoiceNode], slot: Slot) -> set[PTCVote]:
     """
     Return the PTC votes of the slot before ``slot`` received before its view
     freeze, plus the votes for the declarations of proposals of ``slot`` in

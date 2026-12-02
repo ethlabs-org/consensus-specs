@@ -81,21 +81,26 @@ def make_store(spec):
     return store, x_root
 
 
-def ptc_vote(spec, store, root, validator, timely, late=False):
+def ptc_message(spec, root, validator, timely, seat_count=1):
+    # Synthetic PTC secrets encode their seat count in the low eight bytes
+    proof = spec.VRFProof()
+    proof[0] = spec.Bytes32(seat_count.to_bytes(32, "little"))
+    return spec.PayloadAttestationMessage(
+        validator_index=validator,
+        data=spec.PayloadAttestationData(
+            beacon_block_root=root,
+            slot=X_SLOT,
+            payload_present=timely,
+            blob_data_available=timely,
+        ),
+        proof=proof,
+    )
+
+
+def ptc_vote(spec, store, root, validator, timely, late=False, seat_count=1):
     freeze = at_slot(spec, X_SLOT) + spec.get_view_freeze_ms()
     store.time_ms = freeze if late else at_slot(spec, X_SLOT) + 1
-    spec.record_ptc_message(
-        store,
-        spec.PayloadAttestationMessage(
-            validator_index=validator,
-            data=spec.PayloadAttestationData(
-                beacon_block_root=root,
-                slot=X_SLOT,
-                payload_present=timely,
-                blob_data_available=timely,
-            ),
-        ),
-    )
+    spec.record_ptc_message(store, ptc_message(spec, root, validator, timely, seat_count))
 
 
 # (validator, timely, late) votes of the PTC for X
@@ -156,3 +161,118 @@ def test_previous_slot_payload_follows_ptc_majority(spec, case):
     # proposer and vote for its block before the deadline
     assert spec.get_ac_vote_head(store) == y
     assert spec.get_head(store).root == y_root
+
+
+def build_vrf_proof(spec, secret, leaf_index):
+    # A VRF tree that commits to ``secret`` at ``leaf_index``, with arbitrary
+    # siblings. Returns the proof and the tree's root.
+    branch = [spec.Bytes32(spec.sha256(b"sibling" + bytes([height]))) for height in range(31)]
+    value = spec.compute_vrf_leaf(secret, spec.Uint64(leaf_index))
+    for height, sibling in enumerate(branch):
+        if leaf_index // 2**height % 2:
+            value = spec.keccak256(sibling + value)
+        else:
+            value = spec.keccak256(value + sibling)
+    return spec.VRFProof(data=[secret, *branch]), spec.Root(value)
+
+
+def test_ptc_opening_uses_its_own_leaf(spec):
+    state = spec.BeaconState()
+    secret = spec.Bytes32(b"\x07" * 32)
+    ptc_proof, ptc_root = build_vrf_proof(spec, secret, spec.compute_ptc_vrf_leaf_index(X_SLOT))
+    head_proof, head_root = build_vrf_proof(spec, secret, X_SLOT)
+    state.validators.append(spec.Validator(vrf_root=ptc_root))
+    state.validators.append(spec.Validator(vrf_root=head_root))
+    ptc_index, head_index = spec.ValidatorIndex(0), spec.ValidatorIndex(1)
+    assert spec.is_valid_ptc_vrf_proof(state, ptc_index, X_SLOT, ptc_proof)
+    # The head vote and RANDAO opening of the slot opens a different leaf
+    assert not spec.is_valid_vrf_proof(state, ptc_index, X_SLOT, ptc_proof)
+    assert spec.is_valid_vrf_proof(state, head_index, X_SLOT, head_proof)
+    assert not spec.is_valid_ptc_vrf_proof(state, head_index, X_SLOT, head_proof)
+    # Head votes and RANDAO cannot open the upper half, even at the PTC leaf's index
+    upper_slot = spec.Slot(spec.compute_ptc_vrf_leaf_index(X_SLOT))
+    assert not spec.is_valid_vrf_proof(state, ptc_index, upper_slot, ptc_proof)
+
+
+def test_ptc_seats_are_drawn_apart_from_head_vote_seats(spec):
+    # A weight share of 1/3 gives a fractional expected seat count, so the seat
+    # count depends on each lottery's own draw
+    snapshots = spec.ACSnapshots()
+    snapshots[0] = snapshots[1] = spec.ACSnapshot(weights=spec.ACWeights(data=[1, 2]))
+    index = spec.ValidatorIndex(0)
+    counts = []
+    for seed in range(16):
+        # Secrets with nonzero high bytes are real draws, not synthetic seats
+        secret = spec.Bytes32(spec.sha256(bytes([seed])))
+        slot = spec.Slot(X_SLOT)
+        head = spec.compute_ac_seat_count(snapshots, spec.Dynasty(0), slot, index, secret)
+        ptc = spec.compute_ptc_seat_count(snapshots, spec.Dynasty(0), slot, index, secret)
+        counts.append((int(head), int(ptc)))
+    floor = int(spec.PTC_SIZE) // 3
+    assert all(ptc in (floor, floor + 1) for _, ptc in counts)
+    # The same secret wins different seat counts in the two lotteries
+    assert any(head != ptc for head, ptc in counts)
+
+
+def test_payload_decision_counts_ptc_seats(spec):
+    store, x_root = make_store(spec)
+    # One timely member with three seats outweighs two late members with one
+    # seat each. The equivocator's two seats count only against the payload.
+    ptc_vote(spec, store, x_root, 0, timely=True, seat_count=3)
+    ptc_vote(spec, store, x_root, 1, timely=False)
+    ptc_vote(spec, store, x_root, 2, timely=False)
+    store.time_ms = at_slot(spec, SLOT)
+    votes = spec.get_ptc_votes_by_cutoff(store, X_SLOT)
+    assert spec.should_extend_payload(store, x_root, votes)
+    ptc_vote(spec, store, x_root, 3, timely=True, seat_count=2)
+    ptc_vote(spec, store, x_root, 3, timely=False, seat_count=2)
+    store.time_ms = at_slot(spec, SLOT)
+    votes = spec.get_ptc_votes_by_cutoff(store, X_SLOT)
+    assert not spec.should_extend_payload(store, x_root, votes)
+
+
+@pytest.mark.parametrize("dynasty", [None, 1])
+def test_voter_weighs_ptc_seats_in_the_dynasty_of_its_walk(spec, monkeypatch, dynasty):
+    store, x_root = make_store(spec)
+    for state in store.block_states.values():
+        state.dynasty = spec.Dynasty(2)
+
+    # Validator 0 is seated only in dynasty 1, validator 1 only in dynasty 2
+    def ptc_seat_count(snapshots, seat_dynasty, slot, validator_index, secret):
+        return spec.Uint64(1 if seat_dynasty == 1 + int(validator_index) else 0)
+
+    monkeypatch.setattr(spec, "compute_ptc_seat_count", ptc_seat_count)
+    ptc_vote(spec, store, x_root, 0, timely=True)
+    ptc_vote(spec, store, x_root, 1, timely=False)
+    store.time_ms = at_slot(spec, SLOT)
+    fg_frame = spec.get_fg_frame(store)
+    votes, support = spec.get_merged_head_votes(store, fg_frame.tree, spec.Slot(SLOT))
+    head, _ = spec.prepare_head_vote(store, fg_frame, votes, support, spec.Slot(SLOT), dynasty)
+    # Only the walk in the dynasty before the highest extends the payload
+    status = spec.PAYLOAD_STATUS_FULL if dynasty == 1 else spec.PAYLOAD_STATUS_EMPTY
+    assert head == spec.ForkChoiceNode(root=x_root, payload_status=status)
+
+
+@pytest.mark.parametrize("seat_count", [0, 1])
+def test_ptc_vote_for_unknown_block_counts_against_payload(spec, seat_count):
+    store, x_root = make_store(spec)
+    ptc_vote(spec, store, x_root, 0, timely=True)
+    unknown = spec.Root(b"\x99" * 32)
+    message = ptc_message(spec, unknown, 1, timely=True, seat_count=seat_count)
+    proof, vrf_root = build_vrf_proof(
+        spec, message.proof[0], spec.compute_ptc_vrf_leaf_index(X_SLOT)
+    )
+    message.proof = proof
+    finalized_state = store.block_states[store.finalized_checkpoint.root]
+    finalized_state.validators.append(spec.Validator())
+    finalized_state.validators.append(spec.Validator(pubkey=spec.xmss.SkToPk(1), vrf_root=vrf_root))
+    message.signature = spec.get_payload_attestation_message_signature(finalized_state, message, 1)
+    store.time_ms = at_slot(spec, X_SLOT) + 1
+    spec.on_payload_attestation_message(store, message)
+
+    held = {vote.beacon_block_root for vote in store.ptc_votes[X_SLOT]}
+    # A seated vote is held although its block is unknown, and ties the payload
+    assert (unknown in held) == (seat_count > 0)
+    store.time_ms = at_slot(spec, SLOT)
+    votes = spec.get_ptc_votes_by_cutoff(store, X_SLOT)
+    assert spec.should_extend_payload(store, x_root, votes) == (seat_count == 0)

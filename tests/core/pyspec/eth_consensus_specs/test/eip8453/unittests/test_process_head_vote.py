@@ -130,7 +130,13 @@ def test_snapshot_sampler_retries_and_checks_fractional_boundary(spec, monkeypat
 
     monkeypatch.setattr(spec, "sha256", hash_with_controlled_draw)
     seat_indices = spec.compute_ac_snapshot_seat_indices(
-        snapshot, spec.Uint64(0), spec.Slot(1), index, spec.Bytes32()
+        snapshot,
+        spec.Uint64(0),
+        spec.Slot(1),
+        index,
+        spec.Bytes32(),
+        spec.DOMAIN_HEAD_VOTE_COMMITTEE,
+        spec.HEAD_VOTE_COMMITTEE_SIZE,
     )
     assert len(seat_indices) == count + int(extra_ticket)
     assert all(seat_index < spec.HEAD_VOTE_COMMITTEE_SIZE for seat_index in seat_indices)
@@ -165,7 +171,13 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     slot = state.slot
     proof = spec.VRFProof(data=get_vrf_proof(1, slot))
     seat_indices = spec.compute_ac_snapshot_seat_indices(
-        second, spec.Uint64(1), slot, spec.ValidatorIndex(1), proof[0]
+        second,
+        spec.Uint64(1),
+        slot,
+        spec.ValidatorIndex(1),
+        proof[0],
+        spec.DOMAIN_HEAD_VOTE_COMMITTEE,
+        spec.HEAD_VOTE_COMMITTEE_SIZE,
     )
     assert len(seat_indices) == size
     boundary = size - rate
@@ -186,7 +198,13 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     for seed in range(64):
         old_secret = spec.Bytes32(seed.to_bytes(32, "little"))
         old_seat_indices = spec.compute_ac_snapshot_seat_indices(
-            first, spec.Uint64(0), slot, old_index, old_secret
+            first,
+            spec.Uint64(0),
+            slot,
+            old_index,
+            old_secret,
+            spec.DOMAIN_HEAD_VOTE_COMMITTEE,
+            spec.HEAD_VOTE_COMMITTEE_SIZE,
         )
         old_seats = [seat_index for seat_index in old_seat_indices if seat_index >= boundary]
         has_repeat = len(set(old_seats)) < len(old_seats)
@@ -226,7 +244,13 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     )
     assert (
         spec.compute_ac_snapshot_seat_indices(
-            second, spec.Uint64(1), state.slot, spec.ValidatorIndex(1), new_proof[0]
+            second,
+            spec.Uint64(1),
+            state.slot,
+            spec.ValidatorIndex(1),
+            new_proof[0],
+            spec.DOMAIN_HEAD_VOTE_COMMITTEE,
+            spec.HEAD_VOTE_COMMITTEE_SIZE,
         )
         != seat_indices
     )
