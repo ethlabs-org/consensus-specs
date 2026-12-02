@@ -619,12 +619,13 @@ def get_payload_status_tiebreaker(
 ### New `is_eligible_for_head_walk`
 
 *Note*: A node is eligible for the head walk if it is a full or empty node from
-the previous slot, a node whose parent block is not yet a viable head, a node
-whose block is from the current slot, or a node whose head-walk score exceeds
-half the participating seats. So from two slots after its block on, a full or
-empty node with a viable parent block needs that majority. When neither has it,
-the walk stops at the pending node, which callers present as empty, as in
-[the Lean status split](https://github.com/ethlabs-org/verified-consensus/blob/b6a7001fc41c23a8a01a4b12a02ce50759e0d3b2/ConsensusLean/Instances/EpbsGoldilocks/Spec/ForkChoice.lean#L52-L60).
+the previous slot, an empty node, a node whose parent block is not yet a viable
+head, a node whose block is from the current slot, or a node whose head-walk
+score exceeds half the participating seats. So from two slots after its block
+on, a full node with a viable parent block needs that majority, and the walk
+otherwise takes the empty node. A proposal built on that empty node can then
+receive votes in its own slot. This matches
+[the Lean status split](https://github.com/ethlabs-org/verified-consensus/blob/e6338fd9a3071326378b9467932a37579537ceeb/ConsensusLean/Instances/EpbsGoldilocks/Spec/ForkChoice.lean#L49-L61).
 
 ```python
 def is_eligible_for_head_walk(
@@ -642,6 +643,11 @@ def is_eligible_for_head_walk(
 
     # Full or empty nodes from the previous slot are always eligible
     if is_previous_slot_payload_decision(store, node):
+        return True
+
+    # [New in EIP8453]
+    # Empty is the fallback when full is not eligible
+    if node.payload_status == PAYLOAD_STATUS_EMPTY:
         return True
 
     parent = ForkChoiceNode(root=block.parent_root, payload_status=PAYLOAD_STATUS_PENDING)
