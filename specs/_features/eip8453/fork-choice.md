@@ -5,6 +5,7 @@
 - [Internal API](#internal-api)
   - [New `get_ac_frame`](#new-get_ac_frame)
   - [New `get_ac_proposal`](#new-get_ac_proposal)
+  - [New `prepare_head_vote`](#new-prepare_head_vote)
   - [New `get_ac_vote_head`](#new-get_ac_vote_head)
   - [New `get_confirmed_execution_block_hash`](#new-get_confirmed_execution_block_hash)
 - [External API](#external-api)
@@ -158,6 +159,43 @@ def get_ac_proposal(
     return head, declarations, support_bits, ptc_declarations
 ```
 
+### New `prepare_head_vote`
+
+*Note*: Unlocks and walks for the voter in `slot` on a copy of the store, so the
+store's locks change only when the vote is cast. Counts seats under `dynasty`,
+or under the store's highest dynasty if it is `None`. Walks the voter's viable
+subtree, falling back to the full FG tree if that subtree is empty. Returns the
+head and the unlocked locks.
+
+```python
+def prepare_head_vote(
+    store: Store,
+    fg_frame: FGFrame,
+    votes: set[ACVote],
+    support_votes: set[ACVote],
+    slot: Slot,
+    dynasty: Dynasty | None = None,
+) -> tuple[ForkChoiceNode, set[ACLock]]:
+    vote_store = replace(store)
+    unlock(vote_store, fg_frame, slot - 1, votes, support_votes, dynasty)
+    voter_tree = get_voter_subtree(vote_store, fg_frame.tree, slot)
+    viable_tree = get_viable_subtree(vote_store, fg_frame, voter_tree)
+    if len(viable_tree) == 0:
+        viable_tree = get_viable_subtree(vote_store, fg_frame, fg_frame.tree)
+    head = get_head_in_tree(
+        store=vote_store,
+        fg_frame=fg_frame,
+        viable_tree=viable_tree,
+        votes=votes,
+        support_votes=support_votes,
+        slot=slot - 1,
+        # [New in EIP8453]
+        ptc_votes=get_merged_ptc_votes(store, fg_frame.tree, slot),
+        dynasty=dynasty,
+    )
+    return head, vote_store.locks
+```
+
 ### New `get_ac_vote_head`
 
 *Note*: Prepares the head as soon as the voter's walk reaches a current-slot
@@ -165,9 +203,17 @@ proposal, or at the head-vote deadline for any head. Before the deadline, a walk
 that ends elsewhere leaves the store unchanged, so the voter waits for more
 evidence instead of voting against the proposal. Returns `None` before then or
 after a missed deadline. The prepared result remains stable for the slot. Merges
-the frozen local P2P view with views from current slot proposals, then walks the
-voter's viable subtree, falling back to the full FG tree if that subtree is
-empty.
+the frozen local P2P view with views from current slot proposals.
+
+The walk counts seats under the voter's highest dynasty. If it does not reach a
+proposal, the voter walks again under the dynasty before, which a proposer that
+has not yet seen the highest dynasty uses, and keeps that walk if it reaches a
+proposal. Otherwise the voter keeps the first walk.
+
+*Note*: This rule assumes that only the slot's valid elected proposal counts as
+a proposal, for the walk, the second walk and the early vote. That filter is not
+specified yet. Without it, an extra proposal that the first walk reaches ends
+the search before the second walk can reach the elected one.
 
 ```python
 def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
@@ -185,30 +231,20 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         store.prepared_head_vote = (current_slot, fg_frame.finalized_node)
         return fg_frame.finalized_node
     votes, support_votes = get_merged_head_votes(store, fg_frame.tree, current_slot)
-    # Unlock on a copy until the vote is cast
-    vote_store = replace(store)
-    unlock(vote_store, fg_frame, current_slot - 1, votes, support_votes)
-
-    voter_tree = get_voter_subtree(vote_store, fg_frame.tree, current_slot)
-    viable_tree = get_viable_subtree(vote_store, fg_frame, voter_tree)
-    if len(viable_tree) == 0:
-        viable_tree = get_viable_subtree(vote_store, fg_frame, fg_frame.tree)
-    head = get_head_in_tree(
-        store=vote_store,
-        fg_frame=fg_frame,
-        viable_tree=viable_tree,
-        votes=votes,
-        support_votes=support_votes,
-        slot=current_slot - 1,
-        # [New in EIP8453]
-        ptc_votes=get_merged_ptc_votes(store, fg_frame.tree, current_slot),
-    )
+    head, locks = prepare_head_vote(store, fg_frame, votes, support_votes, current_slot)
+    _, highest_dynasty = get_ac_snapshots_and_dynasty(store)
+    if store.blocks[head.root].slot != current_slot and highest_dynasty > 0:
+        previous_dynasty_head, previous_dynasty_locks = prepare_head_vote(
+            store, fg_frame, votes, support_votes, current_slot, highest_dynasty - 1
+        )
+        if store.blocks[previous_dynasty_head.root].slot == current_slot:
+            head, locks = previous_dynasty_head, previous_dynasty_locks
 
     # Vote early only for a current-slot proposal
     is_proposal = store.blocks[head.root].slot == current_slot
     if elapsed < get_head_vote_due_ms() and not is_proposal:
         return None
-    store.locks = vote_store.locks
+    store.locks = locks
 
     # Current-slot votes name the block without deciding its payload.
     if is_proposal:

@@ -326,16 +326,24 @@ def get_ptc_votes_by_cutoff(
 ### New `count_head_vote_seats`
 
 Each vote names one head. Count a validator's seats once per slot, even if it
-voted for multiple heads. The tally uses its current dynasty, even for a vote
-from the preceding slot. With the same snapshot history, adjacent dynasties
-replace the draws for `HEAD_VOTE_SEATS_PER_DYNASTY` seat indices. Each seat
-index is drawn once in expectation in each snapshot.
+voted for multiple heads. The count uses the store's highest dynasty, even for a
+vote from the preceding slot, unless the caller names another dynasty. The
+voter's second walk passes the dynasty before the highest. The highest dynasty's
+snapshots also hold the draws of the dynasty before it, since
+`AC_SNAPSHOT_CYCLE_LENGTH` is at least two. With the same snapshot history,
+adjacent dynasties replace the draws for `HEAD_VOTE_SEATS_PER_DYNASTY` seat
+indices. Each seat index is drawn once in expectation in each snapshot.
 
 ```python
 def count_head_vote_seats(
-    store: Store, votes: Sequence[ACVote] | set[ACVote], slot: Slot
+    store: Store,
+    votes: Sequence[ACVote] | set[ACVote],
+    slot: Slot,
+    dynasty: Dynasty | None = None,
 ) -> Uint64:
-    snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
+    snapshots, highest_dynasty = get_ac_snapshots_and_dynasty(store)
+    if dynasty is None:
+        dynasty = highest_dynasty
     # A validator's votes in one slot share its index and secret, so any one
     # of them gives its seat count.
     vote_by_pubkey = {vote.pubkey: vote for vote in votes if vote.slot == slot}
@@ -375,6 +383,7 @@ def count_non_equivocating_support_seats(
     support_votes: set[ACVote],
     slot: Slot,
     node: ForkChoiceNode,
+    dynasty: Dynasty | None = None,
 ) -> Uint64:
     """
     Count non-equivocating seats supporting ``node``.
@@ -389,6 +398,7 @@ def count_non_equivocating_support_seats(
             and is_ancestor(store, vote.supported_node, node)
         ],
         slot,
+        dynasty,
     )
 ```
 
@@ -405,14 +415,17 @@ def compute_head_walk_score(
     support_votes: set[ACVote],
     slot: Slot,
     node: ForkChoiceNode,
+    dynasty: Dynasty | None = None,
 ) -> Uint64:
     """
     Count equivocating seats and non-equivocating seats supporting the node.
     """
     equivocating_pubkeys = get_equivocating_pubkeys(votes)
     equivocating_votes = {vote for vote in votes if vote.pubkey in equivocating_pubkeys}
-    equivocating_seats = count_head_vote_seats(store, equivocating_votes, slot)
-    support_seats = count_non_equivocating_support_seats(store, votes, support_votes, slot, node)
+    equivocating_seats = count_head_vote_seats(store, equivocating_votes, slot, dynasty)
+    support_seats = count_non_equivocating_support_seats(
+        store, votes, support_votes, slot, node, dynasty
+    )
     return equivocating_seats + support_seats
 ```
 
@@ -430,6 +443,7 @@ def count_opposing_seats(
     node: ForkChoiceNode,
     equivocating_votes: set[ACVote],
     support_votes: set[ACVote],
+    dynasty: Dynasty | None = None,
 ) -> Uint64:
     conflicting_votes = {
         vote
@@ -438,7 +452,7 @@ def count_opposing_seats(
         and vote.supported_node in tree
         and not is_compatible(store, vote.supported_node, node)
     }
-    return count_head_vote_seats(store, equivocating_votes | conflicting_votes, slot)
+    return count_head_vote_seats(store, equivocating_votes | conflicting_votes, slot, dynasty)
 ```
 
 ## Lock state
@@ -530,6 +544,7 @@ def unlock(
     slot: Slot,
     votes: set[ACVote],
     support_votes: set[ACVote],
+    dynasty: Dynasty | None = None,
 ) -> None:
     """
     Move live locks using the supplied vote and support view.
@@ -544,7 +559,7 @@ def unlock(
             for ancestor in fg_frame.tree
             if is_ancestor(store, lock.node, ancestor)
             and count_opposing_seats(
-                store, fg_frame.tree, slot, ancestor, equivocating_votes, support_votes
+                store, fg_frame.tree, slot, ancestor, equivocating_votes, support_votes, dynasty
             )
             < HEAD_VOTE_UNLOCK_THRESHOLD
         }
@@ -633,6 +648,7 @@ def is_eligible_for_head_walk(
     support_votes: set[ACVote],
     slot: Slot,
     node: ForkChoiceNode,
+    dynasty: Dynasty | None = None,
 ) -> bool:
     """
     Return ``True`` if the head walk may advance into ``node``.
@@ -657,8 +673,8 @@ def is_eligible_for_head_walk(
     if block.slot == get_current_slot(store):
         return True
 
-    voting_seat_count = count_head_vote_seats(store, votes, slot)
-    score = compute_head_walk_score(store, votes, support_votes, slot, node)
+    voting_seat_count = count_head_vote_seats(store, votes, slot, dynasty)
+    score = compute_head_walk_score(store, votes, support_votes, slot, node, dynasty)
 
     # Require a strict majority of participating seats
     return 2 * score > voting_seat_count
@@ -678,6 +694,7 @@ def get_head_in_tree(
     support_votes: set[ACVote],
     slot: Slot,
     ptc_votes: set[PTCVoteDeclaration],
+    dynasty: Dynasty | None = None,
 ) -> ForkChoiceNode:
     """
     Return the head reached by a GHOST walk in the supplied viable subtree,
@@ -689,14 +706,16 @@ def get_head_in_tree(
             child
             for child in get_node_children(store, head)
             if child in viable_tree
-            and is_eligible_for_head_walk(store, fg_frame, votes, support_votes, slot, child)
+            and is_eligible_for_head_walk(
+                store, fg_frame, votes, support_votes, slot, child, dynasty
+            )
         ]
         if len(eligible_children) == 0:
             return head
         head = max(
             eligible_children,
             key=lambda child: (
-                compute_head_walk_score(store, votes, support_votes, slot, child),
+                compute_head_walk_score(store, votes, support_votes, slot, child, dynasty),
                 child.root,
                 get_payload_status_tiebreaker(store, child, ptc_votes),
             ),

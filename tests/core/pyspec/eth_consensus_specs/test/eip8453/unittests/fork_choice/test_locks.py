@@ -778,6 +778,55 @@ def test_proposal_declaration_cap_prioritizes_voters_with_seats(spec, tree):
     assert all(bits[1:])
 
 
+@pytest.mark.parametrize(("seated_dynasty", "reaches_proposal"), [(1, True), (0, False)])
+def test_voter_tries_previous_dynasty_for_proposal(
+    spec, tree, monkeypatch, seated_dynasty, reaches_proposal
+):
+    store, nodes = tree
+    for state in store.block_states.values():
+        state.dynasty = spec.Dynasty(2)
+
+    def seat_count(snapshots, dynasty, slot, validator_index, secret):
+        return spec.Uint64(1 if dynasty == seated_dynasty else 0)
+
+    monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
+    propose_votes(spec, store, nodes, [(nodes["B"], [0], True)])
+    store.time_ms = at_slot(spec, 11)
+    # Only the dynasty before the highest is tried, and only it can reach B1
+    expected = replace(nodes["B1"], payload_status=spec.PAYLOAD_STATUS_PENDING)
+    assert spec.get_ac_vote_head(store) == (expected if reaches_proposal else None)
+
+
+@pytest.mark.parametrize("seated_dynasty", [1, 2])
+def test_voter_keeps_locks_of_walk_it_votes_with(spec, tree, monkeypatch, seated_dynasty):
+    store, nodes = tree
+    for state in store.block_states.values():
+        state.dynasty = spec.Dynasty(2)
+
+    def seat_count(snapshots, dynasty, slot, validator_index, secret):
+        return spec.Uint64(1 if dynasty == seated_dynasty else 0)
+
+    monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
+    voters = list(range(spec.HEAD_VOTE_UNLOCK_THRESHOLD))
+    if seated_dynasty == 1:
+        # Only the dynasty before the highest unlocks A and walks to the proposal B1
+        original = lock(spec, nodes["A"])
+        store.locks = {original}
+        propose_votes(spec, store, nodes, [(nodes["B"], voters, True)])
+        store.time_ms = at_slot(spec, 11)
+        assert spec.get_ac_vote_head(store) == replace(
+            nodes["B1"], payload_status=spec.PAYLOAD_STATUS_PENDING
+        )
+        assert store.locks == {replace(original, node=nodes["P"])}
+    else:
+        # Both walks miss the proposal B1, so the deadline vote uses the highest dynasty
+        propose_votes(spec, store, nodes, [(nodes["A"], voters, True)])
+        store.time_ms = at_slot(spec, 11)
+        assert spec.get_ac_vote_head(store) is None
+        store.time_ms += spec.get_head_vote_due_ms()
+        assert spec.get_ac_vote_head(store) == nodes["A"]
+
+
 def test_walk_off_proposal_waits_without_unlocking(spec, tree):
     store, nodes = tree
     original = lock(spec, nodes["A"])
