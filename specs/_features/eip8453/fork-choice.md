@@ -210,7 +210,11 @@ that ends elsewhere leaves the store unchanged, so the voter waits for more
 evidence instead of voting against the proposal. Returns `None` before then or
 after a missed deadline. The prepared result remains stable for the slot. Merges
 the frozen local P2P view with views from current slot proposals. This matches
-[the Lean `tryVote`](https://github.com/ethlabs-org/verified-consensus/blob/0b2c36d337048bf67c01d25314ca4ce3d01004f7/ConsensusLean/Instances/Goldilocks/Spec/AC/Actions.lean#L53-L62).
+[the Lean `tryVote`](https://github.com/ethlabs-org/verified-consensus/blob/0b2c36d337048bf67c01d25314ca4ce3d01004f7/ConsensusLean/Instances/Goldilocks/Spec/AC/Actions.lean#L53-L62)
+and its ePBS counterpart
+[`tryHead`](https://github.com/ethlabs-org/verified-consensus/blob/327a4df5050ae3a84393946aeea6efb528cb7181/ConsensusLean/Instances/EpbsGoldilocks/Spec/AC.lean#L253-L263),
+whose extra payload-readiness condition holds because *full* nodes enter the
+walk only once their payload is verified.
 
 The walk counts seats under the voter's highest dynasty. If it does not reach a
 proposal, the voter walks again under the dynasty before, which a proposer that
