@@ -778,6 +778,22 @@ def test_proposal_declaration_cap_prioritizes_voters_with_seats(spec, tree):
     assert all(bits[1:])
 
 
+def test_walk_off_proposal_waits_without_unlocking(spec, tree):
+    store, nodes = tree
+    original = lock(spec, nodes["A"])
+    store.locks = {original}
+    # The only proposal builds on A, but the votes support B
+    store.blocks[nodes["A1"].root].slot = spec.Slot(11)
+    for index in range(spec.HEAD_VOTE_UNLOCK_THRESHOLD):
+        vote(spec, store, nodes["B"], index)
+    store.time_ms = at_slot(spec, 11)
+    assert spec.get_ac_vote_head(store) is None
+    assert store.locks == {original}
+    store.time_ms += spec.get_head_vote_due_ms()
+    assert spec.get_ac_vote_head(store) == nodes["B"]
+    assert store.locks == {replace(original, node=nodes["P"])}
+
+
 @pytest.mark.parametrize("at_deadline", [False, True])
 def test_voter_unlock_uses_proposer_support_once(spec, tree, at_deadline):
     store, nodes = tree
@@ -800,9 +816,7 @@ def test_voter_unlock_uses_proposer_support_once(spec, tree, at_deadline):
             )
         )
         proposal.body.head_vote_support_bits.append(True)
-        store.time_ms += spec.get_head_vote_due_ms() - 1
-        assert spec.get_ac_vote_head(store) is None
-        store.time_ms += 1
+        store.time_ms += spec.get_head_vote_due_ms()
         cast, support = spec.get_merged_head_votes(
             store, finalized_subtree(spec, store), spec.Slot(11)
         )
@@ -884,7 +898,6 @@ def test_declaration_from_equivocation_matches_proposer_support(spec, tree):
     held = {slot: list(votes) for slot, votes in store.head_votes.items()}
     receipts = dict(store.head_vote_receipt_times)
     assert spec.get_ac_vote_head(store) is not None
-    assert spec.is_vote_ready(store, subtree, spec.Slot(11))
     merged, support = spec.get_merged_head_votes(store, subtree, spec.Slot(11))
     assert (merged, support) == proposer_view
     assert not spec.get_equivocating_pubkeys(merged)
@@ -911,10 +924,8 @@ def test_support_from_equivocation_waits_for_payload(spec, tree):
     vote(spec, store, nodes["A"], 0, received=at_slot(spec, 11))
     subtree = finalized_subtree(spec, store)
     votes, support = spec.get_merged_head_votes(store, subtree, spec.Slot(11))
-    ready = spec.is_vote_ready(store, subtree, spec.Slot(11))
     assert {v.supported_node for v in votes} == {full}
     assert not support
-    assert not ready
     assert spec.get_ac_vote_head(store) is None
 
     store.payloads[full.root] = spec.ExecutionPayloadEnvelope()
@@ -922,7 +933,6 @@ def test_support_from_equivocation_waits_for_payload(spec, tree):
     subtree = finalized_subtree(spec, store)
     _, support = spec.get_merged_head_votes(store, subtree, spec.Slot(11))
     assert {v.supported_node for v in support} == {full}
-    assert spec.is_vote_ready(store, subtree, spec.Slot(11))
 
 
 @pytest.mark.parametrize("support_bit", [False, True])
@@ -949,8 +959,6 @@ def test_equivocator_declaration_for_unknown_head_is_a_vote(spec, tree, support_
     # The equivocation proves the validator voted; no state of the head is needed
     assert {(v.validator_index, v.supported_node) for v in votes} == {(0, unknown)}
     assert not support
-    # A support bit on a head the voter cannot support blocks the early vote
-    assert spec.is_vote_ready(store, subtree, spec.Slot(11)) == (not support_bit)
     # The unknown head reaches the unlock and head walk without being looked up
     store.time_ms = at_slot(spec, 11) + spec.get_head_vote_due_ms()
     assert spec.get_ac_vote_head(store) in subtree
@@ -978,7 +986,6 @@ def test_support_from_equivocation_checks_declared_head_slot(spec, tree, head_sl
     votes, support = spec.get_merged_head_votes(store, subtree, spec.Slot(11))
     assert {v.supported_node for v in votes} == {head}
     assert not support
-    assert not spec.is_vote_ready(store, subtree, spec.Slot(11))
 
 
 def test_proposer_support_follows_bits_when_both_resolve_locally(spec, tree):
@@ -1001,7 +1008,7 @@ def test_receipt_cutoff_filters_votes_and_support(spec, tree):
     assert support == votes
 
 
-def test_unheld_declaration_delays_ready_sibling(spec, tree):
+def test_merged_view_skips_unheld_declaration(spec, tree):
     store, nodes = tree
     store.time_ms = at_slot(spec, 11)
     propose_votes(spec, store, nodes, [(nodes["B"], [0], True)])
@@ -1015,7 +1022,6 @@ def test_unheld_declaration_delays_ready_sibling(spec, tree):
     sibling.body.head_vote_support_bits.append(True)
     store.block_states[nodes["A1"].root] = store.block_states[nodes["B1"].root].copy()
     subtree = finalized_subtree(spec, store)
-    assert not spec.is_vote_ready(store, subtree, spec.Slot(11))
     view = spec.get_merged_head_votes(store, subtree, spec.Slot(11))
     assert merged_voters(spec, view) == ({0}, {0})
 
@@ -1193,21 +1199,17 @@ def test_responsive_vote_waits_for_support_payload(spec, tree, payload_available
         nodes,
         [(replace(nodes["A"], payload_status=spec.PAYLOAD_STATUS_FULL), [0], True)],
     )
-    assert spec.get_ac_vote_head(store) is None
     if payload_available:
         store.payloads[nodes["A"].root] = spec.ExecutionPayloadEnvelope()
         store.payload_receipt_times[nodes["A"].root] = store.time_ms
-        early = spec.get_ac_vote_head(store)
-        assert early is not None
-    else:
-        assert store.prepared_head_vote is None
-        # One ready equivocation suffices even if its sibling is unready.
-        store.blocks[nodes["A1"].root].slot = spec.Slot(11)
-        assert spec.get_ac_vote_head(store) is not None
+    # Either way the walk ends off the proposal B1, so the voter waits
+    assert spec.get_ac_vote_head(store) is None
+    assert store.prepared_head_vote is None
     spec.on_tick(store, at_slot(spec, 11) + spec.get_head_vote_due_ms())
-    assert spec.get_ac_vote_head(store) is not None
-    if payload_available:
-        assert spec.get_ac_vote_head(store) == early
+    # The support counts only once the payload is verified. It then carries
+    # the walk to A, whose payload arrived after the view freeze.
+    expected = nodes["A"] if payload_available else nodes["F"]
+    assert spec.get_ac_vote_head(store) == expected
 
 
 @pytest.mark.parametrize(
@@ -1228,8 +1230,15 @@ def test_vote_readiness_waits_for_evidence_and_supported_heads(spec, tree, suppo
     if not held:
         store.head_votes.clear()
         store.head_vote_receipt_times.clear()
-    ready = held and not supported
-    assert (spec.get_ac_vote_head(store) is not None) == ready
+    propose_votes(spec, store, nodes, [(nodes["B"], [1], True)])
+    # A held vote for the unknown head is a participating seat, so the single
+    # seat supporting B is no majority and the walk stops before the proposal.
+    # The support bit on the unknown head does not matter.
+    early = spec.get_ac_vote_head(store)
+    if held:
+        assert early is None
+    else:
+        assert early == replace(nodes["B1"], payload_status=spec.PAYLOAD_STATUS_PENDING)
 
 
 def test_responsive_vote_deadline_and_duplicate_preparation(spec, tree):
@@ -1292,9 +1301,6 @@ def test_responsive_vote_accepts_other_in_frame_proposer(spec, tree):
     proposal = store.blocks[nodes["B1"].root]
     proposal.slot = spec.Slot(11)
     proposal.proposer_index = 2
-    # An empty proposal is ready even before any previous-slot votes are held.
-    assert not proposal.body.head_vote_declarations
-    assert spec.is_vote_ready(store, finalized_subtree(spec, store), spec.Slot(11))
     vote(spec, store, nodes["B"], 0)
     assert spec.get_ac_vote_head(store) == replace(
         nodes["B1"], payload_status=spec.PAYLOAD_STATUS_PENDING
@@ -1339,7 +1345,6 @@ def test_matched_proposer_support_requires_frame_membership(spec, tree, in_frame
     votes, support = spec.get_merged_head_votes(store, subtree, spec.Slot(11))
     assert {v.supported_node for v in votes} == {head}
     assert {v.supported_node for v in support} == ({head} if in_frame else set())
-    assert spec.is_vote_ready(store, subtree, spec.Slot(11)) == in_frame
 
 
 def test_genesis_deadline_vote(spec, tree):
@@ -1429,7 +1434,8 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
         with pytest.raises(spec.GossipIgnore, match="no head vote seat"):
             spec.validate_head_vote_gossip(seen, store, invalid, store.time_ms, {})
         spec.on_head_vote_message(store, invalid)
-        # An honestly signed declaration still cannot make this receiver ready.
+        # An honestly signed declaration still gives this receiver no seat, so it
+        # waits for the deadline.
         spec.on_head_vote_message(store, message)
         assert not seen.head_vote_validator_slots
         assert not store.head_votes
@@ -1442,6 +1448,9 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     spec.on_head_vote_message(store, message)
     assert list(store.head_votes[slot]) == held_votes(spec, store, [message])
     assert spec.count_head_vote_seats(store, set(store.head_votes[slot]), slot) == 0
+    # Without seats, the walk does not reach the proposal before the deadline
+    assert spec.get_ac_vote_head(store) is None
+    store.time_ms += 1
     assert spec.get_ac_vote_head(store) is not None
 
 
@@ -1650,7 +1659,6 @@ def test_vote_resolution_enforces_status_in_both_arrival_orders(
     subtree = finalized_subtree(spec, store)
     votes, support = spec.get_merged_head_votes(store, subtree, spec.Slot(12))
     assert votes == support == expected
-    assert spec.is_vote_ready(store, subtree, spec.Slot(12)) == valid
 
 
 def test_slow_lock_does_not_require_fast_threshold(spec, tree):

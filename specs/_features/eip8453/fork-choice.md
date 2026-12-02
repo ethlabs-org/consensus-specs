@@ -160,13 +160,14 @@ def get_ac_proposal(
 
 ### New `get_ac_vote_head`
 
-*Note*: Prepares the head once
-[`is_vote_ready`](./fork-choice/available-chain.md#new-is_vote_ready) holds, or
-at the head-vote deadline without requiring readiness. Returns `None` before
-readiness or after a missed deadline. The prepared result remains stable for the
-slot. Merges the frozen local P2P view with views from current slot proposals,
-then walks the voter's viable subtree, falling back to the full FG tree if that
-subtree is empty.
+*Note*: Prepares the head as soon as the voter's walk reaches a current-slot
+proposal, or at the head-vote deadline for any head. Before the deadline, a walk
+that ends elsewhere leaves the store unchanged, so the voter waits for more
+evidence instead of voting against the proposal. Returns `None` before then or
+after a missed deadline. The prepared result remains stable for the slot. Merges
+the frozen local P2P view with views from current slot proposals, then walks the
+voter's viable subtree, falling back to the full FG tree if that subtree is
+empty.
 
 ```python
 def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
@@ -177,21 +178,23 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
     if elapsed > get_head_vote_due_ms():
         return None
     fg_frame = get_fg_frame(store)
-    if elapsed < get_head_vote_due_ms() and not is_vote_ready(store, fg_frame.tree, current_slot):
-        return None
 
     if current_slot == GENESIS_SLOT:
+        if elapsed < get_head_vote_due_ms():
+            return None
         store.prepared_head_vote = (current_slot, fg_frame.finalized_node)
         return fg_frame.finalized_node
     votes, support_votes = get_merged_head_votes(store, fg_frame.tree, current_slot)
-    unlock(store, fg_frame, current_slot - 1, votes, support_votes)
+    # Unlock on a copy until the vote is cast
+    vote_store = replace(store)
+    unlock(vote_store, fg_frame, current_slot - 1, votes, support_votes)
 
-    voter_tree = get_voter_subtree(store, fg_frame.tree, current_slot)
-    viable_tree = get_viable_subtree(store, fg_frame, voter_tree)
-    if not viable_tree:
-        viable_tree = get_viable_subtree(store, fg_frame, fg_frame.tree)
+    voter_tree = get_voter_subtree(vote_store, fg_frame.tree, current_slot)
+    viable_tree = get_viable_subtree(vote_store, fg_frame, voter_tree)
+    if len(viable_tree) == 0:
+        viable_tree = get_viable_subtree(vote_store, fg_frame, fg_frame.tree)
     head = get_head_in_tree(
-        store=store,
+        store=vote_store,
         fg_frame=fg_frame,
         viable_tree=viable_tree,
         votes=votes,
@@ -201,8 +204,14 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         ptc_votes=get_merged_ptc_votes(store, fg_frame.tree, current_slot),
     )
 
+    # Vote early only for a current-slot proposal
+    is_proposal = store.blocks[head.root].slot == current_slot
+    if elapsed < get_head_vote_due_ms() and not is_proposal:
+        return None
+    store.locks = vote_store.locks
+
     # Current-slot votes name the block without deciding its payload.
-    if store.blocks[head.root].slot == current_slot:
+    if is_proposal:
         head = ForkChoiceNode(root=head.root, payload_status=PAYLOAD_STATUS_PENDING)
     elif head.payload_status == PAYLOAD_STATUS_PENDING:
         head = ForkChoiceNode(root=head.root, payload_status=PAYLOAD_STATUS_EMPTY)

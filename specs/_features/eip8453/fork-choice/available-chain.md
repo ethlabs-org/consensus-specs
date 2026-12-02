@@ -46,7 +46,6 @@
   - [New `get_ptc_votes_for_declaration`](#new-get_ptc_votes_for_declaration)
   - [New `get_merged_head_votes`](#new-get_merged_head_votes)
   - [New `get_merged_ptc_votes`](#new-get_merged_ptc_votes)
-  - [New `is_vote_ready`](#new-is_vote_ready)
   - [New `get_voter_subtree`](#new-get_voter_subtree)
 - [Confirmation and new locks](#confirmation-and-new-locks)
   - [New `get_confirmed_head`](#new-get_confirmed_head)
@@ -79,20 +78,19 @@ Each section uses only the sections before it:
 - [Head walk](#head-walk): the GHOST walk from the highest live lock, with the
   PTC payload tiebreak.
 - [Voter's merged view](#voters-merged-view): what the head voter adds from
-  current-slot proposals, and when that view is ready; `get_head` also uses its
-  PTC merge.
+  current-slot proposals; `get_head` also uses its PTC merge.
 - [Confirmation and new locks](#confirmation-and-new-locks): the node with a
   majority of support, and the fast and slow locks it creates.
 
 The duties that use these sections:
 
-| Duty                                                         | Runs                             | Votes                                                                    | Locks          |
-| ------------------------------------------------------------ | -------------------------------- | ------------------------------------------------------------------------ | -------------- |
-| [`get_head`](../fork-choice.md#modified-get_head)            | Any time                         | Current slot from the support cutoff, else previous slot; all held votes | Reads          |
-| [`get_ac_proposal`](../fork-choice.md#new-get_ac_proposal)   | Slot start                       | Previous slot; all held votes                                            | Unlocks a copy |
-| [`get_ac_vote_head`](../fork-choice.md#new-get_ac_vote_head) | When ready, by the head-vote due | Previous slot, frozen at its view freeze, plus proposal declarations     | Unlocks        |
-| [`update_confirmation`](#new-update_confirmation)            | Support cutoff, from `on_tick`   | Previous slot; support resolved before that slot's support cutoff        | Adds locks     |
-| [`get_ac_frame`](../fork-choice.md#new-get_ac_frame)         | From the support cutoff          | None                                                                     | Reads          |
+| Duty                                                         | Runs                                         | Votes                                                                    | Locks          |
+| ------------------------------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------ | -------------- |
+| [`get_head`](../fork-choice.md#modified-get_head)            | Any time                                     | Current slot from the support cutoff, else previous slot; all held votes | Reads          |
+| [`get_ac_proposal`](../fork-choice.md#new-get_ac_proposal)   | Slot start                                   | Previous slot; all held votes                                            | Unlocks a copy |
+| [`get_ac_vote_head`](../fork-choice.md#new-get_ac_vote_head) | On reaching a proposal, by the head-vote due | Previous slot, frozen at its view freeze, plus proposal declarations     | Unlocks        |
+| [`update_confirmation`](#new-update_confirmation)            | Support cutoff, from `on_tick`               | Previous slot; support resolved before that slot's support cutoff        | Adds locks     |
+| [`get_ac_frame`](../fork-choice.md#new-get_ac_frame)         | From the support cutoff                      | None                                                                     | Reads          |
 
 ## Constants
 
@@ -859,42 +857,6 @@ def get_merged_ptc_votes(
         for declaration in proposal.body.ptc_vote_declarations:
             votes |= get_ptc_votes_for_declaration(store, vote_slot, declaration)
     return votes
-```
-
-### New `is_vote_ready`
-
-*Note*: Each proposal declares votes from the preceding slot. Before the
-head-vote due, the voter needs a vote for every head and PTC declaration across
-all proposals. At least one proposal must also set support bits only on heads
-the voter can support. A timely vote held by the proposer can fall outside the
-voter's admission window. In that case the voter can wait until the head-vote
-due even if it received the declared message.
-
-```python
-def is_vote_ready(store: Store, tree: Sequence[ForkChoiceNode], slot: Slot) -> bool:
-    """
-    Return ``True`` if the voter in ``slot`` may vote before the head-vote due.
-    """
-    if slot == GENESIS_SLOT:
-        return False
-    vote_slot = Slot(slot - 1)
-    has_supported_proposal = False
-    for proposal in get_slot_proposals(store, tree, slot):
-        for declaration in proposal.body.ptc_vote_declarations:
-            if len(get_ptc_votes_for_declaration(store, vote_slot, declaration)) == 0:
-                return False
-        supports_all_requested_heads = True
-        for declaration, support_requested in zip(
-            proposal.body.head_vote_declarations, proposal.body.head_vote_support_bits, strict=True
-        ):
-            vote = get_vote_for_declaration(store, vote_slot, declaration)
-            if vote is None:
-                return False
-            if support_requested and not can_support_declared_head(store, tree, vote):
-                supports_all_requested_heads = False
-        if supports_all_requested_heads:
-            has_supported_proposal = True
-    return has_supported_proposal
 ```
 
 ### New `get_voter_subtree`
