@@ -682,6 +682,31 @@ def test_full_node_after_non_viable_parent_needs_no_majority(spec, tree):
     assert spec.get_head_in_tree(store, frame, viable_tree, set(), set(), slot, set()) == full
 
 
+def test_older_split_without_majority_stops_at_block(spec, tree):
+    store, nodes = tree
+    # P (slot 1) has a held payload; B (slot 3) builds on P's empty node
+    store.payloads[nodes["P"].root] = spec.ExecutionPayloadEnvelope()
+    store.payload_receipt_times[nodes["P"].root] = spec.Uint64(0)
+    p_full = replace(nodes["P"], payload_status=spec.PAYLOAD_STATUS_FULL)
+    b_pending = replace(nodes["B"], payload_status=spec.PAYLOAD_STATUS_PENDING)
+    for validator in (0, 1):
+        vote(spec, store, p_full, validator, slot=3)
+    for validator in (2, 3):
+        vote(spec, store, b_pending, validator, slot=3)
+    store.time_ms = at_slot(spec, 3) + spec.get_support_cutoff_ms()
+    frame = spec.get_fg_frame(store)
+    votes, support = spec.get_head_votes_by_cutoff(
+        store, spec.Slot(3), spec.INFINITE_TIME_MS, spec.INFINITE_TIME_MS
+    )
+    # P's parent is viable and neither of P's payload nodes has a majority
+    for node in (p_full, nodes["P"]):
+        assert not spec.is_eligible_for_head_walk(store, frame, votes, support, spec.Slot(3), node)
+    # The walk stops at P's pending node, presented as empty, instead of taking
+    # P's empty node into the current-slot B
+    p_empty = replace(nodes["P"], payload_status=spec.PAYLOAD_STATUS_EMPTY)
+    assert spec.get_head(store) == p_empty
+
+
 def test_ac_vote_head_keeps_payload_restriction(spec, tree):
     store, nodes = tree
     store.time_ms = at_slot(spec, 11) + spec.get_head_vote_due_ms()
