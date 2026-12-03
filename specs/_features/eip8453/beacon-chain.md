@@ -3620,7 +3620,7 @@ chain that has not rolled over. Heights can advance while a dynasty waits.
 
 ```python
 def is_dynasty_ready_to_advance(state: BeaconState) -> bool:
-    # The current dynasty has started
+    # The current dynasty started before this slot
     if state.slot <= state.dynasty_start_slot:
         return False
 

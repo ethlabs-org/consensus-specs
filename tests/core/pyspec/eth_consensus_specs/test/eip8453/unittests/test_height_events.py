@@ -128,6 +128,30 @@ def test_blocked_quorum_falls_through_to_timeout(spec, shortfall):
         assert state.dynasty_start_slot == state.slot + spec.DYNASTY_START_DELAY
 
 
+@pytest.mark.parametrize("dynasty", [0, 1])
+def test_dynasty_advances_after_its_start_and_a_finalized_block_since_its_entry(spec, dynasty):
+    start_slot = spec.Slot(2 * spec.DYNASTY_START_DELAY)
+    # The first dynasty was entered at the fork, where it also started. A later
+    # one is entered ``DYNASTY_START_DELAY`` slots before it starts.
+    entry_slot = start_slot if dynasty == 0 else start_slot - spec.DYNASTY_START_DELAY
+    state = spec.BeaconState(
+        slot=start_slot + 1,
+        dynasty=dynasty,
+        dynasty_start_slot=start_slot,
+        previous_dynasty_start_slot=entry_slot,
+    )
+    state.finalized_checkpoint.height = spec.Height(1)
+
+    # A block finalized before the entry slot belongs to the dynasty before
+    state.finalized_slot = entry_slot - 1
+    assert not spec.is_dynasty_ready_to_advance(state)
+    state.finalized_slot = entry_slot
+    assert spec.is_dynasty_ready_to_advance(state)
+    # The next dynasty is not entered in the slot in which this one starts
+    state.slot = start_slot
+    assert not spec.is_dynasty_ready_to_advance(state)
+
+
 def test_predecessor_finalized_in_the_same_event_opens_the_gate(spec):
     # Height 2 is justified and not finalized when the event starts; its
     # finality quorum, the target quorum of height 3 and the timeout all hold

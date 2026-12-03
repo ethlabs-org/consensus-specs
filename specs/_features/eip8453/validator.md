@@ -307,9 +307,10 @@ Independently select up to `MAX_HEAD_VOTES` signed aggregates that satisfy
 that add uncredited voters for the canonical block of their slot. The duty slot
 must be at or after the start of the entering state's previous dynasty and in
 the current or previous epoch for payment accounting. Under fast finality, the
-dynasty rule can end eligibility after just a few slots, well before the epoch
-window closes. Proposers may retain these aggregates beyond the lifetime of the
-fork-choice message pool. They need not match any declaration.
+dynasty rule can end eligibility well before the epoch window closes. A vote can
+be included in at least the two slots after its own. Proposers may retain these
+aggregates beyond the lifetime of the fork-choice message pool. They need not
+match any declaration.
 
 Include at most `2 * HEAD_VOTE_COMMITTEE_SIZE` credentials across all aggregates
 in the block. Recheck each credential against the entering state's dynasty for

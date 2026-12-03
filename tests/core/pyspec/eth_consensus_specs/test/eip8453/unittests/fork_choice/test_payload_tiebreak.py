@@ -265,6 +265,28 @@ def test_voter_weighs_ptc_seats_in_the_dynasty_of_its_walk(spec, monkeypatch, ea
     assert head == spec.ForkChoiceNode(root=x_root, payload_status=status)
 
 
+def test_payload_decision_weighs_ptc_seats_in_the_dynasty_of_the_payload_slot(spec, monkeypatch):
+    store, x_root = make_store(spec)
+    # Dynasty 2 starts in the slot after X's, so X's slot still has dynasty 1
+    for state in store.block_states.values():
+        state.dynasty = spec.Dynasty(2)
+        state.dynasty_start_slot = spec.Slot(SLOT)
+    assert spec.get_ac_snapshots_and_dynasty(store, spec.Slot(X_SLOT))[1] == 1
+    assert spec.get_ac_snapshots_and_dynasty(store, spec.Slot(SLOT))[1] == 2
+
+    # Validator 0 is seated only in dynasty 1, validator 1 only in dynasty 2
+    def ptc_seat_count(snapshots, seat_dynasty, slot, validator_index, secret):
+        return spec.Uint64(1 if seat_dynasty == 1 + int(validator_index) else 0)
+
+    monkeypatch.setattr(spec, "compute_ptc_seat_count", ptc_seat_count)
+    ptc_vote(spec, store, x_root, 0, timely=True)
+    ptc_vote(spec, store, x_root, 1, timely=False)
+    store.time_ms = at_slot(spec, SLOT)
+    assert spec.should_extend_payload(
+        store, x_root, is_full_bound=False, cutoff_ms=spec.INFINITE_TIME_MS
+    )
+
+
 @pytest.mark.parametrize("seat_count", [0, 1])
 def test_ptc_vote_for_unknown_block_counts_against_payload(spec, seat_count):
     store, x_root = make_store(spec)

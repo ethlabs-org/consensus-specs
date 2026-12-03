@@ -251,7 +251,9 @@ walk, see [`get_ac_vote_head`](../fork-choice.md#new-get_ac_vote_head).
 ignored if it has seats only under the new dynasty. Like a vote for an unknown
 head, it is assumed to be received or checked again once that block is known.
 How is left to implementations. Such a vote exists only when the block reaches
-the node after the dynasty has started.
+the node after the dynasty has started. The voter's second walk can likewise
+miss votes of the dynasty two below the highest. This too needs a block that
+reaches the node after its dynasty has started.
 
 ```python
 def has_ac_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: ACVote) -> bool:
