@@ -392,8 +392,8 @@ class HeightParticipation(ProgressiveList[Boolean]):
 ```python
 class PendingFinalities(List[PendingFinality]):
     """
-    The justifications on the chain that are not yet finalized, in increasing
-    order of height.
+    The newest justifications on the chain that are not yet finalized, in
+    increasing order of height.
     """
 
     LIMIT = PENDING_FINALITY_WINDOW
@@ -478,14 +478,16 @@ to `4 + 4 + 2 * (24 + 3) = 62`. PQ has no sync committee duties.
 
 | Name                      | Value                   |
 | ------------------------- | ----------------------- |
-| `PENDING_FINALITY_WINDOW` | `Uint64(2**1)` (= 2)    |
+| `PENDING_FINALITY_WINDOW` | `Uint64(2**0)` (= 1)    |
 | `DEEP_FG_SOURCE_SLOTS`    | `Slot(2**10)` (= 1,024) |
 
-*Note*: `PENDING_FINALITY_WINDOW` must be at least 2. The FG client reads its
-finality pair from the pending justifications of the state in which its source
-entered the height. When the previous height is not justified, it offers the
-newest pending justification its signing record permits, and an older one when
-the record rules out the newest, so the state keeps the older one too.
+*Note*: The state keeps only the newest pending justification. The FG client
+reads its finality pair from the pending justification of the state in which its
+source entered the height, and offers it when its signing record permits. A
+justification replaces a pending one only after a timeout height, and finalizing
+the newer one finalizes the older. No safety or liveness argument reads an older
+pending justification, matching the Lean model's window `K_W = 1`
+([`FG/State.lean`](https://github.com/ethlabs-org/verified-consensus/blob/d6f8439f494d69d6d52c36c2a91ecd5004e54fe4/ConsensusLean/Instances/Goldilocks/Spec/FG/State.lean#L44-L45)).
 
 *Note*: The mainnet value of `DEEP_FG_SOURCE_SLOTS` is experimental. It is not a
 certified production healing bound for PQ.
@@ -2650,7 +2652,7 @@ def process_height_events(state: BeaconState) -> None:
         or state.finalized_checkpoint.height == state.justified_checkpoint.height
     ):
         state.justified_checkpoint = state.target_checkpoint
-        # Keep only the newest pending justifications
+        # Keep only the newest pending justification
         if len(state.pending_finality) == PENDING_FINALITY_WINDOW:
             state.pending_finality = state.pending_finality[1:]
         state.pending_finality.append(

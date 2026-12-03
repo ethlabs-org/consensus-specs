@@ -144,7 +144,7 @@ def test_predecessor_finalized_in_the_same_event_opens_the_gate(spec):
     assert state.target_checkpoint.height == 4
 
 
-def test_pending_finality_retains_two_newest_justifications(spec):
+def test_pending_finality_retains_newest_justification(spec):
     state = spec.BeaconState()
     state.validators.append(
         spec.Validator(
@@ -153,12 +153,12 @@ def test_pending_finality_retains_two_newest_justifications(spec):
     )
     state.inactivity_scores.append(0)
     state.progress_participation = spec.HeightParticipation(data=[spec.Boolean(value=False)])
-    assert spec.PENDING_FINALITY_WINDOW == 2
-    assert spec.PendingFinalities.LIMIT == 2
+    assert spec.PENDING_FINALITY_WINDOW == 1
+    assert spec.PendingFinalities.LIMIT == 1
 
     # Each justified height follows a height that timed out, so the gate lets
-    # it justify while the older justifications are not finalized
-    for height, retained in [(1, [1]), (3, [1, 3]), (5, [3, 5])]:
+    # it justify while the older justification is not finalized, and replaces it
+    for height, retained in [(1, [1]), (3, [3]), (5, [5])]:
         state.target_checkpoint = spec.HeightCheckpoint(
             height=height, root=spec.Root(bytes([height]) * 32)
         )
@@ -170,19 +170,19 @@ def test_pending_finality_retains_two_newest_justifications(spec):
         assert state.target_checkpoint.height == height + 1
         assert state.finalized_checkpoint.height == 0
 
-    # Finalizing the oldest retained entry frees a slot without dropping the newer one.
+    # Finalizing the retained entry empties the list.
     state.pending_finality[0].participation[0] = spec.Boolean(value=True)
     spec.process_height_events(state)
-    assert state.finalized_checkpoint.height == 3
-    assert state.finalized_slot == 3
+    assert state.finalized_checkpoint.height == 5
+    assert state.finalized_slot == 5
     assert state.dynasty == 0
-    assert [int(item.checkpoint.height) for item in state.pending_finality] == [5]
+    assert len(state.pending_finality) == 0
 
     state.target_checkpoint = spec.HeightCheckpoint(height=7, root=spec.Root(b"\x07" * 32))
     state.target_participation[0] = spec.Boolean(value=True)
     spec.process_height_events(state)
-    assert [int(item.checkpoint.height) for item in state.pending_finality] == [5, 7]
-    assert state.finalized_checkpoint.height == 3
+    assert [int(item.checkpoint.height) for item in state.pending_finality] == [7]
+    assert state.finalized_checkpoint.height == 5
 
 
 def full_attestation(spec, state, data):

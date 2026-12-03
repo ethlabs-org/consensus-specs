@@ -129,11 +129,10 @@ def test_finality_pair_comes_from_entry_state(spec, record):
     entry = entry_state(spec, 3, newer)
     assert spec.get_finality_vote(record, entry) == newer
 
-    # Otherwise the newest permitted pending justification is offered, and an
-    # older one when the record rules out the newest
-    entry = entry_state(spec, 5, blocked, pending=[older, newer])
-    assert spec.get_finality_vote(record, entry) == newer
-    entry = entry_state(spec, 5, blocked, pending=[newer, blocked])
+    # Otherwise the pending justification is offered when the record permits it
+    entry = entry_state(spec, 5, blocked, pending=[older])
+    assert spec.get_finality_vote(record, entry) == older
+    entry = entry_state(spec, 5, blocked, pending=[newer])
     assert spec.get_finality_vote(record, entry) == newer
     entry = entry_state(spec, 5, blocked, pending=[blocked])
     assert spec.get_finality_vote(record, entry) == empty

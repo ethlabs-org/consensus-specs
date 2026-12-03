@@ -446,8 +446,8 @@ still depends on the signing record.
 
 The validator selects the finality pair using `get_finality_vote`. When the
 previous height is justified, it offers that justification, also when a later
-state has finalized it. Otherwise it offers the newest pending justification of
-`entry_state` that its record permits.
+state has finalized it. Otherwise it offers the pending justification of
+`entry_state` if its record permits it.
 
 ```python
 def is_finality_pair_permitted(record: FinalitySigningRecord, checkpoint: HeightCheckpoint) -> bool:
