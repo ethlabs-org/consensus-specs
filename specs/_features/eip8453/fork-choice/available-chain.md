@@ -45,6 +45,8 @@
   - [New `is_eligible_for_head_walk`](#new-is_eligible_for_head_walk)
   - [New `get_head_in_tree`](#new-get_head_in_tree)
 - [Voter's merged view](#voters-merged-view)
+  - [New `get_elected_proposer_index`](#new-get_elected_proposer_index)
+  - [New `get_elected_tree`](#new-get_elected_tree)
   - [New `get_slot_proposals`](#new-get_slot_proposals)
   - [New `get_vote_for_declaration`](#new-get_vote_for_declaration)
   - [New `can_support_declared_head`](#new-can_support_declared_head)
@@ -838,6 +840,46 @@ def get_head_in_tree(
 ```
 
 ## Voter's merged view
+
+### New `get_elected_proposer_index`
+
+*Note*: The node elects the proposer of `slot` from the state of its finalized
+block, with that block's epoch as the finality it knows. Every block in the FG
+frame descends from the finalized block, so the elected proposer is the same for
+every parent in the frame, and nodes that know the same finality elect the same
+validator. On a parent whose own finality the store has adopted, it is the
+clock-due or the finalized proposer of that parent, so its block is valid there.
+
+```python
+def get_elected_proposer_index(store: Store, slot: Slot) -> ValidatorIndex:
+    finalized_root = store.finalized_checkpoint.root
+    finalized_epoch = compute_epoch_at_slot(store.blocks[finalized_root].slot)
+    return get_snapshot_proposer_index(store.block_states[finalized_root], slot, finalized_epoch)
+```
+
+### New `get_elected_tree`
+
+*Note*: Only blocks of the elected proposer count as proposals of `slot`. The
+other valid proposer of a slot whose snapshot waits for finality, and blocks
+from any other branch's schedule, are left out of the walk, the merged views and
+the voter subtree.
+
+```python
+def get_elected_tree(
+    store: Store, tree: Sequence[ForkChoiceNode], slot: Slot
+) -> Sequence[ForkChoiceNode]:
+    """
+    Return ``tree`` without the blocks of ``slot`` that the elected proposer did
+    not sign.
+    """
+    elected_proposer_index = get_elected_proposer_index(store, slot)
+    return [
+        node
+        for node in tree
+        if store.blocks[node.root].slot != slot
+        or store.blocks[node.root].proposer_index == elected_proposer_index
+    ]
+```
 
 ### New `get_slot_proposals`
 

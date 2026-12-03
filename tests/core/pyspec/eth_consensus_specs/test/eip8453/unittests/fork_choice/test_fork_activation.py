@@ -13,7 +13,6 @@ from eth_consensus_specs.test.helpers.block import (
     sign_block,
 )
 from eth_consensus_specs.test.helpers.genesis import create_genesis_state
-from eth_consensus_specs.test.helpers.keys import get_vrf_proof
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
 
 FORK_EPOCH = 1
@@ -122,14 +121,9 @@ def test_upgraded_state_with_no_eligible_ac_weight(spec, pq):
             validator.exit_epoch = pq.Epoch(FORK_EPOCH)
         else:
             validator.activation_epoch = pq.Epoch(FORK_EPOCH + 1)
-    upgraded = upgrade_at_fork(spec, pq, state)
-    slot = upgraded.slot
-
-    index = spec.ValidatorIndex(0)
-    proof = spec.VRFProof(data=get_vrf_proof(index, slot))
-    assert not any(upgraded.ac_snapshots[0].weights)
-    assert spec.is_valid_vrf_proof(upgraded, index, slot, proof)
-    assert spec.get_head_vote_seat_count(upgraded, slot, index, proof) == 0
+    # The bootstrap snapshot has no weight to draw the upgrade's proposers from
+    with pytest.raises(AssertionError):
+        upgrade_at_fork(spec, pq, state)
 
 
 def test_finality_advances_at_the_same_anchor_root(spec, anchor):

@@ -246,10 +246,6 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
     if is_post_pq(spec):
         state.aggregation_committee_window = spec.initialize_aggregation_committee_window(state)
 
-    if is_post_fulu(spec):
-        # Initialize proposer lookahead list
-        state.proposer_lookahead = initialize_proposer_lookahead(spec, state)
-
     if spec.fork == EIP8453:
         state.target_checkpoint = spec.HeightCheckpoint(height=1, root=spec.Root())
         snapshot = spec.ACSnapshot(
@@ -259,6 +255,10 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
         )
         state.ac_snapshots[0] = snapshot
         state.ac_snapshots[1] = snapshot
+
+    if is_post_fulu(spec):
+        # Initialize proposer lookahead list, from the AC snapshots in EIP8453
+        state.proposer_lookahead = initialize_proposer_lookahead(spec, state)
 
     return state
 

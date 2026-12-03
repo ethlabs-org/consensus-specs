@@ -322,9 +322,24 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     spec.advance_height(state)
     assert state.dynasty == 2 * cycle_length - 1
     state.finalized_slot = seal_slot
+    pass_proposer_snapshot_delay(spec, state)
     spec.advance_height(state)
     assert state.dynasty == 2 * cycle_length
     assert state.ac_snapshots[0].seed == mix
+
+
+def pass_proposer_snapshot_delay(spec, state):
+    """
+    Move ``state`` to the epoch at which the newer snapshot of its cycle selects
+    proposers, which rollover waits for.
+    """
+    newer_snapshot_number = state.dynasty // spec.AC_SNAPSHOT_CYCLE_LENGTH + 1
+    newer_snapshot = state.ac_snapshots[newer_snapshot_number % len(state.ac_snapshots)]
+    slot = spec.compute_start_slot_at_epoch(
+        newer_snapshot.seed_epoch + spec.PROPOSER_SNAPSHOT_DELAY
+    )
+    if state.slot < slot:
+        spec.process_slots(state, slot)
 
 
 def test_ac_two_dynasty_cycle_waits_for_finalized_seal(spec, state, monkeypatch):
@@ -359,6 +374,7 @@ def test_ac_two_dynasty_cycle_waits_for_finalized_seal(spec, state, monkeypatch)
     assert state.dynasty == 1
 
     state.finalized_slot = seal_slot
+    pass_proposer_snapshot_delay(spec, state)
     spec.advance_height(state)
     assert state.dynasty == 2
     assert state.ac_snapshots[0] == bootstrap[0]
@@ -368,7 +384,7 @@ def test_ac_two_dynasty_cycle_waits_for_finalized_seal(spec, state, monkeypatch)
     state.finalized_slot = state.dynasty_start_slot
     spec.advance_height(state)
     assert state.dynasty == 3
-    assert state.ac_snapshots[0].seed_epoch == seed_epoch + 2
+    assert state.ac_snapshots[0].seed_epoch == spec.get_current_epoch(state) + 1
     assert state.ac_snapshots[1] == bootstrap[1]
     assert state.ac_snapshots[2].seed == mix
 

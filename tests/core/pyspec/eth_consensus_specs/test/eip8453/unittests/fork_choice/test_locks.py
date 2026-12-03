@@ -75,6 +75,8 @@ def tree(spec, monkeypatch):
         blocks[root] = block
         states[root] = spec.BeaconState(slot=11)
         nodes[name] = spec.ForkChoiceNode(root=root, payload_status=spec.PAYLOAD_STATUS_EMPTY)
+    # Validator 0, the proposer of every synthetic block, is every slot's elected proposer
+    states[nodes["F"].root].ac_snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=[1]))
     finalized = spec.HeightCheckpoint(height=0, root=nodes["F"].root)
     store = spec.Store(
         time_ms=at_slot(spec, 11) + spec.get_support_cutoff_ms(),
@@ -1280,10 +1282,6 @@ def test_vote_readiness_waits_for_evidence_and_supported_heads(spec, tree, suppo
         root=spec.Root(b"\x99" * 32), payload_status=spec.PAYLOAD_STATUS_EMPTY
     )
     propose_votes(spec, store, nodes, [(unknown, [0], supported)])
-    # The proposal is by the proposer that the head chain expects
-    for state in store.block_states.values():
-        state.proposer_lookahead[11 % spec.SLOTS_PER_EPOCH] = 1
-    store.blocks[nodes["B1"].root].proposer_index = 1
     if not held:
         store.head_votes.clear()
         store.head_vote_receipt_times.clear()
@@ -1350,18 +1348,24 @@ def test_queued_vote_preserves_authenticated_opening(spec, tree):
     assert (held.validator_index, held.secret) == (admitted.validator_index, admitted.secret)
 
 
-def test_responsive_vote_accepts_other_in_frame_proposer(spec, tree):
+@pytest.mark.parametrize("proposer_index", [0, 1])
+def test_responsive_vote_accepts_only_elected_proposer(spec, tree, proposer_index):
     store, nodes = tree
     store.time_ms = at_slot(spec, 11)
+    # Validator 0 is elected. Validator 1 is the proposer that B1's own state expects.
     for state in store.block_states.values():
         state.proposer_lookahead[11 % spec.SLOTS_PER_EPOCH] = 1
     proposal = store.blocks[nodes["B1"].root]
     proposal.slot = spec.Slot(11)
-    proposal.proposer_index = 2
+    proposal.proposer_index = proposer_index
     vote(spec, store, nodes["B"], 0)
-    assert spec.get_ac_vote_head(store) == replace(
-        nodes["B1"], payload_status=spec.PAYLOAD_STATUS_PENDING
-    )
+    if proposer_index == 0:
+        assert spec.get_ac_vote_head(store) == replace(
+            nodes["B1"], payload_status=spec.PAYLOAD_STATUS_PENDING
+        )
+    else:
+        # Not a proposal for this voter: the walk stops at B and the voter waits
+        assert spec.get_ac_vote_head(store) is None
 
 
 def test_unknown_head_vote_counts_as_participation_until_its_block_arrives(spec, tree):

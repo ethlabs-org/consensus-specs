@@ -168,6 +168,11 @@ def upgrade_to_eip8453(pre: pq.BeaconState) -> BeaconState:
     )
     post.ac_snapshots[0] = snapshot
     post.ac_snapshots[1] = snapshot
+    # Draw the proposers of the upgrade epoch and the next from the bootstrap snapshot
+    proposer_lookahead = []
+    for offset in range(MIN_SEED_LOOKAHEAD + 1):
+        proposer_lookahead.extend(get_beacon_proposer_indices(post, Epoch(epoch + offset)))
+    post.proposer_lookahead = ProposerLookahead(data=proposer_lookahead)
     post.aggregation_committee_window = initialize_aggregation_committee_window(post)
 
     return post

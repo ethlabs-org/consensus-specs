@@ -221,10 +221,11 @@ proposal, the voter walks again under the dynasty before, which a proposer that
 has not yet seen the highest dynasty uses, and keeps that walk if it reaches a
 proposal. Otherwise the voter keeps the first walk.
 
-*Note*: This rule assumes that only the slot's valid elected proposal counts as
-a proposal, for the walk, the second walk and the early vote. That filter is not
-specified yet. Without it, an extra proposal that the first walk reaches ends
-the search before the second walk can reach the elected one.
+Only blocks of the slot's
+[elected proposer](./fork-choice/available-chain.md#new-get_elected_tree) count
+as proposals, for the walk, the second walk and the early vote. An extra
+proposal that the first walk reached would otherwise end the search before the
+second walk could reach the elected one.
 
 ```python
 def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
@@ -235,6 +236,9 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
     if elapsed > get_head_vote_due_ms():
         return None
     fg_frame = get_fg_frame(store)
+    # [New in EIP8453]
+    # Only the elected proposer's blocks are proposals of this slot
+    fg_frame = replace(fg_frame, tree=get_elected_tree(store, fg_frame.tree, current_slot))
 
     if current_slot == GENESIS_SLOT:
         if elapsed < get_head_vote_due_ms():
@@ -331,6 +335,9 @@ def get_head(store: Store) -> ForkChoiceNode:
         slot = current_slot - 1
 
     fg_frame = get_fg_frame(store)
+    # [New in EIP8453]
+    # Only the elected proposer's blocks are proposals of the current slot
+    fg_frame = replace(fg_frame, tree=get_elected_tree(store, fg_frame.tree, current_slot))
     votes, support_votes = get_head_votes_by_cutoff(store, slot, INFINITE_TIME_MS, INFINITE_TIME_MS)
     # [New in EIP8453]
     ptc_votes = get_merged_ptc_votes(store, fg_frame.tree, current_slot)
