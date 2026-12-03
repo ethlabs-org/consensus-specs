@@ -333,10 +333,6 @@ def validate_beacon_block_gossip(
     # [REJECT] The declarations and support bits are well formed
     if not is_valid_head_vote_declarations(block.body, block.slot):
         raise GossipReject("invalid head vote declarations")
-    # [New in EIP8453]
-    # [REJECT] The PTC vote declarations are well formed
-    if not is_valid_ptc_vote_declarations(block.body, block.slot):
-        raise GossipReject("invalid PTC vote declarations")
 
     # [REJECT] The parent execution request counts are within their limits
     verify_execution_requests_limits(block.body.parent_execution_requests)

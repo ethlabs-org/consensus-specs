@@ -107,8 +107,8 @@ def ptc_vote(spec, store, root, validator, timely, late=False, seat_count=1):
 
 # (validator, timely, late) votes of the PTC for X
 CASES = {
-    # A timely majority of 3 of 5 participants, one of them received after the
-    # view freeze, so voters need the proposer's declaration of it
+    # A majority of 3 of 5 participants, one of them received after the view
+    # freeze. It counts for the voters because the proposal binds the payload.
     "a_ptc_positive": [
         (0, True, False),
         (1, True, False),
@@ -116,8 +116,8 @@ CASES = {
         (3, False, False),
         (4, False, False),
     ],
-    # Validator 3 equivocates: it counts as a participant and never as timely,
-    # so 2 timely of 4 participants is a tie
+    # Validator 3 equivocates: without a FULL binding its pair counts against
+    # the payload, so 2 timely of 4 participants is a tie
     "b_ptc_negative_with_proposal": [
         (0, True, False),
         (1, True, False),
@@ -138,12 +138,11 @@ def test_previous_slot_payload_follows_ptc_majority(spec, case):
     empty = spec.ForkChoiceNode(root=x_root, payload_status=spec.PAYLOAD_STATUS_EMPTY)
     expected = full if case == "a_ptc_positive" else empty
 
-    # The proposer of the next slot binds the payload status on its live view
-    # and declares every PTC vote it holds
+    # The proposer of the next slot binds the payload status on every PTC vote
+    # it holds
     store.time_ms = at_slot(spec, SLOT)
-    head, _, _, declarations = spec.get_ac_proposal(store)
+    head, _, _ = spec.get_ac_proposal(store)
     assert head == expected
-    assert len(declarations) == len(CASES[case])
 
     if case == "c_ptc_negative_no_proposal":
         # Without a proposal voters are not ready early, and vote EMPTY at the deadline
@@ -153,14 +152,13 @@ def test_previous_slot_payload_follows_ptc_majority(spec, case):
         assert spec.get_ac_vote_head(store) == empty
         return
 
-    # The proposal builds on the bound status and carries the declarations
+    # The proposal builds on the bound status
     store.time_ms = at_slot(spec, SLOT) + 1
     y_root = add_block(spec, store, "Y", x_root, SLOT, parent_full=head == full)
-    store.blocks[y_root].body.ptc_vote_declarations = declarations
     y = spec.ForkChoiceNode(root=y_root, payload_status=spec.PAYLOAD_STATUS_PENDING)
 
-    # Voters merge the declarations with their frozen view, agree with the
-    # proposer and vote for its block before the deadline
+    # Voters count their own PTC votes against the proposal's binding, agree
+    # with the proposer and vote for its block before the deadline
     assert spec.get_ac_vote_head(store) == y
     assert spec.get_head(store).root == y_root
 
@@ -224,13 +222,15 @@ def test_payload_decision_counts_ptc_seats(spec):
     ptc_vote(spec, store, x_root, 1, timely=False)
     ptc_vote(spec, store, x_root, 2, timely=False)
     store.time_ms = at_slot(spec, SLOT)
-    votes = spec.get_ptc_votes_by_cutoff(store, X_SLOT)
-    assert spec.should_extend_payload(store, x_root, votes)
+    assert spec.should_extend_payload(
+        store, x_root, is_full_bound=False, cutoff_ms=spec.INFINITE_TIME_MS
+    )
     ptc_vote(spec, store, x_root, 3, timely=True, seat_count=2)
     ptc_vote(spec, store, x_root, 3, timely=False, seat_count=2)
     store.time_ms = at_slot(spec, SLOT)
-    votes = spec.get_ptc_votes_by_cutoff(store, X_SLOT)
-    assert not spec.should_extend_payload(store, x_root, votes)
+    assert not spec.should_extend_payload(
+        store, x_root, is_full_bound=False, cutoff_ms=spec.INFINITE_TIME_MS
+    )
 
 
 @pytest.mark.parametrize("dynasty", [None, 1])
@@ -276,5 +276,106 @@ def test_ptc_vote_for_unknown_block_counts_against_payload(spec, seat_count):
     # A seated vote is held although its block is unknown, and ties the payload
     assert (unknown in held) == (seat_count > 0)
     store.time_ms = at_slot(spec, SLOT)
-    votes = spec.get_ptc_votes_by_cutoff(store, X_SLOT)
-    assert spec.should_extend_payload(store, x_root, votes) == (seat_count == 0)
+    no_cutoff = spec.INFINITE_TIME_MS
+    assert spec.should_extend_payload(store, x_root, is_full_bound=False, cutoff_ms=no_cutoff) == (
+        seat_count == 0
+    )
+
+
+@pytest.mark.parametrize("is_full_bound", [False, True])
+def test_ptc_count_follows_the_binding(spec, is_full_bound):
+    store, x_root = make_store(spec)
+    ptc_vote(spec, store, x_root, 0, timely=True)
+    # A late single vote for the payload counts only on the bound side
+    ptc_vote(spec, store, x_root, 1, timely=True, late=True)
+    ptc_vote(spec, store, x_root, 2, timely=False)
+    # A pair counts for the bound side
+    ptc_vote(spec, store, x_root, 3, timely=True)
+    ptc_vote(spec, store, x_root, 3, timely=False)
+    # A late single vote against the payload counts only without a binding
+    ptc_vote(spec, store, x_root, 4, timely=False, late=True)
+    store.time_ms = at_slot(spec, SLOT)
+    freeze = at_slot(spec, X_SLOT) + spec.get_view_freeze_ms()
+    extends = spec.should_extend_payload(
+        store, x_root, is_full_bound=is_full_bound, cutoff_ms=freeze
+    )
+    # Bound: 0, 1 and 3 for, 2 against. Unbound: 0 for, 2, 3 and 4 against.
+    assert extends == is_full_bound
+    # The proposer counts every vote it holds, with pairs against: 2 for, 3 against
+    assert not spec.should_extend_payload(
+        store, x_root, is_full_bound=False, cutoff_ms=spec.INFINITE_TIME_MS
+    )
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_fresh_full_after_the_freeze_needs_the_binding(spec, bound):
+    store, x_root = make_store(spec)
+    for validator in range(3):
+        ptc_vote(spec, store, x_root, validator, timely=True)
+    # The payload is verified only after the view freeze
+    freeze = at_slot(spec, X_SLOT) + spec.get_view_freeze_ms()
+    store.payload_receipt_times[x_root] = freeze
+    full = spec.ForkChoiceNode(root=x_root, payload_status=spec.PAYLOAD_STATUS_FULL)
+    full_bound_root = x_root if bound else None
+    assert spec.is_fresh_full_ready(store, full, spec.Slot(SLOT), full_bound_root) == bound
+    empty = spec.ForkChoiceNode(root=x_root, payload_status=spec.PAYLOAD_STATUS_EMPTY)
+    assert spec.is_fresh_full_ready(store, empty, spec.Slot(SLOT), None)
+    # Without a proposal the voter cannot walk into the late payload
+    if not bound:
+        store.time_ms = at_slot(spec, SLOT) + spec.get_head_vote_due_ms()
+        assert spec.get_ac_vote_head(store) == empty
+
+
+@pytest.mark.parametrize("is_full_bound", [False, True])
+@pytest.mark.parametrize("late", [False, True])
+def test_single_vote_against_the_binding_needs_to_be_timely(spec, is_full_bound, late):
+    store, x_root = make_store(spec)
+    freeze = at_slot(spec, X_SLOT) + spec.get_view_freeze_ms()
+    # One timely vote on each side, and a third vote against the bound side
+    ptc_vote(spec, store, x_root, 0, timely=True)
+    ptc_vote(spec, store, x_root, 1, timely=False)
+    ptc_vote(spec, store, x_root, 2, timely=not is_full_bound, late=late)
+    store.time_ms = at_slot(spec, SLOT)
+    extends = spec.should_extend_payload(
+        store, x_root, is_full_bound=is_full_bound, cutoff_ms=freeze
+    )
+    # A late vote against the bound side is ignored, leaving the tie to the
+    # bound side, which wins only for the payload
+    if late:
+        assert not extends
+    else:
+        assert extends == (not is_full_bound)
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_voter_does_not_walk_into_late_unbound_payload(spec, fallback):
+    store, x_root = make_store(spec)
+    for validator in range(3):
+        ptc_vote(spec, store, x_root, validator, timely=True)
+    freeze = at_slot(spec, X_SLOT) + spec.get_view_freeze_ms()
+    # The payload is verified only after the view freeze
+    store.payload_receipt_times[x_root] = freeze
+    store.time_ms = at_slot(spec, SLOT) + 1
+    if fallback:
+        # Every block arrives after the freeze, so the voter walks the full FG
+        # tree. A lock on X starts the walk at X's payload decision.
+        for root in store.blocks:
+            store.block_receipt_times[root] = freeze
+        x = spec.ForkChoiceNode(root=x_root, payload_status=spec.PAYLOAD_STATUS_PENDING)
+        store.locks = {
+            spec.ACLock(
+                node=x, vote_slot=spec.Slot(X_SLOT), fast=True, expiry_slot=spec.Slot(SLOT + 2)
+            )
+        }
+    else:
+        # Two proposals, one on each payload status, put X's full node in the
+        # voter subtree but bind nothing
+        add_block(spec, store, "Y", x_root, SLOT, parent_full=True)
+        add_block(spec, store, "Z", x_root, SLOT)
+    store.time_ms = at_slot(spec, SLOT) + spec.get_head_vote_due_ms()
+    full = spec.ForkChoiceNode(root=x_root, payload_status=spec.PAYLOAD_STATUS_FULL)
+    head = spec.get_ac_vote_head(store)
+    # The PTC majority alone would choose the payload
+    assert spec.should_extend_payload(store, x_root, is_full_bound=False, cutoff_ms=freeze)
+    assert head != full
+    assert not spec.is_ancestor(store, head, full)

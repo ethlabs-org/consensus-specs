@@ -584,7 +584,7 @@ def test_confirmed_head_matches_majority_walk(spec, tree, non_equivocating_seats
             key=lambda child: (
                 score(child),
                 child.root,
-                spec.get_payload_status_tiebreaker(store, child, set()),
+                spec.get_payload_status_tiebreaker(store, child, None, spec.INFINITE_TIME_MS),
             ),
         )
     old_head = old_head if has_majority(old_head) else None
@@ -689,7 +689,12 @@ def test_full_node_after_non_viable_parent_needs_no_majority(spec, tree):
     assert spec.is_eligible_for_head_walk(store, frame, set(), set(), slot, full)
     # Full and empty tie at zero, and the payload-status tiebreak takes full
     viable_tree = spec.get_viable_subtree(store, frame, frame.tree)
-    assert spec.get_head_in_tree(store, frame, viable_tree, set(), set(), slot, set()) == full
+    assert (
+        spec.get_head_in_tree(
+            store, frame, viable_tree, set(), set(), slot, None, spec.INFINITE_TIME_MS
+        )
+        == full
+    )
 
 
 @pytest.mark.parametrize("full_voters", [2, 3])
@@ -752,7 +757,7 @@ def test_proposal_unlock_does_not_change_vote_locks(spec, tree, late):
     store.time_ms = at_slot(spec, 11)
     non_proposer = replace(store)
 
-    head, _, _, _ = spec.get_ac_proposal(store)
+    head, _, _ = spec.get_ac_proposal(store)
     assert head == nodes["B"]
     assert store.locks == non_proposer.locks == {original}
 
@@ -773,7 +778,7 @@ def test_proposal_declaration_cap_prioritizes_voters_with_seats(spec, tree):
     vote(spec, store, nodes["B1"], limit, seat_count=5)
     vote(spec, store, nodes["B1"], limit + 1, seat_count=3)
 
-    head, declarations, bits, _ = spec.get_ac_proposal(store)
+    head, declarations, bits = spec.get_ac_proposal(store)
 
     assert head == nodes["B1"]
     assert len(declarations) == len(bits) == limit
@@ -966,7 +971,7 @@ def test_declaration_from_equivocation_matches_proposer_support(spec, tree):
     assert store.head_votes == held
     assert store.head_vote_receipt_times == receipts
     assert not store.pending_head_votes
-    _, declarations, bits, _ = spec.get_ac_proposal(store)
+    _, declarations, bits = spec.get_ac_proposal(store)
     assert [d.beacon_block_root for d in declarations] == [nodes["P"].root, nodes["A"].root]
     assert [bool(bit) for bit in bits] == [True, True]
 
@@ -1071,18 +1076,39 @@ def test_merged_view_skips_unheld_declaration(spec, tree):
     store, nodes = tree
     store.time_ms = at_slot(spec, 11)
     propose_votes(spec, store, nodes, [(nodes["B"], [0], True)])
-    sibling = store.blocks[nodes["A1"].root]
-    sibling.slot = spec.Slot(11)
-    sibling.body.head_vote_declarations.append(
+    proposal = store.blocks[nodes["B1"].root]
+    proposal.body.head_vote_declarations.append(
         spec.HeadVoteDeclaration(
             validator_index=spec.HEAD_VOTE_COMMITTEE_SIZE, beacon_block_root=spec.Root(b"\x99" * 32)
         )
     )
-    sibling.body.head_vote_support_bits.append(True)
-    store.block_states[nodes["A1"].root] = store.block_states[nodes["B1"].root].copy()
+    proposal.body.head_vote_support_bits.append(True)
     subtree = finalized_subtree(spec, store)
     view = spec.get_merged_head_votes(store, subtree, spec.Slot(11))
     assert merged_voters(spec, view) == ({0}, {0})
+
+
+def test_equivocating_proposer_binds_nothing(spec, tree):
+    store, nodes = tree
+    store.time_ms = at_slot(spec, 11)
+    # B1 builds on B's payload and declares a vote received after the freeze
+    propose_votes(spec, store, nodes, [(nodes["B"], [0], True)])
+    proposal = store.blocks[nodes["B1"].root]
+    proposal.body.signed_execution_payload_bid.message.parent_block_hash = nodes["B"].root
+    store.payloads[nodes["B"].root] = spec.ExecutionPayloadEnvelope()
+    store.payload_receipt_times[nodes["B"].root] = spec.Uint64(0)
+    subtree = finalized_subtree(spec, store)
+    assert spec.get_full_bound_root(store, subtree, spec.Slot(11)) == nodes["B"].root
+    assert merged_voters(spec, spec.get_merged_head_votes(store, subtree, spec.Slot(11))) == (
+        {0},
+        {0},
+    )
+    # A second proposal of the slot is an equivocation: nothing is bound or merged
+    store.blocks[nodes["A1"].root].slot = spec.Slot(11)
+    subtree = finalized_subtree(spec, store)
+    assert spec.get_full_bound_root(store, subtree, spec.Slot(11)) is None
+    view = spec.get_merged_head_votes(store, subtree, spec.Slot(11))
+    assert merged_voters(spec, view) == (set(), set())
 
 
 @pytest.mark.parametrize(

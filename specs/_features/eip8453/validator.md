@@ -218,9 +218,9 @@ its previous slot head-vote view.
 The proposer builds on the *full* payload of `parent` exactly when the head
 returned by [`get_ac_proposal`](./fork-choice.md#new-get_ac_proposal) is *full*.
 For a parent from the previous slot, that head follows the PTC majority over
-every PTC vote the proposer holds, which it declares in the block, regardless of
-the proposer's own data availability sample. It still needs the verified
-payload, whose envelope supplies the parent execution requests.
+every PTC vote the proposer holds, regardless of the proposer's own data
+availability sample. It still needs the verified payload, whose envelope
+supplies the parent execution requests.
 
 *TODO*: Specify the rest of the PQ proposal helper.
 
@@ -283,8 +283,8 @@ def prepare_execution_payload(
 
 ##### Head votes
 
-Set `block.body.head_vote_declarations`, `block.body.head_vote_support_bits`,
-and `block.body.ptc_vote_declarations` to the corresponding values returned by
+Set `block.body.head_vote_declarations` and `block.body.head_vote_support_bits`
+to the corresponding values returned by
 [`get_ac_proposal`](./fork-choice.md#new-get_ac_proposal). The vote slot is
 `block.slot - 1`.
 

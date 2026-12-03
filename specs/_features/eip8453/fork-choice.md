@@ -73,15 +73,16 @@ def get_ac_frame(store: Store) -> ForkChoiceNode | None:
 
 *Note*: At the start of a slot, selects the proposal head using received and
 resolved P2P votes from the previous slot, and every PTC vote of the previous
-slot that the node holds. The head's payload status decides whether the block
-builds on its parent's payload. Returns the head, declarations and support bits.
-The proposal walk and its anchor use a temporary unlocked view; the node retains
-its original locks for voting. The receipt and resolution thresholds are
-infinite, so whether a vote is support depends only on its data and the store,
-not on when the vote or its block was received. If the head-vote declaration cap
-is exceeded, votes by pubkeys with seats in the current AC snapshots, including
-their equivocation evidence, take priority. Within each priority group,
-declarations keep pool order.
+slot that the node holds, with no binding and no cutoff. The head's payload
+status decides whether the block builds on its parent's payload. Returns the
+head, declarations and support bits. PTC votes are not declared. The proposal
+walk and its anchor use a temporary unlocked view; the node retains its original
+locks for voting. The receipt and resolution thresholds are infinite, so whether
+a vote is support depends only on its data and the store, not on when the vote
+or its block was received. If the head-vote declaration cap is exceeded, votes
+by pubkeys with seats in the current AC snapshots, including their equivocation
+evidence, take priority. Within each priority group, declarations keep pool
+order.
 
 See
 [the Lean proposal construction](https://github.com/ethlabs-org/verified-consensus/commit/43a5db7af687087aad91520567199df476404743)
@@ -90,7 +91,7 @@ for the corresponding read-only proposal step.
 ```python
 def get_ac_proposal(
     store: Store,
-) -> tuple[ForkChoiceNode, HeadVoteDeclarations, HeadVoteSupportBits, PTCVoteDeclarations]:
+) -> tuple[ForkChoiceNode, HeadVoteDeclarations, HeadVoteSupportBits]:
     assert get_time_into_slot_ms(store) == Uint64(0)
 
     current_slot = get_current_slot(store)
@@ -106,7 +107,6 @@ def get_ac_proposal(
     )
     proposal_store = replace(store)
     unlock(proposal_store, fg_frame, current_slot - 1, votes, support_votes)
-    ptc_votes = get_ptc_votes_by_cutoff(store, current_slot - 1)
     head = get_head_in_tree(
         store=proposal_store,
         fg_frame=fg_frame,
@@ -115,7 +115,8 @@ def get_ac_proposal(
         support_votes=support_votes,
         slot=current_slot - 1,
         # [New in EIP8453]
-        ptc_votes=ptc_votes,
+        full_bound_root=None,
+        ptc_cutoff_ms=INFINITE_TIME_MS,
     )
 
     # Convert a pending head to empty for proposal construction
@@ -155,14 +156,7 @@ def get_ac_proposal(
             )
         )
         support_bits.append(Boolean(vote in support_votes))
-    # The number of PTC members varies with the lottery, so cap the declarations
-    # at the block validity limit
-    ptc_declarations = PTCVoteDeclarations(
-        data=sorted([get_ptc_vote_declaration(vote) for vote in ptc_votes], key=hash_tree_root)[
-            : 2 * PTC_SIZE
-        ]
-    )
-    return head, declarations, support_bits, ptc_declarations
+    return head, declarations, support_bits
 ```
 
 ### New `prepare_head_vote`
@@ -170,8 +164,12 @@ def get_ac_proposal(
 *Note*: Unlocks and walks for the voter in `slot` on a copy of the store, so the
 store's locks change only when the vote is cast. Counts seats under `dynasty`,
 or under the store's highest dynasty if it is `None`. Walks the voter's viable
-subtree, falling back to the full FG tree if that subtree is empty. Returns the
-head and the unlocked locks.
+subtree, falling back to the full FG tree if that subtree is empty; either way,
+it walks into the previous slot's fresh *full* node only under
+[`is_fresh_full_ready`](./fork-choice/available-chain.md#new-is_fresh_full_ready).
+The previous slot's payload counts its PTC votes against the proposal's binding,
+with single votes cut off at the view freeze. Returns the head and the unlocked
+locks.
 
 ```python
 def prepare_head_vote(
@@ -188,6 +186,12 @@ def prepare_head_vote(
     viable_tree = get_viable_subtree(vote_store, fg_frame, voter_tree)
     if len(viable_tree) == 0:
         viable_tree = get_viable_subtree(vote_store, fg_frame, fg_frame.tree)
+    # [New in EIP8453]
+    full_bound_root = get_full_bound_root(store, fg_frame.tree, slot)
+    viable_tree = [
+        node for node in viable_tree if is_fresh_full_ready(store, node, slot, full_bound_root)
+    ]
+    view_freeze_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot - 1) + get_view_freeze_ms()
     head = get_head_in_tree(
         store=vote_store,
         fg_frame=fg_frame,
@@ -196,7 +200,8 @@ def prepare_head_vote(
         support_votes=support_votes,
         slot=slot - 1,
         # [New in EIP8453]
-        ptc_votes=get_merged_ptc_votes(store, fg_frame.tree, slot),
+        full_bound_root=full_bound_root,
+        ptc_cutoff_ms=view_freeze_ms,
         dynasty=dynasty,
     )
     return head, vote_store.locks
@@ -214,7 +219,11 @@ the frozen local P2P view with views from current slot proposals. This matches
 and its ePBS counterpart
 [`tryHead`](https://github.com/ethlabs-org/verified-consensus/blob/327a4df5050ae3a84393946aeea6efb528cb7181/ConsensusLean/Instances/EpbsGoldilocks/Spec/AC.lean#L253-L263),
 whose extra payload-readiness condition holds because *full* nodes enter the
-walk only once their payload is verified.
+walk only once their payload is verified. Lean briefly also waited for every
+declared head vote of the proposal before an early vote, and dropped that wait
+in
+[`tryHead` at fbd37afea1b2](https://github.com/ethlabs-org/verified-consensus/blob/fbd37afea1b2b9c4736195080e0cba780dc4487e/ConsensusLean/Instances/EpbsGoldilocks/Spec/AC.lean#L277-L287),
+which matches this rule.
 
 The walk counts seats under the voter's highest dynasty. If it does not reach a
 proposal, the voter walks again under the dynasty before, which a proposer that
@@ -317,8 +326,9 @@ def get_confirmed_node(store: Store) -> ForkChoiceNode:
 
 *Note*: This function is modified to use the new fork-choice algorithm. It uses
 current slot votes at or after the support cutoff, and previous slot votes
-otherwise. The previous slot's payload is decided on the PTC votes received
-before the view freeze and those declared by current-slot proposals.
+otherwise. The previous slot's payload counts its PTC votes against the binding
+of the current-slot proposal, with single votes cut off at the view freeze, as
+the voter does.
 
 ```python
 def get_head(store: Store) -> ForkChoiceNode:
@@ -340,7 +350,9 @@ def get_head(store: Store) -> ForkChoiceNode:
     fg_frame = replace(fg_frame, tree=get_elected_tree(store, fg_frame.tree, current_slot))
     votes, support_votes = get_head_votes_by_cutoff(store, slot, INFINITE_TIME_MS, INFINITE_TIME_MS)
     # [New in EIP8453]
-    ptc_votes = get_merged_ptc_votes(store, fg_frame.tree, current_slot)
+    view_freeze_ms = (
+        compute_time_at_slot_ms(store.genesis_time_ms, current_slot - 1) + get_view_freeze_ms()
+    )
     head = get_head_in_tree(
         store=store,
         fg_frame=fg_frame,
@@ -348,7 +360,8 @@ def get_head(store: Store) -> ForkChoiceNode:
         votes=votes,
         support_votes=support_votes,
         slot=slot,
-        ptc_votes=ptc_votes,
+        full_bound_root=get_full_bound_root(store, fg_frame.tree, current_slot),
+        ptc_cutoff_ms=view_freeze_ms,
     )
 
     # Never return pending

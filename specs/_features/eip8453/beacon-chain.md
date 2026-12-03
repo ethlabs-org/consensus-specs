@@ -17,7 +17,6 @@
   - [New `HeadVotePaymentVoters`](#new-headvotepaymentvoters)
   - [New `HeadVoteParticipation`](#new-headvoteparticipation)
   - [New `HeadVoteDeclarations`](#new-headvotedeclarations)
-  - [New `PTCVoteDeclarations`](#new-ptcvotedeclarations)
   - [New `HeadVoteSupportBits`](#new-headvotesupportbits)
   - [New `HeadVotes`](#new-headvotes)
   - [New `Height`](#new-height)
@@ -39,7 +38,6 @@
   - [Max operations per block](#max-operations-per-block)
 - [Containers](#containers)
   - [New `HeadVoteDeclaration`](#new-headvotedeclaration)
-  - [New `PTCVoteDeclaration`](#new-ptcvotedeclaration)
   - [Modified containers](#modified-containers)
     - [`Attestation`](#attestation)
     - [`AttestationData`](#attestationdata)
@@ -83,7 +81,6 @@
     - [Modified `is_eligible_for_activation`](#modified-is_eligible_for_activation)
     - [Modified `is_active_builder`](#modified-is_active_builder)
     - [New `is_valid_head_vote_declarations`](#new-is_valid_head_vote_declarations)
-    - [New `is_valid_ptc_vote_declarations`](#new-is_valid_ptc_vote_declarations)
     - [New `is_head_vote_same_slot`](#new-is_head_vote_same_slot)
     - [New `is_head_vote_payload_status_valid`](#new-is_head_vote_payload_status_valid)
     - [New `has_builder_payment_quorum`](#new-has_builder_payment_quorum)
@@ -346,15 +343,6 @@ class HeadVoteDeclarations(ProgressiveList[HeadVoteDeclaration]):
     """
 ```
 
-### New `PTCVoteDeclarations`
-
-```python
-class PTCVoteDeclarations(ProgressiveList[PTCVoteDeclaration]):
-    """
-    The proposer's declarations of the previous slot's PTC votes.
-    """
-```
-
 ### New `HeadVoteSupportBits`
 
 ```python
@@ -578,19 +566,6 @@ class HeadVoteDeclaration(Container):
     payload_status: PayloadStatus
 ```
 
-### New `PTCVoteDeclaration`
-
-*Note*: The enclosing block fixes the vote slot to its previous slot. A
-declaration names a vote; it is not evidence that the validator signed it.
-
-```python
-class PTCVoteDeclaration(Container):
-    validator_index: ValidatorIndex
-    beacon_block_root: Root
-    payload_present: Boolean
-    blob_data_available: Boolean
-```
-
 ### Modified containers
 
 #### `Attestation`
@@ -642,7 +617,7 @@ class AttestationData(Container):
 
 ```python
 class BeaconBlockBody(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=18, gaps=(7, 8, 9, 11))
+    ACTIVE_FIELDS = active_fields(width=17, gaps=(7, 8, 9, 11))
 
     randao_reveal: VRFProof
     eth1_data: Eth1Data
@@ -660,8 +635,6 @@ class BeaconBlockBody(ProgressiveContainer):
     head_vote_support_bits: HeadVoteSupportBits
     # [New in EIP8453]
     head_vote_declarations: HeadVoteDeclarations
-    # [New in EIP8453]
-    ptc_vote_declarations: PTCVoteDeclarations
 ```
 
 #### `BeaconState`
@@ -1367,19 +1340,6 @@ def is_valid_head_vote_declarations(body: BeaconBlockBody, slot: Slot) -> bool:
             return False
         previous.add(head)
     return True
-```
-
-#### New `is_valid_ptc_vote_declarations`
-
-```python
-def is_valid_ptc_vote_declarations(body: BeaconBlockBody, slot: Slot) -> bool:
-    declarations = body.ptc_vote_declarations
-    if slot == GENESIS_SLOT or compute_epoch_at_slot(slot - 1) < EIP8453_FORK_EPOCH:
-        return len(declarations) == 0
-    if len(declarations) > 2 * PTC_SIZE or len(set(declarations)) != len(declarations):
-        return False
-    validators = [vote.validator_index for vote in declarations]
-    return all(validators.count(index) <= 2 for index in set(validators))
 ```
 
 #### New `is_head_vote_same_slot`
@@ -2565,8 +2525,6 @@ def process_operations(
     assert sum(len(vote.credentials) for vote in body.head_votes) <= 2 * HEAD_VOTE_COMMITTEE_SIZE
     # [New in EIP8453]
     assert is_valid_head_vote_declarations(body, state.slot)
-    # [New in EIP8453]
-    assert is_valid_ptc_vote_declarations(body, state.slot)
 
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)

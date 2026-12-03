@@ -157,11 +157,10 @@ def test_anchor_start_performs_current_slot_duties(spec, anchor, missed_slots):
     assert store.prepared_head_vote is None
     assert not store.saved_confirmations
     assert not store.locks
-    head, declarations, bits, ptc_declarations = spec.get_ac_proposal(store)
+    head, declarations, bits = spec.get_ac_proposal(store)
     assert head == spec.ForkChoiceNode(root=root, payload_status=spec.PAYLOAD_STATUS_EMPTY)
     assert not declarations
     assert not bits
-    assert not ptc_declarations
     child, _ = build_block(spec, state, current_slot, root)
     spec.on_block(store, child)
     spec.on_tick(store, slot_time(spec, current_slot) + spec.get_head_vote_due_ms())

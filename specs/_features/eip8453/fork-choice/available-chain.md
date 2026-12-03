@@ -19,13 +19,11 @@
   - [New `record_head_vote`](#new-record_head_vote)
   - [New `PTCVote`](#new-ptcvote)
   - [New `get_ptc_vote_from_message`](#new-get_ptc_vote_from_message)
-  - [New `get_ptc_vote_declaration`](#new-get_ptc_vote_declaration)
   - [New `has_ptc_seat`](#new-has_ptc_seat)
 - [Vote views at a cutoff](#vote-views-at-a-cutoff)
   - [New `get_node_receipt_time`](#new-get_node_receipt_time)
   - [New `get_vote_resolution_time`](#new-get_vote_resolution_time)
   - [New `get_head_votes_by_cutoff`](#new-get_head_votes_by_cutoff)
-  - [New `get_ptc_votes_by_cutoff`](#new-get_ptc_votes_by_cutoff)
 - [Seat tallies](#seat-tallies)
   - [New `count_head_vote_seats`](#new-count_head_vote_seats)
   - [New `count_ptc_seats`](#new-count_ptc_seats)
@@ -40,6 +38,7 @@
   - [New `add_locks`](#new-add_locks)
   - [New `unlock`](#new-unlock)
 - [Head walk](#head-walk)
+  - [New `is_payload_ptc_vote`](#new-is_payload_ptc_vote)
   - [Modified `should_extend_payload`](#modified-should_extend_payload)
   - [Modified `get_payload_status_tiebreaker`](#modified-get_payload_status_tiebreaker)
   - [New `is_eligible_for_head_walk`](#new-is_eligible_for_head_walk)
@@ -50,9 +49,9 @@
   - [New `get_slot_proposals`](#new-get_slot_proposals)
   - [New `get_vote_for_declaration`](#new-get_vote_for_declaration)
   - [New `can_support_declared_head`](#new-can_support_declared_head)
-  - [New `get_ptc_votes_for_declaration`](#new-get_ptc_votes_for_declaration)
   - [New `get_merged_head_votes`](#new-get_merged_head_votes)
-  - [New `get_merged_ptc_votes`](#new-get_merged_ptc_votes)
+  - [New `get_full_bound_root`](#new-get_full_bound_root)
+  - [New `is_fresh_full_ready`](#new-is_fresh_full_ready)
   - [New `get_voter_subtree`](#new-get_voter_subtree)
 - [Confirmation and new locks](#confirmation-and-new-locks)
   - [New `get_confirmed_head`](#new-get_confirmed_head)
@@ -276,18 +275,6 @@ def get_ptc_vote_from_message(message: PayloadAttestationMessage) -> PTCVote:
     )
 ```
 
-### New `get_ptc_vote_declaration`
-
-```python
-def get_ptc_vote_declaration(vote: PTCVote) -> PTCVoteDeclaration:
-    return PTCVoteDeclaration(
-        validator_index=vote.validator_index,
-        beacon_block_root=vote.beacon_block_root,
-        payload_present=vote.payload_present,
-        blob_data_available=vote.blob_data_available,
-    )
-```
-
 ### New `has_ptc_seat`
 
 Check the local current and previous PTC lotteries, as
@@ -389,21 +376,6 @@ def get_head_votes_by_cutoff(
         vote for vote in votes if get_vote_resolution_time(store, vote) < resolution_threshold_ms
     }
     return votes, support_votes
-```
-
-### New `get_ptc_votes_by_cutoff`
-
-```python
-def get_ptc_votes_by_cutoff(
-    store: Store, slot: Slot, receipt_threshold_ms: Uint64 = INFINITE_TIME_MS
-) -> set[PTCVote]:
-    if slot not in store.ptc_votes:
-        return set()
-    return {
-        vote
-        for vote in store.ptc_votes[slot]
-        if store.ptc_vote_receipt_times[vote] < receipt_threshold_ms
-    }
 ```
 
 ## Seat tallies
@@ -687,40 +659,75 @@ def unlock(
 
 ## Head walk
 
+### New `is_payload_ptc_vote`
+
+```python
+def is_payload_ptc_vote(vote: PTCVote, root: Root) -> bool:
+    """
+    Return ``True`` if ``vote`` saw the payload of ``root`` present and its blob
+    data available.
+    """
+    return vote.beacon_block_root == root and bool(
+        vote.payload_present and vote.blob_data_available
+    )
+```
+
 ### Modified `should_extend_payload`
 
-*Note*: Extend a verified payload only if a strict majority of participating PTC
-seats voted it present and its blob data available. An equivocator or a
-validator voting for another root, including a root the node does not know,
-counts its seats once in the denominator and never in the numerator. Seats come
-from `dynasty`, as in the head walk. Ties and empty views choose *empty*.
+*Note*: Each PTC member's held votes for the slot of `root` give its seats to at
+most one side. The bound side is the payload's if a current-slot proposal binds
+it, and against the payload otherwise. A member with two votes counts for the
+bound side. A single vote counts for its own side, but against the bound side
+only if received before `cutoff_ms`, so the voter is not swayed by votes
+received after its view froze. The proposer passes no binding and an infinite
+cutoff. Extend a verified payload only if its seats strictly outweigh the seats
+against it, counted under `dynasty` as in the head walk. Ties and empty views
+choose *empty*. This matches
+[the Lean `ptcSeat`](https://github.com/ethlabs-org/verified-consensus/blob/8ab93d3c7d4c492f2cf4c50e00cf6739df2cf1a5/ConsensusLean/Instances/EpbsGoldilocks/Spec/Ballots.lean#L76-L89).
 
 ```python
 def should_extend_payload(
     store: Store,
     root: Root,
     # [New in EIP8453]
-    ptc_votes: set[PTCVote],
+    is_full_bound: bool,
+    cutoff_ms: Uint64,
     dynasty: Dynasty | None = None,
 ) -> bool:
     assert store.blocks[root].slot + 1 == get_current_slot(store)
     if not is_payload_verified(store, root):
         return False
     # [Modified in EIP8453]
-    other_votes = [
-        vote
-        for vote in ptc_votes
-        if not (
-            vote.beacon_block_root == root and vote.payload_present and vote.blob_data_available
-        )
-    ]
-    other_voters = {vote.validator_index for vote in other_votes}
-    # An equivocator with votes on both sides counts only among the other voters
-    present_and_available_votes = [
-        vote for vote in ptc_votes if vote.validator_index not in other_voters
-    ]
-    present_and_available_seats = count_ptc_seats(store, present_and_available_votes, dynasty)
-    return present_and_available_seats > count_ptc_seats(store, other_votes, dynasty)
+    vote_slot = store.blocks[root].slot
+    if vote_slot not in store.ptc_votes:
+        return False
+    votes_by_validator: dict[ValidatorIndex, list[PTCVote]] = {}
+    for vote in store.ptc_votes[vote_slot]:
+        if vote.validator_index not in votes_by_validator:
+            votes_by_validator[vote.validator_index] = []
+        votes_by_validator[vote.validator_index].append(vote)
+
+    payload_votes: list[PTCVote] = []
+    other_votes: list[PTCVote] = []
+    for validator_votes in votes_by_validator.values():
+        vote = validator_votes[0]
+        has_two_votes = len(validator_votes) == 2
+        # A validator with two votes counts for the bound side, one with a
+        # single vote for its own side
+        if has_two_votes:
+            is_for_payload = is_full_bound
+        else:
+            is_for_payload = is_payload_ptc_vote(vote, root)
+            # A single vote against the bound side counts only if timely
+            is_timely = store.ptc_vote_receipt_times[vote] < cutoff_ms
+            if is_for_payload != is_full_bound and not is_timely:
+                continue
+        if is_for_payload:
+            payload_votes.append(vote)
+        else:
+            other_votes.append(vote)
+    payload_seats = count_ptc_seats(store, payload_votes, dynasty)
+    return payload_seats > count_ptc_seats(store, other_votes, dynasty)
 ```
 
 ### Modified `get_payload_status_tiebreaker`
@@ -730,7 +737,8 @@ def get_payload_status_tiebreaker(
     store: Store,
     node: ForkChoiceNode,
     # [New in EIP8453]
-    ptc_votes: set[PTCVote],
+    full_bound_root: Root | None,
+    ptc_cutoff_ms: Uint64,
     dynasty: Dynasty | None = None,
 ) -> Uint8:
     if is_previous_slot_payload_decision(store, node):
@@ -739,7 +747,8 @@ def get_payload_status_tiebreaker(
         if node.payload_status == PAYLOAD_STATUS_EMPTY:
             return Uint8(1)
         # [Modified in EIP8453]
-        if should_extend_payload(store, node.root, ptc_votes, dynasty):
+        is_full_bound = full_bound_root is not None and node.root == full_bound_root
+        if should_extend_payload(store, node.root, is_full_bound, ptc_cutoff_ms, dynasty):
             return Uint8(2)
         return Uint8(0)
     else:
@@ -810,12 +819,14 @@ def get_head_in_tree(
     votes: set[ACVote],
     support_votes: set[ACVote],
     slot: Slot,
-    ptc_votes: set[PTCVote],
+    full_bound_root: Root | None,
+    ptc_cutoff_ms: Uint64,
     dynasty: Dynasty | None = None,
 ) -> ForkChoiceNode:
     """
-    Return the head reached by a GHOST walk in the supplied viable subtree,
-    using the PTC votes that decide the previous slot's payload.
+    Return the head reached by a GHOST walk in the supplied viable subtree. The
+    previous slot's payload is decided by its PTC votes, given the root whose
+    payload a current-slot proposal binds and the cutoff for single votes.
     """
     head = get_highest_live_lock_node(store, fg_frame)
     while True:
@@ -834,7 +845,9 @@ def get_head_in_tree(
             key=lambda child: (
                 compute_head_walk_score(store, votes, support_votes, slot, child, dynasty),
                 child.root,
-                get_payload_status_tiebreaker(store, child, ptc_votes, dynasty),
+                get_payload_status_tiebreaker(
+                    store, child, full_bound_root, ptc_cutoff_ms, dynasty
+                ),
             ),
         )
 ```
@@ -953,33 +966,12 @@ def can_support_declared_head(store: Store, tree: Sequence[ForkChoiceNode], vote
     return head_slot < vote.slot and head.payload_status != PAYLOAD_STATUS_PENDING
 ```
 
-### New `get_ptc_votes_for_declaration`
-
-```python
-def get_ptc_votes_for_declaration(
-    store: Store, vote_slot: Slot, declaration: PTCVoteDeclaration
-) -> set[PTCVote]:
-    """
-    Return the held PTC vote that ``declaration`` names, or both held votes of
-    its validator if it equivocated, or the empty set.
-    """
-    pool_votes = get_ptc_votes_by_cutoff(store, vote_slot)
-    for vote in pool_votes:
-        if get_ptc_vote_declaration(vote) == declaration:
-            return {vote}
-    validator_votes = {
-        vote for vote in pool_votes if vote.validator_index == declaration.validator_index
-    }
-    # The pool keeps at most two votes per validator and slot
-    if len(validator_votes) == 2:
-        return validator_votes
-    return set()
-```
-
 ### New `get_merged_head_votes`
 
-*Note*: Merges the voter's frozen local view with the votes declared by
-current-slot proposals. A held vote is the same element in both views.
+*Note*: Merges the voter's frozen local view with the votes declared by the
+current-slot proposal. A held vote is the same element in both views. Two or
+more proposals in `tree` are an equivocation by the proposer, and the voter
+merges none of their declarations.
 
 ```python
 def get_merged_head_votes(
@@ -987,9 +979,10 @@ def get_merged_head_votes(
 ) -> tuple[set[ACVote], set[ACVote]]:
     """
     Return the votes of the slot before ``slot`` received before its view
-    freeze, plus the votes declared by proposals of ``slot`` in ``tree``. The
-    second set holds the support: local votes resolved before the freeze, and
-    declared votes whose support bit is set and whose head ``tree`` can support.
+    freeze, plus the votes declared by the only proposal of ``slot`` in
+    ``tree``. The second set holds the support: local votes resolved before the
+    freeze, and declared votes whose support bit is set and whose head ``tree``
+    can support.
     """
     vote_slot = Slot(slot - 1)
     view_freeze_ms = (
@@ -998,7 +991,10 @@ def get_merged_head_votes(
     votes, support_votes = get_head_votes_by_cutoff(
         store, vote_slot, view_freeze_ms, view_freeze_ms
     )
-    for proposal in get_slot_proposals(store, tree, slot):
+    proposals = get_slot_proposals(store, tree, slot)
+    if len(proposals) != 1:
+        return votes, support_votes
+    for proposal in proposals:
         for declaration, support_requested in zip(
             proposal.body.head_vote_declarations, proposal.body.head_vote_support_bits, strict=True
         ):
@@ -1011,27 +1007,51 @@ def get_merged_head_votes(
     return votes, support_votes
 ```
 
-### New `get_merged_ptc_votes`
+### New `get_full_bound_root`
 
-*Note*: Starts with the previous slot's frozen PTC votes and adds the votes for
-the declarations of current-slot proposals, even if received late.
+*Note*: A current-slot proposal binds its parent's payload when the proposer
+built only that one block. Two or more proposals in `tree` are an equivocation
+and bind nothing. Only imported blocks count: an equivocating block the node has
+received but not imported does not cancel the binding, by design, unlike the
+linked Lean `uniqueProposal`, which also counts received proposals. See
+[the Lean `fullBound`](https://github.com/ethlabs-org/verified-consensus/blob/8ab93d3c7d4c492f2cf4c50e00cf6739df2cf1a5/ConsensusLean/Instances/EpbsGoldilocks/Spec/AC.lean#L154-L159).
 
 ```python
-def get_merged_ptc_votes(store: Store, tree: Sequence[ForkChoiceNode], slot: Slot) -> set[PTCVote]:
+def get_full_bound_root(store: Store, tree: Sequence[ForkChoiceNode], slot: Slot) -> Root | None:
     """
-    Return the PTC votes of the slot before ``slot`` received before its view
-    freeze, plus the votes for the declarations of proposals of ``slot`` in
-    ``tree``.
+    Return the parent root whose payload the only proposal of ``slot`` in
+    ``tree`` builds on, or ``None``.
     """
-    vote_slot = Slot(slot - 1)
-    view_freeze_ms = (
-        compute_time_at_slot_ms(store.genesis_time_ms, vote_slot) + get_view_freeze_ms()
-    )
-    votes = get_ptc_votes_by_cutoff(store, vote_slot, view_freeze_ms)
-    for proposal in get_slot_proposals(store, tree, slot):
-        for declaration in proposal.body.ptc_vote_declarations:
-            votes |= get_ptc_votes_for_declaration(store, vote_slot, declaration)
-    return votes
+    proposals = get_slot_proposals(store, tree, slot)
+    if len(proposals) != 1:
+        return None
+    (proposal,) = proposals
+    if get_parent_payload_status(store, proposal) != PAYLOAD_STATUS_FULL:
+        return None
+    return proposal.parent_root
+```
+
+### New `is_fresh_full_ready`
+
+*Note*: The voter in `slot` walks into the previous slot's *full* node only if
+the proposal binds that payload, or if it received the block and verified the
+payload, including its data availability, before the view freeze. A payload's
+receipt time is recorded only after its data availability check. This holds even
+when the voter falls back to the full FG tree. See
+[the Lean `freshFullReady`](https://github.com/ethlabs-org/verified-consensus/blob/8ab93d3c7d4c492f2cf4c50e00cf6739df2cf1a5/ConsensusLean/Instances/EpbsGoldilocks/Spec/AC.lean#L183-L193).
+
+```python
+def is_fresh_full_ready(
+    store: Store, node: ForkChoiceNode, slot: Slot, full_bound_root: Root | None
+) -> bool:
+    if node.payload_status != PAYLOAD_STATUS_FULL:
+        return True
+    if store.blocks[node.root].slot + 1 != slot:
+        return True
+    if full_bound_root is not None and node.root == full_bound_root:
+        return True
+    view_freeze_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot - 1) + get_view_freeze_ms()
+    return get_node_receipt_time(store, node) < view_freeze_ms
 ```
 
 ### New `get_voter_subtree`
