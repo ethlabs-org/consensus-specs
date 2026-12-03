@@ -2121,10 +2121,12 @@ def compute_ptc_seat_count(
 
 #### New `get_dynasty_at_slot`
 
-Each slot has one dynasty: the state's own from `dynasty_start_slot` on, and the
-one before it for earlier slots. The first dynasty starts at the fork. The
-result is meaningful only from `previous_dynasty_start_slot` on, since the state
-does not record when older dynasties started.
+`dynasty_start_slot` is the first slot whose committees use the state's dynasty,
+`DYNASTY_START_DELAY` slots after the block that entered it. Each slot has one
+dynasty: the state's own from `dynasty_start_slot` on, and the one before it for
+earlier slots. The first dynasty starts at the fork. The result is meaningful
+only from `previous_dynasty_start_slot` on, since the state does not record when
+older dynasties started.
 
 ```python
 def get_dynasty_at_slot(state: BeaconState, slot: Slot) -> Dynasty:
@@ -3618,6 +3620,7 @@ chain that has not rolled over. Heights can advance while a dynasty waits.
 
 ```python
 def is_dynasty_ready_to_advance(state: BeaconState) -> bool:
+    # The current dynasty has started
     if state.slot <= state.dynasty_start_slot:
         return False
 
