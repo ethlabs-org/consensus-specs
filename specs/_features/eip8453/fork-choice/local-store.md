@@ -128,6 +128,9 @@ class Store:
     head_votes: dict[Slot, list[ACVote]]
     head_vote_receipt_times: dict[ACVote, Uint64]
     prepared_head_vote: tuple[Slot, ForkChoiceNode] | None = None
+    # Set only on a copy, which then reads the dynasty from the blocks
+    # received before this time
+    dynasty_cutoff_ms: Uint64 | None = None
     pending_head_votes: list[ACVote] = field(default_factory=list)
     ptc_votes: dict[Slot, list[PTCVote]] = field(default_factory=dict)
     ptc_vote_receipt_times: dict[PTCVote, Uint64] = field(default_factory=dict)
@@ -455,8 +458,8 @@ def on_payload_attestation_message(
     # Check that the attester has a PTC seat in the node's highest dynasty or
     # the one before
     vote = get_ptc_vote_from_message(ptc_message)
-    snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
-    if not has_ptc_seat(snapshots, dynasty, vote):
+    dynasty_state = get_ac_dynasty_state(store)
+    if not has_ptc_seat(dynasty_state.ac_snapshots, dynasty_state.dynasty, vote):
         return
 
     # Verify the signature
@@ -476,7 +479,8 @@ def on_payload_attestation_message(
 vote's own slot, not its head's, must be the current slot or the one before; a
 vote for the next slot waits for that slot. Registrations are final before use,
 so the finalized state checks the opening and the signature, and the seat is
-checked in the node's highest dynasty or the one before. The vote counts toward
+checked in the node's highest dynasty or the one before, see
+[`has_ac_seat`](./available-chain.md#new-has_ac_seat). The vote counts toward
 participation and equivocation at once, and toward support only once its head
 resolves, see
 [`get_vote_resolution_time`](./available-chain.md#new-get_vote_resolution_time).
@@ -509,8 +513,8 @@ def on_head_vote_message(store: Store, message: HeadVoteMessage) -> None:
     if vote in previous or len(previous) >= 2:
         return
     assert is_valid_head_vote_opening(state, message)
-    snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
-    if not has_ac_seat(snapshots, dynasty, vote):
+    dynasty_state = get_ac_dynasty_state(store)
+    if not has_ac_seat(dynasty_state.ac_snapshots, dynasty_state.dynasty, vote):
         return
     assert is_valid_head_vote_signature(state, message)
     if early:

@@ -793,13 +793,42 @@ def test_proposal_declaration_cap_prioritizes_voters_with_seats(spec, tree):
     assert all(bits[1:])
 
 
-@pytest.mark.parametrize(("seated_dynasty", "reaches_proposal"), [(1, True), (0, False)])
-def test_voter_tries_previous_dynasty_for_proposal(
-    spec, tree, monkeypatch, seated_dynasty, reaches_proposal
+def receive_dynasty_block(spec, store, nodes, late):
+    """
+    Put every state at dynasty 1, except the state of A1 at dynasty 2, which has
+    started. The store receives A1 at the view freeze of slot 10 if ``late``,
+    and just before it otherwise.
+    """
+    for state in store.block_states.values():
+        state.dynasty = spec.Dynasty(1)
+    store.block_states[nodes["A1"].root].dynasty = spec.Dynasty(2)
+    view_freeze_ms = at_slot(spec, 10) + spec.get_view_freeze_ms()
+    store.block_receipt_times[nodes["A1"].root] = view_freeze_ms if late else view_freeze_ms - 1
+
+
+@pytest.mark.parametrize(
+    ("seated_dynasty", "late", "reaches_proposal"),
+    [
+        # The blocks held now give slot 10 dynasty 2
+        (2, True, True),
+        # The second walk reads the blocks received before the view freeze of
+        # slot 10, which give it dynasty 1
+        (1, True, True),
+        # A block received before that freeze was also held by the proposer, so
+        # there is no second walk
+        (1, False, False),
+        (0, True, False),
+    ],
+)
+def test_voter_tries_blocks_held_at_view_freeze_for_proposal(
+    spec, tree, monkeypatch, seated_dynasty, late, reaches_proposal
 ):
     store, nodes = tree
-    for state in store.block_states.values():
-        state.dynasty = spec.Dynasty(2)
+    receive_dynasty_block(spec, store, nodes, late)
+    assert spec.get_ac_snapshots_and_dynasty(store, spec.Slot(10))[1] == 2
+    earlier_store = replace(store, dynasty_cutoff_ms=at_slot(spec, 10) + spec.get_view_freeze_ms())
+    earlier_dynasty = spec.get_ac_snapshots_and_dynasty(earlier_store, spec.Slot(10))[1]
+    assert earlier_dynasty == (1 if late else 2)
 
     def seat_count(snapshots, dynasty, slot, validator_index, secret):
         return spec.Uint64(1 if dynasty == seated_dynasty else 0)
@@ -807,16 +836,16 @@ def test_voter_tries_previous_dynasty_for_proposal(
     monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
     propose_votes(spec, store, nodes, [(nodes["B"], [0], True)])
     store.time_ms = at_slot(spec, 11)
-    # Only the dynasty before the highest is tried, and only it can reach B1
     expected = replace(nodes["B1"], payload_status=spec.PAYLOAD_STATUS_PENDING)
     assert spec.get_ac_vote_head(store) == (expected if reaches_proposal else None)
+    # The store itself keeps reading every block it holds
+    assert store.dynasty_cutoff_ms is None
 
 
 @pytest.mark.parametrize("seated_dynasty", [1, 2])
 def test_voter_keeps_locks_of_walk_it_votes_with(spec, tree, monkeypatch, seated_dynasty):
     store, nodes = tree
-    for state in store.block_states.values():
-        state.dynasty = spec.Dynasty(2)
+    receive_dynasty_block(spec, store, nodes, late=True)
 
     def seat_count(snapshots, dynasty, slot, validator_index, secret):
         return spec.Uint64(1 if dynasty == seated_dynasty else 0)
@@ -824,7 +853,8 @@ def test_voter_keeps_locks_of_walk_it_votes_with(spec, tree, monkeypatch, seated
     monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
     voters = list(range(spec.HEAD_VOTE_UNLOCK_THRESHOLD))
     if seated_dynasty == 1:
-        # Only the dynasty before the highest unlocks A and walks to the proposal B1
+        # Only the walk under the blocks held at the view freeze unlocks A and
+        # reaches the proposal B1
         original = lock(spec, nodes["A"])
         store.locks = {original}
         propose_votes(spec, store, nodes, [(nodes["B"], voters, True)])
@@ -834,7 +864,7 @@ def test_voter_keeps_locks_of_walk_it_votes_with(spec, tree, monkeypatch, seated
         )
         assert store.locks == {replace(original, node=nodes["P"])}
     else:
-        # Both walks miss the proposal B1, so the deadline vote uses the highest dynasty
+        # Both walks miss the proposal B1, so the deadline vote uses the blocks held now
         propose_votes(spec, store, nodes, [(nodes["A"], voters, True)])
         store.time_ms = at_slot(spec, 11)
         assert spec.get_ac_vote_head(store) is None
@@ -1621,7 +1651,7 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     assert spec.get_ac_vote_head(store) is not None
 
 
-def test_admitted_vote_is_reweighed_when_max_dynasty_advances(spec, tree, monkeypatch):
+def test_admitted_vote_is_reweighed_when_dynasty_of_its_slot_advances(spec, tree, monkeypatch):
     store, nodes = tree
     store.time_ms = at_slot(spec, 11) + spec.get_head_vote_due_ms() + 1
     slot = spec.Slot(10)
@@ -1650,8 +1680,7 @@ def test_admitted_vote_is_reweighed_when_max_dynasty_advances(spec, tree, monkey
     assert spec.count_head_vote_seats(store, votes, slot) == spec.HEAD_VOTE_COMMITTEE_SIZE
 
     # A higher dynasty on the imported branch decides the tally, not the vote's
-    # signed branch. Set a later dynasty start to distinguish current-dynasty
-    # from duty-slot lookup.
+    # signed branch, once that dynasty has started by the vote's slot.
     parent = store.block_states[nodes["A"].root] = state.copy()
     parent.ac_snapshots[0] = spec.ACSnapshot()
     for seed in range(32):
@@ -1672,20 +1701,27 @@ def test_admitted_vote_is_reweighed_when_max_dynasty_advances(spec, tree, monkey
     assert 0 in draws
 
     def transition(post, signed, validate_result):
-        if signed.message.slot == 11:
-            post.dynasty = spec.Dynasty(1)
-            post.dynasty_start_slot = spec.Slot(11)
+        post.dynasty = spec.Dynasty(1)
+        post.dynasty_start_slot = signed.message.slot
 
     monkeypatch.setattr(spec, "state_transition", transition)
-    for block_slot in (11, 10):
-        block = spec.BeaconBlock(slot=block_slot, parent_root=nodes["A"].root)
-        spec.on_block(store, spec.SignedBeaconBlock(message=block))
-        assert spec.get_ac_snapshots_and_dynasty(store)[1] == 1
-        assert spec.count_head_vote_seats(store, votes, slot) == draws.count(0)
+    # On this chain dynasty 1 starts after the vote's slot, which keeps dynasty 0
+    block = spec.BeaconBlock(slot=11, parent_root=nodes["A"].root)
+    spec.on_block(store, spec.SignedBeaconBlock(message=block))
+    assert spec.get_ac_dynasty_state(store).dynasty == 1
+    assert spec.get_ac_snapshots_and_dynasty(store, slot)[1] == 0
+    assert spec.get_ac_snapshots_and_dynasty(store, spec.Slot(11))[1] == 1
+    # On a sibling chain it starts at the vote's slot. The earliest start applies.
+    block = spec.BeaconBlock(slot=10, parent_root=nodes["A"].root)
+    spec.on_block(store, spec.SignedBeaconBlock(message=block))
+    assert spec.get_ac_snapshots_and_dynasty(store, slot)[1] == 1
+    assert spec.count_head_vote_seats(store, votes, slot) == draws.count(0)
 
 
 @pytest.mark.parametrize("larger_first", [False, True])
-def test_ac_snapshots_come_from_the_highest_dynasty(spec, tree, monkeypatch, larger_first):
+def test_ac_snapshots_come_from_the_highest_dynasty_and_earliest_start(
+    spec, tree, monkeypatch, larger_first
+):
     store, nodes = tree
     parent = store.block_states[nodes["A"].root]
     parent.ac_snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=[1]))
@@ -1704,7 +1740,10 @@ def test_ac_snapshots_come_from_the_highest_dynasty(spec, tree, monkeypatch, lar
     for block in blocks:
         spec.on_block(store, spec.SignedBeaconBlock(message=block))
 
-    assert spec.get_ac_snapshots_and_dynasty(store) == (parent.ac_snapshots, 1)
+    # Dynasty 1 starts at the earliest start slot among its states
+    assert spec.get_ac_dynasty_state(store).dynasty_start_slot == 10
+    assert spec.get_ac_snapshots_and_dynasty(store, spec.Slot(9)) == (parent.ac_snapshots, 0)
+    assert spec.get_ac_snapshots_and_dynasty(store, spec.Slot(10)) == (parent.ac_snapshots, 1)
 
 
 def test_cross_branch_head_vote_identity(spec, tree):

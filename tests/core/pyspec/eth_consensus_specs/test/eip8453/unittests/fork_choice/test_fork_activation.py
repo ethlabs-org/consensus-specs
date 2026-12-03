@@ -150,7 +150,7 @@ def test_anchor_start_performs_current_slot_duties(spec, anchor, missed_slots):
     assert store.finalized_checkpoint == checkpoint
     assert store.time_ms == slot_time(spec, state.slot)
     assert store.block_receipt_times == {root: store.time_ms}
-    assert spec.get_ac_snapshots_and_dynasty(store) == (state.ac_snapshots, 0)
+    assert spec.get_ac_snapshots_and_dynasty(store, state.slot) == (state.ac_snapshots, 0)
     # Catch up directly to the wall-clock slot, without replaying old duties.
     current_slot = block.slot + 1 + missed_slots
     spec.on_tick(store, slot_time(spec, current_slot))

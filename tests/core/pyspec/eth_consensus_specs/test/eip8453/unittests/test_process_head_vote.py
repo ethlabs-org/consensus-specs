@@ -171,6 +171,9 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     # Entering the last dynasty of the cycle captures into the third entry
     captured = state.ac_snapshots[2]
     assert captured.capture_dynasty == cycle_length - 2
+    # The dynasty's committees start after the delay
+    assert state.dynasty_start_slot == state.slot + spec.DYNASTY_START_DELAY
+    spec.process_slots(state, state.dynasty_start_slot)
     slot = state.slot
     proof = spec.VRFProof(data=get_vrf_proof(1, slot))
     seat_indices = spec.compute_ac_snapshot_seat_indices(
@@ -224,9 +227,9 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     spec.process_slots(state, slot + 2)
     spec.advance_dynasty(state)
     assert state.dynasty == cycle_length
-    # The pre-rollover duty now counts under the state's dynasty, where every
-    # seat is drawn from the second snapshot, or the one before it.
-    assert spec.get_head_vote_seat_count(state, slot, spec.ValidatorIndex(1), proof) == size
+    # The pre-rollover duty still counts under the dynasty of its slot, the one
+    # before the state's.
+    assert spec.get_head_vote_seat_count(state, slot, spec.ValidatorIndex(1), proof) == expected
 
     # The pre-rollover duty remains eligible immediately after rollover.
     data = spec.HeadVoteData(
@@ -243,15 +246,29 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     aggregate = spec.get_aggregate_head_vote(state, [message])
     spec.process_head_vote(state, aggregate)
 
-    new_proof = spec.VRFProof(data=get_vrf_proof(1, state.slot))
+    # Until the new dynasty starts, the one before it keeps its boundary.
+    waiting_proof = spec.VRFProof(data=get_vrf_proof(1, state.slot))
+    assert spec.get_head_vote_seat_count(
+        state, state.slot, spec.ValidatorIndex(1), waiting_proof
+    ) == spec.compute_ac_seat_count(
+        state.ac_snapshots,
+        spec.Dynasty(cycle_length - 1),
+        state.slot,
+        spec.ValidatorIndex(1),
+        waiting_proof[0],
+    )
+    # From its start slot on, the new dynasty draws every seat from the second
+    # snapshot.
+    start_slot = state.dynasty_start_slot
+    new_proof = spec.VRFProof(data=get_vrf_proof(1, start_slot))
     assert (
-        spec.get_head_vote_seat_count(state, state.slot, spec.ValidatorIndex(1), new_proof) == size
+        spec.get_head_vote_seat_count(state, start_slot, spec.ValidatorIndex(1), new_proof) == size
     )
     assert (
         spec.compute_ac_snapshot_seat_indices(
             second,
             spec.Uint64(1),
-            state.slot,
+            start_slot,
             spec.ValidatorIndex(1),
             new_proof[0],
             spec.DOMAIN_HEAD_VOTE_COMMITTEE,
@@ -261,7 +278,8 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     )
 
     # The entry block can include the outgoing duty before advancing the dynasty.
-    spec.process_slots(state, slot + 4)
+    # The next dynasty is entered only after this one has started.
+    spec.process_slots(state, start_slot + 1)
     quorum = spec.HeightParticipation(data=[spec.Boolean(value=True)] * len(state.validators))
     checkpoint = spec.HeightCheckpoint(height=2, root=spec.Root(b"\x02" * 32))
     state.justified_checkpoint = checkpoint
@@ -301,6 +319,7 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
 
     # Entering the last dynasty captures into the retired entry.
     state.dynasty = spec.Dynasty(2 * cycle_length - 2)
+    spec.process_slots(state, state.dynasty_start_slot + 1)
     state.finalized_slot = state.dynasty_start_slot
     spec.advance_height(state)
     assert state.dynasty == 2 * cycle_length - 1
@@ -384,7 +403,11 @@ def test_ac_two_dynasty_cycle_waits_for_finalized_seal(spec, state, monkeypatch)
     assert state.ac_snapshots[1] == bootstrap[1]
     assert state.ac_snapshots[2].seed == mix
 
-    state.finalized_slot = state.dynasty_start_slot
+    # The next dynasty is entered only after this one has started
+    state.finalized_slot = state.slot
+    spec.advance_height(state)
+    assert state.dynasty == 2
+    spec.process_slots(state, state.dynasty_start_slot + 1)
     spec.advance_height(state)
     assert state.dynasty == 3
     assert state.ac_snapshots[0].seed_epoch == spec.get_current_epoch(state) + 1
@@ -392,7 +415,7 @@ def test_ac_two_dynasty_cycle_waits_for_finalized_seal(spec, state, monkeypatch)
     assert state.ac_snapshots[2].seed == mix
 
 
-def test_seats_count_under_the_previous_dynasty(spec, state, monkeypatch):
+def test_seats_count_under_the_dynasty_of_the_slot(spec, state, monkeypatch):
     # Four dynasties per cycle. Dynasty C draws every seat from snapshot 1, while
     # dynasty C - 1 draws its top quarter of seat indices from snapshot 0.
     rate = spec.HEAD_VOTE_COMMITTEE_SIZE // 4
@@ -403,7 +426,9 @@ def test_seats_count_under_the_previous_dynasty(spec, state, monkeypatch):
     state.ac_snapshots[2] = spec.ACSnapshot(weights=spec.ACWeights(data=[0, 1]))
     state.dynasty = spec.Dynasty(4)
     slot = state.slot - 1
+    # Dynasty 4 has started by the vote's slot
     assert slot >= state.dynasty_start_slot
+    assert spec.get_dynasty_at_slot(state, slot) == 4
     state.block_roots[slot] = spec.Root(b"\x22" * 32)
     data = spec.HeadVoteData(
         slot=slot,
@@ -442,25 +467,40 @@ def test_seats_count_under_the_previous_dynasty(spec, state, monkeypatch):
             ]
         )
 
-    # Validator 0 votes, but only an aggregator on a chain one dynasty behind,
-    # where dynasty 3 is current, aggregates its vote.
-    seat_count = spec.get_head_vote_seat_count(
-        state, slot, spec.ValidatorIndex(0), message(0).proof
-    )
-    assert seat_count == old_voter_counts[1]
+    def seat_count(chain, index):
+        return spec.get_head_vote_seat_count(chain, slot, index, message(index).proof)
+
+    # On a chain where dynasty 4 starts after the vote's slot, dynasty 3 still
+    # serves that slot.
+    waiting = state.copy()
+    waiting.dynasty_start_slot = slot + 1
+    waiting.previous_dynasty_start_slot = min(waiting.previous_dynasty_start_slot, slot)
+    assert spec.get_dynasty_at_slot(waiting, slot) == 3
+    # A duty from before the start of the previous dynasty has no seats.
+    too_old = waiting.copy()
+    too_old.previous_dynasty_start_slot = slot + 1
+
+    # Each chain counts a voter's seats under the one dynasty of the slot.
+    for index, counts in enumerate([old_voter_counts, new_voter_counts, [0, 0]]):
+        assert seat_count(state, spec.ValidatorIndex(index)) == counts[0]
+        assert seat_count(waiting, spec.ValidatorIndex(index)) == counts[1]
+        assert seat_count(too_old, spec.ValidatorIndex(index)) == 0
+
+    # Validator 0's vote is aggregated and included only where dynasty 3 serves.
     with pytest.raises(AssertionError):
         spec.get_aggregate_head_vote(state, [message(0)])
     assert spec.get_aggregate_head_vote(state, [message(1)]).credentials == credentials([1])
-    # On a chain that entered dynasty 4 after the vote's slot, dynasty 3 is in
-    # effect at that slot, so the aggregator takes validator 0's vote.
-    behind = state.copy()
-    behind.dynasty_start_slot = slot + 1
-    behind.previous_dynasty_start_slot = min(behind.previous_dynasty_start_slot, slot)
-    assert spec.get_aggregate_head_vote(behind, [message(0)]).credentials == credentials([0])
-    vote = spec.HeadVote(credentials=credentials([0, 1]), data=data)
-    unseated = spec.HeadVote(credentials=credentials([2]), data=data)
+    assert spec.get_aggregate_head_vote(waiting, [message(0)]).credentials == credentials([0])
+    both = spec.HeadVote(credentials=credentials([0, 1]), data=data)
     with pytest.raises(AssertionError):
-        spec.process_head_vote(state.copy(), unseated)
+        spec.process_head_vote(state.copy(), both)
+    spec.process_head_vote(waiting.copy(), both)
+    with pytest.raises(AssertionError):
+        spec.process_head_vote(too_old.copy(), both)
+    unseated = spec.HeadVote(credentials=credentials([2]), data=data)
+    for chain in (state, waiting):
+        with pytest.raises(AssertionError):
+            spec.process_head_vote(chain.copy(), unseated)
 
     proposer = spec.get_beacon_proposer_index(state)
     increments = spec.get_total_active_balance(state) // spec.EFFECTIVE_BALANCE_INCREMENT
@@ -470,18 +510,23 @@ def test_seats_count_under_the_previous_dynasty(spec, state, monkeypatch):
         * spec.HEAD_VOTE_WEIGHT
         // (spec.WEIGHT_DENOMINATOR * int(spec.SLOTS_PER_ROUND) * spec.HEAD_VOTE_COMMITTEE_SIZE)
     )
-    # Each voter earns for its larger seat count, never the sum of both.
-    expected = [per_seat * max(old_voter_counts), per_seat * max(new_voter_counts)]
-    expected_proposer = expected[0] + expected[1]
-    if proposer < 2:
-        expected[proposer] += expected_proposer
-    body = spec.BeaconBlockBody(head_votes=spec.HeadVotes(data=[vote]))
-    body.proof = prove_head_votes(spec, state, body.head_votes)
-    before = state.balances.copy()
-    spec.process_operations(state, body, parent_slot=slot)
-    assert [state.balances[index] - before[index] for index in range(2)] == expected
-    if proposer >= 2:
-        assert state.balances[proposer] - before[proposer] == expected_proposer
+    assert per_seat > 0
+    # Each voter earns for its seats under the dynasty of the slot, on each chain.
+    for chain, vote, counts in [
+        (state, spec.HeadVote(credentials=credentials([1]), data=data), [0, new_voter_counts[0]]),
+        (waiting, both, [old_voter_counts[1], new_voter_counts[1]]),
+    ]:
+        expected = [per_seat * count for count in counts]
+        expected_proposer = expected[0] + expected[1]
+        if proposer < 2:
+            expected[proposer] += expected_proposer
+        body = spec.BeaconBlockBody(head_votes=spec.HeadVotes(data=[vote]))
+        body.proof = prove_head_votes(spec, chain, body.head_votes)
+        before = chain.balances.copy()
+        spec.process_operations(chain, body, parent_slot=slot)
+        assert [chain.balances[index] - before[index] for index in range(2)] == expected
+        if proposer >= 2:
+            assert chain.balances[proposer] - before[proposer] == expected_proposer
 
 
 @pytest.mark.parametrize("age", [1, 2])

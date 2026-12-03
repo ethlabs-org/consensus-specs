@@ -484,10 +484,10 @@ def validate_head_vote_gossip(
     if not is_valid_head_vote_opening(state, head_vote_message):
         raise GossipReject("invalid head vote opening")
 
-    # [IGNORE] The opening wins in the local current or previous dynasty
+    # [IGNORE] The opening wins in the node's highest dynasty or the one before
     vote = get_ac_vote_from_message(state, head_vote_message)
-    snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
-    if not has_ac_seat(snapshots, dynasty, vote):
+    dynasty_state = get_ac_dynasty_state(store)
+    if not has_ac_seat(dynasty_state.ac_snapshots, dynasty_state.dynasty, vote):
         raise GossipIgnore("no head vote seat in the local admission window")
 
     # [REJECT] The vote has a valid signature
@@ -634,10 +634,11 @@ def validate_payload_attestation_message_gossip(
         raise GossipReject("invalid PTC opening")
 
     # [Modified in EIP8453]
-    # [IGNORE] The opening wins a PTC seat in the local current or previous dynasty
+    # [IGNORE] The opening wins a PTC seat in the node's highest dynasty or the
+    # one before
     vote = get_ptc_vote_from_message(payload_attestation_message)
-    snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
-    if not has_ptc_seat(snapshots, dynasty, vote):
+    dynasty_state = get_ac_dynasty_state(store)
+    if not has_ptc_seat(dynasty_state.ac_snapshots, dynasty_state.dynasty, vote):
         raise GossipIgnore("no PTC seat in the local admission window")
 
     # [REJECT] The signature is valid

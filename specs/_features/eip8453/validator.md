@@ -162,22 +162,28 @@ validator that is not active has no attestation duty.
 
 ### Head vote committees
 
-For each slot, a validator evaluates its Merkle opening against the voted head's
-post-state with `get_head_vote_seat_count`, which counts seats under the voted
-head's dynasty or the dynasty before it. It casts one head vote if it wins any
-seats, regardless of the number it wins. A vote with seats only under the
-dynasty before is aggregated only by an aggregator or proposer whose chain has
-that dynasty in effect at the vote's slot, see `get_aggregate_head_vote`.
+For each slot, a validator counts its seats with `compute_ac_seat_count`, under
+the snapshots and dynasty that its node gives the slot,
+`get_ac_snapshots_and_dynasty(store, slot)`. This is the dynasty under which the
+node's fork choice counts the slot's votes. The validator casts one head vote if
+it wins any seats, regardless of the number it wins.
+
+*Note*: A chain counts a slot under its own dynasty, see
+`get_head_vote_seat_count`. Chains that entered a dynasty in different slots
+start it in different slots. Between those slots, a vote with seats under the
+node's dynasty can have none on a chain that starts the dynasty later, and is
+then not included there.
 
 ### Payload timeliness committees
 
 *Note*: This replaces `get_ptc_assignment`. A validator is in the PTC of a slot
-if its PTC secret for the slot wins a seat, `has_ptc_seat`, in the node's
-highest dynasty or the one before, from `get_ac_snapshots_and_dynasty`. The PTC
-secret is a separate leaf of the VRF tree from the slot's head vote and RANDAO
-secret, so a head vote reveals nothing about PTC seats. The secret of each leaf
-must be derived independently, as `compute_vrf_secret` does, and never from
-another leaf's secret, such as by a hash chain.
+if its PTC secret for the slot wins a seat, `compute_ptc_seat_count`, under the
+snapshots and dynasty that its node gives the slot,
+`get_ac_snapshots_and_dynasty(store, slot)`. The PTC secret is a separate leaf
+of the VRF tree from the slot's head vote and RANDAO secret, so a head vote
+reveals nothing about PTC seats. The secret of each leaf must be derived
+independently, as `compute_vrf_secret` does, and never from another leaf's
+secret, such as by a hash chain.
 
 ```python
 def compute_ptc_vrf_proof(vrf_seed: Bytes32, slot: Slot) -> VRFProof:
@@ -299,17 +305,17 @@ to the corresponding values returned by
 Independently select up to `MAX_HEAD_VOTES` signed aggregates that satisfy
 [`process_head_vote`](./beacon-chain.md#new-process_head_vote). Include votes
 that add uncredited voters for the canonical block of their slot. The duty slot
-must be in the entering state's current or previous dynasty and in the current
-or previous epoch for payment accounting. Under fast finality, the dynasty rule
-can end eligibility after just a few slots, well before the epoch window closes.
-Proposers may retain these aggregates beyond the lifetime of the fork-choice
-message pool. They need not match any declaration.
+must be at or after the start of the entering state's previous dynasty and in
+the current or previous epoch for payment accounting. Under fast finality, the
+dynasty rule can end eligibility after just a few slots, well before the epoch
+window closes. Proposers may retain these aggregates beyond the lifetime of the
+fork-choice message pool. They need not match any declaration.
 
 Include at most `2 * HEAD_VOTE_COMMITTEE_SIZE` credentials across all aggregates
-in the block. Recheck each credential against the entering state's dynasty and
-lotteries. A vote that wins seats on its voted head can have no seats for
-inclusion when the including block's entering state has a different dynasty from
-the voted head's.
+in the block. Recheck each credential against the entering state's dynasty for
+the vote's slot and its lotteries. A vote that wins seats in fork choice can
+have no seats for inclusion when the including chain starts the dynasty in a
+later slot than another block the voter held.
 
 The proposer should build and prove these aggregates itself, with
 `get_aggregate_head_vote` on the entering state, from the head vote messages it
@@ -412,8 +418,9 @@ The validator creates `head_vote_message` as a
 [`HeadVoteMessage`](./beacon-chain.md#headvotemessage):
 
 - Set `head_vote_message.proof` to `compute_vrf_proof(vrf_seed, slot)` for the
-  registered VRF tree. Check for at least one seat against the voted head before
-  signing.
+  registered VRF tree. Check for at least one seat under the dynasty that the
+  node gives the slot before signing, see
+  [Head vote committees](#head-vote-committees).
 - Set `head_vote_message.validator_index = validator_index`.
 - Set `head_vote_message.data = head_vote_data`.
 - Set `head_vote_message.signature` to
@@ -664,9 +671,9 @@ Construct `aggregate_vote` using `get_aggregate_head_vote` with head vote
 messages for the same slot, block root and payload status. A validator holding
 several seats in the committee contributes one signature and one voter toward
 the builder payment target. Pass the post-state of the aggregator's head. An
-aggregate holds only voters with seats under the dynasty in effect at the vote's
-slot on the head's chain, not those with seats only under the dynasty before it,
-so that it stays includable on a chain one dynasty ahead.
+aggregate holds only voters with seats under the dynasty of the vote's slot on
+the head's chain, so it is includable on every chain that starts that dynasty in
+the same slot.
 
 ```python
 def get_aggregate_head_vote(state: BeaconState, messages: Sequence[HeadVoteMessage]) -> HeadVote:
@@ -676,18 +683,11 @@ def get_aggregate_head_vote(state: BeaconState, messages: Sequence[HeadVoteMessa
     assert len(messages) > 0
     data = messages[0].data
     assert all(message.data == data for message in messages)
-    dynasty = state.dynasty if data.slot >= state.dynasty_start_slot else state.dynasty - 1
     ordered = sorted(messages, key=lambda message: message.validator_index)
     assert len({message.validator_index for message in ordered}) == len(ordered)
     for message in ordered:
         assert (
             get_head_vote_seat_count(state, data.slot, message.validator_index, message.proof) > 0
-        )
-        assert (
-            compute_ac_seat_count(
-                state.ac_snapshots, dynasty, data.slot, message.validator_index, message.proof[0]
-            )
-            > 0
         )
     return HeadVote(
         credentials=HeadVoteCredentials(

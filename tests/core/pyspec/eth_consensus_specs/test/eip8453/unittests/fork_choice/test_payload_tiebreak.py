@@ -1,5 +1,6 @@
 """The PTC decides the previous slot's payload, for the proposer and the voters."""
 
+from dataclasses import replace
 from importlib import import_module
 
 import pytest
@@ -233,11 +234,17 @@ def test_payload_decision_counts_ptc_seats(spec):
     )
 
 
-@pytest.mark.parametrize("dynasty", [None, 1])
-def test_voter_weighs_ptc_seats_in_the_dynasty_of_its_walk(spec, monkeypatch, dynasty):
+@pytest.mark.parametrize("earlier", [False, True])
+def test_voter_weighs_ptc_seats_in_the_dynasty_of_its_walk(spec, monkeypatch, earlier):
     store, x_root = make_store(spec)
+    # Every state is at dynasty 1, except that of a sibling of X at dynasty 2,
+    # which has started. That block arrives at the view freeze of X's slot.
+    view_freeze_ms = at_slot(spec, X_SLOT) + spec.get_view_freeze_ms()
+    late_root = add_block(spec, store, "L", store.finalized_checkpoint.root, X_SLOT - 1)
     for state in store.block_states.values():
-        state.dynasty = spec.Dynasty(2)
+        state.dynasty = spec.Dynasty(1)
+    store.block_states[late_root].dynasty = spec.Dynasty(2)
+    store.block_receipt_times[late_root] = view_freeze_ms
 
     # Validator 0 is seated only in dynasty 1, validator 1 only in dynasty 2
     def ptc_seat_count(snapshots, seat_dynasty, slot, validator_index, secret):
@@ -249,9 +256,12 @@ def test_voter_weighs_ptc_seats_in_the_dynasty_of_its_walk(spec, monkeypatch, dy
     store.time_ms = at_slot(spec, SLOT)
     fg_frame = spec.get_fg_frame(store)
     votes, support = spec.get_merged_head_votes(store, fg_frame.tree, spec.Slot(SLOT))
-    head, _ = spec.prepare_head_vote(store, fg_frame, votes, support, spec.Slot(SLOT), dynasty)
-    # Only the walk in the dynasty before the highest extends the payload
-    status = spec.PAYLOAD_STATUS_FULL if dynasty == 1 else spec.PAYLOAD_STATUS_EMPTY
+    if earlier:
+        store = replace(store, dynasty_cutoff_ms=view_freeze_ms)
+    head, _ = spec.prepare_head_vote(store, fg_frame, votes, support, spec.Slot(SLOT))
+    # Only the walk under the blocks received before the freeze, which give X's
+    # slot dynasty 1, extends the payload
+    status = spec.PAYLOAD_STATUS_FULL if earlier else spec.PAYLOAD_STATUS_EMPTY
     assert head == spec.ForkChoiceNode(root=x_root, payload_status=status)
 
 

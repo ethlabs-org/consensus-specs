@@ -14,6 +14,7 @@
   - [New `get_ac_vote_from_message`](#new-get_ac_vote_from_message)
   - [New `is_valid_head_vote_opening`](#new-is_valid_head_vote_opening)
   - [New `is_valid_head_vote_signature`](#new-is_valid_head_vote_signature)
+  - [New `get_ac_dynasty_state`](#new-get_ac_dynasty_state)
   - [New `get_ac_snapshots_and_dynasty`](#new-get_ac_snapshots_and_dynasty)
   - [New `has_ac_seat`](#new-has_ac_seat)
   - [New `record_head_vote`](#new-record_head_vote)
@@ -189,31 +190,68 @@ def is_valid_head_vote_signature(state: BeaconState, message: HeadVoteMessage) -
     return xmss_verify(pubkey, leaf_index, signing_root, message.signature)
 ```
 
+### New `get_ac_dynasty_state`
+
+The node's dynasty comes from the blocks it holds now: a post-state with the
+highest dynasty, and among those one whose dynasty starts earliest. Blocks that
+later fail the FG height filter count too; the filter still controls which heads
+receive support. Chains can enter a dynasty in different slots, so its start
+slot can differ between them, and the earliest one a node holds applies. A
+dynasty activates a snapshot only after a finalized block follows its seal, so
+states of one dynasty share their active snapshots, the only entries seats read,
+and the start slot of the dynasty before.
+
+The result is not pinned to a slot. Importing a block can change the next tally,
+without revisiting locks or votes already prepared at their scheduled times. A
+dynasty starts `DYNASTY_START_DELAY` slots after the block that enters it, so a
+node normally holds that block well before the dynasty starts, and then every
+node uses the same dynasty for a slot. Clients may cache the highest dynasty,
+its earliest start slot and its snapshots, updated on block import.
+
+A copy of the store with `dynasty_cutoff_ms` set reads only the blocks received
+before that time, see
+[`get_ac_vote_head`](../fork-choice.md#new-get_ac_vote_head).
+
+```python
+def get_ac_dynasty_state(store: Store) -> BeaconState:
+    cutoff_ms = store.dynasty_cutoff_ms
+    dynasty_state = store.block_states[store.finalized_checkpoint.root]
+    for root, state in store.block_states.items():
+        if cutoff_ms is not None and store.block_receipt_times[root] >= cutoff_ms:
+            continue
+        if state.dynasty > dynasty_state.dynasty or (
+            state.dynasty == dynasty_state.dynasty
+            and state.dynasty_start_slot < dynasty_state.dynasty_start_slot
+        ):
+            dynasty_state = state
+    return dynasty_state
+```
+
 ### New `get_ac_snapshots_and_dynasty`
 
 AC seats depend only on the snapshots and the dynasty that indexes them, so this
-returns both. Use the snapshots and dynasty of any accepted post-state with the
-highest dynasty, including blocks that later fail the FG height filter; the
-filter still controls which heads receive support. A dynasty activates a
-snapshot only after a finalized block follows its seal, so states of one dynasty
-share their active snapshots, the only entries seats read. The result is not
-pinned to a slot. Importing a block can change the next tally, without
-revisiting locks or votes already prepared at their scheduled times. Clients may
-cache the highest dynasty and its snapshots, updated on block import.
+returns both for the committees of `slot`: the node's highest dynasty once it
+has started, and the dynasty before it until then.
 
 ```python
-def get_ac_snapshots_and_dynasty(store: Store) -> tuple[ACSnapshots, Dynasty]:
-    # Every state of one dynasty has the same active snapshots, so any of the
-    # highest dynasty will do
-    state = max(store.block_states.values(), key=lambda state: state.dynasty)
-    return state.ac_snapshots, state.dynasty
+def get_ac_snapshots_and_dynasty(store: Store, slot: Slot) -> tuple[ACSnapshots, Dynasty]:
+    state = get_ac_dynasty_state(store)
+    return state.ac_snapshots, get_dynasty_at_slot(state, slot)
 ```
 
 ### New `has_ac_seat`
 
-Check the local current and previous lotteries for a vote from a signed message,
-which has one opening. A previous-only winner can propagate without contributing
-to a current tally.
+Check the lotteries of the node's highest dynasty and the one before for a vote
+from a signed message, which has one opening. Tallies count a vote only under
+the dynasty of its slot, so a vote admitted under the other one can propagate
+without contributing. The dynasty before is admitted for the voter's second
+walk, see [`get_ac_vote_head`](../fork-choice.md#new-get_ac_vote_head).
+
+*Note*: A vote that arrives before the block that raises the node's dynasty is
+ignored if it has seats only under the new dynasty. Like a vote for an unknown
+head, it is assumed to be received or checked again once that block is known.
+How is left to implementations. Such a vote exists only when the block reaches
+the node after the dynasty has started.
 
 ```python
 def has_ac_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: ACVote) -> bool:
@@ -277,7 +315,7 @@ def get_ptc_vote_from_message(message: PayloadAttestationMessage) -> PTCVote:
 
 ### New `has_ptc_seat`
 
-Check the local current and previous PTC lotteries, as
+Check the PTC lotteries of the node's highest dynasty and the one before, as
 [`has_ac_seat`](#new-has_ac_seat) does for head votes.
 
 ```python
@@ -383,24 +421,18 @@ def get_head_votes_by_cutoff(
 ### New `count_head_vote_seats`
 
 Each vote names one head. Count a validator's seats once per slot, even if it
-voted for multiple heads. The count uses the store's highest dynasty, even for a
-vote from the preceding slot, unless the caller names another dynasty. The
-voter's second walk passes the dynasty before the highest. The highest dynasty's
-snapshots also hold the draws of the dynasty before it, since
-`AC_SNAPSHOT_CYCLE_LENGTH` is at least two. With the same snapshot history,
-adjacent dynasties replace the draws for `HEAD_VOTE_SEATS_PER_DYNASTY` seat
-indices. Each seat index is drawn once in expectation in each snapshot.
+voted for multiple heads. The count uses the dynasty that the store gives
+`slot`, see [`get_ac_snapshots_and_dynasty`](#new-get_ac_snapshots_and_dynasty).
+The highest dynasty's snapshots also hold the draws of the dynasty before it,
+since `AC_SNAPSHOT_CYCLE_LENGTH` is at least two. With the same snapshot
+history, adjacent dynasties replace the draws for `HEAD_VOTE_SEATS_PER_DYNASTY`
+seat indices. Each seat index is drawn once in expectation in each snapshot.
 
 ```python
 def count_head_vote_seats(
-    store: Store,
-    votes: Sequence[ACVote] | set[ACVote],
-    slot: Slot,
-    dynasty: Dynasty | None = None,
+    store: Store, votes: Sequence[ACVote] | set[ACVote], slot: Slot
 ) -> Uint64:
-    snapshots, highest_dynasty = get_ac_snapshots_and_dynasty(store)
-    if dynasty is None:
-        dynasty = highest_dynasty
+    snapshots, dynasty = get_ac_snapshots_and_dynasty(store, slot)
     # A validator's votes in one slot share its index and secret, so any one
     # of them gives its seat count.
     vote_by_pubkey = {vote.pubkey: vote for vote in votes if vote.slot == slot}
@@ -414,17 +446,13 @@ def count_head_vote_seats(
 
 ### New `count_ptc_seats`
 
-Count a PTC member's seats once per slot, even if it voted twice. Like
-[`count_head_vote_seats`](#new-count_head_vote_seats), use the store's highest
-dynasty unless the caller names another.
+Count a PTC member's seats once per slot, even if it voted twice. The votes are
+for `slot`. Like [`count_head_vote_seats`](#new-count_head_vote_seats), use the
+dynasty that the store gives `slot`.
 
 ```python
-def count_ptc_seats(
-    store: Store, votes: Sequence[PTCVote], dynasty: Dynasty | None = None
-) -> Uint64:
-    snapshots, highest_dynasty = get_ac_snapshots_and_dynasty(store)
-    if dynasty is None:
-        dynasty = highest_dynasty
+def count_ptc_seats(store: Store, votes: Sequence[PTCVote], slot: Slot) -> Uint64:
+    snapshots, dynasty = get_ac_snapshots_and_dynasty(store, slot)
     # A validator's votes in one slot share its secret, so any one of them
     # gives its seat count.
     vote_by_validator = {vote.validator_index: vote for vote in votes}
@@ -464,7 +492,6 @@ def count_non_equivocating_support_seats(
     support_votes: set[ACVote],
     slot: Slot,
     node: ForkChoiceNode,
-    dynasty: Dynasty | None = None,
 ) -> Uint64:
     """
     Count non-equivocating seats supporting ``node``.
@@ -479,7 +506,6 @@ def count_non_equivocating_support_seats(
             and is_ancestor(store, vote.supported_node, node)
         ],
         slot,
-        dynasty,
     )
 ```
 
@@ -496,17 +522,14 @@ def compute_head_walk_score(
     support_votes: set[ACVote],
     slot: Slot,
     node: ForkChoiceNode,
-    dynasty: Dynasty | None = None,
 ) -> Uint64:
     """
     Count equivocating seats and non-equivocating seats supporting the node.
     """
     equivocating_pubkeys = get_equivocating_pubkeys(votes)
     equivocating_votes = {vote for vote in votes if vote.pubkey in equivocating_pubkeys}
-    equivocating_seats = count_head_vote_seats(store, equivocating_votes, slot, dynasty)
-    support_seats = count_non_equivocating_support_seats(
-        store, votes, support_votes, slot, node, dynasty
-    )
+    equivocating_seats = count_head_vote_seats(store, equivocating_votes, slot)
+    support_seats = count_non_equivocating_support_seats(store, votes, support_votes, slot, node)
     return equivocating_seats + support_seats
 ```
 
@@ -524,7 +547,6 @@ def count_opposing_seats(
     node: ForkChoiceNode,
     equivocating_votes: set[ACVote],
     support_votes: set[ACVote],
-    dynasty: Dynasty | None = None,
 ) -> Uint64:
     conflicting_votes = {
         vote
@@ -533,7 +555,7 @@ def count_opposing_seats(
         and vote.supported_node in tree
         and not is_compatible(store, vote.supported_node, node)
     }
-    return count_head_vote_seats(store, equivocating_votes | conflicting_votes, slot, dynasty)
+    return count_head_vote_seats(store, equivocating_votes | conflicting_votes, slot)
 ```
 
 ## Lock state
@@ -625,7 +647,6 @@ def unlock(
     slot: Slot,
     votes: set[ACVote],
     support_votes: set[ACVote],
-    dynasty: Dynasty | None = None,
 ) -> None:
     """
     Move live locks using the supplied vote and support view.
@@ -640,7 +661,7 @@ def unlock(
             for ancestor in fg_frame.tree
             if is_ancestor(store, lock.node, ancestor)
             and count_opposing_seats(
-                store, fg_frame.tree, slot, ancestor, equivocating_votes, support_votes, dynasty
+                store, fg_frame.tree, slot, ancestor, equivocating_votes, support_votes
             )
             < HEAD_VOTE_UNLOCK_THRESHOLD
         }
@@ -681,8 +702,8 @@ bound side. A single vote counts for its own side, but against the bound side
 only if received before `cutoff_ms`, so the voter is not swayed by votes
 received after its view froze. The proposer passes no binding and an infinite
 cutoff. Extend a verified payload only if its seats strictly outweigh the seats
-against it, counted under `dynasty` as in the head walk. Ties and empty views
-choose *empty*. This matches
+against it, counted under the dynasty of the slot of `root` as in the head walk.
+Ties and empty views choose *empty*. This matches
 [the Lean `ptcSeat`](https://github.com/ethlabs-org/verified-consensus/blob/8ab93d3c7d4c492f2cf4c50e00cf6739df2cf1a5/ConsensusLean/Instances/EpbsGoldilocks/Spec/Ballots.lean#L76-L89).
 
 ```python
@@ -692,7 +713,6 @@ def should_extend_payload(
     # [New in EIP8453]
     is_full_bound: bool,
     cutoff_ms: Uint64,
-    dynasty: Dynasty | None = None,
 ) -> bool:
     assert store.blocks[root].slot + 1 == get_current_slot(store)
     if not is_payload_verified(store, root):
@@ -726,8 +746,8 @@ def should_extend_payload(
             payload_votes.append(vote)
         else:
             other_votes.append(vote)
-    payload_seats = count_ptc_seats(store, payload_votes, dynasty)
-    return payload_seats > count_ptc_seats(store, other_votes, dynasty)
+    payload_seats = count_ptc_seats(store, payload_votes, vote_slot)
+    return payload_seats > count_ptc_seats(store, other_votes, vote_slot)
 ```
 
 ### Modified `get_payload_status_tiebreaker`
@@ -739,7 +759,6 @@ def get_payload_status_tiebreaker(
     # [New in EIP8453]
     full_bound_root: Root | None,
     ptc_cutoff_ms: Uint64,
-    dynasty: Dynasty | None = None,
 ) -> Uint8:
     if is_previous_slot_payload_decision(store, node):
         # To decide on a payload from the previous slot, choose
@@ -748,7 +767,7 @@ def get_payload_status_tiebreaker(
             return Uint8(1)
         # [Modified in EIP8453]
         is_full_bound = full_bound_root is not None and node.root == full_bound_root
-        if should_extend_payload(store, node.root, is_full_bound, ptc_cutoff_ms, dynasty):
+        if should_extend_payload(store, node.root, is_full_bound, ptc_cutoff_ms):
             return Uint8(2)
         return Uint8(0)
     else:
@@ -774,7 +793,6 @@ def is_eligible_for_head_walk(
     support_votes: set[ACVote],
     slot: Slot,
     node: ForkChoiceNode,
-    dynasty: Dynasty | None = None,
 ) -> bool:
     """
     Return ``True`` if the head walk may advance into ``node``.
@@ -799,8 +817,8 @@ def is_eligible_for_head_walk(
     if block.slot == get_current_slot(store):
         return True
 
-    voting_seat_count = count_head_vote_seats(store, votes, slot, dynasty)
-    score = compute_head_walk_score(store, votes, support_votes, slot, node, dynasty)
+    voting_seat_count = count_head_vote_seats(store, votes, slot)
+    score = compute_head_walk_score(store, votes, support_votes, slot, node)
 
     # Require a strict majority of participating seats
     return 2 * score > voting_seat_count
@@ -821,7 +839,6 @@ def get_head_in_tree(
     slot: Slot,
     full_bound_root: Root | None,
     ptc_cutoff_ms: Uint64,
-    dynasty: Dynasty | None = None,
 ) -> ForkChoiceNode:
     """
     Return the head reached by a GHOST walk in the supplied viable subtree. The
@@ -834,20 +851,16 @@ def get_head_in_tree(
             child
             for child in get_node_children(store, head)
             if child in viable_tree
-            and is_eligible_for_head_walk(
-                store, fg_frame, votes, support_votes, slot, child, dynasty
-            )
+            and is_eligible_for_head_walk(store, fg_frame, votes, support_votes, slot, child)
         ]
         if len(eligible_children) == 0:
             return head
         head = max(
             eligible_children,
             key=lambda child: (
-                compute_head_walk_score(store, votes, support_votes, slot, child, dynasty),
+                compute_head_walk_score(store, votes, support_votes, slot, child),
                 child.root,
-                get_payload_status_tiebreaker(
-                    store, child, full_bound_root, ptc_cutoff_ms, dynasty
-                ),
+                get_payload_status_tiebreaker(store, child, full_bound_root, ptc_cutoff_ms),
             ),
         )
 ```

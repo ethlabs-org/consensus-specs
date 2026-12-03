@@ -124,7 +124,8 @@ def test_blocked_quorum_falls_through_to_timeout(spec, shortfall):
     else:
         assert state.target_checkpoint.height == 4
         assert state.dynasty == 1
-        assert state.dynasty_start_slot == state.slot
+        # The dynasty's committees start after the delay
+        assert state.dynasty_start_slot == state.slot + spec.DYNASTY_START_DELAY
 
 
 def test_predecessor_finalized_in_the_same_event_opens_the_gate(spec):
@@ -239,7 +240,8 @@ def test_one_block_finalizes_predecessor_and_justifies_height(spec, monkeypatch)
     assert state.justified_checkpoint == data.target
     assert state.target_checkpoint.height == 3
     assert state.dynasty == 1
-    assert state.dynasty_start_slot == first + 1
+    start_slot = first + 1 + spec.DYNASTY_START_DELAY
+    assert state.dynasty_start_slot == start_slot
     assert state.ac_snapshots[2] == entry_state.ac_snapshots[2]
 
     # Height 2's target predates dynasty 1, so its finalization does not advance it.
@@ -247,11 +249,17 @@ def test_one_block_finalizes_predecessor_and_justifies_height(spec, monkeypatch)
     assert state.finalized_checkpoint.height == 2
     assert state.dynasty == 1
 
-    apply_block_with_client_votes(first + 3, state.copy())
-    assert state.finalized_checkpoint.height == 3
+    # A block entered at slot ``first + 1`` or later is finalized, but dynasty 2
+    # is entered only after dynasty 1 has started.
+    for slot in range(first + 3, start_slot + 1):
+        apply_block_with_client_votes(slot, state.copy())
+        assert state.finalized_checkpoint.height == int(slot) - int(first)
+        assert state.dynasty == 1
+
+    apply_block_with_client_votes(start_slot + 1, state.copy())
     assert state.dynasty == 2
-    assert state.previous_dynasty_start_slot == first + 1
-    assert state.dynasty_start_slot == first + 3
+    assert state.previous_dynasty_start_slot == start_slot
+    assert state.dynasty_start_slot == start_slot + 1 + spec.DYNASTY_START_DELAY
 
 
 def run_heights(spec, monkeypatch, withheld, delay, keep_previous):

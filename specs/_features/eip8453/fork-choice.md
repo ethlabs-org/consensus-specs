@@ -80,9 +80,9 @@ walk and its anchor use a temporary unlocked view; the node retains its original
 locks for voting. The receipt and resolution thresholds are infinite, so whether
 a vote is support depends only on its data and the store, not on when the vote
 or its block was received. If the head-vote declaration cap is exceeded, votes
-by pubkeys with seats in the current AC snapshots, including their equivocation
-evidence, take priority. Within each priority group, declarations keep pool
-order.
+by pubkeys with seats under the dynasty of their slot, including their
+equivocation evidence, take priority. Within each priority group, declarations
+keep pool order.
 
 See
 [the Lean proposal construction](https://github.com/ethlabs-org/verified-consensus/commit/43a5db7af687087aad91520567199df476404743)
@@ -131,7 +131,7 @@ def get_ac_proposal(
     vote_indices = list(range(len(pool_votes)))
     declaration_limit = 4 * HEAD_VOTE_COMMITTEE_SIZE
     if len(vote_indices) > declaration_limit:
-        snapshots, dynasty = get_ac_snapshots_and_dynasty(store)
+        snapshots, dynasty = get_ac_snapshots_and_dynasty(store, current_slot - 1)
         pubkeys_with_seats = {
             vote.pubkey
             for vote in votes
@@ -162,8 +162,7 @@ def get_ac_proposal(
 ### New `prepare_head_vote`
 
 *Note*: Unlocks and walks for the voter in `slot` on a copy of the store, so the
-store's locks change only when the vote is cast. Counts seats under `dynasty`,
-or under the store's highest dynasty if it is `None`. Walks the voter's viable
+store's locks change only when the vote is cast. Walks the voter's viable
 subtree, falling back to the full FG tree if that subtree is empty; either way,
 it walks into the previous slot's fresh *full* node only under
 [`is_fresh_full_ready`](./fork-choice/available-chain.md#new-is_fresh_full_ready).
@@ -178,10 +177,9 @@ def prepare_head_vote(
     votes: set[ACVote],
     support_votes: set[ACVote],
     slot: Slot,
-    dynasty: Dynasty | None = None,
 ) -> tuple[ForkChoiceNode, set[ACLock]]:
     vote_store = replace(store)
-    unlock(vote_store, fg_frame, slot - 1, votes, support_votes, dynasty)
+    unlock(vote_store, fg_frame, slot - 1, votes, support_votes)
     voter_tree = get_voter_subtree(vote_store, fg_frame.tree, slot)
     viable_tree = get_viable_subtree(vote_store, fg_frame, voter_tree)
     if len(viable_tree) == 0:
@@ -202,7 +200,6 @@ def prepare_head_vote(
         # [New in EIP8453]
         full_bound_root=full_bound_root,
         ptc_cutoff_ms=view_freeze_ms,
-        dynasty=dynasty,
     )
     return head, vote_store.locks
 ```
@@ -225,10 +222,17 @@ in
 [`tryHead` at fbd37afea1b2](https://github.com/ethlabs-org/verified-consensus/blob/fbd37afea1b2b9c4736195080e0cba780dc4487e/ConsensusLean/Instances/EpbsGoldilocks/Spec/AC.lean#L277-L287),
 which matches this rule.
 
-The walk counts seats under the voter's highest dynasty. If it does not reach a
-proposal, the voter walks again under the dynasty before, which a proposer that
-has not yet seen the highest dynasty uses, and keeps that walk if it reaches a
-proposal. Otherwise the voter keeps the first walk.
+The walk counts the previous slot's seats under the dynasty that the blocks the
+voter holds now give that slot. The proposer counted under the blocks it held at
+the start of the slot, which include the blocks the voter received before the
+previous slot's view freeze. A block that reached the voter after that freeze
+can therefore have changed the dynasty of the previous slot for the voter and
+not for the proposer. This happens only when the block that enters a dynasty
+spreads after the dynasty has started. If the walk does not reach a proposal and
+the blocks received before the freeze give the previous slot another dynasty,
+the voter walks again on a copy of the store that reads only those blocks, and
+keeps that walk if it reaches a proposal. Otherwise the voter keeps the first
+walk.
 
 Only blocks of the slot's
 [elected proposer](./fork-choice/available-chain.md#new-get_elected_tree) count
@@ -256,13 +260,19 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         return fg_frame.finalized_node
     votes, support_votes = get_merged_head_votes(store, fg_frame.tree, current_slot)
     head, locks = prepare_head_vote(store, fg_frame, votes, support_votes, current_slot)
-    _, highest_dynasty = get_ac_snapshots_and_dynasty(store)
-    if store.blocks[head.root].slot != current_slot and highest_dynasty > 0:
-        previous_dynasty_head, previous_dynasty_locks = prepare_head_vote(
-            store, fg_frame, votes, support_votes, current_slot, highest_dynasty - 1
+    if store.blocks[head.root].slot != current_slot:
+        view_freeze_ms = (
+            compute_time_at_slot_ms(store.genesis_time_ms, current_slot - 1) + get_view_freeze_ms()
         )
-        if store.blocks[previous_dynasty_head.root].slot == current_slot:
-            head, locks = previous_dynasty_head, previous_dynasty_locks
+        earlier_store = replace(store, dynasty_cutoff_ms=view_freeze_ms)
+        _, dynasty = get_ac_snapshots_and_dynasty(store, current_slot - 1)
+        _, earlier_dynasty = get_ac_snapshots_and_dynasty(earlier_store, current_slot - 1)
+        if earlier_dynasty != dynasty:
+            earlier_head, earlier_locks = prepare_head_vote(
+                earlier_store, fg_frame, votes, support_votes, current_slot
+            )
+            if store.blocks[earlier_head.root].slot == current_slot:
+                head, locks = earlier_head, earlier_locks
 
     # Vote early only for a current-slot proposal
     is_proposal = store.blocks[head.root].slot == current_slot

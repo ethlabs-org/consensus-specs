@@ -119,6 +119,7 @@
     - [New `compute_snapshot_seat_count`](#new-compute_snapshot_seat_count)
     - [New `compute_ac_seat_count`](#new-compute_ac_seat_count)
     - [New `compute_ptc_seat_count`](#new-compute_ptc_seat_count)
+    - [New `get_dynasty_at_slot`](#new-get_dynasty_at_slot)
     - [New `get_head_vote_seat_count`](#new-get_head_vote_seat_count)
     - [New `get_dynasty_validator_weight`](#new-get_dynasty_validator_weight)
     - [New `get_departing_balance`](#new-get_departing_balance)
@@ -201,7 +202,9 @@ checks the target quorum.
 
 AC draws fresh balance-proportional seats every slot from two frozen balance
 snapshots. Each new dynasty switches `HEAD_VOTE_SEATS_PER_DYNASTY` seat indices
-to the newer snapshot. A block declares the previous slot's votes that its
+to the newer snapshot. Its committees start `DYNASTY_START_DELAY` slots after
+the block that enters it, so every slot has one dynasty and nodes hold that
+block before the slot. A block declares the previous slot's votes that its
 proposer holds, with one support bit per declaration. Fork choice merges those
 declarations with signed votes. For epoch settlement of pending builder
 payments, blocks also carry head vote aggregates with a credential for each
@@ -328,6 +331,7 @@ class FinalityRewardHistory(Vector[FinalityRewardSlot]):
 class Dynasty(Uint64):
     """
     A chain counter that advances when a block of the current dynasty is finalized.
+    The committees of a dynasty start ``DYNASTY_START_DELAY`` slots later.
     """
 ```
 
@@ -512,6 +516,7 @@ to `4 + 4 + 2 * (24 + 3) = 62`. PQ has no sync committee duties.
 | `TIMEOUT_DELAY_SLOTS`     | `SLOTS_PER_ROUND`   |
 | `FG_REWARD_WINDOW`        | `Slot(16)`          |
 | `PROPOSER_SNAPSHOT_DELAY` | `Epoch(2**3)` (= 8) |
+| `DYNASTY_START_DELAY`     | `SLOTS_PER_ROUND`   |
 | `EXIT_QUEUED_EPOCH`       | `Epoch(2**64 - 2)`  |
 
 `EXIT_QUEUED_EPOCH` is the exit epoch of a validator whose full departure is
@@ -2114,16 +2119,28 @@ def compute_ptc_seat_count(
     )
 ```
 
+#### New `get_dynasty_at_slot`
+
+Each slot has one dynasty: the state's own from `dynasty_start_slot` on, and the
+one before it for earlier slots. The first dynasty starts at the fork. The
+result is meaningful only from `previous_dynasty_start_slot` on, since the state
+does not record when older dynasties started.
+
+```python
+def get_dynasty_at_slot(state: BeaconState, slot: Slot) -> Dynasty:
+    if state.dynasty == 0 or slot >= state.dynasty_start_slot:
+        return state.dynasty
+    return Dynasty(state.dynasty - 1)
+```
+
 #### New `get_head_vote_seat_count`
 
-Validator duties use the voting head's post-state, including when the head is
-older than the duty. Block inclusion uses the including block's entering state.
-Seats count under the state's own dynasty or under the dynasty before it, so a
-vote cast or aggregated on a chain one dynasty behind stays eligible. A
-validator counts the larger of its two seat counts, never their sum. The first
-dynasty has no dynasty before it. A duty before the state's previous dynasty
-contributes no seats. Fork-choice tallies use the node's highest known dynasty
-instead.
+Seats count under the dynasty of the duty slot on the chain of `state`, see
+`get_dynasty_at_slot`. Block inclusion uses the including block's entering
+state. A duty before the start of the state's previous dynasty contributes no
+seats. Fork choice and the validator duty use the dynasty that the node's store
+gives the slot instead, which is the same one unless chains entered the dynasty
+in different slots.
 
 The draft uses the registered RANDAO tree. A proposer reveal also reveals the
 proposer's AC opening for that slot, and an AC vote reveals the voter's RANDAO
@@ -2144,15 +2161,8 @@ def get_head_vote_seat_count(
     if not is_valid_vrf_proof(state, validator_index, slot, proof):
         return Uint64(0)
 
-    current_dynasty_seat_count = compute_ac_seat_count(
-        state.ac_snapshots, state.dynasty, slot, validator_index, proof[0]
-    )
-    if state.dynasty == 0:
-        return current_dynasty_seat_count
-    previous_dynasty_seat_count = compute_ac_seat_count(
-        state.ac_snapshots, state.dynasty - 1, slot, validator_index, proof[0]
-    )
-    return max(current_dynasty_seat_count, previous_dynasty_seat_count)
+    dynasty = get_dynasty_at_slot(state, slot)
+    return compute_ac_seat_count(state.ac_snapshots, dynasty, slot, validator_index, proof[0])
 ```
 
 #### New `get_dynasty_validator_weight`
@@ -3069,16 +3079,13 @@ def process_attestation(state: BeaconState, attestation: Attestation) -> None:
 
 *Note*: The beacon state credits a distinct voter for the canonical block of the
 duty slot until the payment reaches its target. The epoch window matches the two
-epochs of payment participation kept in state. A vote must also belong to the
-current or previous dynasty of the including block's entering state. Operations
-run before dynasty advancement, so an entry block may include a duty from the
-dynasty it makes ineligible for subsequent blocks. With a dynasty advance every
-two slots, this gives votes three or four slots for inclusion, depending on the
-duty slot. Each voter must win seats under the entering state's dynasty or the
-dynasty before it, see `get_head_vote_seat_count`. `process_stark` verifies the
-XMSS signatures; this operation checks the raw VRF Merkle openings. Every
-eligible voter can count once toward payment regardless of which seat indices
-they hold.
+epochs of payment participation kept in state. A vote's slot must also be at or
+after the start of the entering state's previous dynasty. Operations run before
+dynasty advancement, so the block that enters a dynasty may include a duty that
+subsequent blocks cannot. Each voter must win seats under the dynasty of the
+vote's slot, see `get_head_vote_seat_count`. `process_stark` verifies the XMSS
+signatures; this operation checks the raw VRF Merkle openings. Every eligible
+voter can count once toward payment regardless of which seat indices they hold.
 
 ```python
 def process_head_vote(state: BeaconState, vote: HeadVote) -> None:
@@ -3424,11 +3431,14 @@ The validator set changes only at a dynasty switch: the weights of the dynasty
 rotate, the next AC snapshot is captured on entry to the last dynasty of a
 cycle, and departures that no weights still able to count include are released.
 
+The block that enters a dynasty records the slot from which the dynasty's
+committees are used, `DYNASTY_START_DELAY` slots after its own.
+
 ```python
 def advance_dynasty(state: BeaconState) -> None:
     state.dynasty += 1
     state.previous_dynasty_start_slot = state.dynasty_start_slot
-    state.dynasty_start_slot = state.slot
+    state.dynasty_start_slot = state.slot + DYNASTY_START_DELAY
     update_dynasty_weights(state)
     if is_last_ac_snapshot_dynasty(state.dynasty):
         update_ac_snapshots(state)
@@ -3599,16 +3609,24 @@ def update_ac_snapshots(state: BeaconState) -> None:
 
 ##### New `is_dynasty_ready_to_advance`
 
+A dynasty is entered only after the current one has started, so at most one
+dynasty waits to start and each slot has the state's dynasty or the one before.
 Rollover requires a finalized block from after the next descriptor's seal. It
 also waits until the newer snapshot of the cycle selects proposers, so after
 rollover the cycle's own snapshot is never newer than the proposer snapshot of a
-chain that has not rolled over. Heights can advance while the last dynasty
-waits.
+chain that has not rolled over. Heights can advance while a dynasty waits.
 
 ```python
 def is_dynasty_ready_to_advance(state: BeaconState) -> bool:
-    # A finalized block at or after the entry slot belongs to this dynasty.
-    if state.finalized_checkpoint.height == 0 or state.finalized_slot < state.dynasty_start_slot:
+    if state.slot <= state.dynasty_start_slot:
+        return False
+
+    # A finalized block at or after the entry slot belongs to this dynasty. The
+    # first dynasty was entered at the fork, where it also started.
+    start_delay = DYNASTY_START_DELAY if state.dynasty > 0 else Slot(0)
+    if state.finalized_checkpoint.height == 0:
+        return False
+    if state.finalized_slot + start_delay < state.dynasty_start_slot:
         return False
 
     if is_last_ac_snapshot_dynasty(state.dynasty):
