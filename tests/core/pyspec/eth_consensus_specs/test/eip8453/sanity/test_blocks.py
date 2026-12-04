@@ -68,7 +68,7 @@ def test_full_target_vote_justifies_height(spec, state):
     # Every active validator voted for the target, so the block justifies it
     # and opens the next height, with the block as its target
     assert state.justified_checkpoint == target
-    assert [pending.checkpoint for pending in state.pending_finality] == [target]
+    assert state.pending_finality.checkpoint == target
     assert state.target_checkpoint.height == target.height + 1
     assert state.target_slot == block.slot
     assert state.previous_target_checkpoint == target

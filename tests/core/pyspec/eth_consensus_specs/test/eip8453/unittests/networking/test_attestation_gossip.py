@@ -150,15 +150,11 @@ def with_previous_target(spec, state):
     pending = spec.HeightCheckpoint(height=1, root=spec.Root(b"\x07" * 32))
     state.previous_target_checkpoint = previous
     state.target_checkpoint.height = spec.Height(3)
-    state.pending_finality = spec.PendingFinalities(
-        data=[
-            spec.PendingFinality(
-                checkpoint=pending,
-                participation=spec.HeightParticipation(
-                    data=[spec.Boolean(value=False)] * len(state.validators)
-                ),
-            )
-        ]
+    state.pending_finality = spec.PendingFinality(
+        checkpoint=pending,
+        participation=spec.HeightParticipation(
+            data=[spec.Boolean(value=False)] * len(state.validators)
+        ),
     )
     return previous, pending
 
@@ -191,6 +187,18 @@ def test_previous_target_without_pending_pair_is_ignored(spec, state, monkeypatc
     with pytest.raises(spec.GossipIgnore, match="no pending finality pair"):
         validate(spec, monkeypatch, store, sign(spec, state, data), head, seen=seen)
     assert len(seen.attestation_validator_previous_targets) == 0
+
+
+def test_empty_finality_pair_without_pending_justification_is_ignored(spec, state, monkeypatch):
+    previous, _ = with_previous_target(spec, state)
+    state.pending_finality = spec.PendingFinality.empty()
+    head = spec.Root(b"\x01" * 32)
+    store = make_store(spec, head, state)
+    data = spec.AttestationData(
+        target=previous, timeout=False, finality=spec.HeightCheckpoint.empty()
+    )
+    with pytest.raises(spec.GossipIgnore, match="no pending finality pair"):
+        validate(spec, monkeypatch, store, sign(spec, state, data), head)
 
 
 @pytest.mark.parametrize("previous_first", [True, False])

@@ -21,14 +21,12 @@ def checkpoint(spec, height, root_byte):
     return spec.HeightCheckpoint(height=height, root=spec.Root(bytes([root_byte]) * 32))
 
 
-def entry_state(spec, height, justified=None, pending=()):
+def entry_state(spec, height, justified=None, pending=None):
     """The state in which a chain entered ``height``."""
     return spec.BeaconState(
         target_checkpoint=spec.HeightCheckpoint(height=height),
         justified_checkpoint=justified or spec.HeightCheckpoint(),
-        pending_finality=spec.PendingFinalities(
-            data=[spec.PendingFinality(checkpoint=c) for c in pending]
-        ),
+        pending_finality=spec.PendingFinality(checkpoint=pending or spec.HeightCheckpoint()),
     )
 
 
@@ -96,12 +94,12 @@ def test_finality_lock_allows_same_root_and_rejects_distinct_root(spec, record):
     # A pending justification at the locked height is offered only for the
     # locked root
     data = spec.get_finality_attestation_data(
-        record, next_target, entry_state(spec, 3, locked, pending=[locked])
+        record, next_target, entry_state(spec, 3, locked, pending=locked)
     )
     assert data is not None
     assert data.finality == locked
     data = spec.get_finality_attestation_data(
-        record, next_target, entry_state(spec, 3, conflicting, pending=[conflicting])
+        record, next_target, entry_state(spec, 3, conflicting, pending=conflicting)
     )
     assert data is not None
     assert data.finality == empty
@@ -130,11 +128,11 @@ def test_finality_pair_comes_from_entry_state(spec, record):
     assert spec.get_finality_vote(record, entry) == newer
 
     # Otherwise the pending justification is offered when the record permits it
-    entry = entry_state(spec, 5, blocked, pending=[older])
+    entry = entry_state(spec, 5, blocked, pending=older)
     assert spec.get_finality_vote(record, entry) == older
-    entry = entry_state(spec, 5, blocked, pending=[newer])
+    entry = entry_state(spec, 5, blocked, pending=newer)
     assert spec.get_finality_vote(record, entry) == newer
-    entry = entry_state(spec, 5, blocked, pending=[blocked])
+    entry = entry_state(spec, 5, blocked, pending=blocked)
     assert spec.get_finality_vote(record, entry) == empty
     assert spec.get_finality_vote(record, entry_state(spec, 1)) == empty
 

@@ -22,7 +22,6 @@
   - [New `HeadVotes`](#new-headvotes)
   - [New `Height`](#new-height)
   - [New `HeightParticipation`](#new-heightparticipation)
-  - [New `PendingFinalities`](#new-pendingfinalities)
   - [New `Round`](#new-round)
   - [New `RoundParticipation`](#new-roundparticipation)
 - [Constants](#constants)
@@ -75,6 +74,7 @@
   - [Predicates](#predicates)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
     - [New `is_well_formed_attestation_data`](#new-is_well_formed_attestation_data)
+    - [New `has_pending_finality`](#new-has_pending_finality)
     - [New `is_valid_attestation_data`](#new-is_valid_attestation_data)
     - [New `is_previous_target_attestation_data`](#new-is_previous_target_attestation_data)
     - [New `is_double_target_vote`](#new-is_double_target_vote)
@@ -394,18 +394,6 @@ class HeightParticipation(ProgressiveList[Boolean]):
     """
 ```
 
-### New `PendingFinalities`
-
-```python
-class PendingFinalities(List[PendingFinality]):
-    """
-    The newest justifications on the chain that are not yet finalized, in
-    increasing order of height.
-    """
-
-    LIMIT = PENDING_FINALITY_WINDOW
-```
-
 ### New `Round`
 
 ```python
@@ -484,18 +472,9 @@ to `4 + 4 + 2 * (24 + 3) = 62`. PQ has no sync committee duties.
 
 ### Finality gadget
 
-| Name                      | Value                   |
-| ------------------------- | ----------------------- |
-| `PENDING_FINALITY_WINDOW` | `Uint64(2**0)` (= 1)    |
-| `DEEP_FG_SOURCE_SLOTS`    | `Slot(2**10)` (= 1,024) |
-
-*Note*: The state keeps only the newest pending justification. The FG client
-reads its finality pair from the pending justification of the state in which its
-source entered the height, and offers it when its signing record permits. A
-justification replaces a pending one only after a timeout height, and finalizing
-the newer one finalizes the older. No safety or liveness argument reads an older
-pending justification, matching the Lean model's window `K_W = 1`
-([`FG/State.lean`](https://github.com/ethlabs-org/verified-consensus/blob/d6f8439f494d69d6d52c36c2a91ecd5004e54fe4/ConsensusLean/Instances/Goldilocks/Spec/FG/State.lean#L44-L45)).
+| Name                   | Value                   |
+| ---------------------- | ----------------------- |
+| `DEEP_FG_SOURCE_SLOTS` | `Slot(2**10)` (= 1,024) |
 
 *Note*: The mainnet value of `DEEP_FG_SOURCE_SLOTS` is experimental. It is not a
 certified production healing bound for PQ.
@@ -767,7 +746,7 @@ class BeaconState(ProgressiveContainer):
     # [New in EIP8453]
     progress_participation: HeightParticipation
     # [New in EIP8453]
-    pending_finality: PendingFinalities
+    pending_finality: PendingFinality
     # [New in EIP8453]
     head_vote_participation: HeadVoteParticipation
     # [New in EIP8453]
@@ -852,6 +831,13 @@ class FinalityRewardSlot(Container):
 ```
 
 #### `PendingFinality`
+
+The state keeps only the newest justification that is not yet finalized. A
+justification replaces a pending one only after a timeout height, and finalizing
+it also finalizes the one it replaced. No safety or liveness argument reads an
+older pending justification, matching the Lean model's window `K_W = 1`
+([`FG/State.lean`](https://github.com/ethlabs-org/verified-consensus/blob/d6f8439f494d69d6d52c36c2a91ecd5004e54fe4/ConsensusLean/Instances/Goldilocks/Spec/FG/State.lean#L44-L45)).
+`PendingFinality.empty()`, with height 0, stands for no pending justification.
 
 ```python
 class PendingFinality(Container):
@@ -1224,6 +1210,16 @@ def is_well_formed_attestation_data(data: AttestationData) -> bool:
     return data.finality.root != Root() and data.finality.height < data.target.height
 ```
 
+#### New `has_pending_finality`
+
+```python
+def has_pending_finality(state: BeaconState) -> bool:
+    """
+    Check if ``state`` holds a justification that is not yet finalized.
+    """
+    return state.pending_finality.checkpoint.height > 0
+```
+
 #### New `is_valid_attestation_data`
 
 ```python
@@ -1235,8 +1231,10 @@ def is_valid_attestation_data(state: BeaconState, data: AttestationData) -> bool
     if data.target == state.target_checkpoint:
         return True
     # A vote for the previous target counts only through a pending finality pair
-    return is_previous_target_attestation_data(state, data) and any(
-        pending.checkpoint == data.finality for pending in state.pending_finality
+    return (
+        is_previous_target_attestation_data(state, data)
+        and has_pending_finality(state)
+        and state.pending_finality.checkpoint == data.finality
     )
 ```
 
@@ -2632,12 +2630,13 @@ def process_attestation(state: BeaconState, attestation: Attestation) -> None:
     assert live or recorded
     if not live:
         return
+    pending = state.pending_finality
+    credits_finality = has_pending_finality(state) and pending.checkpoint == data.finality
     for index in indices:
         if not is_active_validator(state.validators[index], get_current_epoch(state)):
             continue
-        for pending in state.pending_finality:
-            if pending.checkpoint == data.finality:
-                pending.participation[index] = Boolean(True)
+        if credits_finality:
+            pending.participation[index] = Boolean(True)
         if data.target == state.target_checkpoint:
             state.progress_participation[index] = Boolean(True)
             if not data.timeout:
@@ -2770,8 +2769,8 @@ def add_validator_to_registry(
     # [New in EIP8453]
     set_or_append_list(state.progress_participation, index, Boolean(False))
     # [New in EIP8453]
-    for pending in state.pending_finality:
-        set_or_append_list(pending.participation, index, Boolean(False))
+    if has_pending_finality(state):
+        set_or_append_list(state.pending_finality.participation, index, Boolean(False))
 ```
 
 #### Height events
@@ -2799,33 +2798,23 @@ dynasty check runs only when a height opens.
 
 ```python
 def process_height_events(state: BeaconState) -> None:
-    # Finalize the highest pending justification with a quorum
-    for pending in state.pending_finality:
-        if has_quorum(state, pending.participation):
-            state.finalized_checkpoint = pending.checkpoint
-            state.finalized_slot = pending.slot
-    state.pending_finality = PendingFinalities(
-        data=[
-            pending
-            for pending in state.pending_finality
-            if pending.checkpoint.height > state.finalized_checkpoint.height
-        ]
-    )
+    # Finalize the pending justification with a quorum
+    pending = state.pending_finality
+    if has_pending_finality(state) and has_quorum(state, pending.participation):
+        state.finalized_checkpoint = pending.checkpoint
+        state.finalized_slot = pending.slot
+        state.pending_finality = PendingFinality.empty()
 
     if has_quorum(state, state.target_participation) and (
         not is_previous_height_justified(state)
         or state.finalized_checkpoint.height == state.justified_checkpoint.height
     ):
         state.justified_checkpoint = state.target_checkpoint
-        # Keep only the newest pending justification
-        if len(state.pending_finality) == PENDING_FINALITY_WINDOW:
-            state.pending_finality = state.pending_finality[1:]
-        state.pending_finality.append(
-            PendingFinality(
-                checkpoint=state.target_checkpoint,
-                slot=state.target_slot,
-                participation=HeightParticipation(data=[Boolean(False)] * len(state.validators)),
-            )
+        # The new justification replaces any pending one
+        state.pending_finality = PendingFinality(
+            checkpoint=state.target_checkpoint,
+            slot=state.target_slot,
+            participation=HeightParticipation(data=[Boolean(False)] * len(state.validators)),
         )
     elif not (
         has_quorum(state, state.progress_participation)

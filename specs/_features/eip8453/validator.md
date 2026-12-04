@@ -482,14 +482,14 @@ def get_finality_vote(record: FinalitySigningRecord, entry_state: BeaconState) -
         if is_finality_pair_permitted(record, justified):
             return justified.copy()
         return HeightCheckpoint.empty()
-    for pending in reversed(entry_state.pending_finality):
-        if is_finality_pair_permitted(record, pending.checkpoint):
-            return pending.checkpoint.copy()
+    pending = entry_state.pending_finality
+    if has_pending_finality(entry_state) and is_finality_pair_permitted(record, pending.checkpoint):
+        return pending.checkpoint.copy()
     return HeightCheckpoint.empty()
 ```
 
-*Note*: Every pending justification of `entry_state` and its justified
-checkpoint are below the height of `target`.
+*Note*: The pending justification of `entry_state` and its justified checkpoint
+are below the height of `target`.
 
 ##### Height pair
 

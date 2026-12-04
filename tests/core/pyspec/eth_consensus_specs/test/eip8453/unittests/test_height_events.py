@@ -35,15 +35,11 @@ def state_at(spec, height, justified_height, finalized_height, slot_offset=0):
     state.slot += slot_offset
     state.justified_checkpoint = checkpoint(spec, justified_height, justified_height)
     state.finalized_checkpoint = checkpoint(spec, finalized_height, finalized_height)
-    state.pending_finality = spec.PendingFinalities(
-        data=[
-            spec.PendingFinality(
-                checkpoint=checkpoint(spec, h, h),
-                participation=spec.HeightParticipation(data=[no] * count),
-            )
-            for h in range(finalized_height + 1, justified_height + 1)
-        ]
-    )
+    if justified_height > finalized_height:
+        state.pending_finality = spec.PendingFinality(
+            checkpoint=checkpoint(spec, justified_height, justified_height),
+            participation=spec.HeightParticipation(data=[no] * count),
+        )
     state.target_participation = spec.HeightParticipation(data=[yes] * count)
     state.progress_participation = spec.HeightParticipation(data=[yes] * count)
     return state
@@ -99,7 +95,7 @@ def test_target_quorum_waits_for_justified_predecessor(
     spec.process_height_events(state)
     if justifies:
         assert state.justified_checkpoint == checkpoint(spec, 3, 3)
-        assert state.pending_finality[-1].checkpoint == checkpoint(spec, 3, 3)
+        assert state.pending_finality.checkpoint == checkpoint(spec, 3, 3)
         assert state.target_checkpoint.height == 4
     else:
         # Before the timeout delay the height does not move
@@ -117,7 +113,7 @@ def test_blocked_quorum_falls_through_to_timeout(spec, shortfall):
     state.finalized_slot = spec.Slot(1)
     spec.process_height_events(state)
     assert state.justified_checkpoint == checkpoint(spec, 2, 2)
-    assert [p.checkpoint for p in state.pending_finality] == [checkpoint(spec, 2, 2)]
+    assert state.pending_finality.checkpoint == checkpoint(spec, 2, 2)
     if shortfall:
         assert state.target_checkpoint.height == 3
         assert state.dynasty == 0
@@ -132,7 +128,7 @@ def test_predecessor_finalized_in_the_same_event_opens_the_gate(spec):
     # Height 2 is justified and not finalized when the event starts; its
     # finality quorum, the target quorum of height 3 and the timeout all hold
     state = state_at(spec, 3, 2, 1, slot_offset=spec.TIMEOUT_DELAY_SLOTS)
-    state.pending_finality[0].participation = spec.HeightParticipation(
+    state.pending_finality.participation = spec.HeightParticipation(
         data=[spec.Boolean(value=True)] * len(state.validators)
     )
     spec.process_height_events(state)
@@ -140,7 +136,7 @@ def test_predecessor_finalized_in_the_same_event_opens_the_gate(spec):
     # the quorum would be blocked and the height would only time out
     assert state.finalized_checkpoint == checkpoint(spec, 2, 2)
     assert state.justified_checkpoint == checkpoint(spec, 3, 3)
-    assert [p.checkpoint for p in state.pending_finality] == [checkpoint(spec, 3, 3)]
+    assert state.pending_finality.checkpoint == checkpoint(spec, 3, 3)
     assert state.target_checkpoint.height == 4
 
 
@@ -153,35 +149,33 @@ def test_pending_finality_retains_newest_justification(spec):
     )
     state.inactivity_scores.append(0)
     state.progress_participation = spec.HeightParticipation(data=[spec.Boolean(value=False)])
-    assert spec.PENDING_FINALITY_WINDOW == 1
-    assert spec.PendingFinalities.LIMIT == 1
-
     # Each justified height follows a height that timed out, so the gate lets
     # it justify while the older justification is not finalized, and replaces it
-    for height, retained in [(1, [1]), (3, [3]), (5, [5])]:
+    for height in [1, 3, 5]:
         state.target_checkpoint = spec.HeightCheckpoint(
             height=height, root=spec.Root(bytes([height]) * 32)
         )
         state.target_slot = spec.Slot(height)
         state.target_participation = spec.HeightParticipation(data=[spec.Boolean(value=True)])
         spec.process_height_events(state)
-        assert [int(item.checkpoint.height) for item in state.pending_finality] == retained
+        assert state.pending_finality.checkpoint.height == height
         assert state.justified_checkpoint.height == height
         assert state.target_checkpoint.height == height + 1
         assert state.finalized_checkpoint.height == 0
 
-    # Finalizing the retained entry empties the list.
-    state.pending_finality[0].participation[0] = spec.Boolean(value=True)
+    # Finalizing the pending justification clears it.
+    state.pending_finality.participation[0] = spec.Boolean(value=True)
     spec.process_height_events(state)
     assert state.finalized_checkpoint.height == 5
     assert state.finalized_slot == 5
     assert state.dynasty == 0
-    assert len(state.pending_finality) == 0
+    assert state.pending_finality == spec.PendingFinality.empty()
+    assert not spec.has_pending_finality(state)
 
     state.target_checkpoint = spec.HeightCheckpoint(height=7, root=spec.Root(b"\x07" * 32))
     state.target_participation[0] = spec.Boolean(value=True)
     spec.process_height_events(state)
-    assert [int(item.checkpoint.height) for item in state.pending_finality] == [7]
+    assert state.pending_finality.checkpoint.height == 7
     assert state.finalized_checkpoint.height == 5
 
 

@@ -264,8 +264,8 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     state.justified_checkpoint = checkpoint
     state.target_checkpoint = spec.HeightCheckpoint(height=3, root=spec.Root(b"\x03" * 32))
     state.target_participation = quorum
-    state.pending_finality.append(
-        spec.PendingFinality(checkpoint=checkpoint, slot=slot + 2, participation=quorum)
+    state.pending_finality = spec.PendingFinality(
+        checkpoint=checkpoint, slot=slot + 2, participation=quorum
     )
     block = build_empty_block(spec, state)
     block.body.head_votes.append(aggregate)
@@ -273,7 +273,7 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
 
     # Finalizing an older dynasty leaves the snapshot boundary unchanged.
     older_finality = state.copy()
-    older_finality.pending_finality[0].slot = slot + 1
+    older_finality.pending_finality.slot = slot + 1
     spec.process_block(older_finality, block)
     assert older_finality.target_checkpoint.height == 4
     assert older_finality.dynasty == cycle_length

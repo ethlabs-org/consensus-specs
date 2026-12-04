@@ -987,7 +987,8 @@ def validate_attestation_gossip(
     else:
         # [IGNORE] The finality pair of an attestation for the previous target
         # names a pending justification of the head state
-        if not any(pending.checkpoint == data.finality for pending in state.pending_finality):
+        pending = state.pending_finality
+        if not has_pending_finality(state) or pending.checkpoint != data.finality:
             raise GossipIgnore("previous-target attestation has no pending finality pair")
         # [IGNORE] No other valid attestation for the previous target seen for
         # this validator; it never takes the round of an attestation for the

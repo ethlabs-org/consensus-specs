@@ -2,8 +2,6 @@
 
 # Finality gadget
 # ---------------------------------------------------------------
-# 2**0 (= 1)
-PENDING_FINALITY_WINDOW: 1
 # [customized] 2**4 (= 16)
 DEEP_FG_SOURCE_SLOTS: 16
 

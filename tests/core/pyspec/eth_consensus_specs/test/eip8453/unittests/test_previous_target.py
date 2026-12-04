@@ -41,13 +41,9 @@ def state(spec):
     state.target_checkpoint = checkpoint(spec, 3, 3)
     state.target_slot = spec.Slot(spec.SLOTS_PER_EPOCH)
     state.justified_checkpoint = checkpoint(spec, 1, 1)
-    state.pending_finality = spec.PendingFinalities(
-        data=[
-            spec.PendingFinality(
-                checkpoint=checkpoint(spec, 1, 1),
-                participation=spec.HeightParticipation(data=[no] * count),
-            )
-        ]
+    state.pending_finality = spec.PendingFinality(
+        checkpoint=checkpoint(spec, 1, 1),
+        participation=spec.HeightParticipation(data=[no] * count),
     )
     return state
 
@@ -66,7 +62,7 @@ def test_upgrade_has_no_previous_target(spec):
     assert state.target_checkpoint == spec.HeightCheckpoint(
         height=1, root=pre.latest_block_header.hash_tree_root()
     )
-    assert not state.pending_finality
+    assert not spec.has_pending_finality(state)
     assert state.dynasty == 0
     assert state.dynasty_start_slot == state.previous_dynasty_start_slot == pre.slot
     assert state.ac_snapshots[0] == state.ac_snapshots[1]
@@ -95,7 +91,7 @@ def test_previous_target_counts_only_for_pending_finality(spec, state):
     spec.process_attestation(state, full_attestation(spec, state, data))
     signers = spec.get_attesting_indices(state, full_attestation(spec, state, data))
     assert len(signers) > 0
-    assert all(state.pending_finality[0].participation[i] for i in signers)
+    assert all(state.pending_finality.participation[i] for i in signers)
     # No progress, target, flag or balance change
     assert state.progress_participation == before.progress_participation
     assert state.target_participation == before.target_participation
@@ -120,6 +116,21 @@ def test_previous_target_with_pending_pair_is_valid(spec, state):
 def test_previous_target_without_pending_pair_is_invalid(spec, state, finality):
     data = spec.AttestationData(
         target=state.previous_target_checkpoint, timeout=False, finality=finality(spec)
+    )
+    assert spec.is_well_formed_attestation_data(data)
+    assert not spec.is_valid_attestation_data(state, data)
+    with pytest.raises(AssertionError):
+        spec.process_attestation(state, full_attestation(spec, state, data))
+
+
+def test_empty_finality_pair_without_pending_justification_is_invalid(spec, state):
+    # With no pending justification, an empty finality pair must not match the
+    # empty pending entry
+    state.pending_finality = spec.PendingFinality.empty()
+    data = spec.AttestationData(
+        target=state.previous_target_checkpoint,
+        timeout=False,
+        finality=spec.HeightCheckpoint.empty(),
     )
     assert spec.is_well_formed_attestation_data(data)
     assert not spec.is_valid_attestation_data(state, data)
@@ -214,7 +225,7 @@ def apply_rows(spec, state, first_duty_slot, previous_first):
         assert spec.has_flag(state.rewarded_flags[index], spec.FINALITY_FLAG_INDEX) == (
             index in eligible
         )
-        assert state.pending_finality[0].participation[index]
+        assert state.pending_finality.participation[index]
     return state.balances[proposer] - before
 
 
