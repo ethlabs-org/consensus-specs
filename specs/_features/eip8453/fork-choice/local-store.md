@@ -455,8 +455,8 @@ def on_payload_attestation_message(
     assert is_valid_ptc_vrf_proof(state, ptc_message.validator_index, data.slot, ptc_message.proof)
 
     # [Modified in EIP8453]
-    # Check that the attester has a PTC seat in the node's highest dynasty or
-    # the one before
+    # Check that the attester has a PTC seat in the node's highest dynasty, the
+    # one before or the one after
     vote = get_ptc_vote_from_message(ptc_message)
     dynasty_state = get_ac_dynasty_state(store)
     if not has_ptc_seat(dynasty_state.ac_snapshots, dynasty_state.dynasty, vote):
@@ -479,7 +479,7 @@ def on_payload_attestation_message(
 vote's own slot, not its head's, must be the current slot or the one before; a
 vote for the next slot waits for that slot. Registrations are final before use,
 so the finalized state checks the opening and the signature, and the seat is
-checked in the node's highest dynasty or the one before, see
+checked in the node's highest dynasty, the one before or the one after, see
 [`has_ac_seat`](./available-chain.md#new-has_ac_seat). The vote counts toward
 participation and equivocation at once, and toward support only once its head
 resolves, see

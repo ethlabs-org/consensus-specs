@@ -1651,6 +1651,123 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     assert spec.get_ac_vote_head(store) is not None
 
 
+@pytest.mark.parametrize(
+    ("dynasty", "seated_dynasty", "admitted"),
+    [
+        (5, 3, False),
+        (5, 4, True),
+        (5, 5, True),
+        (5, 6, True),
+        (5, 7, False),
+        # The first dynasty has none before it
+        (0, 0, True),
+        (0, 1, True),
+        (0, 2, False),
+    ],
+)
+def test_admission_takes_the_highest_dynasty_and_its_neighbours(
+    spec, monkeypatch, dynasty, seated_dynasty, admitted
+):
+    def seat_count(snapshots, seat_dynasty, slot, validator_index, secret):
+        return spec.Uint64(1 if seat_dynasty == seated_dynasty else 0)
+
+    monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
+    monkeypatch.setattr(spec, "compute_ptc_seat_count", seat_count)
+    snapshots = spec.ACSnapshots()
+    head_vote = spec.ACVote(
+        slot=spec.Slot(10),
+        pubkey=spec.XMSSPubkey(),
+        supported_node=spec.ForkChoiceNode(
+            root=spec.Root(), payload_status=spec.PAYLOAD_STATUS_EMPTY
+        ),
+        validator_index=spec.ValidatorIndex(0),
+        secret=spec.Bytes32(),
+    )
+    ptc_vote = spec.PTCVote(
+        slot=spec.Slot(10),
+        validator_index=spec.ValidatorIndex(0),
+        beacon_block_root=spec.Root(),
+        payload_present=spec.Boolean(value=True),
+        blob_data_available=spec.Boolean(value=True),
+        secret=spec.Bytes32(),
+    )
+    assert spec.has_ac_seat(snapshots, spec.Dynasty(dynasty), head_vote) == admitted
+    assert spec.has_ptc_seat(snapshots, spec.Dynasty(dynasty), ptc_vote) == admitted
+
+
+@pytest.mark.parametrize("rollover", [False, True])
+def test_vote_of_the_next_dynasty_is_held_until_its_block_arrives(
+    spec, tree, monkeypatch, rollover
+):
+    # Four dynasties per cycle. The node's highest dynasty is the first of a
+    # cycle, or the last one, whose successor reads only the newer snapshot.
+    size = spec.HEAD_VOTE_COMMITTEE_SIZE
+    monkeypatch.setattr(spec, "HEAD_VOTE_SEATS_PER_DYNASTY", size // 4)
+    monkeypatch.setattr(spec, "AC_SNAPSHOT_CYCLE_LENGTH", spec.Uint64(4))
+    store, nodes = tree
+    store.time_ms = at_slot(spec, 11) + spec.get_head_vote_due_ms() + 1
+    slot = spec.Slot(10)
+    dynasty = spec.Dynasty(3 if rollover else 0)
+    voter = spec.ValidatorIndex(0)
+    proof = spec.VRFProof(data=get_vrf_proof(0, slot))
+
+    def seat_counts(snapshots):
+        return [
+            spec.compute_ac_seat_count(snapshots, spec.Dynasty(d), slot, voter, proof[0])
+            for d in range(max(dynasty, 1) - 1, dynasty + 2)
+        ]
+
+    # The voter holds one ticket of the newer snapshot and none of the older.
+    # Search for a seed that puts the ticket on a seat index that only the next
+    # dynasty reads from the newer snapshot.
+    snapshots = spec.ACSnapshots()
+    snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=[0, 1]))
+    for seed in range(64):
+        snapshots[1] = spec.ACSnapshot(
+            weights=spec.ACWeights(data=[1, int(size) - 1]),
+            seed=spec.Bytes32(seed.to_bytes(32, "little")),
+        )
+        counts = seat_counts(snapshots)
+        if counts[-1] > 0 and sum(counts) == counts[-1]:
+            break
+    assert counts[-1] == 1
+    assert sum(counts) == 1
+    for state in store.block_states.values():
+        add_elected_validator(spec, state)
+        state.ac_snapshots = snapshots
+        state.dynasty = dynasty
+
+    data = spec.HeadVoteData(
+        slot=slot, beacon_block_root=nodes["B"].root, payload_status=spec.PAYLOAD_STATUS_EMPTY
+    )
+    finalized_state = store.block_states[nodes["F"].root]
+    message = spec.HeadVoteMessage(
+        validator_index=voter,
+        data=data,
+        proof=proof,
+        signature=spec.get_head_vote_signature(finalized_state, data, 1),
+    )
+    # The node admits and keeps the vote, which has no seats under its dynasty
+    seen = SimpleNamespace(head_vote_validator_slots={})
+    spec.validate_head_vote_gossip(seen, store, message, store.time_ms)
+    spec.on_head_vote_message(store, message)
+    votes = set(store.head_votes[slot])
+    assert len(votes) == 1
+    assert spec.get_ac_snapshots_and_dynasty(store, slot)[1] == dynasty
+    assert spec.count_head_vote_seats(store, votes, slot) == 0
+
+    def transition(post, signed, validate_result):
+        post.dynasty = spec.Dynasty(dynasty + 1)
+        post.dynasty_start_slot = signed.message.slot
+
+    monkeypatch.setattr(spec, "state_transition", transition)
+    # A block of the next dynasty, which has started by the vote's slot, arrives
+    block = spec.BeaconBlock(slot=slot, parent_root=nodes["A"].root)
+    spec.on_block(store, spec.SignedBeaconBlock(message=block))
+    assert spec.get_ac_snapshots_and_dynasty(store, slot)[1] == dynasty + 1
+    assert spec.count_head_vote_seats(store, votes, slot) == 1
+
+
 def test_admitted_vote_is_reweighed_when_dynasty_of_its_slot_advances(spec, tree, monkeypatch):
     store, nodes = tree
     store.time_ms = at_slot(spec, 11) + spec.get_head_vote_due_ms() + 1

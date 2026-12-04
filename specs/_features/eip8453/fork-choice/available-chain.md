@@ -241,33 +241,38 @@ def get_ac_snapshots_and_dynasty(store: Store, slot: Slot) -> tuple[ACSnapshots,
 
 ### New `has_ac_seat`
 
-Check the lotteries of the node's highest dynasty and the one before for a vote
-from a signed message, which has one opening. Tallies count a vote only under
-the dynasty of its slot, so a vote admitted under the other one can propagate
-without contributing. The dynasty before is admitted for the voter's second
-walk, see [`get_ac_vote_head`](../fork-choice.md#new-get_ac_vote_head).
+Check the lotteries of the node's highest dynasty, the one before and the one
+after for a vote from a signed message, which has one opening. Tallies count a
+vote only under the dynasty of its slot, so a vote admitted under another one
+can propagate without contributing.
 
-*Note*: A vote that arrives before the block that raises the node's dynasty is
-ignored if it has seats only under the new dynasty. Like a vote for an unknown
-head, it is assumed to be received or checked again once that block is known.
-How is left to implementations. Such a vote exists only when the block reaches
-the node after the dynasty has started. The voter's second walk can likewise
-miss votes of the dynasty two below the highest. This too needs a block that
-reaches the node after its dynasty has started.
+- The dynasty before is admitted for the voter's second walk, see
+  [`get_ac_vote_head`](../fork-choice.md#new-get_ac_vote_head).
+- The dynasty after is admitted for a vote that arrives before the block that
+  raises the node's dynasty. The node holds the vote when that block arrives,
+  and counts it then. Such a vote exists only when the block reaches the node
+  after the dynasty has started.
+
+The snapshots of the highest dynasty also hold the draws of the dynasty after
+it. Within a cycle, the next dynasty reads the same two snapshots. After the
+last dynasty of a cycle, the next one draws every seat from the newer of the
+two, which a node at the last dynasty already holds.
+
+*Note*: The voter's second walk can miss votes of the dynasty two below the
+highest. This needs a block that reaches the node after its dynasty has started.
 
 ```python
 def has_ac_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: ACVote) -> bool:
-    current_dynasty_seat_count = compute_ac_seat_count(
-        snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
-    )
-    if current_dynasty_seat_count > 0:
-        return True
-    if dynasty == 0:
-        return False
-    previous_dynasty_seat_count = compute_ac_seat_count(
-        snapshots, dynasty - 1, vote.slot, vote.validator_index, vote.secret
-    )
-    return previous_dynasty_seat_count > 0
+    admitted_dynasties = [dynasty, Dynasty(dynasty + 1)]
+    if dynasty > 0:
+        admitted_dynasties.append(Dynasty(dynasty - 1))
+    for admitted_dynasty in admitted_dynasties:
+        seat_count = compute_ac_seat_count(
+            snapshots, admitted_dynasty, vote.slot, vote.validator_index, vote.secret
+        )
+        if seat_count > 0:
+            return True
+    return False
 ```
 
 ### New `record_head_vote`
@@ -317,22 +322,21 @@ def get_ptc_vote_from_message(message: PayloadAttestationMessage) -> PTCVote:
 
 ### New `has_ptc_seat`
 
-Check the PTC lotteries of the node's highest dynasty and the one before, as
-[`has_ac_seat`](#new-has_ac_seat) does for head votes.
+Check the PTC lotteries of the node's highest dynasty, the one before and the
+one after, as [`has_ac_seat`](#new-has_ac_seat) does for head votes.
 
 ```python
 def has_ptc_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: PTCVote) -> bool:
-    current_dynasty_seat_count = compute_ptc_seat_count(
-        snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
-    )
-    if current_dynasty_seat_count > 0:
-        return True
-    if dynasty == 0:
-        return False
-    previous_dynasty_seat_count = compute_ptc_seat_count(
-        snapshots, dynasty - 1, vote.slot, vote.validator_index, vote.secret
-    )
-    return previous_dynasty_seat_count > 0
+    admitted_dynasties = [dynasty, Dynasty(dynasty + 1)]
+    if dynasty > 0:
+        admitted_dynasties.append(Dynasty(dynasty - 1))
+    for admitted_dynasty in admitted_dynasties:
+        seat_count = compute_ptc_seat_count(
+            snapshots, admitted_dynasty, vote.slot, vote.validator_index, vote.secret
+        )
+        if seat_count > 0:
+            return True
+    return False
 ```
 
 ## Vote views at a cutoff

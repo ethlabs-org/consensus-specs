@@ -484,7 +484,8 @@ def validate_head_vote_gossip(
     if not is_valid_head_vote_opening(state, head_vote_message):
         raise GossipReject("invalid head vote opening")
 
-    # [IGNORE] The opening wins in the node's highest dynasty or the one before
+    # [IGNORE] The opening wins in the node's highest dynasty, the one before
+    # or the one after
     vote = get_ac_vote_from_message(state, head_vote_message)
     dynasty_state = get_ac_dynasty_state(store)
     if not has_ac_seat(dynasty_state.ac_snapshots, dynasty_state.dynasty, vote):
@@ -634,8 +635,8 @@ def validate_payload_attestation_message_gossip(
         raise GossipReject("invalid PTC opening")
 
     # [Modified in EIP8453]
-    # [IGNORE] The opening wins a PTC seat in the node's highest dynasty or the
-    # one before
+    # [IGNORE] The opening wins a PTC seat in the node's highest dynasty, the
+    # one before or the one after
     vote = get_ptc_vote_from_message(payload_attestation_message)
     dynasty_state = get_ac_dynasty_state(store)
     if not has_ptc_seat(dynasty_state.ac_snapshots, dynasty_state.dynasty, vote):

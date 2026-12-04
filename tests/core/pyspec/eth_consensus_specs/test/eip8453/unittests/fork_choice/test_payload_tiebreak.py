@@ -411,3 +411,29 @@ def test_voter_does_not_walk_into_late_unbound_payload(spec, fallback):
     assert spec.should_extend_payload(store, x_root, is_full_bound=False, cutoff_ms=freeze)
     assert head != full
     assert not spec.is_ancestor(store, head, full)
+
+
+@pytest.mark.parametrize(("seated_dynasty", "held"), [(1, True), (2, False)])
+def test_ptc_vote_of_the_next_dynasty_is_held(spec, monkeypatch, seated_dynasty, held):
+    store, x_root = make_store(spec)
+    assert spec.get_ac_dynasty_state(store).dynasty == 0
+
+    def ptc_seat_count(snapshots, seat_dynasty, slot, validator_index, secret):
+        return spec.Uint64(1 if seat_dynasty == seated_dynasty else 0)
+
+    monkeypatch.setattr(spec, "compute_ptc_seat_count", ptc_seat_count)
+    message = ptc_message(spec, x_root, 1, timely=True)
+    proof, vrf_root = build_vrf_proof(
+        spec, message.proof[0], spec.compute_ptc_vrf_leaf_index(X_SLOT)
+    )
+    message.proof = proof
+    finalized_state = store.block_states[store.finalized_checkpoint.root]
+    finalized_state.validators.append(spec.Validator())
+    finalized_state.validators.append(spec.Validator(pubkey=spec.xmss.SkToPk(1), vrf_root=vrf_root))
+    message.signature = spec.get_payload_attestation_message_signature(finalized_state, message, 1)
+    store.time_ms = at_slot(spec, X_SLOT) + 1
+    spec.on_payload_attestation_message(store, message)
+
+    # A vote seated only under the dynasty after the node's highest is kept
+    # for when the block that raises the dynasty arrives
+    assert (X_SLOT in store.ptc_votes) == held
