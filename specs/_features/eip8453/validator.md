@@ -127,8 +127,9 @@ released. Until then its `exit_epoch` is `EXIT_QUEUED_EPOCH`, and it is active.
 The release, at a dynasty switch, sets its real exit epoch, at least
 `1 + MAX_SEED_LOOKAHEAD` epochs ahead, and it keeps its duties until then. In a
 finality stall no departure is released, so a queued validator keeps validating
-for the length of the stall. A validator activated at a dynasty switch has
-duties from the next epoch.
+for the length of the stall. A newly active validator has duties at once, but
+zero weight until the next capture of dynasty weights finds it active, and
+counts from the dynasty after that capture.
 
 ### Attestation committees
 

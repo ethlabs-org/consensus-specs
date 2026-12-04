@@ -171,7 +171,6 @@
       - [New `advance_dynasty`](#new-advance_dynasty)
       - [New `update_dynasty_weights`](#new-update_dynasty_weights)
       - [New `process_pending_departures`](#new-process_pending_departures)
-      - [New `activate_dynasty_validators`](#new-activate_dynasty_validators)
       - [New `process_departure_releases`](#new-process_departure_releases)
       - [New `compute_next_ac_snapshot_index`](#new-compute_next_ac_snapshot_index)
       - [New `update_ac_snapshots`](#new-update_ac_snapshots)
@@ -263,10 +262,11 @@ consolidation sources and ejections wait in one departure queue, paced by the
 exit and consolidation churn. A departure leaves the queue at a dynasty switch,
 and is released once no dynasty weights or AC snapshot that can still count
 include it. Its stake then stays slashable for
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs. Entrants are activated, from the
-next epoch, when the weights that include them start to count. So every
-validator with weight that counts is active or about to be, and is slashable or
-already slashed. In a finality stall nothing departs.
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs. A new validator is activated as
+before, and a capture includes only active validators, so it has duties for at
+least one dynasty with zero weight before its weight counts. So every validator
+with weight that counts is active, and is slashable or already slashed. In a
+finality stall nothing departs.
 
 *Note*: The churn epoch only paces departures. Bounding what can depart after a
 long stall, and which rule starts a dynasty, are open.
@@ -2231,8 +2231,7 @@ def get_departing_balance(state: BeaconState, index: ValidatorIndex) -> Gwei:
 A validator that is active, unslashed and not released counts with its stake
 less what has left the departure queue. A partial withdrawal paid in this epoch
 has left the balance before the effective balance follows, hence the smaller of
-the two. A validator whose place in the activation queue is finalized counts
-with its effective balance, and is activated when these weights are used.
+the two. A validator activated after this capture counts from the next one.
 
 ```python
 def get_dynasty_weights(state: BeaconState) -> DynastyWeights:
@@ -2252,12 +2251,6 @@ def get_dynasty_weights(state: BeaconState) -> DynastyWeights:
             stake = min(validator.effective_balance, state.balances[index])
             stake = saturating_sub(stake, get_departing_balance(state, ValidatorIndex(index)))
             weights.append(Uint16(stake // EFFECTIVE_BALANCE_INCREMENT))
-        elif (
-            is_eligible_for_activation(state, validator)
-            # A deposit with a legacy public key exits on creation
-            and validator.exit_epoch == FAR_FUTURE_EPOCH
-        ):
-            weights.append(Uint16(validator.effective_balance // EFFECTIVE_BALANCE_INCREMENT))
         else:
             weights.append(Uint16(0))
     return DynastyWeights(data=weights)
@@ -2818,17 +2811,16 @@ def process_builder_pending_payments(state: BeaconState) -> None:
 
 #### Modified `process_registry_updates`
 
-*Note*: Validators are activated at the dynasty switch instead, see
-`activate_dynasty_validators`. An unslashed validator exits through the
-departure queue, see `process_departure_releases`.
+*Note*: An unslashed validator exits through the departure queue, see
+`process_departure_releases`. A validator activated here has zero weight until a
+capture of dynasty weights finds it active.
 
 ```python
 def process_registry_updates(state: BeaconState) -> None:
     current_epoch = get_current_epoch(state)
-    exit_epoch = compute_activation_exit_epoch(current_epoch)
+    activation_epoch = compute_activation_exit_epoch(current_epoch)
 
-    # [Modified in EIP8453]
-    # Process activation eligibility, ejections and slashed exits
+    # Process activation eligibility, ejections, and activations
     for index, validator in enumerate(state.validators):
         if is_eligible_for_activation_queue(validator):
             validator.activation_eligibility_epoch = current_epoch + 1
@@ -2837,6 +2829,8 @@ def process_registry_updates(state: BeaconState) -> None:
             and validator.effective_balance <= EJECTION_BALANCE
         ):
             initiate_validator_exit(state, ValidatorIndex(index))
+        elif is_eligible_for_activation(state, validator):
+            validator.activation_epoch = activation_epoch
         # [New in EIP8453]
         # A slashed validator exits once no weights that can still count include it
         if (
@@ -2844,7 +2838,7 @@ def process_registry_updates(state: BeaconState) -> None:
             and validator.exit_epoch == EXIT_QUEUED_EPOCH
             and not is_selectable_validator(state, ValidatorIndex(index))
         ):
-            validator.exit_epoch = exit_epoch
+            validator.exit_epoch = compute_activation_exit_epoch(current_epoch)
 ```
 
 #### New `process_ac_snapshot_seed_update`
@@ -3458,9 +3452,6 @@ def advance_dynasty(state: BeaconState) -> None:
 
 The new dynasty uses the weights captured on entry to the previous one. Popping
 departures before the capture makes this capture the first to leave them out.
-The capture also runs before activation, while this dynasty's entrants are still
-eligible for activation rather than active, so they keep their weight in the
-next dynasty.
 
 ```python
 def update_dynasty_weights(state: BeaconState) -> None:
@@ -3472,7 +3463,6 @@ def update_dynasty_weights(state: BeaconState) -> None:
     state.dynasty_weights = state.next_dynasty_weights
     process_pending_departures(state)
     state.next_dynasty_weights = get_dynasty_weights(state)
-    activate_dynasty_validators(state)
 ```
 
 ##### New `process_pending_departures`
@@ -3510,24 +3500,6 @@ def process_pending_departures(state: BeaconState) -> None:
             )
         )
     state.pending_departures = PendingDepartures(data=remaining_departures)
-```
-
-##### New `activate_dynasty_validators`
-
-Entrants are active from the next epoch, so the duties of the current epoch do
-not change. Until then they count in the weights of this dynasty but cannot
-vote.
-
-```python
-def activate_dynasty_validators(state: BeaconState) -> None:
-    """
-    Activate the validators that enter with the weights of this dynasty.
-    """
-    activation_epoch = get_current_epoch(state) + 1
-    for index, weight in enumerate(state.dynasty_weights):
-        validator = state.validators[index]
-        if weight > 0 and validator.activation_epoch == FAR_FUTURE_EPOCH:
-            validator.activation_epoch = activation_epoch
 ```
 
 ##### New `process_departure_releases`

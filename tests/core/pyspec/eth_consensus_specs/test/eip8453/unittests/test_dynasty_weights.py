@@ -92,9 +92,7 @@ def counting_weights(spec, state):
 def assert_counting_validators_are_accountable(spec, state):
     """
     Every validator with weight that counts is not released, so it stays active
-    while it has weight, and is active and slashable, or already slashed. The
-    one exception is an entrant of this dynasty, which is active from the next
-    epoch and cannot vote before.
+    while it has weight, and is active and slashable, or already slashed.
     """
     epoch = spec.get_current_epoch(state)
     for weights in counting_weights(spec, state):
@@ -103,8 +101,6 @@ def assert_counting_validators_are_accountable(spec, state):
                 continue
             validator = state.validators[index]
             assert validator.exit_epoch >= spec.EXIT_QUEUED_EPOCH
-            if validator.activation_epoch == epoch + 1:
-                continue
             assert spec.is_active_validator(validator, epoch)
             assert validator.slashed or spec.is_slashable_validator(validator, epoch)
 
@@ -140,34 +136,44 @@ def test_quorum_needs_both_dynasty_weights(spec):
     assert not spec.has_quorum(state, participation(0, 1, 2))
 
 
-def test_dynasty_switch_captures_entrants_before_activation(spec, state):
+def test_entrant_counts_only_after_a_dynasty_of_duties(spec, state):
     pubkey = spec.XMSSPubkey(b"\x01" * len(state.validators[0].pubkey))
     spec.add_validator_to_registry(
         state, pubkey, spec.Root(), state.validators[0].withdrawal_credentials, spec.Gwei(0)
     )
     entrant = len(state.validators) - 1
-    state.validators[entrant].effective_balance = spec.MIN_ACTIVATION_BALANCE
+    validator = state.validators[entrant]
+    validator.effective_balance = spec.MIN_ACTIVATION_BALANCE
     state.balances[entrant] = spec.MIN_ACTIVATION_BALANCE
     # Its place in the activation queue is finalized
-    state.validators[entrant].activation_eligibility_epoch = spec.compute_epoch_at_slot(
-        state.finalized_slot
-    )
+    validator.activation_eligibility_epoch = spec.compute_epoch_at_slot(state.finalized_slot)
     increments = int(spec.MIN_ACTIVATION_BALANCE // spec.EFFECTIVE_BALANCE_INCREMENT)
 
+    # Switches before the activation epoch, several in one epoch, capture nothing
     current = state.dynasty_weights.copy()
     upcoming = state.next_dynasty_weights.copy()
     next_dynasty(spec, state)
     assert state.previous_dynasty_weights == current
     assert state.dynasty_weights == upcoming
-    assert state.next_dynasty_weights[entrant] == increments
-    assert state.validators[entrant].activation_epoch == spec.FAR_FUTURE_EPOCH
+    assert state.next_dynasty_weights[entrant] == 0
+    next_epoch(spec, state)
+    activation_epoch = spec.compute_activation_exit_epoch(spec.get_current_epoch(state))
+    assert validator.activation_epoch == activation_epoch
+    while spec.get_current_epoch(state) < activation_epoch:
+        next_dynasty(spec, state)
+        next_dynasty(spec, state)
+        assert state.next_dynasty_weights[entrant] == 0
+        next_epoch(spec, state)
 
+    # Active with zero weight: duties, but nothing to count yet
+    assert spec.is_active_validator(validator, spec.get_current_epoch(state))
+    assert state.dynasty_weights[entrant] == 0
     next_dynasty(spec, state)
-    epoch = spec.get_current_epoch(state)
-    assert state.dynasty_weights[entrant] == increments
-    assert state.validators[entrant].activation_epoch == epoch + 1
-    # Captured while still eligible, so it keeps its weight in the next dynasty
+    assert state.dynasty_weights[entrant] == 0
     assert state.next_dynasty_weights[entrant] == increments
+    # Even a switch in the same epoch finds it active when its weight counts
+    next_dynasty(spec, state)
+    assert state.dynasty_weights[entrant] == increments
     assert_counting_validators_are_accountable(spec, state)
 
 
