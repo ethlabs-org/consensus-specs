@@ -31,18 +31,20 @@ def patch_synthetic_seats(spec, monkeypatch):
     # Synthetic votes encode their seat count in the low eight bytes of the secret.
     compute_count = spec.compute_ac_seat_count
 
-    def seat_count(snapshots, dynasty, slot, validator_index, secret):
+    def seat_count(snapshots, dynasty, slot, validator_index, secret, quarantined_dynasty=None):
         if secret[8:] == bytes(24):
             return spec.bytes_to_uint64(secret[:8])
-        return compute_count(snapshots, dynasty, slot, validator_index, secret)
+        return compute_count(snapshots, dynasty, slot, validator_index, secret, quarantined_dynasty)
 
     monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
     compute_ptc_count = spec.compute_ptc_seat_count
 
-    def ptc_seat_count(snapshots, dynasty, slot, validator_index, secret):
+    def ptc_seat_count(snapshots, dynasty, slot, validator_index, secret, quarantined_dynasty=None):
         if secret[8:] == bytes(24):
             return spec.bytes_to_uint64(secret[:8])
-        return compute_ptc_count(snapshots, dynasty, slot, validator_index, secret)
+        return compute_ptc_count(
+            snapshots, dynasty, slot, validator_index, secret, quarantined_dynasty
+        )
 
     monkeypatch.setattr(spec, "compute_ptc_seat_count", ptc_seat_count)
 
@@ -830,7 +832,7 @@ def test_voter_tries_blocks_held_at_view_freeze_for_proposal(
     earlier_dynasty = spec.get_ac_snapshots_and_dynasty(earlier_store, spec.Slot(10))[1]
     assert earlier_dynasty == (1 if late else 2)
 
-    def seat_count(snapshots, dynasty, slot, validator_index, secret):
+    def seat_count(snapshots, dynasty, slot, validator_index, secret, quarantined_dynasty=None):
         return spec.Uint64(1 if dynasty == seated_dynasty else 0)
 
     monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
@@ -847,7 +849,7 @@ def test_voter_keeps_locks_of_walk_it_votes_with(spec, tree, monkeypatch, seated
     store, nodes = tree
     receive_dynasty_block(spec, store, nodes, late=True)
 
-    def seat_count(snapshots, dynasty, slot, validator_index, secret):
+    def seat_count(snapshots, dynasty, slot, validator_index, secret, quarantined_dynasty=None):
         return spec.Uint64(1 if dynasty == seated_dynasty else 0)
 
     monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
@@ -1668,7 +1670,9 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
 def test_admission_takes_the_highest_dynasty_and_its_neighbours(
     spec, monkeypatch, dynasty, seated_dynasty, admitted
 ):
-    def seat_count(snapshots, seat_dynasty, slot, validator_index, secret):
+    def seat_count(
+        snapshots, seat_dynasty, slot, validator_index, secret, quarantined_dynasty=None
+    ):
         return spec.Uint64(1 if seat_dynasty == seated_dynasty else 0)
 
     monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
@@ -1765,6 +1769,13 @@ def test_vote_of_the_next_dynasty_is_held_until_its_block_arrives(
     block = spec.BeaconBlock(slot=slot, parent_root=nodes["A"].root)
     spec.on_block(store, spec.SignedBeaconBlock(message=block))
     assert spec.get_ac_snapshots_and_dynasty(store, slot)[1] == dynasty + 1
+    # It arrived after the view freeze of the slot before, so the node leaves
+    # out the seat indices that the next dynasty switched, the vote's among them
+    assert spec.get_quarantined_dynasty(store, slot) == dynasty + 1
+    assert spec.count_head_vote_seats(store, votes, slot) == 0
+    # A node that received it before that freeze counts the vote
+    view_freeze_ms = at_slot(spec, slot - 1) + spec.get_view_freeze_ms()
+    store.block_receipt_times[spec.hash_tree_root(block)] = view_freeze_ms - 1
     assert spec.count_head_vote_seats(store, votes, slot) == 1
 
 
@@ -1832,6 +1843,11 @@ def test_admitted_vote_is_reweighed_when_dynasty_of_its_slot_advances(spec, tree
     block = spec.BeaconBlock(slot=10, parent_root=nodes["A"].root)
     spec.on_block(store, spec.SignedBeaconBlock(message=block))
     assert spec.get_ac_snapshots_and_dynasty(store, slot)[1] == 1
+    # A node that received it before the view freeze of the slot before counts
+    # every seat index
+    view_freeze_ms = at_slot(spec, slot - 1) + spec.get_view_freeze_ms()
+    store.block_receipt_times[spec.hash_tree_root(block)] = view_freeze_ms - 1
+    assert spec.get_quarantined_dynasty(store, slot) is None
     assert spec.count_head_vote_seats(store, votes, slot) == draws.count(0)
 
 
@@ -1998,3 +2014,90 @@ def test_slow_lock_does_not_require_fast_threshold(spec, tree):
     vote(spec, store, nodes["A"], 0, slot=41)
     spec.update_confirmation(store, spec.Slot(41))
     assert store.locks == {lock(spec, nodes["A"], slot=41, fast=False, expiry=73)}
+
+
+@pytest.mark.parametrize(
+    ("receipt", "quarantined_in_slot_11"),
+    [("before_freeze_of_9", False), ("at_freeze_of_9", False), ("at_freeze_of_10", True)],
+)
+def test_late_node_leaves_switched_seats_out_of_the_slot(
+    spec, tree, receipt, quarantined_in_slot_11
+):
+    store, nodes = tree
+    slot = spec.Slot(10)
+    rate = int(spec.HEAD_VOTE_SEATS_PER_DYNASTY)
+    size = spec.HEAD_VOTE_COMMITTEE_SIZE
+    # Validator 0 holds the older snapshot, validator 1 the newer one
+    snapshots = spec.ACSnapshots()
+    snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=[1, 0]))
+    snapshots[1] = spec.ACSnapshot(weights=spec.ACWeights(data=[0, 1]))
+
+    def draws(snapshot_number, validator, secret):
+        return spec.compute_ac_snapshot_seat_indices(
+            snapshots[snapshot_number],
+            spec.Uint64(snapshot_number),
+            slot,
+            spec.ValidatorIndex(validator),
+            secret,
+            spec.DOMAIN_HEAD_VOTE_COMMITTEE,
+            size,
+        )
+
+    # Dynasty 2 switches seat indices [rate, 2 * rate) from validator 0 to
+    # validator 1. Find secrets with draws on them in both snapshots.
+    for seed in range(64):
+        secrets = [spec.Bytes32(spec.sha256(bytes([seed, validator]))) for validator in (0, 1)]
+        old_indices = draws(0, 0, secrets[0])
+        new_indices = draws(1, 1, secrets[1])
+        switched = range(rate, 2 * rate)
+        if any(i in switched for i in old_indices) and any(i in switched for i in new_indices):
+            break
+    else:
+        raise AssertionError("no secrets with draws on the switched seat indices")
+
+    for state in store.block_states.values():
+        state.ac_snapshots = snapshots
+        state.dynasty = spec.Dynasty(1)
+    # A1 enters dynasty 2, which has started by slot 10
+    store.block_states[nodes["A1"].root].dynasty = spec.Dynasty(2)
+    freeze_of_9 = at_slot(spec, 9) + spec.get_view_freeze_ms()
+    freeze_of_10 = at_slot(spec, 10) + spec.get_view_freeze_ms()
+    store.block_receipt_times[nodes["A1"].root] = {
+        "before_freeze_of_9": freeze_of_9 - 1,
+        "at_freeze_of_9": freeze_of_9,
+        "at_freeze_of_10": freeze_of_10,
+    }[receipt]
+    store.time_ms = at_slot(spec, 11) + spec.get_support_cutoff_ms()
+    assert spec.get_ac_snapshots_and_dynasty(store, slot)[1] == 2
+
+    votes = {
+        spec.ACVote(
+            slot=slot,
+            pubkey=spec.XMSSPubkey(validator.to_bytes(32, "little")),
+            supported_node=nodes["A"],
+            validator_index=spec.ValidatorIndex(validator),
+            secret=secrets[validator],
+        )
+        for validator in (0, 1)
+    }
+    old_count = len([i for i in old_indices if i >= 2 * rate])
+    if receipt == "before_freeze_of_9":
+        # An early node counts the switched seat indices with their new holder
+        assert spec.get_quarantined_dynasty(store, slot) is None
+        new_count = len([i for i in new_indices if i < 2 * rate])
+    else:
+        # A late node counts them with neither holder
+        assert spec.get_quarantined_dynasty(store, slot) == 2
+        new_count = len([i for i in new_indices if i < rate])
+    assert spec.count_head_vote_seats(store, votes, slot) == old_count + new_count
+
+    # The voter's second walk reads slot 10 under dynasty 1 and leaves out the
+    # same seat indices, so it counts the same seats
+    earlier_store = replace(store, dynasty_cutoff_ms=freeze_of_10)
+    if receipt == "at_freeze_of_10":
+        assert spec.get_ac_snapshots_and_dynasty(earlier_store, slot)[1] == 1
+        assert spec.count_head_vote_seats(earlier_store, votes, slot) == old_count + new_count
+
+    # The next slot leaves nothing out once the node held A1 at slot 10's freeze
+    quarantined = spec.get_quarantined_dynasty(store, spec.Slot(11))
+    assert quarantined == (2 if quarantined_in_slot_11 else None)

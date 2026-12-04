@@ -15,11 +15,12 @@ def spec(preset):
     return import_module(f"eth_consensus_specs.eip8453.{context.DEFAULT_TEST_PRESET}")
 
 
-def snapshot(spec, weights, seed_epoch):
+def snapshot(spec, weights, seed_epoch, capture_dynasty=0):
     return spec.ACSnapshot(
         weights=spec.ACWeights(data=weights),
         seed=spec.Bytes32(bytes([seed_epoch]) * 32),
         seed_epoch=seed_epoch,
+        capture_dynasty=capture_dynasty,
     )
 
 
@@ -27,7 +28,8 @@ def ring_state(spec, last_dynasty, newest_seed_epoch=50):
     """
     A state in cycle 4 whose ring holds snapshot 4 (seed epoch 10, validator 0),
     snapshot 5 (seed epoch 30, validator 1) and, in the last dynasty of the
-    cycle, snapshot 6 (seed epoch ``newest_seed_epoch``, validator 2).
+    cycle, snapshot 6 (seed epoch ``newest_seed_epoch``, validator 2), captured
+    in the middle of cycle 4.
     """
     cycle_length = int(spec.AC_SNAPSHOT_CYCLE_LENGTH)
     state = spec.BeaconState()
@@ -35,7 +37,8 @@ def ring_state(spec, last_dynasty, newest_seed_epoch=50):
     state.ac_snapshots[4 % 3] = snapshot(spec, [1, 0, 0], 10)
     state.ac_snapshots[5 % 3] = snapshot(spec, [0, 1, 0], 30)
     if last_dynasty:
-        state.ac_snapshots[6 % 3] = snapshot(spec, [0, 0, 1], newest_seed_epoch)
+        capture_dynasty = 4 * cycle_length + spec.AC_CAPTURE_DYNASTY - 1
+        state.ac_snapshots[6 % 3] = snapshot(spec, [0, 0, 1], newest_seed_epoch, capture_dynasty)
     return state
 
 

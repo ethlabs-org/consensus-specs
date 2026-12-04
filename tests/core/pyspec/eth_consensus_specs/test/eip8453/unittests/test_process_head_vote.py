@@ -75,6 +75,60 @@ def test_ac_snapshot_cycle_preset_bounds(spec):
     assert spec.AC_SNAPSHOT_CYCLE_LENGTH == size // rate >= 2
 
 
+@pytest.mark.parametrize("cycle_position", ["first_switch", "last", "rollover", "after_rollover"])
+def test_quarantine_counts_the_same_seats_under_adjacent_dynasties(spec, cycle_position):
+    cycle_length = int(spec.AC_SNAPSHOT_CYCLE_LENGTH)
+    dynasty = spec.Dynasty(
+        {
+            "first_switch": 1,
+            "last": cycle_length - 1,
+            "rollover": cycle_length,
+            "after_rollover": cycle_length + 1,
+        }[cycle_position]
+    )
+    rate = int(spec.HEAD_VOTE_SEATS_PER_DYNASTY)
+    size = spec.HEAD_VOTE_COMMITTEE_SIZE
+    slot = spec.Slot(7)
+    # Three different snapshots, one per ring entry
+    snapshots = spec.ACSnapshots()
+    for entry, weights in enumerate([[3, 1, 0], [0, 2, 2], [1, 0, 3]]):
+        snapshots[entry] = spec.ACSnapshot(
+            weights=spec.ACWeights(data=weights), seed=spec.Bytes32(bytes([entry + 1]) * 32)
+        )
+    # The snapshot that holds the switched seat indices under ``dynasty``
+    holder_number = dynasty // cycle_length + (1 if dynasty % cycle_length != 0 else 0)
+    first_switched = ((dynasty - 1) % cycle_length) * rate
+    switched = range(first_switched, first_switched + rate)
+
+    differs = False
+    for validator in range(3):
+        index = spec.ValidatorIndex(validator)
+        secret = spec.Bytes32(spec.sha256(bytes([validator])))
+        current = spec.compute_ac_seat_count(snapshots, dynasty, slot, index, secret)
+        previous = spec.compute_ac_seat_count(snapshots, dynasty - 1, slot, index, secret)
+        differs = differs or current != previous
+        quarantined = spec.compute_ac_seat_count(snapshots, dynasty, slot, index, secret, dynasty)
+        # Outside the switched seat indices both dynasties draw from one snapshot
+        assert quarantined == spec.compute_ac_seat_count(
+            snapshots, dynasty - 1, slot, index, secret, dynasty
+        )
+        holder_draws = spec.compute_ac_snapshot_seat_indices(
+            snapshots[holder_number % 3],
+            spec.Uint64(holder_number),
+            slot,
+            index,
+            secret,
+            spec.DOMAIN_HEAD_VOTE_COMMITTEE,
+            size,
+        )
+        assert current - quarantined == len([i for i in holder_draws if i in switched])
+        assert spec.compute_ptc_seat_count(
+            snapshots, dynasty, slot, index, secret, dynasty
+        ) == spec.compute_ptc_seat_count(snapshots, dynasty - 1, slot, index, secret, dynasty)
+    # Without the quarantine the switched seat indices have two holders
+    assert differs
+
+
 def test_stalled_dynasty_uses_frozen_stake_and_slot_opening(spec, state):
     slot = state.slot
     proof = spec.VRFProof(data=get_vrf_proof(0, slot))
@@ -168,7 +222,9 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     state.dynasty_start_slot = spec.Slot(1)
     spec.advance_dynasty(state)
     assert state.dynasty == cycle_length - 1
-    # Entering the last dynasty of the cycle captures into the third entry
+    # Capture into the third entry, as the capture grid does in the second half
+    # of the cycle
+    spec.update_ac_snapshots(state)
     captured = state.ac_snapshots[2]
     assert captured.capture_dynasty == cycle_length - 2
     # The dynasty's committees start after the delay
@@ -317,21 +373,24 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     with pytest.raises(AssertionError):
         spec.process_block(state.copy(), child)
 
-    # Entering the last dynasty captures into the retired entry.
+    # In the second half of the cycle, the end of the next epoch on the capture
+    # grid captures into the retired entry
     state.dynasty = spec.Dynasty(2 * cycle_length - 2)
+    assert not spec.is_next_ac_snapshot_captured(state)
+    epoch = next_grid_epoch(spec, spec.get_current_epoch(state))
     spec.process_slots(state, state.dynasty_start_slot + 1)
     state.finalized_slot = state.dynasty_start_slot
     spec.advance_height(state)
     assert state.dynasty == 2 * cycle_length - 1
-    epoch = spec.get_current_epoch(state)
+    if state.slot < spec.compute_start_slot_at_epoch(epoch + 1):
+        spec.process_slots(state, spec.compute_start_slot_at_epoch(epoch + 1))
+    assert spec.is_next_ac_snapshot_captured(state)
     assert state.ac_snapshots[0].seed_epoch == epoch + 1
     assert sum(int(weight) for weight in state.ac_snapshots[0].weights) > 1
 
-    # Capture fixes the weights; only the next full epoch's mix seals them.
+    # Capture fixes the weights; only the next epoch's mix seals them.
     captured = state.ac_snapshots[0].weights.copy()
     state.validators[0].slashed = True
-    seed_epoch_start = spec.compute_start_slot_at_epoch(epoch + 1)
-    spec.process_slots(state, seed_epoch_start)
     assert state.ac_snapshots[0].seed == spec.Bytes32()
     mix = spec.Bytes32(b"\x37" * 32)
     state.randao_mixes[(epoch + 1) % spec.EPOCHS_PER_HISTORICAL_VECTOR] = mix
@@ -350,6 +409,15 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     assert state.ac_snapshots[0].seed == mix
 
 
+def next_grid_epoch(spec, epoch):
+    """
+    Return the first epoch from ``epoch`` on whose end is on the capture grid.
+    """
+    while (epoch + 1) % spec.AC_CAPTURE_EPOCH_INTERVAL != 0:
+        epoch += 1
+    return epoch
+
+
 def pass_proposer_snapshot_delay(spec, state):
     """
     Move ``state`` to the epoch at which the newer snapshot of its cycle selects
@@ -364,9 +432,10 @@ def pass_proposer_snapshot_delay(spec, state):
         spec.process_slots(state, slot)
 
 
-def test_ac_two_dynasty_cycle_waits_for_finalized_seal(spec, state, monkeypatch):
+def test_ac_two_dynasty_cycle_waits_for_its_sealed_capture(spec, state, monkeypatch):
     monkeypatch.setattr(spec, "HEAD_VOTE_SEATS_PER_DYNASTY", spec.HEAD_VOTE_COMMITTEE_SIZE // 2)
     monkeypatch.setattr(spec, "AC_SNAPSHOT_CYCLE_LENGTH", spec.Uint64(2))
+    monkeypatch.setattr(spec, "AC_CAPTURE_DYNASTY", spec.Uint64(1))
     bootstrap = state.ac_snapshots.copy()
     state.finalized_checkpoint.height = spec.Height(1)
     state.finalized_slot = state.slot - 1
@@ -375,17 +444,27 @@ def test_ac_two_dynasty_cycle_waits_for_finalized_seal(spec, state, monkeypatch)
     assert state.ac_snapshots[0] == bootstrap[0]
     assert state.ac_snapshots[1] == bootstrap[1]
 
-    snapshot = state.ac_snapshots[2].copy()
-    seed_epoch = spec.get_current_epoch(state) + 1
-    assert snapshot.seed_epoch == seed_epoch
-    assert snapshot.seed == spec.Bytes32()
+    # Fast pacing: the last dynasty starts before the capture grid point. It
+    # waits, and its proposers stay on the newer active snapshot.
+    assert not spec.is_next_ac_snapshot_captured(state)
+    capture_epoch = next_grid_epoch(spec, spec.get_current_epoch(state))
+    spec.process_slots(state, state.dynasty_start_slot + 1)
     state.finalized_slot = state.slot
     target_height = state.target_checkpoint.height
     spec.advance_height(state)
     assert state.dynasty == 1
     assert state.target_checkpoint.height == target_height + 1
+    # The third entry is empty, so proposers stay on the active snapshots
+    epoch = spec.get_current_epoch(state)
+    assert spec.get_proposer_snapshot_number(state, epoch, spec.FAR_FUTURE_EPOCH) < 2
 
-    spec.process_slots(state, spec.compute_start_slot_at_epoch(seed_epoch))
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(capture_epoch + 1))
+    assert spec.is_next_ac_snapshot_captured(state)
+    snapshot = state.ac_snapshots[2]
+    seed_epoch = capture_epoch + 1
+    assert snapshot.seed_epoch == seed_epoch
+    assert seed_epoch % spec.AC_CAPTURE_EPOCH_INTERVAL == 0
+    assert snapshot.seed == spec.Bytes32()
     mix = spec.Bytes32(b"\x37" * 32)
     state.randao_mixes[seed_epoch % spec.EPOCHS_PER_HISTORICAL_VECTOR] = mix
     seal_slot = spec.compute_start_slot_at_epoch(seed_epoch + 1)
@@ -403,16 +482,86 @@ def test_ac_two_dynasty_cycle_waits_for_finalized_seal(spec, state, monkeypatch)
     assert state.ac_snapshots[1] == bootstrap[1]
     assert state.ac_snapshots[2].seed == mix
 
-    # The next dynasty is entered only after this one has started
+
+def test_rollover_does_not_take_the_retired_snapshot(spec, state):
+    # The last dynasty of the second cycle. Its next ring entry still holds
+    # bootstrap snapshot 0, whose seed epoch is long final.
+    cycle_length = spec.AC_SNAPSHOT_CYCLE_LENGTH
+    state.dynasty = spec.Dynasty(2 * cycle_length - 1)
+    index = spec.compute_next_ac_snapshot_index(state.dynasty)
+    assert index == 0
+    # Snapshot 2, captured in the first cycle
+    state.ac_snapshots[2] = state.ac_snapshots[1].copy()
+    state.ac_snapshots[2].capture_dynasty = spec.AC_CAPTURE_DYNASTY - 1
+    # Past the proposer delay of snapshot 2, without crossing the capture grid
+    epoch = state.ac_snapshots[2].seed_epoch + spec.PROPOSER_SNAPSHOT_DELAY
+    state.slot = spec.compute_start_slot_at_epoch(epoch)
+    state.dynasty_start_slot = state.slot - 1
+    state.finalized_checkpoint.height = spec.Height(1)
+    state.finalized_slot = state.slot - 1
+    assert spec.compute_epoch_at_slot(state.finalized_slot) > state.ac_snapshots[0].seed_epoch
+    assert not spec.is_next_ac_snapshot_captured(state)
+    assert not spec.is_dynasty_ready_to_advance(state)
+    # Nor does it select the last dynasty's proposers or count as selecting
+    epoch = spec.get_current_epoch(state)
+    assert spec.get_proposer_snapshot_number(state, epoch, spec.FAR_FUTURE_EPOCH) == 2
+    assert list(spec.get_selecting_ac_snapshot_numbers(state)) == [1, 2]
+
+    # This cycle's capture counts once a finalized block follows its seed epoch
+    spec.update_ac_snapshots(state)
+    assert spec.is_next_ac_snapshot_captured(state)
+    assert list(spec.get_selecting_ac_snapshot_numbers(state)) == [1, 2, 3]
+    assert not spec.is_dynasty_ready_to_advance(state)
+    seed_epoch = state.ac_snapshots[0].seed_epoch
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(seed_epoch + 1))
     state.finalized_slot = state.slot
-    spec.advance_height(state)
-    assert state.dynasty == 2
-    spec.process_slots(state, state.dynasty_start_slot + 1)
-    spec.advance_height(state)
-    assert state.dynasty == 3
-    assert state.ac_snapshots[0].seed_epoch == spec.get_current_epoch(state) + 1
-    assert state.ac_snapshots[1] == bootstrap[1]
-    assert state.ac_snapshots[2].seed == mix
+    assert spec.is_dynasty_ready_to_advance(state)
+
+
+@pytest.mark.parametrize("reached_in_grid_epoch", [False, True])
+def test_capture_waits_for_the_first_grid_epoch_after_mid_cycle(spec, state, reached_in_grid_epoch):
+    interval = spec.AC_CAPTURE_EPOCH_INTERVAL
+    # The cycle is one dynasty short of mid-cycle at the end of a grid epoch
+    state.dynasty = spec.Dynasty(spec.AC_CAPTURE_DYNASTY - 1)
+    grid_epoch = next_grid_epoch(spec, spec.get_current_epoch(state))
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(grid_epoch + 1))
+    assert not spec.is_next_ac_snapshot_captured(state)
+    # Mid-cycle is reached in the next grid epoch, or in the epoch after it
+    reach_epoch = grid_epoch + interval if reached_in_grid_epoch else grid_epoch + 1
+    if reach_epoch > grid_epoch + 1:
+        spec.process_slots(state, spec.compute_start_slot_at_epoch(reach_epoch))
+    assert not spec.is_next_ac_snapshot_captured(state)
+    state.dynasty = spec.Dynasty(spec.AC_CAPTURE_DYNASTY)
+    capture_epoch = next_grid_epoch(spec, reach_epoch)
+    assert capture_epoch == grid_epoch + interval
+    if capture_epoch > reach_epoch:
+        spec.process_slots(state, spec.compute_start_slot_at_epoch(capture_epoch))
+        assert not spec.is_next_ac_snapshot_captured(state)
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(capture_epoch + 1))
+    assert spec.is_next_ac_snapshot_captured(state)
+    snapshot = state.ac_snapshots[spec.compute_next_ac_snapshot_index(state.dynasty)]
+    assert snapshot.seed_epoch == capture_epoch + 1
+    assert snapshot.capture_dynasty == spec.AC_CAPTURE_DYNASTY - 1
+
+    # Slow pacing: the seal comes before the last dynasty, so it does not wait
+    # for the last dynasty either
+    mix = spec.Bytes32(b"\x37" * 32)
+    state.randao_mixes[snapshot.seed_epoch % spec.EPOCHS_PER_HISTORICAL_VECTOR] = mix
+    seal_slot = spec.compute_start_slot_at_epoch(snapshot.seed_epoch + 1)
+    spec.process_slots(state, seal_slot + 1)
+    snapshot = state.ac_snapshots[spec.compute_next_ac_snapshot_index(state.dynasty)]
+    assert snapshot.seed == mix
+    # A later grid epoch in the same cycle captures nothing more
+    later_epoch = next_grid_epoch(spec, spec.get_current_epoch(state))
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(later_epoch + 1))
+    assert state.ac_snapshots[spec.compute_next_ac_snapshot_index(state.dynasty)] == snapshot
+
+    state.dynasty = spec.Dynasty(spec.AC_SNAPSHOT_CYCLE_LENGTH - 1)
+    state.dynasty_start_slot = state.slot - 1
+    state.finalized_checkpoint.height = spec.Height(1)
+    state.finalized_slot = state.slot - 1
+    pass_proposer_snapshot_delay(spec, state)
+    assert spec.is_dynasty_ready_to_advance(state)
 
 
 def test_seats_count_under_the_dynasty_of_the_slot(spec, state, monkeypatch):

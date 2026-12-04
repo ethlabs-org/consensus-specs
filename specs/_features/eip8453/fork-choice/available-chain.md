@@ -16,6 +16,7 @@
   - [New `is_valid_head_vote_signature`](#new-is_valid_head_vote_signature)
   - [New `get_ac_dynasty_state`](#new-get_ac_dynasty_state)
   - [New `get_ac_snapshots_and_dynasty`](#new-get_ac_snapshots_and_dynasty)
+  - [New `get_quarantined_dynasty`](#new-get_quarantined_dynasty)
   - [New `has_ac_seat`](#new-has_ac_seat)
   - [New `record_head_vote`](#new-record_head_vote)
   - [New `PTCVote`](#new-ptcvote)
@@ -239,6 +240,52 @@ def get_ac_snapshots_and_dynasty(store: Store, slot: Slot) -> tuple[ACSnapshots,
     return state.ac_snapshots, get_dynasty_at_slot(state, slot)
 ```
 
+### New `get_quarantined_dynasty`
+
+Two nodes that give a slot adjacent dynasties draw the seat indices that the
+later dynasty switched from different snapshots, and so count two lotteries for
+them. This happens only when the block that gives the slot its dynasty reaches
+some nodes after the previous slot's view freeze. A node that received that
+block after the freeze leaves those seat indices out of every tally of the slot,
+under the dynasty and under the dynasty before it in the voter's second walk. A
+node that received it before the freeze counts them with their new holders. Each
+seat index is then counted with one holder or not at all, so two tallies of a
+slot draw from at most `HEAD_VOTE_COMMITTEE_SIZE` expected seats.
+
+This needs every honest node to hold the block by the time it tallies the slot
+for proposals, votes, confirmation and locks, from the start of the next slot. A
+node counts the new holders only if it received the block before the freeze, so
+this holds when honest nodes receive the block within
+`2 * SLOT_DURATION_MS - get_view_freeze_ms()` of each other. A node leaves
+nothing out from the first slot whose previous view freeze comes after it
+received the block. A late node counts fewer seats, which costs liveness and not
+safety. In honest runs nodes hold the block `DYNASTY_START_DELAY` slots before
+the dynasty starts and leave nothing out.
+
+The quarantine reads every block the node holds, also on a copy of the store
+with `dynasty_cutoff_ms` set.
+
+```python
+def get_quarantined_dynasty(store: Store, slot: Slot) -> Dynasty | None:
+    """
+    Return the dynasty whose switched seat indices the tallies of ``slot``
+    leave out, if any.
+    """
+    states = store.block_states
+    dynasty = max(get_dynasty_at_slot(state, slot) for state in states.values())
+    if dynasty == 0:
+        return None
+    receipt_time_ms = min(
+        store.block_receipt_times[root]
+        for root, state in states.items()
+        if get_dynasty_at_slot(state, slot) == dynasty
+    )
+    view_freeze_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot - 1) + get_view_freeze_ms()
+    if receipt_time_ms >= view_freeze_ms:
+        return dynasty
+    return None
+```
+
 ### New `has_ac_seat`
 
 Check the lotteries of the node's highest dynasty, the one before and the one
@@ -428,24 +475,27 @@ def get_head_votes_by_cutoff(
 
 Each vote names one head. Count a validator's seats once per slot, even if it
 voted for multiple heads. The count uses the dynasty that the store gives
-`slot`, see [`get_ac_snapshots_and_dynasty`](#new-get_ac_snapshots_and_dynasty).
-The highest dynasty's snapshots also hold the draws of the dynasty before it,
-since `AC_SNAPSHOT_CYCLE_LENGTH` is at least two. With the same snapshot
-history, adjacent dynasties replace the draws for `HEAD_VOTE_SEATS_PER_DYNASTY`
-seat indices. Each seat index is drawn once in expectation in each snapshot.
+`slot`, see [`get_ac_snapshots_and_dynasty`](#new-get_ac_snapshots_and_dynasty),
+and leaves out the seat indices of a
+[quarantined dynasty](#new-get_quarantined_dynasty). The highest dynasty's
+snapshots also hold the draws of the dynasty before it, since
+`AC_SNAPSHOT_CYCLE_LENGTH` is at least two. With the same snapshot history,
+adjacent dynasties replace the draws for `HEAD_VOTE_SEATS_PER_DYNASTY` seat
+indices. Each seat index is drawn once in expectation in each snapshot.
 
 ```python
 def count_head_vote_seats(
     store: Store, votes: Sequence[ACVote] | set[ACVote], slot: Slot
 ) -> Uint64:
     snapshots, dynasty = get_ac_snapshots_and_dynasty(store, slot)
+    quarantined_dynasty = get_quarantined_dynasty(store, slot)
     # A validator's votes in one slot share its index and secret, so any one
     # of them gives its seat count.
     vote_by_pubkey = {vote.pubkey: vote for vote in votes if vote.slot == slot}
     seat_count = 0
     for vote in vote_by_pubkey.values():
         seat_count += compute_ac_seat_count(
-            snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
+            snapshots, dynasty, vote.slot, vote.validator_index, vote.secret, quarantined_dynasty
         )
     return Uint64(seat_count)
 ```
@@ -454,18 +504,20 @@ def count_head_vote_seats(
 
 Count a PTC member's seats once per slot, even if it voted twice. The votes are
 for `slot`. Like [`count_head_vote_seats`](#new-count_head_vote_seats), use the
-dynasty that the store gives `slot`.
+dynasty that the store gives `slot`, and leave out the PTC seat indices of a
+quarantined dynasty.
 
 ```python
 def count_ptc_seats(store: Store, votes: Sequence[PTCVote], slot: Slot) -> Uint64:
     snapshots, dynasty = get_ac_snapshots_and_dynasty(store, slot)
+    quarantined_dynasty = get_quarantined_dynasty(store, slot)
     # A validator's votes in one slot share its secret, so any one of them
     # gives its seat count.
     vote_by_validator = {vote.validator_index: vote for vote in votes}
     seat_count = 0
     for vote in vote_by_validator.values():
         seat_count += compute_ptc_seat_count(
-            snapshots, dynasty, vote.slot, vote.validator_index, vote.secret
+            snapshots, dynasty, vote.slot, vote.validator_index, vote.secret, quarantined_dynasty
         )
     return Uint64(seat_count)
 ```

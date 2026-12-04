@@ -47,8 +47,8 @@ the first slot whose confirmation update can use EIP-8453 head votes.
 AC starts at dynasty zero with snapshot boundary index zero. Snapshots zero and
 one use the eligible weights at the fork and the completed pre-fork RANDAO mix
 (the genesis mix at a genesis fork), with `seed_epoch` recording the epoch of
-that mix. Their snapshot numbers distinguish their draws. The third entry
-captures its first snapshot on entry to the last dynasty of the first cycle.
+that mix. Their snapshot numbers distinguish their draws. The third entry stays
+empty until the first cycle captures a snapshot into it.
 
 The weights of the previous, current and next dynasty all start as the weights
 captured at the fork, which count as captured on entry to dynasty zero. The

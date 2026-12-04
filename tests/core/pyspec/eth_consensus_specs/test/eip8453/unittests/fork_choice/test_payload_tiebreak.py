@@ -247,7 +247,9 @@ def test_voter_weighs_ptc_seats_in_the_dynasty_of_its_walk(spec, monkeypatch, ea
     store.block_receipt_times[late_root] = view_freeze_ms
 
     # Validator 0 is seated only in dynasty 1, validator 1 only in dynasty 2
-    def ptc_seat_count(snapshots, seat_dynasty, slot, validator_index, secret):
+    def ptc_seat_count(
+        snapshots, seat_dynasty, slot, validator_index, secret, quarantined_dynasty=None
+    ):
         return spec.Uint64(1 if seat_dynasty == 1 + int(validator_index) else 0)
 
     monkeypatch.setattr(spec, "compute_ptc_seat_count", ptc_seat_count)
@@ -275,7 +277,9 @@ def test_payload_decision_weighs_ptc_seats_in_the_dynasty_of_the_payload_slot(sp
     assert spec.get_ac_snapshots_and_dynasty(store, spec.Slot(SLOT))[1] == 2
 
     # Validator 0 is seated only in dynasty 1, validator 1 only in dynasty 2
-    def ptc_seat_count(snapshots, seat_dynasty, slot, validator_index, secret):
+    def ptc_seat_count(
+        snapshots, seat_dynasty, slot, validator_index, secret, quarantined_dynasty=None
+    ):
         return spec.Uint64(1 if seat_dynasty == 1 + int(validator_index) else 0)
 
     monkeypatch.setattr(spec, "compute_ptc_seat_count", ptc_seat_count)
@@ -418,7 +422,9 @@ def test_ptc_vote_of_the_next_dynasty_is_held(spec, monkeypatch, seated_dynasty,
     store, x_root = make_store(spec)
     assert spec.get_ac_dynasty_state(store).dynasty == 0
 
-    def ptc_seat_count(snapshots, seat_dynasty, slot, validator_index, secret):
+    def ptc_seat_count(
+        snapshots, seat_dynasty, slot, validator_index, secret, quarantined_dynasty=None
+    ):
         return spec.Uint64(1 if seat_dynasty == seated_dynasty else 0)
 
     monkeypatch.setattr(spec, "compute_ptc_seat_count", ptc_seat_count)
