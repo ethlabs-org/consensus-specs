@@ -232,7 +232,12 @@ spreads after the dynasty has started. If the walk does not reach a proposal and
 the blocks received before the freeze give the previous slot another dynasty,
 the voter walks again on a copy of the store that reads only those blocks, and
 keeps that walk if it reaches a proposal. Otherwise the voter keeps the first
-walk.
+walk. Since the voter then received the block after the freeze, both walks leave
+out the seat indices that the block's dynasty switched and count the same seats,
+see
+[`get_quarantined_dynasty`](./fork-choice/available-chain.md#new-get_quarantined_dynasty).
+The second walk changes the result only when the blocks received before the
+freeze give the previous slot a dynasty two below.
 
 Only blocks of the slot's
 [elected proposer](./fork-choice/available-chain.md#new-get_elected_tree) count

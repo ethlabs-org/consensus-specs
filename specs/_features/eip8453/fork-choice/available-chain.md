@@ -258,7 +258,9 @@ node counts the new holders only if it received the block before the freeze, so
 this holds when honest nodes receive the block within
 `2 * SLOT_DURATION_MS - get_view_freeze_ms()` of each other. A node leaves
 nothing out from the first slot whose previous view freeze comes after it
-received the block. A late node counts fewer seats, which costs liveness and not
+received the block. `get_head` reads the slot earlier, from its support cutoff,
+but changes no locks; with receipts within the head-vote due of each other both
+bounds hold. A late node counts fewer seats, which costs liveness and not
 safety. In honest runs nodes hold the block `DYNASTY_START_DELAY` slots before
 the dynasty starts and leave nothing out.
 

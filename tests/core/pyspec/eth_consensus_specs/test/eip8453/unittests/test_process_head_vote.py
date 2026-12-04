@@ -564,6 +564,34 @@ def test_capture_waits_for_the_first_grid_epoch_after_mid_cycle(spec, state, rea
     assert spec.is_dynasty_ready_to_advance(state)
 
 
+def test_slashed_validator_waits_for_the_captured_snapshot(spec, state, monkeypatch):
+    # Sixteen dynasties per cycle, so a validator slashed just after the capture
+    # leaves the dynasty weights well before the last dynasty
+    monkeypatch.setattr(spec, "HEAD_VOTE_SEATS_PER_DYNASTY", spec.HEAD_VOTE_COMMITTEE_SIZE // 16)
+    monkeypatch.setattr(spec, "AC_SNAPSHOT_CYCLE_LENGTH", spec.Uint64(16))
+    monkeypatch.setattr(spec, "AC_CAPTURE_DYNASTY", spec.Uint64(8))
+    index = spec.ValidatorIndex(3)
+    # Only the captured snapshot holds the validator
+    for entry in (0, 1):
+        state.ac_snapshots[entry].weights[index] = 0
+    state.dynasty = spec.Dynasty(8)
+    spec.update_ac_snapshots(state)
+    assert state.ac_snapshots[2].weights[index] > 0
+    spec.slash_validator(state, index)
+    for _ in range(3):
+        state.slot += 1
+        spec.advance_dynasty(state)
+    assert not spec.is_last_ac_snapshot_dynasty(state.dynasty)
+    for weights in (
+        state.previous_dynasty_weights,
+        state.dynasty_weights,
+        state.next_dynasty_weights,
+    ):
+        assert weights[index] == 0
+    spec.process_registry_updates(state)
+    assert state.validators[index].exit_epoch == spec.EXIT_QUEUED_EPOCH
+
+
 def test_seats_count_under_the_dynasty_of_the_slot(spec, state, monkeypatch):
     # Four dynasties per cycle. Dynasty C draws every seat from snapshot 1, while
     # dynasty C - 1 draws its top quarter of seat indices from snapshot 0.

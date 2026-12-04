@@ -1848,7 +1848,9 @@ def test_admitted_vote_is_reweighed_when_dynasty_of_its_slot_advances(spec, tree
     view_freeze_ms = at_slot(spec, slot - 1) + spec.get_view_freeze_ms()
     store.block_receipt_times[spec.hash_tree_root(block)] = view_freeze_ms - 1
     assert spec.get_quarantined_dynasty(store, slot) is None
-    assert spec.count_head_vote_seats(store, votes, slot) == draws.count(0)
+    # Dynasty 1 draws the seat indices below its boundary from the newer snapshot
+    switched = [draw for draw in draws if draw < spec.HEAD_VOTE_SEATS_PER_DYNASTY]
+    assert spec.count_head_vote_seats(store, votes, slot) == len(switched)
 
 
 @pytest.mark.parametrize("larger_first", [False, True])

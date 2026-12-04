@@ -621,8 +621,8 @@ cycle reaches `AC_CAPTURE_DYNASTY` with `e + 1` a multiple of
 The grid limits how far the pace of dynasties can move the seed epoch. From
 `AC_CAPTURE_DYNASTY`, the capture, its seal and a finalized block after the seal
 take up to `AC_CAPTURE_EPOCH_INTERVAL + 4` epochs. With dynasties of at least 44
-slots, as with 32-slot rounds, the mainnet values fit this into the rest of the
-cycle. A cycle that reaches its last dynasty sooner waits there.
+slots the mainnet values fit this into the rest of the cycle; faster cycles wait
+in their last dynasty.
 
 The active snapshots retain their frozen stake as the committee interpolates
 between them. Through a finality stall, the seat draws remain fresh each slot
