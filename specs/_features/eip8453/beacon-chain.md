@@ -264,9 +264,10 @@ and is released once no dynasty weights or AC snapshot that can still count
 include it. Its stake then stays slashable for
 `MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs. A new validator is activated as
 before, and a capture includes only active validators, so it has duties for at
-least one dynasty with zero weight before its weight counts. So every validator
-with weight that counts is active, and is slashable or already slashed. In a
-finality stall nothing departs.
+least one dynasty with zero weight before its weight counts, and longer in a
+finality stall, when no dynasty switches. So every validator with weight that
+counts is active, and is slashable or already slashed. In a finality stall
+nothing departs.
 
 *Note*: The churn epoch only paces departures. Bounding what can depart after a
 long stall, and which rule starts a dynasty, are open.
