@@ -51,6 +51,12 @@ def test_empty_block_transition(spec, state):
 @with_phases([EIP8453])
 @spec_state_test
 def test_full_target_vote_justifies_height(spec, state):
+    # Every committee votes by the last slot of the round, so the block goes there
+    round = spec.compute_round_at_slot(state.slot + 1)
+    last_slot = spec.compute_start_slot_at_round(round) + spec.SLOTS_PER_ROUND - 1
+    if last_slot > state.slot + 1:
+        spec.process_slots(state, last_slot - 1)
+
     yield "pre", state
 
     block = build_empty_block_for_next_slot(spec, state)
@@ -58,7 +64,7 @@ def test_full_target_vote_justifies_height(spec, state):
     spec.process_slots(block_state, block.slot)
     target = block_state.target_checkpoint.copy()
     data = spec.AttestationData(target=target, timeout=False, finality=spec.HeightCheckpoint())
-    round = spec.compute_round_at_slot(block.slot)
+    assert spec.compute_round_at_slot(block.slot) == round
     block.body.attestations.append(get_full_attestation(spec, block_state, data, round))
     signed_block = state_transition_and_sign_block(spec, state, block)
 

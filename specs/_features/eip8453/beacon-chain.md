@@ -2557,10 +2557,12 @@ def process_stark(state: BeaconState, body: BeaconBlockBody) -> None:
 
 ###### Modified `process_attestation`
 
-A live attestation names the current target, or the previous target with a
-pending finality pair. Its committee epoch must match the epoch of that target.
-Any other attestation is valid only if it earns a reward or records activity for
-a duty in the reward window. A duty accepts committee epochs from the finalized
+Each committee of an attestation must have reached its slot in the attestation's
+round, as gossip requires, so no vote counts before its committee's slot. A live
+attestation names the current target, or the previous target with a pending
+finality pair. Its committee epoch must match the epoch of that target. Any
+other attestation is valid only if it earns a reward or records activity for a
+duty in the reward window. A duty accepts committee epochs from the finalized
 epoch recorded at its assignment. Clients can check for a matching duty before
 looking up the committees.
 
@@ -2573,6 +2575,10 @@ def process_attestation(state: BeaconState, attestation: Attestation) -> None:
     epoch = attestation.epoch
     assert is_well_formed_attestation_data(data)
     assert attestation.round <= get_current_round(state)
+    # [New in EIP8453]
+    # Each committee has reached its slot in the attestation's round
+    for committee_index in get_committee_indices(attestation.committee_bits):
+        assert compute_attestation_committee_slot(attestation.round, committee_index) <= state.slot
     assert epoch <= get_current_epoch(state)
     live = is_valid_attestation_data(state, data)
     if live:

@@ -334,7 +334,9 @@ conditions in
 [`process_attestation`](./beacon-chain.md#modified-process_attestation),
 including its round and committee encoding. Attestations with the same data
 signed in different rounds are in different aggregates, since an aggregate holds
-the signatures of one round. `compute_on_chain_aggregate` is deprecated.
+the signatures of one round. Include only attestations whose committees have
+reached their slot in the attestation's round; gossip can deliver a vote shortly
+before its committee's slot. `compute_on_chain_aggregate` is deprecated.
 
 A proposer should prefer aggregates that add target, progress or
 pending-finality participation.

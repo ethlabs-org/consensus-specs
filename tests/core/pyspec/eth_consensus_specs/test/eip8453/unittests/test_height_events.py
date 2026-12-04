@@ -213,8 +213,12 @@ def test_one_block_finalizes_predecessor_and_justifies_height(spec, monkeypatch)
         spec.process_block(state, block)
         return data
 
+    # Every committee of round 0, whose leaf these votes use, has reached its
+    # slot by the last slot of the round
+    first = spec.SLOTS_PER_ROUND - 1
+
     # Height 1 justifies; its block is the target of height 2
-    data = apply_block_with_client_votes(1, state.copy())
+    data = apply_block_with_client_votes(first, state.copy())
     assert data.finality == spec.HeightCheckpoint.empty()
     assert state.justified_checkpoint.height == 1
     assert state.finalized_checkpoint.height == 0
@@ -223,25 +227,25 @@ def test_one_block_finalizes_predecessor_and_justifies_height(spec, monkeypatch)
 
     # The votes for height 2 carry the justified predecessor as finality pair;
     # the block that includes them finalizes 1 and justifies 2 at once
-    data = apply_block_with_client_votes(2, entry_state)
+    data = apply_block_with_client_votes(first + 1, entry_state)
     assert data.finality == entry_state.justified_checkpoint
     assert state.finalized_checkpoint == entry_state.justified_checkpoint
     assert state.justified_checkpoint == data.target
     assert state.target_checkpoint.height == 3
     assert state.dynasty == 1
-    assert state.dynasty_start_slot == 2
+    assert state.dynasty_start_slot == first + 1
     assert state.ac_snapshots[2] == entry_state.ac_snapshots[2]
 
     # Height 2's target predates dynasty 1, so its finalization does not advance it.
-    apply_block_with_client_votes(3, state.copy())
+    apply_block_with_client_votes(first + 2, state.copy())
     assert state.finalized_checkpoint.height == 2
     assert state.dynasty == 1
 
-    apply_block_with_client_votes(4, state.copy())
+    apply_block_with_client_votes(first + 3, state.copy())
     assert state.finalized_checkpoint.height == 3
     assert state.dynasty == 2
-    assert state.previous_dynasty_start_slot == 2
-    assert state.dynasty_start_slot == 4
+    assert state.previous_dynasty_start_slot == first + 1
+    assert state.dynasty_start_slot == first + 3
 
 
 def run_heights(spec, monkeypatch, withheld, delay, keep_previous):

@@ -176,6 +176,72 @@ def test_current_target_still_credits_flags(spec, state_with_reward_duty):
     assert state.target_participation != before.target_participation
 
 
+def test_attestation_waits_for_its_committee_slot(spec, state):
+    data = spec.AttestationData(
+        target=state.target_checkpoint, timeout=False, finality=spec.HeightCheckpoint.empty()
+    )
+    epoch = spec.get_attestation_epoch(state, data)
+    round = spec.get_current_round(state)
+    # Of the committees with members, the earliest and the latest in this round
+    first_index = None
+    index = None
+    for committee in range(spec.ATTESTATION_COMMITTEES_PER_ROUND):
+        committee_index = spec.CommitteeIndex(committee)
+        if len(spec.get_attestation_committee(state, epoch, committee_index)) == 0:
+            continue
+        committee_slot = spec.compute_attestation_committee_slot(round, committee_index)
+        if first_index is None or committee_slot < spec.compute_attestation_committee_slot(
+            round, first_index
+        ):
+            first_index = committee_index
+        if index is None or committee_slot > spec.compute_attestation_committee_slot(round, index):
+            index = committee_index
+    committee_slot = spec.compute_attestation_committee_slot(round, index)
+    assert committee_slot > state.slot + 1
+    members = spec.get_attestation_committee(state, epoch, index)
+    committee_bits = spec.AttestationCommitteeBits()
+    committee_bits[index] = True
+    attestation = spec.Attestation(
+        aggregation_bits=spec.AggregationBits(data=[True] * len(members)),
+        data=data,
+        committee_bits=committee_bits,
+        round=round,
+        epoch=epoch,
+    )
+
+    aggregates = [(attestation, list(members))]
+    # Together with a committee whose slot has passed, the latest committee
+    # still holds an aggregate back. With few validators, every committee with
+    # members can share one slot, as on mainnet here.
+    if spec.compute_attestation_committee_slot(round, first_index) < committee_slot:
+        first_members = spec.get_attestation_committee(state, epoch, first_index)
+        both_bits = spec.AttestationCommitteeBits()
+        both_bits[first_index] = True
+        both_bits[index] = True
+        both_size = len(first_members) + len(members)
+        both = spec.Attestation(
+            aggregation_bits=spec.AggregationBits(data=[True] * both_size),
+            data=data,
+            committee_bits=both_bits,
+            round=round,
+            epoch=epoch,
+        )
+        aggregates.append((both, list(first_members) + list(members)))
+
+    # One slot before the latest committee's slot, the votes are refused
+    spec.process_slots(state, committee_slot - 1)
+    for aggregate, _ in aggregates:
+        with pytest.raises(AssertionError):
+            spec.process_attestation(state.copy(), aggregate)
+
+    # In that committee's slot, they count
+    spec.process_slots(state, committee_slot)
+    for aggregate, voters in aggregates:
+        post = state.copy()
+        spec.process_attestation(post, aggregate)
+        assert all(post.progress_participation[voter] for voter in voters)
+
+
 def test_target_two_heights_back_is_not_included(spec, state):
     data = spec.AttestationData(target=checkpoint(spec, 1, 1), timeout=False)
     assert not spec.is_valid_attestation_data(state, data)
