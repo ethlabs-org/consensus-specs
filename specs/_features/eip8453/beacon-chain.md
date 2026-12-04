@@ -1535,8 +1535,8 @@ def has_dynasty_quorum(
     state: BeaconState, weights: DynastyWeights, participation: HeightParticipation
 ) -> bool:
     """
-    Check if the unslashed validators marked in ``participation`` hold at least
-    two thirds of the total weight in ``weights``.
+    Check if the unslashed validators whose ``participation`` entry is set hold
+    at least two thirds of the total weight in ``weights``.
     Math safe up to ~1.4B ETH of total weight (1,431,655,765 increments),
     bounded by three times the maximum participating weight.
     """
@@ -2249,6 +2249,9 @@ def get_dynasty_weights(state: BeaconState) -> DynastyWeights:
 The weights of the previous dynasty were captured on entry to the dynasty two
 before the current one; those of the current and next dynasty later. The first
 dynasties use the weights captured at the upgrade, which count as dynasty zero.
+With the current capture schedule, snapshot `c` of cycle `c` always selects and
+was captured no later, so it sets the minimum; the term for the previous
+dynasty's weights keeps the rule correct if the schedule changes.
 
 ```python
 def get_oldest_selecting_capture_dynasty(state: BeaconState) -> Dynasty:
@@ -2503,11 +2506,12 @@ def initiate_validator_consolidation(
 
 #### Modified `slash_validator`
 
-*Note*: A slashed validator does not go through the departure queue. It is left
-out of the next capture of dynasty weights and exits in
+*Note*: A slashed validator does not go through the departure queue or the exit
+churn. It is left out of the next capture of dynasty weights and exits in
 `process_registry_updates` once no weights that can still count include it. Its
 withdrawable epoch is set once, here, so `process_slashings` applies its
-correlated penalty once.
+correlated penalty once. It is withdrawable at the later of its exit and
+`EPOCHS_PER_SLASHINGS_VECTOR` epochs after the slashing.
 
 ```python
 def slash_validator(
@@ -3515,7 +3519,9 @@ the lookahead and stays slashable for `MIN_VALIDATOR_WITHDRAWABILITY_DELAY` more
 epochs. Capture dynasties never decrease along `popped_departures`, so the
 released withdrawable epochs never decrease either. `pending_consolidations` and
 `pending_partial_withdrawals`, whose processing stops at the first entry that is
-not yet withdrawable, therefore stay ordered.
+not yet withdrawable, therefore stay ordered. Entries inherited at the fork stay
+ahead, since their churn epochs come before every later churn epoch, which the
+upgrade carries over.
 
 ```python
 def process_departure_releases(state: BeaconState) -> None:

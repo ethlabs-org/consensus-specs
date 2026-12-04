@@ -56,7 +56,9 @@ bootstrap snapshots copy them. They hold the active, unslashed validators that
 have not initiated an exit, less their pending partial withdrawals. A validator
 that initiated an exit or a consolidation before the fork keeps the exit epoch
 it was given and has no weight. No validator is eligible for activation at the
-fork, since the last epoch before it activated every eligible validator.
+fork, since the last epoch before it activated every eligible validator. A
+validator whose activation epoch is still ahead at the fork has duties once
+active, but weight only from the first capture after that.
 
 Proposer and payload timeliness committee lookahead retain their own
 requirements during epoch processing.
