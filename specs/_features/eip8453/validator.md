@@ -122,6 +122,14 @@ AC locks maintained by fork choice.
 
 ## Validator assignments
 
+A validator whose exit or consolidation is queued keeps its duties until it is
+released. Until then its `exit_epoch` is `EXIT_QUEUED_EPOCH`, and it is active.
+The release, at a dynasty switch, sets its real exit epoch, at least
+`1 + MAX_SEED_LOOKAHEAD` epochs ahead, and it keeps its duties until then. In a
+finality stall no departure is released, so a queued validator keeps validating
+for the length of the stall. A validator activated at a dynasty switch has
+duties from the next epoch.
+
 ### Attestation committees
 
 To determine its attestation committee for `epoch`, a validator calls

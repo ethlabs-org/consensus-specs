@@ -50,8 +50,15 @@ one use the eligible weights at the fork and the completed pre-fork RANDAO mix
 that mix. Their snapshot numbers distinguish their draws. The third entry
 captures its first snapshot on entry to the last dynasty of the first cycle.
 
-The AC bootstrap captures eligible weight from registered validators at the
-fork. Proposer and payload timeliness committee lookahead retain their own
+The weights of the previous, current and next dynasty all start as the weights
+captured at the fork, which count as captured on entry to dynasty zero. The
+bootstrap snapshots copy them. They hold the active, unslashed validators that
+have not initiated an exit, less their pending partial withdrawals. A validator
+that initiated an exit or a consolidation before the fork keeps the exit epoch
+it was given and has no weight. No validator is eligible for activation at the
+fork, since the last epoch before it activated every eligible validator.
+
+Proposer and payload timeliness committee lookahead retain their own
 requirements during epoch processing.
 
 ```python
@@ -156,15 +163,26 @@ def upgrade_to_eip8453(pre: pq.BeaconState) -> BeaconState:
         reward_history=FinalityRewardHistory(),
         # [New in EIP8453]
         rewarded_flags=RoundParticipation(data=[ParticipationFlags(0)] * len(pre.validators)),
+        # [New in EIP8453]
+        previous_dynasty_weights=DynastyWeights(),
+        dynasty_weights=DynastyWeights(),
+        next_dynasty_weights=DynastyWeights(),
+        # [New in EIP8453]
+        pending_departures=PendingDepartures(),
+        popped_departures=PoppedDepartures(),
     )
 
     # [New in EIP8453]
-    weights = get_ac_weights(post, epoch)
+    weights = get_dynasty_weights(post)
+    post.previous_dynasty_weights = weights
+    post.dynasty_weights = weights
+    post.next_dynasty_weights = weights
     seed_epoch = epoch - 1 if epoch > GENESIS_EPOCH else GENESIS_EPOCH
     snapshot = ACSnapshot(
-        weights=weights,
+        weights=ACWeights(data=weights),
         seed=get_randao_mix(post, seed_epoch),
         seed_epoch=seed_epoch,
+        capture_dynasty=Dynasty(0),
     )
     post.ac_snapshots[0] = snapshot
     post.ac_snapshots[1] = snapshot

@@ -248,8 +248,12 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
 
     if spec.fork == EIP8453:
         state.target_checkpoint = spec.HeightCheckpoint(height=1, root=spec.Root())
+        weights = spec.get_dynasty_weights(state)
+        state.previous_dynasty_weights = weights
+        state.dynasty_weights = weights
+        state.next_dynasty_weights = weights
         snapshot = spec.ACSnapshot(
-            weights=spec.get_ac_weights(state, spec.GENESIS_EPOCH),
+            weights=spec.ACWeights(data=weights),
             seed=spec.get_randao_mix(state, spec.GENESIS_EPOCH),
             seed_epoch=spec.GENESIS_EPOCH,
         )

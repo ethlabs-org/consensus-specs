@@ -65,6 +65,9 @@ def test_weighted_quorum_at_exact_boundary(spec, scores, expected):
             )
         )
         state.inactivity_scores.append(score)
+    weights = spec.DynastyWeights(data=[2048] * 3)
+    state.previous_dynasty_weights = weights
+    state.dynasty_weights = weights
     participation = spec.HeightParticipation(data=[spec.Boolean(value=i < 2) for i in range(3)])
     # Compare against the previous unbounded formula, including its zero guard.
     full = int(spec.EJECTION_INACTIVITY_SCORE) ** 2
@@ -147,7 +150,10 @@ def test_pending_finality_retains_newest_justification(spec):
             effective_balance=spec.MAX_EFFECTIVE_BALANCE, exit_epoch=spec.FAR_FUTURE_EPOCH
         )
     )
+    state.balances.append(spec.MAX_EFFECTIVE_BALANCE)
     state.inactivity_scores.append(0)
+    state.previous_dynasty_weights = spec.DynastyWeights(data=[32])
+    state.dynasty_weights = spec.DynastyWeights(data=[32])
     state.progress_participation = spec.HeightParticipation(data=[spec.Boolean(value=False)])
     # Each justified height follows a height that timed out, so the gate lets
     # it justify while the older justification is not finalized, and replaces it

@@ -12,6 +12,9 @@
   - [New `FinalityRewardHistory`](#new-finalityrewardhistory)
   - [New `Dynasty`](#new-dynasty)
   - [New `ACWeights`](#new-acweights)
+  - [New `DynastyWeights`](#new-dynastyweights)
+  - [New `PendingDepartures`](#new-pendingdepartures)
+  - [New `PoppedDepartures`](#new-poppeddepartures)
   - [New `ACSnapshots`](#new-acsnapshots)
   - [New `HeadVoteCredentials`](#new-headvotecredentials)
   - [New `HeadVotePaymentVoters`](#new-headvotepaymentvoters)
@@ -28,6 +31,7 @@
   - [Incentivization weights](#incentivization-weights)
   - [Domains](#domains)
   - [Misc](#misc)
+  - [Departure kinds](#departure-kinds)
   - [XMSS leaf offsets](#xmss-leaf-offsets)
 - [Presets](#presets)
   - [Finality gadget](#finality-gadget)
@@ -51,6 +55,8 @@
     - [`FinalityRewardSlot`](#finalityrewardslot)
     - [`PendingFinality`](#pendingfinality)
     - [`ACSnapshot`](#acsnapshot)
+    - [`PendingDeparture`](#pendingdeparture)
+    - [`PoppedDeparture`](#poppeddeparture)
     - [`HeadVoteCredential`](#headvotecredential)
     - [`HeadVoteData`](#headvotedata)
     - [`HeadVote`](#headvote)
@@ -84,7 +90,10 @@
     - [New `is_head_vote_same_slot`](#new-is_head_vote_same_slot)
     - [New `is_head_vote_payload_status_valid`](#new-is_head_vote_payload_status_valid)
     - [New `has_builder_payment_quorum`](#new-has_builder_payment_quorum)
+    - [New `has_dynasty_quorum`](#new-has_dynasty_quorum)
     - [New `has_quorum`](#new-has_quorum)
+    - [New `is_selectable_validator`](#new-is_selectable_validator)
+    - [Modified `is_fully_withdrawable_validator`](#modified-is_fully_withdrawable_validator)
     - [Modified `is_in_inactivity_leak`](#modified-is_in_inactivity_leak)
     - [New `is_valid_aggregation_bits`](#new-is_valid_aggregation_bits)
   - [Beacon state accessors](#beacon-state-accessors)
@@ -101,6 +110,7 @@
     - [New `get_aggregate_participants`](#new-get_aggregate_participants)
     - [New `is_last_ac_snapshot_dynasty`](#new-is_last_ac_snapshot_dynasty)
     - [New `get_proposer_snapshot_number`](#new-get_proposer_snapshot_number)
+    - [New `get_selecting_ac_snapshot_numbers`](#new-get_selecting_ac_snapshot_numbers)
     - [New `compute_snapshot_proposer_index`](#new-compute_snapshot_proposer_index)
     - [New `get_snapshot_proposer_index`](#new-get_snapshot_proposer_index)
     - [New `is_valid_proposer_index`](#new-is_valid_proposer_index)
@@ -110,14 +120,20 @@
     - [New `compute_ac_seat_count`](#new-compute_ac_seat_count)
     - [New `compute_ptc_seat_count`](#new-compute_ptc_seat_count)
     - [New `get_head_vote_seat_count`](#new-get_head_vote_seat_count)
-    - [New `get_validator_weight`](#new-get_validator_weight)
-    - [New `get_total_weight`](#new-get_total_weight)
-    - [New `get_participating_weight`](#new-get_participating_weight)
+    - [New `get_dynasty_validator_weight`](#new-get_dynasty_validator_weight)
+    - [New `get_departing_balance`](#new-get_departing_balance)
+    - [New `get_dynasty_weights`](#new-get_dynasty_weights)
+    - [New `get_oldest_selecting_capture_dynasty`](#new-get_oldest_selecting_capture_dynasty)
+    - [Modified `get_pending_balance_to_withdraw`](#modified-get_pending_balance_to_withdraw)
+    - [New `get_departure_count`](#new-get_departure_count)
     - [Modified `get_finality_delay`](#modified-get_finality_delay)
     - [New `get_round_base_reward_per_increment`](#new-get_round_base_reward_per_increment)
     - [New `get_fg_rewards`](#new-get_fg_rewards)
   - [Beacon state mutators](#beacon-state-mutators)
     - [New `process_fg_rewards`](#new-process_fg_rewards)
+    - [Modified `initiate_validator_exit`](#modified-initiate_validator_exit)
+    - [Modified `initiate_validator_consolidation`](#modified-initiate_validator_consolidation)
+    - [Modified `slash_validator`](#modified-slash_validator)
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
   - [Modified `process_slots`](#modified-process_slots)
   - [Modified `process_slot`](#modified-process_slot)
@@ -128,7 +144,7 @@
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Modified `process_builder_pending_payments`](#modified-process_builder_pending_payments)
-    - [New `get_ac_weights`](#new-get_ac_weights)
+    - [Modified `process_registry_updates`](#modified-process_registry_updates)
     - [New `process_ac_snapshot_seed_update`](#new-process_ac_snapshot_seed_update)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
   - [Block processing](#block-processing)
@@ -144,10 +160,18 @@
         - [New `process_head_vote_rewards`](#new-process_head_vote_rewards)
       - [Deposit requests](#deposit-requests)
         - [Modified `add_validator_to_registry`](#modified-add_validator_to_registry)
+      - [Withdrawal requests](#withdrawal-requests)
+        - [Modified `process_withdrawal_request`](#modified-process_withdrawal_request)
+      - [Consolidation requests](#consolidation-requests)
+        - [Modified `process_consolidation_request`](#modified-process_consolidation_request)
     - [Height events](#height-events)
       - [New `is_previous_height_justified`](#new-is_previous_height_justified)
       - [New `process_height_events`](#new-process_height_events)
       - [New `advance_dynasty`](#new-advance_dynasty)
+      - [New `update_dynasty_weights`](#new-update_dynasty_weights)
+      - [New `process_pending_departures`](#new-process_pending_departures)
+      - [New `activate_dynasty_validators`](#new-activate_dynasty_validators)
+      - [New `process_departure_releases`](#new-process_departure_releases)
       - [New `compute_next_ac_snapshot_index`](#new-compute_next_ac_snapshot_index)
       - [New `update_ac_snapshots`](#new-update_ac_snapshots)
       - [New `is_dynasty_ready_to_advance`](#new-is_dynasty_ready_to_advance)
@@ -226,8 +250,23 @@ is exited and keeps its remaining stake. When finality is delayed, this lets the
 participating validators regain a quorum. Attesters continue earning progress
 and finality rewards throughout the delay.
 
-*Note*: A quorum is two thirds of the total weight of the active validators.
-Slashed validators count toward the total but not toward a quorum.
+*Note*: A quorum is two thirds of the total weight in the frozen weights of the
+previous dynasty and two thirds of the total weight in those of the current
+dynasty. Slashed validators count toward the totals but not toward a quorum.
+
+The validator set changes only when a dynasty advances. On entry to a dynasty,
+the chain captures the weights of the next one. Exits, partial withdrawals,
+consolidation sources and ejections wait in one departure queue, paced by the
+exit and consolidation churn. A departure leaves the queue at a dynasty switch,
+and is released once no dynasty weights or AC snapshot that can still count
+include it. Its stake then stays slashable for
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs. Entrants are activated, from the
+next epoch, when the weights that include them start to count. So every
+validator with weight that counts is active or about to be, and is slashable or
+already slashed. In a finality stall nothing departs.
+
+*Note*: The churn epoch only paces departures. Bounding what can depart after a
+long stall, and which rule starts a dynasty, are open.
 
 An FG attestation uses the XMSS leaf for its round. A head vote uses the leaf
 for its slot with offset `LEAF_OFFSET_HEAD_VOTE`. The block's `proof` covers
@@ -300,6 +339,30 @@ Each entry counts effective-balance increments. The maximum effective balance is
 ```python
 class ACWeights(List[Uint16]):
     LIMIT = VALIDATOR_REGISTRY_LIMIT
+```
+
+### New `DynastyWeights`
+
+The frozen weights of the validators that count in the finality gadget quorums
+of one dynasty, in effective-balance increments, indexed by validator.
+
+```python
+class DynastyWeights(List[Uint16]):
+    LIMIT = VALIDATOR_REGISTRY_LIMIT
+```
+
+### New `PendingDepartures`
+
+```python
+class PendingDepartures(ProgressiveList[PendingDeparture]):
+    pass
+```
+
+### New `PoppedDepartures`
+
+```python
+class PoppedDepartures(ProgressiveList[PoppedDeparture]):
+    pass
 ```
 
 ### New `ACSnapshots`
@@ -449,6 +512,23 @@ to `4 + 4 + 2 * (24 + 3) = 62`. PQ has no sync committee duties.
 | `TIMEOUT_DELAY_SLOTS`     | `SLOTS_PER_ROUND`   |
 | `FG_REWARD_WINDOW`        | `Slot(16)`          |
 | `PROPOSER_SNAPSHOT_DELAY` | `Epoch(2**3)` (= 8) |
+| `EXIT_QUEUED_EPOCH`       | `Epoch(2**64 - 2)`  |
+
+`EXIT_QUEUED_EPOCH` is the exit epoch of a validator whose full departure is
+queued and not yet released. It is below `FAR_FUTURE_EPOCH`, so every check that
+an exit was already initiated still holds, and the validator stays active until
+its release sets the real exit epoch.
+
+### Departure kinds
+
+| Name                                | Value      |
+| ----------------------------------- | ---------- |
+| `DEPARTURE_KIND_EXIT`               | `Uint8(0)` |
+| `DEPARTURE_KIND_PARTIAL_WITHDRAWAL` | `Uint8(1)` |
+| `DEPARTURE_KIND_CONSOLIDATION`      | `Uint8(2)` |
+
+A full exit is a voluntary or execution-layer exit, or the ejection of an
+unslashed validator. A consolidation departure is the source of a consolidation.
 
 ### XMSS leaf offsets
 
@@ -519,9 +599,10 @@ PTC seat indices.
 
 The active snapshots retain their frozen stake as the committee interpolates
 between them. Through a finality stall, the seat draws remain fresh each slot
-but their weights remain fixed. Validators that exit or are slashed keep the
-seats their frozen weights earn. New validators become eligible when a later
-snapshot captures their stake.
+but their weights remain fixed. A validator exits only once no snapshot that can
+still select includes it. Validators slashed after capture keep the seats their
+frozen weights earn. New validators become eligible when a later snapshot copies
+the dynasty weights that include them.
 
 Eligibility uses the frozen weights, so nodes do not change a vote's seat count
 based on locally seen slashing evidence or another branch's exit state. Budget
@@ -645,7 +726,7 @@ keeps its name but moves to a new position.
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=69, gaps=(15, 16, 17, 18, 19, 20, 22, 23, 46, 47, 60))
+    ACTIVE_FIELDS = active_fields(width=74, gaps=(15, 16, 17, 18, 19, 20, 22, 23, 46, 47, 60))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -731,6 +812,13 @@ class BeaconState(ProgressiveContainer):
     reward_history: FinalityRewardHistory
     # [New in EIP8453]
     rewarded_flags: RoundParticipation
+    # [New in EIP8453]
+    previous_dynasty_weights: DynastyWeights
+    dynasty_weights: DynastyWeights
+    next_dynasty_weights: DynastyWeights
+    # [New in EIP8453]
+    pending_departures: PendingDepartures
+    popped_departures: PoppedDepartures
 ```
 
 #### `IndexedAttestation`
@@ -821,11 +909,47 @@ class PendingFinality(Container):
 
 #### `ACSnapshot`
 
+`capture_dynasty` is the dynasty on whose entry the copied dynasty weights were
+captured.
+
 ```python
 class ACSnapshot(Container):
     weights: ACWeights
     seed: Bytes32
     seed_epoch: Epoch
+    capture_dynasty: Dynasty
+```
+
+#### `PendingDeparture`
+
+A departure waits in `pending_departures` until `churn_epoch`, the epoch that
+the exit or consolidation churn assigned when it was requested.
+
+```python
+class PendingDeparture(Container):
+    validator_index: ValidatorIndex
+    kind: Uint8
+    # The consolidation target; ``validator_index`` for other kinds
+    target_index: ValidatorIndex
+    # The requested amount of a partial withdrawal, zero for other kinds
+    amount: Gwei
+    churn_epoch: Epoch
+```
+
+#### `PoppedDeparture`
+
+A departure leaves `pending_departures` at a dynasty switch and waits in
+`popped_departures` until no weights that can still count include it.
+`capture_dynasty` is the dynasty whose capture is the first to leave it out.
+
+```python
+class PoppedDeparture(Container):
+    validator_index: ValidatorIndex
+    kind: Uint8
+    target_index: ValidatorIndex
+    # The amount of a partial withdrawal, the effective balance for other kinds
+    amount: Gwei
+    capture_dynasty: Dynasty
 ```
 
 #### `HeadVoteCredential`
@@ -1401,20 +1525,90 @@ def has_builder_payment_quorum(participation: HeadVotePaymentVoters) -> bool:
     return len(participation) == HEAD_VOTE_PAYMENT_TARGET
 ```
 
+#### New `has_dynasty_quorum`
+
+*Note*: `participation` has one entry per registered validator. The registry
+only grows, so it is at least as long as `weights`.
+
+```python
+def has_dynasty_quorum(
+    state: BeaconState, weights: DynastyWeights, participation: HeightParticipation
+) -> bool:
+    """
+    Check if the unslashed validators marked in ``participation`` hold at least
+    two thirds of the total weight in ``weights``.
+    Math safe up to ~1.4B ETH of total weight (1,431,655,765 increments),
+    bounded by three times the maximum participating weight.
+    """
+    total_weight = Uint64(0)
+    participating_weight = Uint64(0)
+    for index in range(len(weights)):
+        weight = get_dynasty_validator_weight(state, weights, ValidatorIndex(index))
+        total_weight += weight
+        if participation[index] and not state.validators[index].slashed:
+            participating_weight += weight
+    return participating_weight > 0 and participating_weight * 3 >= total_weight * 2
+```
+
 #### New `has_quorum`
+
+A quorum needs two thirds of the weights of the previous dynasty and two thirds
+of the weights of the current dynasty. A quorum in dynasty `d` and a quorum in
+dynasty `d + 1` both hold two thirds of the weights of dynasty `d`, so they
+share at least a third of those weights. A pending justification opened in
+dynasty `d` cannot survive into dynasty `d + 2`, since entering it finalizes a
+later block, so pending justifications need no removal at a dynasty switch.
 
 ```python
 def has_quorum(state: BeaconState, participation: HeightParticipation) -> bool:
     """
-    Check if the validators marked in ``participation`` hold at least two
-    thirds of the total weight of the active validators.
-    Math safe up to ~1.4B ETH of total effective balance (1,431,655,765
-    increments), bounded by three times the maximum participating weight.
+    Check the quorum in the weights of both the previous and the current dynasty.
     """
-    active_indices = set(get_active_validator_indices(state, get_current_epoch(state)))
-    participating_weight = get_participating_weight(state, participation)
-    total_weight = get_total_weight(state, active_indices)
-    return participating_weight > 0 and participating_weight * 3 >= total_weight * 2
+    return has_dynasty_quorum(
+        state, state.previous_dynasty_weights, participation
+    ) and has_dynasty_quorum(state, state.dynasty_weights, participation)
+```
+
+#### New `is_selectable_validator`
+
+```python
+def is_selectable_validator(state: BeaconState, index: ValidatorIndex) -> bool:
+    """
+    Check if the validator at ``index`` has weight in an AC snapshot that can
+    still select seats or proposers, or in the weights of the previous, current
+    or next dynasty.
+    """
+    for snapshot_number in get_selecting_ac_snapshot_numbers(state):
+        snapshot = state.ac_snapshots[snapshot_number % len(state.ac_snapshots)]
+        if index < len(snapshot.weights) and snapshot.weights[index] > 0:
+            return True
+    for weights in (
+        state.previous_dynasty_weights,
+        state.dynasty_weights,
+        state.next_dynasty_weights,
+    ):
+        if index < len(weights) and weights[index] > 0:
+            return True
+    return False
+```
+
+#### Modified `is_fully_withdrawable_validator`
+
+*Note*: A slashed validator's withdrawable epoch is set when it is slashed, and
+can come before its exit.
+
+```python
+def is_fully_withdrawable_validator(validator: Validator, balance: Gwei, epoch: Epoch) -> bool:
+    """
+    Check if ``validator`` is fully withdrawable.
+    """
+    return (
+        has_execution_withdrawal_credential(validator)
+        # [New in EIP8453]
+        and validator.exit_epoch <= epoch
+        and validator.withdrawable_epoch <= epoch
+        and balance > 0
+    )
 ```
 
 #### Modified `is_in_inactivity_leak`
@@ -1723,6 +1917,30 @@ def get_proposer_snapshot_number(
     return cycle
 ```
 
+#### New `get_selecting_ac_snapshot_numbers`
+
+The ring holds snapshot `n` at index `n % 3`. During cycle `c`, snapshots `c`
+and `c + 1` select seats and proposers. In the first dynasty of a cycle, seats
+of slots in the previous dynasty still come from snapshot `c - 1`. In the last
+dynasty of a cycle, snapshot `c + 2`, captured on entry to it, can select
+proposers. In the other dynasties the third entry selects nothing. Each cycle
+has at least two dynasties, so the two cases never coincide.
+
+```python
+def get_selecting_ac_snapshot_numbers(state: BeaconState) -> Sequence[Uint64]:
+    """
+    Return the numbers of the AC snapshots that can still select seats or
+    proposers on this chain.
+    """
+    cycle = Uint64(state.dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
+    snapshot_numbers = [cycle, cycle + 1]
+    if state.dynasty % AC_SNAPSHOT_CYCLE_LENGTH == 0 and cycle > 0:
+        snapshot_numbers.append(cycle - 1)
+    if is_last_ac_snapshot_dynasty(state.dynasty):
+        snapshot_numbers.append(cycle + 2)
+    return snapshot_numbers
+```
+
 #### New `compute_snapshot_proposer_index`
 
 The proposer of a slot is drawn in proportion to the snapshot's frozen weights,
@@ -1937,51 +2155,159 @@ def get_head_vote_seat_count(
     return max(current_dynasty_seat_count, previous_dynasty_seat_count)
 ```
 
-#### New `get_validator_weight`
+#### New `get_dynasty_validator_weight`
 
-*Note*: A validator's weight is its current effective balance in increments,
-multiplied by `EJECTION_INACTIVITY_SCORE**2 - inactivity_score**2`. The weight
-reaches zero at `EJECTION_INACTIVITY_SCORE` and is at most `2**43`.
+*Note*: A validator's weight is its frozen weight in `weights`, multiplied by
+`EJECTION_INACTIVITY_SCORE**2 - inactivity_score**2`. The weight reaches zero at
+`EJECTION_INACTIVITY_SCORE` and is at most `2**43`.
+
+*Note*: The inactivity scores are live while the weights are frozen, and scores
+can differ between branches. Two quorums on different branches can then be
+measured with different discounts, so the one-third intersection of `has_quorum`
+is exact only for undiscounted weights. Whether to count undiscounted weights or
+scores frozen at capture is open, and is decided with the inactivity leak.
 
 ```python
-def get_validator_weight(state: BeaconState, index: ValidatorIndex) -> Uint64:
+def get_dynasty_validator_weight(
+    state: BeaconState, weights: DynastyWeights, index: ValidatorIndex
+) -> Uint64:
     """
-    Return the weight of the validator at ``index`` in finality gadget quorums.
+    Return the weight of the validator at ``index`` in ``weights``, discounted by
+    its inactivity score.
     """
-    increments = Uint64(state.validators[index].effective_balance // EFFECTIVE_BALANCE_INCREMENT)
+    if index >= len(weights):
+        return Uint64(0)
     inactivity_score = min(state.inactivity_scores[index], EJECTION_INACTIVITY_SCORE)
     inactivity_weight = (
         EJECTION_INACTIVITY_SCORE * EJECTION_INACTIVITY_SCORE - inactivity_score * inactivity_score
     )
-    return increments * inactivity_weight
+    return Uint64(weights[index]) * inactivity_weight
 ```
 
-#### New `get_total_weight`
+#### New `get_departing_balance`
 
 ```python
-def get_total_weight(state: BeaconState, indices: set[ValidatorIndex]) -> Uint64:
+def get_departing_balance(state: BeaconState, index: ValidatorIndex) -> Gwei:
     """
-    Return the combined weight of the ``indices``.
+    Return the stake of the validator at ``index`` that has left the departure
+    queue and is not yet paid out: popped and released partial withdrawals, and
+    the whole effective balance after a popped exit or consolidation.
     """
-    total_weight = Uint64(0)
-    for index in indices:
-        total_weight += get_validator_weight(state, index)
-    return total_weight
+    balance = Gwei(0)
+    for withdrawal in state.pending_partial_withdrawals:
+        if withdrawal.validator_index == index:
+            balance += withdrawal.amount
+    for departure in state.popped_departures:
+        if departure.validator_index != index:
+            continue
+        if departure.kind == DEPARTURE_KIND_PARTIAL_WITHDRAWAL:
+            balance += departure.amount
+        else:
+            balance += state.validators[index].effective_balance
+    return balance
 ```
 
-#### New `get_participating_weight`
+#### New `get_dynasty_weights`
+
+A validator that is active, unslashed and not released counts with its stake
+less what has left the departure queue. A partial withdrawal paid in this epoch
+has left the balance before the effective balance follows, hence the smaller of
+the two. A validator whose place in the activation queue is finalized counts
+with its effective balance, and is activated when these weights are used.
 
 ```python
-def get_participating_weight(state: BeaconState, participation: HeightParticipation) -> Uint64:
+def get_dynasty_weights(state: BeaconState) -> DynastyWeights:
     """
-    Return the combined weight of the active and unslashed validators marked in
-    ``participation``.
+    Return the weights of the validators that count in the quorums of the next
+    dynasty.
     """
-    participating_indices: set[ValidatorIndex] = set()
-    for index in get_active_validator_indices(state, get_current_epoch(state)):
-        if participation[index] and not state.validators[index].slashed:
-            participating_indices.add(index)
-    return get_total_weight(state, participating_indices)
+    epoch = get_current_epoch(state)
+    weights = []
+    for index, validator in enumerate(state.validators):
+        if (
+            is_active_validator(validator, epoch)
+            # Released validators have a real exit epoch
+            and validator.exit_epoch >= EXIT_QUEUED_EPOCH
+            and not validator.slashed
+        ):
+            stake = min(validator.effective_balance, state.balances[index])
+            stake = saturating_sub(stake, get_departing_balance(state, ValidatorIndex(index)))
+            weights.append(Uint16(stake // EFFECTIVE_BALANCE_INCREMENT))
+        elif (
+            is_eligible_for_activation(state, validator)
+            # A deposit with a legacy public key exits on creation
+            and validator.exit_epoch == FAR_FUTURE_EPOCH
+        ):
+            weights.append(Uint16(validator.effective_balance // EFFECTIVE_BALANCE_INCREMENT))
+        else:
+            weights.append(Uint16(0))
+    return DynastyWeights(data=weights)
+```
+
+#### New `get_oldest_selecting_capture_dynasty`
+
+The weights of the previous dynasty were captured on entry to the dynasty two
+before the current one; those of the current and next dynasty later. The first
+dynasties use the weights captured at the upgrade, which count as dynasty zero.
+
+```python
+def get_oldest_selecting_capture_dynasty(state: BeaconState) -> Dynasty:
+    """
+    Return the oldest capture dynasty among the weights that can still count:
+    the weights of the previous dynasty and every AC snapshot that can still
+    select.
+    """
+    capture_dynasties = [Dynasty(saturating_sub(state.dynasty, 2))]
+    for snapshot_number in get_selecting_ac_snapshot_numbers(state):
+        snapshot = state.ac_snapshots[snapshot_number % len(state.ac_snapshots)]
+        capture_dynasties.append(snapshot.capture_dynasty)
+    return min(capture_dynasties)
+```
+
+#### Modified `get_pending_balance_to_withdraw`
+
+*Note*: Queued and popped partial withdrawals count, so a full exit or a
+consolidation still waits for them, and a second partial withdrawal cannot
+overdraw.
+
+```python
+def get_pending_balance_to_withdraw(state: BeaconState, validator_index: ValidatorIndex) -> Gwei:
+    balance = Gwei(0)
+    for withdrawal in state.pending_partial_withdrawals:
+        if withdrawal.validator_index == validator_index:
+            balance += withdrawal.amount
+    # [New in EIP8453]
+    for departure in state.pending_departures:
+        if (
+            departure.validator_index == validator_index
+            and departure.kind == DEPARTURE_KIND_PARTIAL_WITHDRAWAL
+        ):
+            balance += departure.amount
+    # [New in EIP8453]
+    for departure in state.popped_departures:
+        if (
+            departure.validator_index == validator_index
+            and departure.kind == DEPARTURE_KIND_PARTIAL_WITHDRAWAL
+        ):
+            balance += departure.amount
+    return balance
+```
+
+#### New `get_departure_count`
+
+```python
+def get_departure_count(state: BeaconState, kind: Uint8) -> Uint64:
+    """
+    Return the number of queued and popped departures of ``kind``.
+    """
+    count = Uint64(0)
+    for departure in state.pending_departures:
+        if departure.kind == kind:
+            count += 1
+    for departure in state.popped_departures:
+        if departure.kind == kind:
+            count += 1
+    return count
 ```
 
 #### Modified `get_finality_delay`
@@ -2112,6 +2438,115 @@ def process_fg_rewards(
     if proposer_reward > 0:
         increase_balance(state, get_beacon_proposer_index(state), proposer_reward)
     return recorded
+```
+
+#### Modified `initiate_validator_exit`
+
+*Note*: The exit churn still runs when the exit is requested, but its epoch only
+paces the departure. The validator stays active, with its duties and weight,
+until `process_departure_releases` sets its exit and withdrawable epochs.
+
+```python
+def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
+    """
+    Initiate the exit of the validator with index ``index``.
+    """
+    # Return if validator already initiated exit
+    validator = state.validators[index]
+    if validator.exit_epoch != FAR_FUTURE_EPOCH:
+        return
+
+    # [Modified in EIP8453]
+    # Queue the departure at the epoch the exit churn assigns
+    churn_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
+    validator.exit_epoch = EXIT_QUEUED_EPOCH
+    state.pending_departures.append(
+        PendingDeparture(
+            validator_index=index,
+            kind=DEPARTURE_KIND_EXIT,
+            target_index=index,
+            amount=Gwei(0),
+            churn_epoch=churn_epoch,
+        )
+    )
+```
+
+#### Modified `initiate_validator_consolidation`
+
+```python
+def initiate_validator_consolidation(
+    state: BeaconState,
+    source_index: ValidatorIndex,
+    target_index: ValidatorIndex,
+) -> None:
+    """
+    Initiate the consolidation of the validator with index ``source_index`` into
+    the validator with index ``target_index``.
+    """
+    source_validator = state.validators[source_index]
+    # [Modified in EIP8453]
+    # Queue the departure at the epoch the consolidation churn assigns
+    churn_epoch = compute_consolidation_epoch_and_update_churn(
+        state, source_validator.effective_balance
+    )
+    source_validator.exit_epoch = EXIT_QUEUED_EPOCH
+    state.pending_departures.append(
+        PendingDeparture(
+            validator_index=source_index,
+            kind=DEPARTURE_KIND_CONSOLIDATION,
+            target_index=target_index,
+            amount=Gwei(0),
+            churn_epoch=churn_epoch,
+        )
+    )
+```
+
+#### Modified `slash_validator`
+
+*Note*: A slashed validator does not go through the departure queue. It is left
+out of the next capture of dynasty weights and exits in
+`process_registry_updates` once no weights that can still count include it. Its
+withdrawable epoch is set once, here, so `process_slashings` applies its
+correlated penalty once.
+
+```python
+def slash_validator(
+    state: BeaconState,
+    slashed_index: ValidatorIndex,
+    whistleblower_index: ValidatorIndex | None = None,
+) -> None:
+    """
+    Slash the validator with index ``slashed_index``.
+    """
+    epoch = get_current_epoch(state)
+    validator = state.validators[slashed_index]
+    # [Modified in EIP8453]
+    if validator.exit_epoch >= EXIT_QUEUED_EPOCH:
+        # Not yet released
+        validator.exit_epoch = EXIT_QUEUED_EPOCH
+        validator.withdrawable_epoch = Epoch(epoch + EPOCHS_PER_SLASHINGS_VECTOR)
+    else:
+        validator.withdrawable_epoch = max(
+            validator.withdrawable_epoch, epoch + EPOCHS_PER_SLASHINGS_VECTOR
+        )
+    validator.slashed = Boolean(True)
+    state.slashings[epoch % EPOCHS_PER_SLASHINGS_VECTOR] += validator.effective_balance
+    slashing_penalty = validator.effective_balance // MIN_SLASHING_PENALTY_QUOTIENT_ELECTRA
+    decrease_balance(state, slashed_index, slashing_penalty)
+
+    # Apply proposer and whistleblower rewards
+    proposer_index = get_beacon_proposer_index(state)
+    if whistleblower_index is None:
+        whistleblower_index = proposer_index
+    whistleblower_reward = validator.effective_balance // WHISTLEBLOWER_REWARD_QUOTIENT_ELECTRA
+    proposer_reward = whistleblower_reward * PROPOSER_WEIGHT // WEIGHT_DENOMINATOR
+    increase_balance(state, proposer_index, proposer_reward)
+    increase_balance(state, whistleblower_index, whistleblower_reward - proposer_reward)
+
+    # Remove pending builder payments for blocks proposed by the slashed validator
+    for payment_index, payment in enumerate(state.builder_pending_payments):
+        if payment.proposer_index == slashed_index:
+            state.builder_pending_payments[payment_index] = BuilderPendingPayment.empty()
 ```
 
 ## Beacon chain state transition function
@@ -2358,18 +2793,35 @@ def process_builder_pending_payments(state: BeaconState) -> None:
     state.head_vote_participation[SLOTS_PER_EPOCH:] = new_participation
 ```
 
-#### New `get_ac_weights`
+#### Modified `process_registry_updates`
+
+*Note*: Validators are activated at the dynasty switch instead, see
+`activate_dynasty_validators`. An unslashed validator exits through the
+departure queue, see `process_departure_releases`.
 
 ```python
-def get_ac_weights(state: BeaconState, epoch: Epoch) -> ACWeights:
-    return ACWeights(
-        data=[
-            Uint16(v.effective_balance // EFFECTIVE_BALANCE_INCREMENT)
-            if is_active_validator(v, epoch) and not v.slashed
-            else Uint16(0)
-            for v in state.validators
-        ]
-    )
+def process_registry_updates(state: BeaconState) -> None:
+    current_epoch = get_current_epoch(state)
+    exit_epoch = compute_activation_exit_epoch(current_epoch)
+
+    # [Modified in EIP8453]
+    # Process activation eligibility, ejections and slashed exits
+    for index, validator in enumerate(state.validators):
+        if is_eligible_for_activation_queue(validator):
+            validator.activation_eligibility_epoch = current_epoch + 1
+        elif (
+            is_active_validator(validator, current_epoch)
+            and validator.effective_balance <= EJECTION_BALANCE
+        ):
+            initiate_validator_exit(state, ValidatorIndex(index))
+        # [New in EIP8453]
+        # A slashed validator exits once no weights that can still count include it
+        if (
+            validator.slashed
+            and validator.exit_epoch == EXIT_QUEUED_EPOCH
+            and not is_selectable_validator(state, ValidatorIndex(index))
+        ):
+            validator.exit_epoch = exit_epoch
 ```
 
 #### New `process_ac_snapshot_seed_update`
@@ -2737,6 +3189,178 @@ def add_validator_to_registry(
         set_or_append_list(state.pending_finality.participation, index, Boolean(False))
 ```
 
+##### Withdrawal requests
+
+###### Modified `process_withdrawal_request`
+
+*Note*: A partial withdrawal is queued like an exit and paid only after its
+release, so a validator cannot withdraw stake that still has weight. The queue
+limit counts the partial withdrawals not yet released, so releases never
+overflow `pending_partial_withdrawals`.
+
+```python
+def process_withdrawal_request(state: BeaconState, withdrawal_request: WithdrawalRequest) -> None:
+    # Ignore requests that name a BLS public key
+    if is_legacy_pubkey(withdrawal_request.validator_pubkey):
+        return
+
+    amount = withdrawal_request.amount
+    is_full_exit_request = amount == FULL_EXIT_REQUEST_AMOUNT
+
+    # [Modified in EIP8453]
+    # If partial withdrawal queue is full, only full exits are processed
+    partial_withdrawal_count = len(state.pending_partial_withdrawals) + get_departure_count(
+        state, DEPARTURE_KIND_PARTIAL_WITHDRAWAL
+    )
+    if partial_withdrawal_count >= PENDING_PARTIAL_WITHDRAWALS_LIMIT and not is_full_exit_request:
+        return
+
+    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    # Verify pubkey exists
+    request_pubkey = XMSSPubkey(withdrawal_request.validator_pubkey[16:])
+    if request_pubkey not in validator_pubkeys:
+        return
+    index = ValidatorIndex(validator_pubkeys.index(request_pubkey))
+    validator = state.validators[index]
+
+    # Verify withdrawal credentials
+    has_correct_credential = has_execution_withdrawal_credential(validator)
+    is_correct_source_address = (
+        validator.withdrawal_credentials[12:] == withdrawal_request.source_address
+    )
+    if not (has_correct_credential and is_correct_source_address):
+        return
+    # Verify the validator is active
+    if not is_active_validator(validator, get_current_epoch(state)):
+        return
+    # Verify exit has not been initiated
+    if validator.exit_epoch != FAR_FUTURE_EPOCH:
+        return
+    # Verify the validator has been active long enough
+    if get_current_epoch(state) < validator.activation_epoch + SHARD_COMMITTEE_PERIOD:
+        return
+
+    pending_balance_to_withdraw = get_pending_balance_to_withdraw(state, index)
+
+    if is_full_exit_request:
+        # Only exit validator if it has no pending withdrawals in the queue
+        if pending_balance_to_withdraw == 0:
+            initiate_validator_exit(state, index)
+        return
+
+    has_sufficient_effective_balance = validator.effective_balance >= MIN_ACTIVATION_BALANCE
+    has_excess_balance = (
+        state.balances[index] > MIN_ACTIVATION_BALANCE + pending_balance_to_withdraw
+    )
+
+    # Only allow partial withdrawals with compounding withdrawal credentials
+    if (
+        has_compounding_withdrawal_credential(validator)
+        and has_sufficient_effective_balance
+        and has_excess_balance
+    ):
+        to_withdraw = min(
+            state.balances[index] - MIN_ACTIVATION_BALANCE - pending_balance_to_withdraw, amount
+        )
+        # [Modified in EIP8453]
+        # Queue the departure at the epoch the exit churn assigns
+        churn_epoch = compute_exit_epoch_and_update_churn(state, to_withdraw)
+        state.pending_departures.append(
+            PendingDeparture(
+                validator_index=index,
+                kind=DEPARTURE_KIND_PARTIAL_WITHDRAWAL,
+                target_index=index,
+                amount=to_withdraw,
+                churn_epoch=churn_epoch,
+            )
+        )
+```
+
+##### Consolidation requests
+
+###### Modified `process_consolidation_request`
+
+*Note*: The queue limit counts the consolidations not yet released, so releases
+never overflow `pending_consolidations`.
+
+```python
+def process_consolidation_request(
+    state: BeaconState,
+    consolidation_request: ConsolidationRequest,
+) -> None:
+    # Ignore requests that name a BLS public key
+    if is_legacy_pubkey(consolidation_request.source_pubkey):
+        return
+    if is_legacy_pubkey(consolidation_request.target_pubkey):
+        return
+
+    if is_valid_switch_to_compounding_request(state, consolidation_request):
+        validator_pubkeys = [validator.pubkey for validator in state.validators]
+        request_source_pubkey = XMSSPubkey(consolidation_request.source_pubkey[16:])
+        source_index = ValidatorIndex(validator_pubkeys.index(request_source_pubkey))
+        switch_to_compounding_validator(state, source_index)
+        return
+
+    # Verify that source != target, so a consolidation cannot be used as an exit
+    if consolidation_request.source_pubkey == consolidation_request.target_pubkey:
+        return
+    # [Modified in EIP8453]
+    # If the pending consolidations queue is full, consolidation requests are ignored
+    consolidation_count = len(state.pending_consolidations) + get_departure_count(
+        state, DEPARTURE_KIND_CONSOLIDATION
+    )
+    if consolidation_count >= PENDING_CONSOLIDATIONS_LIMIT:
+        return
+    # If there is too little available consolidation churn limit, consolidation requests are ignored
+    if get_consolidation_churn_limit(state) <= MIN_ACTIVATION_BALANCE:
+        return
+
+    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    # Verify pubkeys exists
+    request_source_pubkey = XMSSPubkey(consolidation_request.source_pubkey[16:])
+    request_target_pubkey = XMSSPubkey(consolidation_request.target_pubkey[16:])
+    if request_source_pubkey not in validator_pubkeys:
+        return
+    if request_target_pubkey not in validator_pubkeys:
+        return
+    source_index = ValidatorIndex(validator_pubkeys.index(request_source_pubkey))
+    target_index = ValidatorIndex(validator_pubkeys.index(request_target_pubkey))
+    source_validator = state.validators[source_index]
+    target_validator = state.validators[target_index]
+
+    # Verify source withdrawal credentials
+    has_correct_credential = has_execution_withdrawal_credential(source_validator)
+    is_correct_source_address = (
+        source_validator.withdrawal_credentials[12:] == consolidation_request.source_address
+    )
+    if not (has_correct_credential and is_correct_source_address):
+        return
+
+    # Verify that target has compounding withdrawal credentials
+    if not has_compounding_withdrawal_credential(target_validator):
+        return
+
+    # Verify the source and the target are active
+    current_epoch = get_current_epoch(state)
+    if not is_active_validator(source_validator, current_epoch):
+        return
+    if not is_active_validator(target_validator, current_epoch):
+        return
+    # Verify exits for source and target have not been initiated
+    if source_validator.exit_epoch != FAR_FUTURE_EPOCH:
+        return
+    if target_validator.exit_epoch != FAR_FUTURE_EPOCH:
+        return
+    # Verify the source has been active long enough
+    if current_epoch < source_validator.activation_epoch + SHARD_COMMITTEE_PERIOD:
+        return
+    # Verify the source has no pending withdrawals in the queue
+    if get_pending_balance_to_withdraw(state, source_index) > 0:
+        return
+
+    initiate_validator_consolidation(state, source_index, target_index)
+```
+
 #### Height events
 
 ##### New `is_previous_height_justified`
@@ -2792,11 +3416,144 @@ def process_height_events(state: BeaconState) -> None:
 
 ##### New `advance_dynasty`
 
+The validator set changes only at a dynasty switch: the weights of the dynasty
+rotate, the next AC snapshot is captured on entry to the last dynasty of a
+cycle, and departures that no weights still able to count include are released.
+
 ```python
 def advance_dynasty(state: BeaconState) -> None:
     state.dynasty += 1
     state.previous_dynasty_start_slot = state.dynasty_start_slot
     state.dynasty_start_slot = state.slot
+    update_dynasty_weights(state)
+    if is_last_ac_snapshot_dynasty(state.dynasty):
+        update_ac_snapshots(state)
+    process_departure_releases(state)
+```
+
+##### New `update_dynasty_weights`
+
+The new dynasty uses the weights captured on entry to the previous one. Popping
+departures before the capture makes this capture the first to leave them out.
+The capture also runs before activation, while this dynasty's entrants are still
+eligible for activation rather than active, so they keep their weight in the
+next dynasty.
+
+```python
+def update_dynasty_weights(state: BeaconState) -> None:
+    """
+    Use the weights captured on entry to the previous dynasty for this dynasty,
+    and capture the weights of the next one.
+    """
+    state.previous_dynasty_weights = state.dynasty_weights
+    state.dynasty_weights = state.next_dynasty_weights
+    process_pending_departures(state)
+    state.next_dynasty_weights = get_dynasty_weights(state)
+    activate_dynasty_validators(state)
+```
+
+##### New `process_pending_departures`
+
+*Note*: Exits and consolidations use separate churns, so churn epochs are not
+ordered along `pending_departures`, and every departure whose churn epoch has
+passed is popped. `popped_departures` stays in pop order.
+
+```python
+def process_pending_departures(state: BeaconState) -> None:
+    """
+    Pop every departure whose churn epoch has passed, tagged with this dynasty.
+    """
+    epoch = get_current_epoch(state)
+    remaining_departures = []
+    for departure in state.pending_departures:
+        if departure.churn_epoch > epoch:
+            remaining_departures.append(departure)
+            continue
+        validator = state.validators[departure.validator_index]
+        if validator.slashed:
+            # A slashed validator exits in ``process_registry_updates``
+            continue
+        if departure.kind == DEPARTURE_KIND_PARTIAL_WITHDRAWAL:
+            amount = departure.amount
+        else:
+            amount = validator.effective_balance
+        state.popped_departures.append(
+            PoppedDeparture(
+                validator_index=departure.validator_index,
+                kind=departure.kind,
+                target_index=departure.target_index,
+                amount=amount,
+                capture_dynasty=state.dynasty,
+            )
+        )
+    state.pending_departures = PendingDepartures(data=remaining_departures)
+```
+
+##### New `activate_dynasty_validators`
+
+Entrants are active from the next epoch, so the duties of the current epoch do
+not change. Until then they count in the weights of this dynasty but cannot
+vote.
+
+```python
+def activate_dynasty_validators(state: BeaconState) -> None:
+    """
+    Activate the validators that enter with the weights of this dynasty.
+    """
+    activation_epoch = get_current_epoch(state) + 1
+    for index, weight in enumerate(state.dynasty_weights):
+        validator = state.validators[index]
+        if weight > 0 and validator.activation_epoch == FAR_FUTURE_EPOCH:
+            validator.activation_epoch = activation_epoch
+```
+
+##### New `process_departure_releases`
+
+A popped departure is released once every weight that can still count was
+captured at or after its capture dynasty. It exits at the first epoch outside
+the lookahead and stays slashable for `MIN_VALIDATOR_WITHDRAWABILITY_DELAY` more
+epochs. Capture dynasties never decrease along `popped_departures`, so the
+released withdrawable epochs never decrease either. `pending_consolidations` and
+`pending_partial_withdrawals`, whose processing stops at the first entry that is
+not yet withdrawable, therefore stay ordered.
+
+```python
+def process_departure_releases(state: BeaconState) -> None:
+    """
+    Release, in pop order, the departures that no weights still able to count
+    include.
+    """
+    oldest_capture_dynasty = get_oldest_selecting_capture_dynasty(state)
+    exit_epoch = compute_activation_exit_epoch(get_current_epoch(state))
+    withdrawable_epoch = Epoch(exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY)
+    released_count = 0
+    for departure in state.popped_departures:
+        if departure.capture_dynasty > oldest_capture_dynasty:
+            break
+        released_count += 1
+        validator = state.validators[departure.validator_index]
+        if validator.slashed:
+            # A slashed validator exits in ``process_registry_updates``
+            continue
+        if departure.kind == DEPARTURE_KIND_PARTIAL_WITHDRAWAL:
+            state.pending_partial_withdrawals.append(
+                PendingPartialWithdrawal(
+                    validator_index=departure.validator_index,
+                    amount=departure.amount,
+                    withdrawable_epoch=withdrawable_epoch,
+                )
+            )
+        else:
+            validator.exit_epoch = exit_epoch
+            validator.withdrawable_epoch = withdrawable_epoch
+        if departure.kind == DEPARTURE_KIND_CONSOLIDATION:
+            state.pending_consolidations.append(
+                PendingConsolidation(
+                    source_index=departure.validator_index,
+                    target_index=departure.target_index,
+                )
+            )
+    state.popped_departures = state.popped_departures[released_count:]
 ```
 
 ##### New `compute_next_ac_snapshot_index`
@@ -2813,14 +3570,24 @@ def compute_next_ac_snapshot_index(dynasty: Dynasty) -> Uint64:
 At rollover, the third ring entry becomes the newest descriptor and the old
 entry is retained for votes from the previous dynasty. Capture into the retired
 entry on entry to the last dynasty of the cycle. Registry indices are
-append-only on descendants of the capture block.
+append-only on descendants of the capture block. The snapshot copies the weights
+of the dynasty just entered, which were captured on entry to the previous one,
+less the validators slashed since.
 
 ```python
 def update_ac_snapshots(state: BeaconState) -> None:
     epoch = get_current_epoch(state)
     snapshots = state.ac_snapshots
     snapshots[compute_next_ac_snapshot_index(state.dynasty)] = ACSnapshot(
-        weights=get_ac_weights(state, epoch), seed=Bytes32(), seed_epoch=epoch + 1
+        weights=ACWeights(
+            data=[
+                Uint16(0) if state.validators[index].slashed else weight
+                for index, weight in enumerate(state.dynasty_weights)
+            ]
+        ),
+        seed=Bytes32(),
+        seed_epoch=epoch + 1,
+        capture_dynasty=Dynasty(state.dynasty - 1),
     )
 ```
 
@@ -2876,6 +3643,4 @@ def advance_height(state: BeaconState) -> None:
 
     if is_dynasty_ready_to_advance(state):
         advance_dynasty(state)
-        if is_last_ac_snapshot_dynasty(state.dynasty):
-            update_ac_snapshots(state)
 ```

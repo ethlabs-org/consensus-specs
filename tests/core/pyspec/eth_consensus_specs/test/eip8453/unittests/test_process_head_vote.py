@@ -168,6 +168,9 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     state.dynasty_start_slot = spec.Slot(1)
     spec.advance_dynasty(state)
     assert state.dynasty == cycle_length - 1
+    # Entering the last dynasty of the cycle captures into the third entry
+    captured = state.ac_snapshots[2]
+    assert captured.capture_dynasty == cycle_length - 2
     slot = state.slot
     proof = spec.VRFProof(data=get_vrf_proof(1, slot))
     seat_indices = spec.compute_ac_snapshot_seat_indices(
@@ -284,7 +287,7 @@ def test_ac_snapshot_rollover_retains_only_previous_dynasty(spec, state, monkeyp
     assert len(state.ac_snapshots) == 3
     assert state.ac_snapshots[0] == first
     assert state.ac_snapshots[1] == second
-    assert state.ac_snapshots[2] == first
+    assert state.ac_snapshots[2] == captured
     assert spec.get_head_vote_seat_count(state, slot, spec.ValidatorIndex(1), proof) == 0
 
     # Its child rejects the same duty although the payment epoch is still open.
