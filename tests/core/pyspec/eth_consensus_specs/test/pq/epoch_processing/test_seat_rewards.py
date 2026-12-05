@@ -11,14 +11,27 @@ from eth_consensus_specs.test.helpers.state import next_epoch
 SLOW_MAINNET = "seat draws are slow with the mainnet seat count"
 
 
+def net_flag_deltas(base, weight, denominator, participating, total, leak, is_head):
+    """
+    For a base reward ``base``, return the reward for having a flag
+    (``base * weight / D * P / T``), the penalty for missing it
+    (``base * weight / D``, none for the head flag) and the average net reward
+    of a seat, ``reward * P / T - penalty * (T - P) / T``, cut at zero.
+    """
+    reward = 0 if leak else base * weight // denominator * participating // total
+    penalty = 0 if is_head else base * weight // denominator
+    average = reward * participating // total - penalty * (total - participating) // total
+    return reward, penalty, max(0, average)
+
+
 def expected_flag_deltas(spec, state, participants):
     """
     The deltas of every flag for the previous epoch, from the rule written out
-    independently: a seat holder earns ``base * weight / D * P / T`` for a
-    flag it has and loses ``base * weight / D`` for a source or target flag it
-    misses, where ``P / T`` is the share of seat weight with the flag. A
-    validator without a seat earns ``reward * P / T - penalty * (T - P) / T``
-    when that is positive, and nothing otherwise.
+    independently. A slashed validator loses the penalty on its own balance.
+    Every other validator earns the average net reward of a seat on its own
+    balance. A seat holder of seat weight ``w`` also earns, on a base reward of
+    ``w / T`` of all active validators' base rewards, the reward for a flag it
+    has or loses the penalty for one it misses, and loses that base's average.
     """
     previous_epoch = spec.get_previous_epoch(state)
     seats = spec.get_seat_lists(state, previous_epoch)[-1]
@@ -36,25 +49,61 @@ def expected_flag_deltas(spec, state, participants):
     leak = spec.is_in_inactivity_leak(state)
     denominator = int(spec.WEIGHT_DENOMINATOR)
 
+    increments = int(spec.get_total_active_balance(state)) // int(spec.EFFECTIVE_BALANCE_INCREMENT)
+    total_base = int(spec.get_base_reward_per_increment(state)) * increments
+
     deltas = {}
     for index in spec.get_eligible_validator_indices(state):
         base = int(spec.get_base_reward(state, index))
+        seat_base = total_base * weights.get(index, 0) // total
         delta = 0
         for flag_index, flag_weight in enumerate(spec.PARTICIPATION_FLAG_WEIGHTS):
-            weight = int(flag_weight)
-            reward = 0 if leak else base * weight // denominator * participating // total
-            penalty = (
-                0 if flag_index == spec.TIMELY_HEAD_FLAG_INDEX else base * weight // denominator
+            args = (
+                int(flag_weight),
+                denominator,
+                participating,
+                total,
+                leak,
+                flag_index == spec.TIMELY_HEAD_FLAG_INDEX,
             )
-            if index in weights or state.validators[index].slashed:
-                delta += reward if index in attesters else -penalty
-            else:
-                average = (
-                    reward * participating // total - penalty * (total - participating) // total
-                )
-                delta += max(0, average)
+            _, penalty, average = net_flag_deltas(base, *args)
+            if state.validators[index].slashed:
+                delta -= penalty
+                continue
+            delta += average
+            if weights.get(index, 0) > 0:
+                seat_reward, seat_penalty, seat_average = net_flag_deltas(seat_base, *args)
+                delta += (seat_reward if index in attesters else -seat_penalty) - seat_average
         deltas[index] = delta
     return deltas
+
+
+def average_deltas(spec, state, indices, participants):
+    """
+    The average net reward of a seat on each of ``indices``' own balance, summed
+    over the flags: what a validator without a seat earns.
+    """
+    previous_epoch = spec.get_previous_epoch(state)
+    seats = spec.get_seat_lists(state, previous_epoch)[-1]
+    weights = spec.get_seat_weights(state, seats, previous_epoch)
+    total = int(spec.get_total_seat_weight(state, previous_epoch))
+    participating = sum(int(weights[index]) for index in participants)
+    leak = spec.is_in_inactivity_leak(state)
+    return {
+        index: sum(
+            net_flag_deltas(
+                int(spec.get_base_reward(state, index)),
+                int(flag_weight),
+                int(spec.WEIGHT_DENOMINATOR),
+                participating,
+                total,
+                leak,
+                flag_index == spec.TIMELY_HEAD_FLAG_INDEX,
+            )[2]
+            for flag_index, flag_weight in enumerate(spec.PARTICIPATION_FLAG_WEIGHTS)
+        )
+        for index in indices
+    }
 
 
 def check_deltas(spec, state, participants, inactivity_penalties=None):
@@ -139,6 +188,68 @@ def test_partial_participation_pays_unseated_the_average(spec, state):
                 == state.validators[index].effective_balance
             ):
                 assert actual[index] > actual[other]
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_seat_holder_delta_scales_with_seats_not_balance(spec, state):
+    """
+    With three quarters of the seat weight participating, what a seat holder
+    earns or pays beyond the average on its own balance grows with the seats it
+    holds and does not depend on its balance: an absent holder of two seats
+    pays twice what an absent holder of one seat pays, whatever their balances.
+    """
+    next_epoch(spec, state)
+    previous_epoch = spec.get_previous_epoch(state)
+    seats = spec.get_seat_lists(state, previous_epoch)[-1]
+    seat_counts = spec.get_seat_counts(state, seats, previous_epoch)
+    participants = seated_participants_for_share(spec, state, previous_epoch, 3, 4)
+    absent = [
+        index
+        for index in spec.get_signer_indices(state, previous_epoch)
+        if index not in participants
+    ]
+    single = [index for index in absent if seat_counts[index] == 1]
+    double = [index for index in absent if seat_counts[index] == 2]
+    assert len(single) >= 2
+    assert len(double) >= 1
+    # Halve one single-seat holder's balance
+    low = single[1]
+    state.validators[low].effective_balance //= 2
+    state.balances[low] = state.validators[low].effective_balance
+
+    actual = yield from check_deltas(spec, state, participants)
+
+    averages = average_deltas(spec, state, absent, participants)
+    beyond = {index: actual[index] - averages[index] for index in absent}
+    assert beyond[single[0]] < 0
+    # Integer division rounds each of the three flags' parts separately
+    assert abs(beyond[low] - beyond[single[0]]) <= 6
+    assert abs(beyond[double[0]] - 2 * beyond[single[0]]) <= 6
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_seat_holder_deltas_sum_to_zero(spec, state):
+    """
+    With three quarters of the seat weight participating, the average is
+    positive, so what seat holders earn and pay beyond it sums to zero:
+    issuance is the average net reward of a seat on every validator's balance.
+    """
+    next_epoch(spec, state)
+    previous_epoch = spec.get_previous_epoch(state)
+    participants = seated_participants_for_share(spec, state, previous_epoch, 3, 4)
+    signers = spec.get_signer_indices(state, previous_epoch)
+
+    actual = yield from check_deltas(spec, state, participants)
+
+    averages = average_deltas(spec, state, signers, participants)
+    beyond = [actual[index] - averages[index] for index in signers]
+    assert max(beyond) > 0 > min(beyond)
+    # Integer division loses at most a few Gwei per holder and flag
+    assert abs(sum(beyond)) <= 6 * len(signers)
 
 
 @with_phases([PQ])
