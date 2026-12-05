@@ -11,7 +11,8 @@ from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processi
 from eth_consensus_specs.test.helpers.state import next_epoch
 
 # 48 seats for the 64 validators of the default test state
-SMALL_SIGNER_SET = {"SIGNER_SET_SIZE": 48}
+# The signer set applies from PQ_FORK_EPOCH, which the state's config must set
+SMALL_SIGNER_SET = {"SIGNER_SET_SIZE": 48, "PQ_FORK_EPOCH": 0}
 
 
 def _reset_roster(spec, state):
@@ -106,22 +107,27 @@ def test_tie_break_lottery(spec, state):
 @with_custom_state(balances_fn=_equal_balances, threshold_fn=_threshold)
 @single_phase
 def test_withdrawal_address_cap_ranks_capped_validators_last(spec, state):
-    # The lower half of the validators share one withdrawal address
-    half = len(state.validators) // 2
-    shared = state.validators[0].withdrawal_credentials
-    for index in range(half):
-        state.validators[index].withdrawal_credentials = shared
+    # Validators 0-15 share address A, 16-31 share address B, and 32-63 each have
+    # their own address
+    quarter = len(state.validators) // 4
+    for start in (0, quarter):
+        shared = state.validators[start].withdrawal_credentials
+        for index in range(start, start + quarter):
+            state.validators[index].withdrawal_credentials = shared
     _reset_roster(spec, state)
     n = int(spec.config.SIGNER_SET_SIZE)
     cap = int(spec.config.SIGNER_MAX_PER_WITHDRAWAL_ADDRESS)
 
-    # The shared address first takes `cap` seats, every other validator then
-    # takes one, and the remaining seats go to the shared address in index order.
-    others = list(range(half, len(state.validators)))
-    expected = set(range(cap)) | set(others)
-    expected |= set(range(cap, cap + n - len(expected)))
+    # A and B first take `cap` seats each and every other validator one; the
+    # remaining seats go to the capped validators in index order, A's first.
+    a, b = list(range(quarter)), list(range(quarter, 2 * quarter))
+    others = list(range(2 * quarter, len(state.validators)))
+    preferred = a[:cap] + b[:cap] + others
+    deferred = a[cap:] + b[cap:]
+    expected = set(preferred + deferred[: n - len(preferred)])
     signers = _signers(spec, state, spec.get_current_epoch(state))
     assert signers == expected
+    assert signers != set(range(n))
     assert len(signers) == n
 
 
@@ -132,10 +138,18 @@ def test_exiting_signer_is_replaced_from_its_exit_epoch(spec, state):
     lookahead = current_epoch + spec.MIN_SEED_LOOKAHEAD
     before = _signers(spec, state, lookahead)
     outside = sorted(set(range(len(state.validators))) - before)
-    assert len(outside) > 0
+    assert len(outside) >= 3
 
+    # The two outsiders with the most stake cannot take the seat: one is slashed
+    # and one is exiting. The third-richest outsider must take it.
+    slashed, exiting, winner = outside[:3]
+    for index in outside[3:]:
+        state.balances[index] -= spec.EFFECTIVE_BALANCE_INCREMENT
+        state.validators[index].effective_balance -= spec.EFFECTIVE_BALANCE_INCREMENT
     leaving = min(before)
     spec.initiate_validator_exit(state, leaving)
+    spec.initiate_validator_exit(state, exiting)
+    state.validators[slashed].slashed = True
     exit_epoch = int(state.validators[leaving].exit_epoch)
 
     # Run epoch processing until the exit epoch's seats are filled
@@ -148,11 +162,7 @@ def test_exiting_signer_is_replaced_from_its_exit_epoch(spec, state):
     assert leaving in pre_exit
     assert leaving not in after
     assert len(after) == spec.config.SIGNER_SET_SIZE
-    entered = after - pre_exit
-    assert len(entered) == 1
-    (new_signer,) = entered
-    assert new_signer in outside
-    assert after - {new_signer} == pre_exit - {leaving}
+    assert after == (pre_exit - {leaving}) | {winner}
     # Earlier epochs keep the leaving signer
     assert _signers(spec, state, exit_epoch - 1) == pre_exit
 

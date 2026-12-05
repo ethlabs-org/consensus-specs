@@ -10,6 +10,7 @@
   - [Modified `on_attestation`](#modified-on_attestation)
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
 - [Helpers](#helpers)
+  - [Modified `get_attestation_score`](#modified-get_attestation_score)
   - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
   - [Modified `get_aggregate_due_ms`](#modified-get_aggregate_due_ms)
   - [New `get_aggregation_cutoff_ms`](#new-get_aggregation_cutoff_ms)
@@ -186,14 +187,46 @@ def on_payload_attestation_message(
 
 ## Helpers
 
+### Modified `get_attestation_score`
+
+*[Modified in PQ:FastPath]*
+
+*Note*: Only the signers of the justified state's current epoch count. Latest
+messages that validators cast before the fork, while every active validator
+attested, would otherwise outweigh the signers. A signer that has left the set
+and its replacement would also both count while justification lags, since the
+leaving signer stays active in the justified state. A new signer counts once a
+justified state has it, as a new activation does.
+
+```python
+def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState) -> Gwei:
+    unslashed_signer_indices = [
+        index
+        # [Modified in PQ:FastPath]
+        for index in get_signer_indices(state, get_current_epoch(state))
+        if not state.validators[index].slashed
+    ]
+    return Gwei(
+        sum(
+            state.validators[index].effective_balance
+            for index in unslashed_signer_indices
+            if (
+                index in store.latest_messages
+                and index not in store.equivocating_indices
+                and is_ancestor(
+                    store, get_supported_node(store, store.latest_messages[index]), node
+                )
+            )
+        )
+    )
+```
+
 ### Modified `calculate_committee_fraction`
 
 *[Modified in PQ:FastPath]*
 
 *Note*: Proposer boost and the reorg thresholds are fractions of one slot's
 share of the signer set's balance, since only signers attest.
-`get_attestation_score` needs no change: only signers can have latest messages,
-and a signer stays one until it exits, after which it is no longer active.
 
 ```python
 def calculate_committee_fraction(state: BeaconState, committee_percent: Uint64) -> Gwei:

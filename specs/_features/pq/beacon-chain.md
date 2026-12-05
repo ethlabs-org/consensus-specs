@@ -717,10 +717,11 @@ Validators are ranked by effective balance, highest first. `SIGNER_TIE_BREAK`
 orders validators with the same effective balance:
 
 - `SIGNER_TIE_BREAK_INDEX`: lowest validator index first.
-- `SIGNER_TIE_BREAK_LOTTERY`: lowest `sha256(seed + uint_to_bytes(index))`
-  first, where `seed` is `get_seed(state, epoch, DOMAIN_SIGNER_SELECTION)` for
-  the epoch the seats are filled for. Each filling draws a fresh lottery, but a
-  filled seat is never drawn again, so the lottery does not rotate the set.
+- `SIGNER_TIE_BREAK_LOTTERY`: lowest
+  `bytes_to_uint64(sha256(seed + uint_to_bytes(index))[0:8])` first, where
+  `seed` is `get_seed(state, epoch, DOMAIN_SIGNER_SELECTION)` for the epoch the
+  seats are filled for. Each filling draws a fresh lottery, but a filled seat is
+  never drawn again, so the lottery does not rotate the set.
 
 If `SIGNER_MAX_PER_WITHDRAWAL_ADDRESS` is not zero, a validator whose withdrawal
 address already holds that many seats ranks after every validator whose address
@@ -1654,18 +1655,18 @@ def get_committee_count_per_slot(state: BeaconState, epoch: Epoch) -> Uint64:
 
 *[New in PQ:TopN]*
 
-*Note*: Before the fork epoch, `state.fork.epoch`, every active validator
-attests. The signer set of an epoch from the fork epoch on is final once
-`process_signer_roster` has run `MIN_SEED_LOOKAHEAD + 1` epochs earlier, which
-is when the shuffling of the epoch is fixed. It can be queried for the previous,
-current and lookahead epochs.
+*Note*: Before `PQ_FORK_EPOCH`, every active validator attests. The signer set
+of an epoch from the fork epoch on is final once `process_signer_roster` has run
+`MIN_SEED_LOOKAHEAD + 1` epochs earlier, which is when the shuffling of the
+epoch is fixed. It can be queried for the previous, current and lookahead
+epochs.
 
 ```python
 def get_signer_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
     """
     Return the sorted signer indices at ``epoch``.
     """
-    if epoch < state.fork.epoch:
+    if epoch < PQ_FORK_EPOCH:
         return get_active_validator_indices(state, epoch)
     return sorted(
         signer.index
@@ -2229,7 +2230,9 @@ def weigh_justification_and_finalization(
 *[Modified in PQ:FastPath]*
 
 *Note*: A validator that was not a signer in the previous epoch had no
-attestation duty, so its inactivity score does not change, unless it is slashed.
+attestation duty, so its inactivity score does not grow, unless it is slashed.
+It still recovers in a leak-free epoch, so a score left from before the fork or
+from an earlier leak decays as a participating validator's does.
 
 ```python
 def process_inactivity_updates(state: BeaconState) -> None:
@@ -2242,6 +2245,10 @@ def process_inactivity_updates(state: BeaconState) -> None:
     for index in get_eligible_validator_indices(state):
         # [New in PQ:FastPath]
         if index not in signer_indices and not state.validators[index].slashed:
+            if not is_in_inactivity_leak(state):
+                state.inactivity_scores[index] = saturating_sub(
+                    state.inactivity_scores[index], INACTIVITY_SCORE_RECOVERY_RATE
+                )
             continue
         # Increase the inactivity score of inactive validators
         if index in get_unslashed_participating_indices(
@@ -2345,7 +2352,8 @@ def get_inactivity_penalty_deltas(state: BeaconState) -> tuple[Sequence[Gwei], S
             penalty_numerator = (
                 state.validators[index].effective_balance * state.inactivity_scores[index]
             )
-            penalty_denominator = INACTIVITY_SCORE_BIAS * INACTIVITY_PENALTY_QUOTIENT_ALTAIR
+            # [Modified in Bellatrix]
+            penalty_denominator = INACTIVITY_SCORE_BIAS * INACTIVITY_PENALTY_QUOTIENT_BELLATRIX
             penalties[index] += penalty_numerator // penalty_denominator
     return rewards, penalties
 ```
@@ -2827,7 +2835,7 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
 verifies the signatures of all attestations in the block instead.
 
 *Note*: Only signers attest, so the proposer's inclusion reward is scaled up by
-the ratio of the total active balance to the target epoch's signer balance. The
+the ratio of the target epoch's active balance to its signer balance. The
 proposers of an epoch then earn about what they would if every active validator
 attested. `payment.weight` already counts only attesters, which are signers.
 
@@ -2898,11 +2906,12 @@ def process_attestation(
     )
     proposer_reward = Gwei(proposer_reward_numerator // proposer_reward_denominator)
     # [New in PQ:FastPath]
-    total_active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
+    active_indices = set(get_active_validator_indices(state, data.target.epoch))
+    active_increments = get_total_balance(state, active_indices) // EFFECTIVE_BALANCE_INCREMENT
     signer_increments = (
         get_total_signer_balance(state, data.target.epoch) // EFFECTIVE_BALANCE_INCREMENT
     )
-    proposer_reward = Gwei(proposer_reward * total_active_increments // signer_increments)
+    proposer_reward = Gwei(proposer_reward * active_increments // signer_increments)
     increase_balance(state, get_beacon_proposer_index(state), proposer_reward)
 
     if current_epoch_target:

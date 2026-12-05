@@ -1,9 +1,19 @@
-from eth_consensus_specs.test.context import spec_configured_state_test, with_phases
+from eth_consensus_specs.test.context import (
+    get_copy_of_spec,
+    spec_configured_state_test,
+    spec_with_config_overrides,
+    with_phases,
+)
+from eth_consensus_specs.test.helpers.attestations import (
+    get_valid_attestation,
+    run_attestation_processing,
+)
 from eth_consensus_specs.test.helpers.constants import PQ
-from eth_consensus_specs.test.helpers.state import next_epoch
+from eth_consensus_specs.test.helpers.state import next_epoch, next_slots
 
 # 48 seats for the 64 validators of the default test state
-SMALL_SIGNER_SET = {"SIGNER_SET_SIZE": 48}
+# The signer set applies from PQ_FORK_EPOCH, which the state's config must set
+SMALL_SIGNER_SET = {"SIGNER_SET_SIZE": 48, "PQ_FORK_EPOCH": 0}
 
 
 def _signers(spec, state, epoch):
@@ -36,9 +46,13 @@ def test_signer_set_size_and_pre_fork_epochs(spec, state):
     epoch = spec.get_current_epoch(state)
     assert len(_signers(spec, state, epoch)) == spec.config.SIGNER_SET_SIZE
     assert len(_signers(spec, state, epoch)) < len(spec.get_active_validator_indices(state, epoch))
-    # Before the state's fork epoch, every active validator is a signer
-    state.fork.epoch = epoch + 1
-    assert _signers(spec, state, epoch) == list(spec.get_active_validator_indices(state, epoch))
+    # Before `PQ_FORK_EPOCH`, every active validator is a signer
+    later_fork_spec, _ = spec_with_config_overrides(
+        get_copy_of_spec(spec), {"PQ_FORK_EPOCH": epoch + 1}
+    )
+    assert list(later_fork_spec.get_signer_indices(state, epoch)) == list(
+        spec.get_active_validator_indices(state, epoch)
+    )
 
 
 @with_phases([PQ])
@@ -132,16 +146,25 @@ def _check_flag_deltas(spec, state, participants):
 def test_non_signers_earn_signer_average(spec, state):
     _to_epoch_two(spec, state)
     signers = _signers(spec, state, spec.get_previous_epoch(state))
+    # Unequal balances, so that base rewards weigh the average
+    for offset, index in enumerate(signers):
+        state.validators[index].effective_balance -= (offset % 4) * spec.EFFECTIVE_BALANCE_INCREMENT
     participants = signers[: (3 * len(signers)) // 4]
     _set_previous_participation(spec, state, participants)
     _check_flag_deltas(spec, state, participants)
 
-    # With equal balances, a non-signer earns less than a participating signer
+    # A non-signer earns less than a participating signer of the same balance
     # and more than an absent one
     rewards, penalties = spec.get_flag_index_deltas(state, spec.TIMELY_TARGET_FLAG_INDEX)
     non_signer = _non_signers(spec, state, spec.get_previous_epoch(state))[0]
     absent = signers[-1]
-    assert 0 < rewards[non_signer] < rewards[participants[0]]
+    full_participant = next(
+        index
+        for index in participants
+        if state.validators[index].effective_balance
+        == state.validators[non_signer].effective_balance
+    )
+    assert 0 < rewards[non_signer] < rewards[full_participant]
     assert rewards[absent] == 0
     assert penalties[absent] > 0
     assert penalties[non_signer] == 0
@@ -190,8 +213,17 @@ def test_inactivity_leak_spares_non_signers(spec, state):
         assert state.inactivity_scores[index] == scores_before[index]
 
     _, penalties = spec.get_inactivity_penalty_deltas(state)
+    denominator = int(spec.config.INACTIVITY_SCORE_BIAS) * int(
+        spec.INACTIVITY_PENALTY_QUOTIENT_BELLATRIX
+    )
     for index in signers:
-        assert penalties[index] > 0
+        expected = (
+            int(state.validators[index].effective_balance)
+            * int(state.inactivity_scores[index])
+            // denominator
+        )
+        assert expected > 0
+        assert penalties[index] == expected
     for index in non_signers:
         assert penalties[index] == 0
     # In a leak, rewards are zero, so the signers' average is negative
@@ -200,6 +232,63 @@ def test_inactivity_leak_spares_non_signers(spec, state):
         for index in non_signers:
             assert rewards[index] == 0
             assert penalties[index] == 0
+
+
+@with_phases([PQ])
+@spec_configured_state_test(SMALL_SIGNER_SET)
+def test_non_signer_scores_recover_without_leak(spec, state):
+    _to_epoch_two(spec, state)
+    assert not spec.is_in_inactivity_leak(state)
+    previous_epoch = spec.get_previous_epoch(state)
+    signers = _signers(spec, state, previous_epoch)
+    non_signers = _non_signers(spec, state, previous_epoch)
+    _set_previous_participation(spec, state, signers)
+    for index in range(len(state.validators)):
+        state.inactivity_scores[index] = 100
+
+    spec.process_inactivity_updates(state)
+
+    recovery = int(spec.config.INACTIVITY_SCORE_RECOVERY_RATE)
+    for index in signers:
+        assert state.inactivity_scores[index] == 100 - 1 - recovery
+    for index in non_signers:
+        assert state.inactivity_scores[index] == 100 - recovery
+
+
+@with_phases([PQ])
+@spec_configured_state_test(SMALL_SIGNER_SET)
+def test_proposer_reward_scaled_to_active_balance(spec, state):
+    next_slots(spec, state, spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ)
+    attestation = get_valid_attestation(
+        spec, state, slot=state.slot - spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ
+    )
+    attesters = spec.get_attesting_indices(state, attestation)
+    proposer = spec.get_beacon_proposer_index(state)
+    before = int(state.balances[proposer])
+
+    yield from run_attestation_processing(spec, state, attestation)
+
+    weights = spec.PARTICIPATION_FLAG_WEIGHTS
+    denominator = int(spec.WEIGHT_DENOMINATOR)
+    proposer_weight = int(spec.PROPOSER_WEIGHT)
+    epoch = attestation.data.target.epoch
+    numerator = sum(
+        int(spec.get_base_reward(state, index)) * int(weights[flag])
+        for index in attesters
+        for flag in range(len(weights))
+        if spec.has_flag(state.current_epoch_participation[index], flag)
+    )
+    unscaled = numerator // ((denominator - proposer_weight) * denominator // proposer_weight)
+    increment = int(spec.EFFECTIVE_BALANCE_INCREMENT)
+    active = sum(
+        int(state.validators[i].effective_balance)
+        for i in spec.get_active_validator_indices(state, epoch)
+    )
+    signer = sum(int(state.validators[i].effective_balance) for i in _signers(spec, state, epoch))
+    expected = unscaled * (active // increment) // (signer // increment)
+    assert unscaled > 0
+    assert expected > unscaled
+    assert int(state.balances[proposer]) - before == expected
 
 
 @with_phases([PQ])
@@ -266,8 +355,12 @@ def test_ptc_includes_non_signers(spec, state):
 @spec_configured_state_test(SMALL_SIGNER_SET)
 def test_committee_fraction_over_signers(spec, state):
     epoch = spec.get_current_epoch(state)
+    signers = _signers(spec, state, epoch)
+    spec.slash_validator(state, signers[0])
     signer_balance = sum(
-        int(state.validators[i].effective_balance) for i in _signers(spec, state, epoch)
+        int(state.validators[i].effective_balance)
+        for i in signers
+        if not state.validators[i].slashed
     )
     boost = int(spec.config.PROPOSER_SCORE_BOOST)
     expected = signer_balance // int(spec.SLOTS_PER_EPOCH) * boost // 100

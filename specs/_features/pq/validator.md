@@ -331,8 +331,9 @@ committee index may differ.
 `get_signer_indices(state, epoch)` has no assignment and does not attest or
 aggregate in `epoch`. It still proposes and sits on the payload timeliness
 committee when selected, and is paid the signers' average attestation reward. A
-validator learns that it takes a seat `MIN_SEED_LOOKAHEAD + 1` epochs ahead, and
-SHOULD then subscribe to its attestation subnets as for any next-epoch duty.
+seat is filled at the end of the epoch `MIN_SEED_LOOKAHEAD + 1` epochs before it
+starts, so the validator can see it from the following epoch on, and SHOULD
+subscribe to its attestation subnets as for any next-epoch duty.
 
 <!-- eth_consensus_specs: skip -->
 

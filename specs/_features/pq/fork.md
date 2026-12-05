@@ -77,7 +77,7 @@ assign to validators that did not register are missed.
 *[New in PQ:TopN]* The fork fills the signer set of the fork epoch and of the
 next `MIN_SEED_LOOKAHEAD` epochs from the validators that stay active, ranked by
 effective balance with the configured tie-break. Validators that did not
-register are exiting, so none of them gets a seat. Before the fork epoch, every
+register are exiting, so none of them gets a seat. Before `PQ_FORK_EPOCH`, every
 active validator counts as a signer, so the previous epoch's attestations and
 participation carry over unchanged.
 

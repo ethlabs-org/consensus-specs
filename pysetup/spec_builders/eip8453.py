@@ -33,7 +33,10 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
     @classmethod
     def deprecate_constants(cls) -> set[str]:
         return {
+            "DOMAIN_SIGNER_SELECTION",
             "FINALIZED_ROOT_GINDEX_GLOAS",
+            "SIGNER_TIE_BREAK_INDEX",
+            "SIGNER_TIE_BREAK_LOTTERY",
         }
 
     @classmethod
@@ -42,6 +45,9 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "AGGREGATE_DUE_BPS_PQ",
             "AGGREGATION_CUTOFF_BPS",
             "AGGREGATOR_DELAY_BPS",
+            "SIGNER_MAX_PER_WITHDRAWAL_ADDRESS",
+            "SIGNER_SET_SIZE",
+            "SIGNER_TIE_BREAK",
             "X_MAX_COMMITTEE_COUNT_PER_SLOT",
         }
 
@@ -52,6 +58,8 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "CommitteeBits",
             "LatestMessage",
             "SignedAggregateAndProof",
+            "Signer",
+            "SignerRoster",
         }
 
     @classmethod
