@@ -74,6 +74,13 @@ validator sweep refunds its balance after the withdrawability delay.
 The proposer lookahead and the PTC window are kept, so the slots and votes they
 assign to validators that did not register are missed.
 
+*[New in PQ:TopN]* The fork fills the signer set of the fork epoch and of the
+next `MIN_SEED_LOOKAHEAD` epochs from the validators that stay active, ranked by
+effective balance with the configured tie-break. Validators that did not
+register are exiting, so none of them gets a seat. Before the fork epoch, every
+active validator counts as a signer, so the previous epoch's attestations and
+participation carry over unchanged.
+
 *TODO*: Prevent registrations from stealing new deposits. A deposit for a new
 validator or builder that is applied after the fork looks for the XMSS public
 key `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key.
@@ -416,8 +423,12 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         builder_preregistrations=BuilderPreregistrations(),
         # [New in PQ:EIP8530]
         aggregation_committee_window=AggregationCommitteeWindow(),
+        # [New in PQ:TopN]
+        signer_roster=SignerRoster(),
     )
 
+    # [New in PQ:TopN]
+    initialize_signer_roster(post)
     # [New in PQ:EIP8530]
     post.aggregation_committee_window = initialize_aggregation_committee_window(post)
 

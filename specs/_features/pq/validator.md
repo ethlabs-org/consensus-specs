@@ -327,6 +327,13 @@ a legacy deposit, so the validator it creates is exited at once.
 `X_MAX_COMMITTEE_COUNT_PER_SLOT` committees, so a validator's committee and
 committee index may differ.
 
+*[New in PQ:TopN]* Committees hold only signers, so a validator that is not in
+`get_signer_indices(state, epoch)` has no assignment and does not attest or
+aggregate in `epoch`. It still proposes and sits on the payload timeliness
+committee when selected, and is paid the signers' average attestation reward. A
+validator learns that it takes a seat `MIN_SEED_LOOKAHEAD + 1` epochs ahead, and
+SHOULD then subscribe to its attestation subnets as for any next-epoch duty.
+
 <!-- eth_consensus_specs: skip -->
 
 ```python

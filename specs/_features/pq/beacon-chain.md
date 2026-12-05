@@ -19,12 +19,14 @@
   - [New `AggregationCommittee`](#new-aggregationcommittee)
   - [New `AggregationCommittees`](#new-aggregationcommittees)
   - [New `AggregationCommitteeWindow`](#new-aggregationcommitteewindow)
+  - [New `SignerRoster`](#new-signerroster)
 - [Constants](#constants)
   - [Misc](#misc)
   - [XMSS](#xmss)
   - [VRF](#vrf)
   - [Deposits](#deposits)
   - [Legacy domains](#legacy-domains)
+  - [Signer set](#signer-set)
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
   - [Misc](#misc-1)
@@ -35,6 +37,7 @@
 - [Configs](#configs)
   - [Misc](#misc-2)
   - [Experimental committee rotation](#experimental-committee-rotation)
+  - [Signer set](#signer-set-1)
   - [Time parameters](#time-parameters-1)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
@@ -63,6 +66,7 @@
     - [`BuilderPreregistrationRequest`](#builderpreregistrationrequest)
     - [`BuilderPreregistration`](#builderpreregistration)
     - [`VoluntaryExitRequest`](#voluntaryexitrequest)
+    - [`Signer`](#signer)
 - [Dataclasses](#dataclasses)
   - [New dataclasses](#new-dataclasses)
     - [`XMSSAggregateStatement`](#xmssaggregatestatement)
@@ -92,6 +96,11 @@
     - [Modified `get_attesting_indices`](#modified-get_attesting_indices)
     - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
     - [Modified `get_committee_count_per_slot`](#modified-get_committee_count_per_slot)
+    - [New `get_signer_indices`](#new-get_signer_indices)
+    - [New `get_total_signer_balance`](#new-get_total_signer_balance)
+    - [Modified `get_builder_payment_quorum_threshold`](#modified-get_builder_payment_quorum_threshold)
+    - [Modified `compute_ptc`](#modified-compute_ptc)
+    - [New `compute_signer_rank_key`](#new-compute_signer_rank_key)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
     - [New `get_aggregation_committee`](#new-get_aggregation_committee)
     - [New `get_attestation_statements`](#new-get_attestation_statements)
@@ -103,12 +112,21 @@
     - [Modified `initiate_validator_exit`](#modified-initiate_validator_exit)
     - [Modified `initiate_validator_consolidation`](#modified-initiate_validator_consolidation)
     - [Modified `initiate_builder_exit`](#modified-initiate_builder_exit)
+    - [New `fill_signer_roster`](#new-fill_signer_roster)
+    - [New `initialize_signer_roster`](#new-initialize_signer_roster)
     - [New `remove_validator_preregistration`](#new-remove_validator_preregistration)
     - [New `remove_builder_preregistration`](#new-remove_builder_preregistration)
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
+    - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
+    - [Modified `weigh_justification_and_finalization`](#modified-weigh_justification_and_finalization)
+    - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
+    - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
+    - [Modified `get_inactivity_penalty_deltas`](#modified-get_inactivity_penalty_deltas)
+    - [Modified `process_slashings`](#modified-process_slashings)
+    - [New `process_signer_roster`](#new-process_signer_roster)
     - [New `process_aggregation_committee_window`](#new-process_aggregation_committee_window)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
@@ -231,6 +249,28 @@ attestation's aggregate signature in turn. An aggregate on the wire carries a
 the block's `proof`. A block includes attestations from at least
 `MIN_ATTESTATION_INCLUSION_DELAY_PQ` slots before it, which gives the proposer
 an extra slot to receive aggregates and merge their proofs.
+
+*[New in PQ:TopN]* Only a signer set of at most `SIGNER_SET_SIZE` validators
+attests, so the number of signatures per slot no longer grows with the number of
+active validators. At the fork, the signer set is the `SIGNER_SET_SIZE` active
+validators with the highest effective balance, with ties broken as
+`SIGNER_TIE_BREAK` and `SIGNER_MAX_PER_WITHDRAWAL_ADDRESS` configure. The set
+does not rotate. A signer keeps its seat until it exits, and the seat then goes
+to the highest-ranked active validator outside the set, from the epoch the
+signer leaves. Each seat change is fixed `MIN_SEED_LOOKAHEAD + 1` epochs ahead,
+together with the shuffling of that epoch, so committees that anyone has already
+used never change. Signers are recorded in `signer_roster`.
+
+*[New in PQ:FastPath]* Every active validator is still paid, proposes and sits
+on the payload timeliness committee. Committees, justification and finalization,
+attestation rewards and penalties, the inactivity leak, the slashing penalty,
+the builder payment quorum and the fork-choice committee fractions are measured
+over the signer set. A validator outside the signer set has no attestation duty.
+For each participation flag, it earns the signers' average net reward per unit
+of base reward, or nothing if that average is negative, and its inactivity score
+does not change. The proposer's attestation inclusion reward is scaled up by the
+ratio of the total active balance to the signer set's balance, so issuance stays
+on the same curve.
 
 *Note*: This specification is built upon [Heze](../../heze/beacon-chain.md).
 
@@ -395,6 +435,18 @@ class AggregationCommitteeWindow(Vector[AggregationCommittees]):
     LENGTH = Uint64(MIN_SEED_LOOKAHEAD + 2) * Uint64(SLOTS_PER_EPOCH)
 ```
 
+### New `SignerRoster`
+
+*[New in PQ:TopN]*
+
+```python
+class SignerRoster(ProgressiveList[Signer]):
+    """
+    The signers of the current and lookahead epochs, and those that left in the
+    current epoch.
+    """
+```
+
 ## Constants
 
 ### Misc
@@ -438,6 +490,16 @@ class AggregationCommitteeWindow(Vector[AggregationCommittees]):
 | --------------------------- | ---------------- |
 | `LEGACY_XMSS_PUBKEY_DOMAIN` | `Bytes1("0x00")` |
 | `LEGACY_VRF_ROOT_DOMAIN`    | `Bytes1("0x01")` |
+
+### Signer set
+
+*[New in PQ:TopN]*
+
+| Name                       | Value                      |
+| -------------------------- | -------------------------- |
+| `DOMAIN_SIGNER_SELECTION`  | `DomainType("0x15000000")` |
+| `SIGNER_TIE_BREAK_INDEX`   | `Uint64(0)`                |
+| `SIGNER_TIE_BREAK_LOTTERY` | `Uint64(1)`                |
 
 ### Execution-layer triggered requests
 
@@ -636,6 +698,35 @@ new scoring algorithm. Existing epoch/seed/dependent-root cache identities are
 sufficient within an immutable network; do not add stage state or per-entry
 configuration hashes solely for rotation.
 
+### Signer set
+
+*[New in PQ:TopN]*
+
+| Name                                | Value           |
+| ----------------------------------- | --------------- |
+| `SIGNER_SET_SIZE`                   | `Uint64(10000)` |
+| `SIGNER_TIE_BREAK`                  | `Uint64(1)`     |
+| `SIGNER_MAX_PER_WITHDRAWAL_ADDRESS` | `Uint64(0)`     |
+
+`SIGNER_SET_SIZE` is the number of seats. With the mainnet `SLOTS_PER_EPOCH` of
+32, 10,000 seats give 312 or 313 attesters per slot. `SIGNER_TIE_BREAK` is
+`SIGNER_TIE_BREAK_LOTTERY`, and a `SIGNER_MAX_PER_WITHDRAWAL_ADDRESS` of zero
+sets no cap.
+
+Validators are ranked by effective balance, highest first. `SIGNER_TIE_BREAK`
+orders validators with the same effective balance:
+
+- `SIGNER_TIE_BREAK_INDEX`: lowest validator index first.
+- `SIGNER_TIE_BREAK_LOTTERY`: lowest `sha256(seed + uint_to_bytes(index))`
+  first, where `seed` is `get_seed(state, epoch, DOMAIN_SIGNER_SELECTION)` for
+  the epoch the seats are filled for. Each filling draws a fresh lottery, but a
+  filled seat is never drawn again, so the lottery does not rotate the set.
+
+If `SIGNER_MAX_PER_WITHDRAWAL_ADDRESS` is not zero, a validator whose withdrawal
+address already holds that many seats ranks after every validator whose address
+holds fewer. The cap orders validators. It never leaves a seat empty while a
+candidate remains.
+
 ### Time parameters
 
 *[New in PQ:EIP8530]*
@@ -693,11 +784,11 @@ class BeaconBlockBody(ProgressiveContainer):
 
 #### `BeaconState`
 
-*[Modified in PQ:EIP8205:EIP8530]*
+*[Modified in PQ:EIP8205:EIP8530:TopN]*
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=51, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -753,6 +844,8 @@ class BeaconState(ProgressiveContainer):
     builder_preregistrations: BuilderPreregistrations
     # [New in PQ:EIP8530]
     aggregation_committee_window: AggregationCommitteeWindow
+    # [New in PQ:TopN]
+    signer_roster: SignerRoster
 ```
 
 #### `Builder`
@@ -1048,6 +1141,20 @@ signed by `pubkey`. The request therefore carries no signature.
 ```python
 class VoluntaryExitRequest(Container):
     pubkey: XMSSPubkey
+```
+
+#### `Signer`
+
+*[New in PQ:TopN]*
+
+*Note*: A validator is a signer at epoch `epoch` if it has a `Signer` with
+`since_epoch <= epoch` and it is active at `epoch`. A signer stops being one
+when it exits, so no field records when it leaves.
+
+```python
+class Signer(Container):
+    index: ValidatorIndex
+    since_epoch: Epoch
 ```
 
 ## Dataclasses
@@ -1489,13 +1596,12 @@ def get_attesting_indices(state: BeaconState, attestation: Attestation) -> set[V
 
 #### Modified `get_beacon_committee`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:TopN]*
 
-*Note*: The body is unchanged. Committee count comes from the queried epoch's
-rotation stage when enabled, or from the static cap otherwise. Do not use the
-state's current epoch in place of the slot's epoch.
-
-<!-- eth_consensus_specs: skip -->
+*Note*: Committee count comes from the queried epoch's rotation stage when
+enabled, or from the static cap otherwise. Do not use the state's current epoch
+in place of the slot's epoch. Committees are drawn from the signer set of the
+epoch instead of all active validators.
 
 ```python
 def get_beacon_committee(
@@ -1510,7 +1616,8 @@ def get_beacon_committee(
     # [Modified in PQ:EIP8530]
     committees_per_slot = get_committee_count_per_slot(state, epoch)
     return compute_committee(
-        indices=get_active_validator_indices(state, epoch),
+        # [Modified in PQ:TopN]
+        indices=get_signer_indices(state, epoch),
         seed=get_seed(state, epoch, DOMAIN_BEACON_ATTESTER),
         index=Uint64(slot % SLOTS_PER_EPOCH) * committees_per_slot + index,
         count=committees_per_slot * Uint64(SLOTS_PER_EPOCH),
@@ -1519,7 +1626,7 @@ def get_beacon_committee(
 
 #### Modified `get_committee_count_per_slot`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:TopN]*
 
 ```python
 def get_committee_count_per_slot(state: BeaconState, epoch: Epoch) -> Uint64:
@@ -1535,11 +1642,113 @@ def get_committee_count_per_slot(state: BeaconState, epoch: Epoch) -> Uint64:
         min(
             # [Modified in PQ:EIP8530]
             X_MAX_COMMITTEE_COUNT_PER_SLOT,
-            Uint64(len(get_active_validator_indices(state, epoch)))
+            # [Modified in PQ:TopN]
+            Uint64(len(get_signer_indices(state, epoch)))
             // Uint64(SLOTS_PER_EPOCH)
             // TARGET_COMMITTEE_SIZE,
         ),
     )
+```
+
+#### New `get_signer_indices`
+
+*[New in PQ:TopN]*
+
+*Note*: Before the fork epoch, `state.fork.epoch`, every active validator
+attests. The signer set of an epoch from the fork epoch on is final once
+`process_signer_roster` has run `MIN_SEED_LOOKAHEAD + 1` epochs earlier, which
+is when the shuffling of the epoch is fixed. It can be queried for the previous,
+current and lookahead epochs.
+
+```python
+def get_signer_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+    """
+    Return the sorted signer indices at ``epoch``.
+    """
+    if epoch < state.fork.epoch:
+        return get_active_validator_indices(state, epoch)
+    return sorted(
+        signer.index
+        for signer in state.signer_roster
+        if signer.since_epoch <= epoch
+        and is_active_validator(state.validators[signer.index], epoch)
+    )
+```
+
+#### New `get_total_signer_balance`
+
+*[New in PQ:FastPath]*
+
+```python
+def get_total_signer_balance(state: BeaconState, epoch: Epoch) -> Gwei:
+    """
+    Return the combined effective balance of the signers at ``epoch``.
+    """
+    return get_total_balance(state, set(get_signer_indices(state, epoch)))
+```
+
+#### Modified `get_builder_payment_quorum_threshold`
+
+*[Modified in PQ:FastPath]*
+
+*Note*: `process_builder_pending_payments` settles the payments of the previous
+epoch, whose weights only that epoch's signers could add to.
+
+```python
+def get_builder_payment_quorum_threshold(state: BeaconState) -> Gwei:
+    """
+    Calculate the quorum threshold for builder payments.
+    """
+    # [Modified in PQ:FastPath]
+    per_slot_balance = get_total_signer_balance(state, get_previous_epoch(state)) // Uint64(
+        SLOTS_PER_EPOCH
+    )
+    quorum = per_slot_balance * BUILDER_PAYMENT_THRESHOLD_NUMERATOR
+    return quorum // BUILDER_PAYMENT_THRESHOLD_DENOMINATOR
+```
+
+#### Modified `compute_ptc`
+
+*[Modified in PQ:FastPath]*
+
+*Note*: The payload timeliness committee is sampled by effective balance from
+all active validators, as proposers are, instead of from the slot's beacon
+committees, which hold only signers.
+
+```python
+def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
+    """
+    Get the payload timeliness committee, with possible duplicates, for the given ``slot``.
+    """
+    epoch = compute_epoch_at_slot(slot)
+    seed = sha256(get_seed(state, epoch, DOMAIN_PTC_ATTESTER) + uint_to_bytes(slot))
+    # [Modified in PQ:FastPath]
+    indices = get_active_validator_indices(state, epoch)
+    return PayloadTimelinessCommittee(
+        data=compute_balance_weighted_selection(
+            state, indices, seed, size=PTC_SIZE, shuffle_indices=True
+        )
+    )
+```
+
+#### New `compute_signer_rank_key`
+
+*[New in PQ:TopN]*
+
+```python
+def compute_signer_rank_key(
+    state: BeaconState, index: ValidatorIndex, seed: Bytes32
+) -> tuple[Gwei, Uint64, ValidatorIndex]:
+    """
+    Return the key that orders candidates for a seat, lowest first: highest
+    effective balance first, then the configured tie-break, then index.
+    """
+    balance_key = MAX_EFFECTIVE_BALANCE_ELECTRA - state.validators[index].effective_balance
+    if SIGNER_TIE_BREAK == SIGNER_TIE_BREAK_LOTTERY:
+        tie_key = bytes_to_uint64(sha256(seed + uint_to_bytes(index))[0:8])
+    else:
+        tie_key = Uint64(0)
+    return (balance_key, tie_key, index)
 ```
 
 #### Modified `get_indexed_attestation`
@@ -1778,6 +1987,69 @@ def initiate_builder_exit(state: BeaconState, builder_index: BuilderIndex) -> No
     builder.withdrawable_epoch = get_current_epoch(state) + MIN_BUILDER_WITHDRAWABILITY_DELAY
 ```
 
+#### New `fill_signer_roster`
+
+*[New in PQ:TopN]*
+
+*Note*: Candidates are active at `epoch`, not slashed, not exiting and not
+already in the roster. Only seats left empty by signers that are no longer
+active at `epoch` are filled, so the signer set changes only when signers exit.
+
+```python
+def fill_signer_roster(state: BeaconState, epoch: Epoch) -> None:
+    """
+    Fill the empty seats at ``epoch`` with the highest-ranked candidates.
+    """
+    signer_indices = get_signer_indices(state, epoch)
+    if len(signer_indices) >= SIGNER_SET_SIZE:
+        return
+    vacancies = SIGNER_SET_SIZE - len(signer_indices)
+    rostered = {signer.index for signer in state.signer_roster}
+    candidates = [
+        index
+        for index in get_active_validator_indices(state, epoch)
+        if index not in rostered
+        and not state.validators[index].slashed
+        and state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
+    ]
+    seed = get_seed(state, epoch, DOMAIN_SIGNER_SELECTION)
+    ranked = sorted(candidates, key=lambda index: compute_signer_rank_key(state, index, seed))
+
+    if SIGNER_MAX_PER_WITHDRAWAL_ADDRESS > 0:
+        seats_per_address: dict[bytes, int] = {}
+        for index in signer_indices:
+            address = state.validators[index].withdrawal_credentials[12:]
+            seats_per_address[address] = seats_per_address.get(address, 0) + 1
+        preferred = []
+        deferred = []
+        for index in ranked:
+            address = state.validators[index].withdrawal_credentials[12:]
+            if seats_per_address.get(address, 0) < SIGNER_MAX_PER_WITHDRAWAL_ADDRESS:
+                preferred.append(index)
+                seats_per_address[address] = seats_per_address.get(address, 0) + 1
+            else:
+                deferred.append(index)
+        ranked = preferred + deferred
+
+    for index in ranked[:vacancies]:
+        state.signer_roster.append(Signer(index=index, since_epoch=epoch))
+```
+
+#### New `initialize_signer_roster`
+
+*[New in PQ:TopN]*
+
+```python
+def initialize_signer_roster(state: BeaconState) -> None:
+    """
+    Fill the seats of the current and lookahead epochs. Used at genesis and at
+    the fork.
+    """
+    current_epoch = get_current_epoch(state)
+    for epoch in range(current_epoch, current_epoch + MIN_SEED_LOOKAHEAD + 1):
+        fill_signer_roster(state, Epoch(epoch))
+```
+
 #### New `remove_validator_preregistration`
 
 *[New in PQ:EIP8205]*
@@ -1837,7 +2109,7 @@ def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) 
 
 #### Modified `process_epoch`
 
-*[Modified in PQ:EIP8205:EIP8530]*
+*[Modified in PQ:EIP8205:EIP8530:TopN]*
 
 ```python
 def process_epoch(state: BeaconState) -> None:
@@ -1858,10 +2130,279 @@ def process_epoch(state: BeaconState) -> None:
     # Removed `process_sync_committee_updates`
     process_proposer_lookahead(state)
     process_ptc_window(state)
+    # [New in PQ:TopN]
+    process_signer_roster(state)
     # [New in PQ:EIP8530]
     process_aggregation_committee_window(state)
     # [New in PQ:EIP8205]
     process_preregistration_expiry(state)
+```
+
+#### Modified `process_justification_and_finalization`
+
+*[Modified in PQ:FastPath]*
+
+*Note*: The signer sets of the previous and current epochs can differ, so each
+epoch's target balance is weighed against its own signer set.
+
+```python
+def process_justification_and_finalization(state: BeaconState) -> None:
+    # Initial FFG checkpoint values have a `0x00` stub for `root`.
+    # Skip FFG updates in the first two epochs to avoid corner cases that might result in modifying this stub.
+    if get_current_epoch(state) <= GENESIS_EPOCH + 1:
+        return
+    previous_indices = get_unslashed_participating_indices(
+        state, TIMELY_TARGET_FLAG_INDEX, get_previous_epoch(state)
+    )
+    current_indices = get_unslashed_participating_indices(
+        state, TIMELY_TARGET_FLAG_INDEX, get_current_epoch(state)
+    )
+    # [Modified in PQ:FastPath]
+    previous_total_balance = get_total_signer_balance(state, get_previous_epoch(state))
+    # [New in PQ:FastPath]
+    current_total_balance = get_total_signer_balance(state, get_current_epoch(state))
+    previous_target_balance = get_total_balance(state, previous_indices)
+    current_target_balance = get_total_balance(state, current_indices)
+    weigh_justification_and_finalization(
+        state,
+        previous_total_balance,
+        current_total_balance,
+        previous_target_balance,
+        current_target_balance,
+    )
+```
+
+#### Modified `weigh_justification_and_finalization`
+
+*[Modified in PQ:FastPath]*
+
+```python
+def weigh_justification_and_finalization(
+    state: BeaconState,
+    # [Modified in PQ:FastPath]
+    previous_epoch_total_balance: Gwei,
+    # [New in PQ:FastPath]
+    current_epoch_total_balance: Gwei,
+    previous_epoch_target_balance: Gwei,
+    current_epoch_target_balance: Gwei,
+) -> None:
+    previous_epoch = get_previous_epoch(state)
+    current_epoch = get_current_epoch(state)
+    old_previous_justified_checkpoint = state.previous_justified_checkpoint
+    old_current_justified_checkpoint = state.current_justified_checkpoint
+
+    # Process justifications
+    state.previous_justified_checkpoint = state.current_justified_checkpoint
+    state.justification_bits[1:] = state.justification_bits[: JUSTIFICATION_BITS_LENGTH - 1]
+    state.justification_bits[0] = Boolean(False)
+    # [Modified in PQ:FastPath]
+    if previous_epoch_target_balance * 3 >= previous_epoch_total_balance * 2:
+        state.current_justified_checkpoint = Checkpoint(
+            epoch=previous_epoch, root=get_block_root(state, previous_epoch)
+        )
+        state.justification_bits[1] = Boolean(True)
+    # [Modified in PQ:FastPath]
+    if current_epoch_target_balance * 3 >= current_epoch_total_balance * 2:
+        state.current_justified_checkpoint = Checkpoint(
+            epoch=current_epoch, root=get_block_root(state, current_epoch)
+        )
+        state.justification_bits[0] = Boolean(True)
+
+    # Process finalizations
+    bits = state.justification_bits
+    # The 2nd/3rd/4th most recent epochs are justified, the 2nd using the 4th as source
+    if all(bits[1:4]) and old_previous_justified_checkpoint.epoch + 3 == current_epoch:
+        state.finalized_checkpoint = old_previous_justified_checkpoint
+    # The 2nd/3rd most recent epochs are justified, the 2nd using the 3rd as source
+    if all(bits[1:3]) and old_previous_justified_checkpoint.epoch + 2 == current_epoch:
+        state.finalized_checkpoint = old_previous_justified_checkpoint
+    # The 1st/2nd/3rd most recent epochs are justified, the 1st using the 3rd as source
+    if all(bits[0:3]) and old_current_justified_checkpoint.epoch + 2 == current_epoch:
+        state.finalized_checkpoint = old_current_justified_checkpoint
+    # The 1st/2nd most recent epochs are justified, the 1st using the 2nd as source
+    if all(bits[0:2]) and old_current_justified_checkpoint.epoch + 1 == current_epoch:
+        state.finalized_checkpoint = old_current_justified_checkpoint
+```
+
+#### Modified `process_inactivity_updates`
+
+*[Modified in PQ:FastPath]*
+
+*Note*: A validator that was not a signer in the previous epoch had no
+attestation duty, so its inactivity score does not change, unless it is slashed.
+
+```python
+def process_inactivity_updates(state: BeaconState) -> None:
+    # Skip the genesis epoch as score updates are based on the previous epoch participation
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+
+    # [New in PQ:FastPath]
+    signer_indices = set(get_signer_indices(state, get_previous_epoch(state)))
+    for index in get_eligible_validator_indices(state):
+        # [New in PQ:FastPath]
+        if index not in signer_indices and not state.validators[index].slashed:
+            continue
+        # Increase the inactivity score of inactive validators
+        if index in get_unslashed_participating_indices(
+            state, TIMELY_TARGET_FLAG_INDEX, get_previous_epoch(state)
+        ):
+            state.inactivity_scores[index] = saturating_sub(state.inactivity_scores[index], 1)
+        else:
+            state.inactivity_scores[index] += INACTIVITY_SCORE_BIAS
+        # Decrease the inactivity score of all eligible validators during a leak-free epoch
+        if not is_in_inactivity_leak(state):
+            state.inactivity_scores[index] = saturating_sub(
+                state.inactivity_scores[index], INACTIVITY_SCORE_RECOVERY_RATE
+            )
+```
+
+#### Modified `get_flag_index_deltas`
+
+*[Modified in PQ:FastPath]*
+
+*Note*: Signers earn and lose on their own flags, with participation measured
+over the signer set of the previous epoch. A validator that was not a signer and
+is not slashed earns, per unit of base reward, the signers' average net reward
+for the flag, or nothing if that average is negative. A slashed validator that
+was not a signer is penalized as a signer that did not participate.
+
+```python
+def get_flag_index_deltas(
+    state: BeaconState, flag_index: int
+) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
+    """
+    Return the deltas for a given ``flag_index`` by scanning through the participation flags.
+    """
+    rewards = [Gwei(0)] * len(state.validators)
+    penalties = [Gwei(0)] * len(state.validators)
+    previous_epoch = get_previous_epoch(state)
+    unslashed_participating_indices = get_unslashed_participating_indices(
+        state, flag_index, previous_epoch
+    )
+    weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
+    unslashed_participating_balance = get_total_balance(state, unslashed_participating_indices)
+    unslashed_participating_increments = (
+        unslashed_participating_balance // EFFECTIVE_BALANCE_INCREMENT
+    )
+    # [Modified in PQ:FastPath]
+    signer_indices = set(get_signer_indices(state, previous_epoch))
+    signer_increments = get_total_balance(state, signer_indices) // EFFECTIVE_BALANCE_INCREMENT
+    # [New in PQ:FastPath]
+    signer_base_rewards = Gwei(0)
+    signer_rewards = Gwei(0)
+    signer_penalties = Gwei(0)
+    non_signer_indices = []
+    for index in get_eligible_validator_indices(state):
+        base_reward = get_base_reward(state, index)
+        # [New in PQ:FastPath]
+        if index not in signer_indices and not state.validators[index].slashed:
+            non_signer_indices.append(index)
+            continue
+        if index in unslashed_participating_indices:
+            if not is_in_inactivity_leak(state):
+                reward_numerator = base_reward * weight * unslashed_participating_increments
+                # [Modified in PQ:FastPath]
+                rewards[index] += reward_numerator // (signer_increments * WEIGHT_DENOMINATOR)
+        elif flag_index != TIMELY_HEAD_FLAG_INDEX:
+            penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
+        # [New in PQ:FastPath]
+        if index in signer_indices:
+            signer_base_rewards += base_reward
+            signer_rewards += rewards[index]
+            signer_penalties += penalties[index]
+    # [New in PQ:FastPath]
+    if signer_rewards > signer_penalties:
+        net_signer_rewards = signer_rewards - signer_penalties
+        for index in non_signer_indices:
+            base_reward = get_base_reward(state, index)
+            rewards[index] += base_reward * net_signer_rewards // signer_base_rewards
+    return rewards, penalties
+```
+
+#### Modified `get_inactivity_penalty_deltas`
+
+*[Modified in PQ:FastPath]*
+
+```python
+def get_inactivity_penalty_deltas(state: BeaconState) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
+    """
+    Return the inactivity penalty deltas by considering timely target participation flags and inactivity scores.
+    """
+    rewards = [Gwei(0)] * len(state.validators)
+    penalties = [Gwei(0)] * len(state.validators)
+    previous_epoch = get_previous_epoch(state)
+    matching_target_indices = get_unslashed_participating_indices(
+        state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
+    )
+    # [New in PQ:FastPath]
+    signer_indices = set(get_signer_indices(state, previous_epoch))
+    for index in get_eligible_validator_indices(state):
+        # [New in PQ:FastPath]
+        if index not in signer_indices and not state.validators[index].slashed:
+            continue
+        if index not in matching_target_indices:
+            penalty_numerator = (
+                state.validators[index].effective_balance * state.inactivity_scores[index]
+            )
+            penalty_denominator = INACTIVITY_SCORE_BIAS * INACTIVITY_PENALTY_QUOTIENT_ALTAIR
+            penalties[index] += penalty_numerator // penalty_denominator
+    return rewards, penalties
+```
+
+#### Modified `process_slashings`
+
+*[Modified in PQ:FastPath]*
+
+*Note*: The correlation penalty is measured against the signer set's balance, so
+that slashing a third of the signer set's balance costs the full penalty.
+
+```python
+def process_slashings(state: BeaconState) -> None:
+    epoch = get_current_epoch(state)
+    # [Modified in PQ:FastPath]
+    total_balance = get_total_signer_balance(state, epoch)
+    adjusted_total_slashing_balance = min(
+        Gwei(sum(state.slashings)) * PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX, total_balance
+    )
+    increment = (
+        EFFECTIVE_BALANCE_INCREMENT  # Factored out from total balance to avoid Uint64 overflow
+    )
+    penalty_per_effective_balance_increment = adjusted_total_slashing_balance // (
+        total_balance // increment
+    )
+    for index, validator in enumerate(state.validators):
+        if (
+            validator.slashed
+            and epoch + EPOCHS_PER_SLASHINGS_VECTOR // 2 == validator.withdrawable_epoch
+        ):
+            effective_balance_increments = validator.effective_balance // increment
+            penalty = penalty_per_effective_balance_increment * effective_balance_increments
+            decrease_balance(state, ValidatorIndex(index), penalty)
+```
+
+#### New `process_signer_roster`
+
+*[New in PQ:TopN]*
+
+*Note*: A roster entry is kept while its validator is active at the current
+epoch or later, so the signer set of every epoch from the next epoch's previous
+epoch on is still known. The seats of the epoch `MIN_SEED_LOOKAHEAD + 1` epochs
+ahead are then filled. That is the epoch whose shuffling the current epoch's
+RANDAO mix fixes, and `process_aggregation_committee_window` reads its
+committees next.
+
+```python
+def process_signer_roster(state: BeaconState) -> None:
+    current_epoch = get_current_epoch(state)
+    state.signer_roster = SignerRoster(
+        data=[
+            signer
+            for signer in state.signer_roster
+            if state.validators[signer.index].exit_epoch > current_epoch
+        ]
+    )
+    fill_signer_roster(state, Epoch(current_epoch + MIN_SEED_LOOKAHEAD + 1))
 ```
 
 #### New `process_aggregation_committee_window`
@@ -2280,10 +2821,15 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
 
 ###### Modified `process_attestation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:FastPath]*
 
 *Note*: An attestation no longer carries a signature, so `process_stark`
 verifies the signatures of all attestations in the block instead.
+
+*Note*: Only signers attest, so the proposer's inclusion reward is scaled up by
+the ratio of the total active balance to the target epoch's signer balance. The
+proposers of an epoch then earn about what they would if every active validator
+attested. `payment.weight` already counts only attesters, which are signers.
 
 ```python
 def process_attestation(
@@ -2351,6 +2897,12 @@ def process_attestation(
         (WEIGHT_DENOMINATOR - PROPOSER_WEIGHT) * WEIGHT_DENOMINATOR // PROPOSER_WEIGHT
     )
     proposer_reward = Gwei(proposer_reward_numerator // proposer_reward_denominator)
+    # [New in PQ:FastPath]
+    total_active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
+    signer_increments = (
+        get_total_signer_balance(state, data.target.epoch) // EFFECTIVE_BALANCE_INCREMENT
+    )
+    proposer_reward = Gwei(proposer_reward * total_active_increments // signer_increments)
     increase_balance(state, get_beacon_proposer_index(state), proposer_reward)
 
     if current_epoch_target:

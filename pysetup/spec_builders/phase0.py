@@ -65,6 +65,12 @@ def get_root_confirmed_before_restart() -> Root:
     return Root()
 
 
+def _signer_roster_root(state):
+    # The signer roster (PQ) decides committees as well as the validators
+    roster = getattr(state, "signer_roster", None)
+    return None if roster is None else (roster.hash_tree_root(), state.fork.epoch)
+
+
 def cache_this(key_fn, value_fn, lru_size):
     cache_dict = LRU(size=lru_size)
 
@@ -93,7 +99,7 @@ get_base_reward = cache_this(
 
 _get_committee_count_per_slot = get_committee_count_per_slot
 get_committee_count_per_slot = cache_this(
-    lambda state, epoch: (state.validators.hash_tree_root(), epoch),
+    lambda state, epoch: (state.validators.hash_tree_root(), _signer_roster_root(state), epoch),
     _get_committee_count_per_slot, lru_size=SLOTS_PER_EPOCH * 3)
 
 _get_active_validator_indices = get_active_validator_indices
@@ -103,13 +109,16 @@ get_active_validator_indices = cache_this(
 
 _get_beacon_committee = get_beacon_committee
 get_beacon_committee = cache_this(
-    lambda state, slot, index: (state.validators.hash_tree_root(), state.randao_mixes.hash_tree_root(), slot, index),
+    lambda state, slot, index: (
+        state.validators.hash_tree_root(), _signer_roster_root(state),
+        state.randao_mixes.hash_tree_root(), slot, index,
+    ),
     _get_beacon_committee, lru_size=SLOTS_PER_EPOCH * MAX_COMMITTEES_PER_SLOT * 3)
 
 _get_attesting_indices = get_attesting_indices
 get_attesting_indices = cache_this(
     lambda state, attestation: (
         state.randao_mixes.hash_tree_root(),
-        state.validators.hash_tree_root(), attestation.hash_tree_root()
+        state.validators.hash_tree_root(), _signer_roster_root(state), attestation.hash_tree_root()
     ),
     _get_attesting_indices, lru_size=SLOTS_PER_EPOCH * MAX_COMMITTEES_PER_SLOT * 3)'''

@@ -177,6 +177,15 @@ X_MAX_COMMITTEE_COUNT_PER_SLOT: 16
 # Ordered committee counts, eight epochs each from PQ genesis; [] disables rotation
 X_COMMITTEE_COUNTS: []
 
+# Signer set
+# ---------------------------------------------------------------
+# Number of signer seats
+SIGNER_SET_SIZE: 10000
+# 1 = lottery among validators with equal effective balance, 0 = lowest index first
+SIGNER_TIE_BREAK: 1
+# Seats per withdrawal address before its other validators rank last; 0 = no cap
+SIGNER_MAX_PER_WITHDRAWAL_ADDRESS: 0
+
 # Fork choice
 # ---------------------------------------------------------------
 # 40%

@@ -83,6 +83,7 @@
     - [Modified `is_in_inactivity_leak`](#modified-is_in_inactivity_leak)
     - [New `is_valid_aggregation_bits`](#new-is_valid_aggregation_bits)
   - [Beacon state accessors](#beacon-state-accessors)
+    - [Modified `get_signer_indices`](#modified-get_signer_indices)
     - [Modified `get_aggregation_committee`](#modified-get_aggregation_committee)
     - [Modified `get_attesting_indices`](#modified-get_attesting_indices)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
@@ -1339,6 +1340,17 @@ def is_valid_aggregation_bits(state: BeaconState, epoch: Epoch, aggregate: Attes
 ```
 
 ### Beacon state accessors
+
+#### Modified `get_signer_indices`
+
+*Note*: EIP-8453 keeps every active validator in its committees and does not use
+the signer set of the PQ fast-path prototype it is built on, so it has no
+`signer_roster`.
+
+```python
+def get_signer_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+    return get_active_validator_indices(state, epoch)
+```
 
 #### Modified `get_aggregation_committee`
 

@@ -10,6 +10,7 @@
   - [Modified `on_attestation`](#modified-on_attestation)
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
 - [Helpers](#helpers)
+  - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
   - [Modified `get_aggregate_due_ms`](#modified-get_aggregate_due_ms)
   - [New `get_aggregation_cutoff_ms`](#new-get_aggregation_cutoff_ms)
 
@@ -22,6 +23,9 @@ This is the modification of the fork-choice accompanying the PQ upgrade.
 Blocks no longer carry payload attestations, so the votes of the payload
 timeliness committee reach fork choice only from the wire. Attestations no
 longer carry a signature, so `on_attestation` no longer checks one.
+
+*[New in PQ:FastPath]* Only the signer set attests, so committee fractions are
+measured over its balance.
 
 ## Handlers
 
@@ -181,6 +185,27 @@ def on_payload_attestation_message(
 ```
 
 ## Helpers
+
+### Modified `calculate_committee_fraction`
+
+*[Modified in PQ:FastPath]*
+
+*Note*: Proposer boost and the reorg thresholds are fractions of one slot's
+share of the signer set's balance, since only signers attest.
+`get_attestation_score` needs no change: only signers can have latest messages,
+and a signer stays one until it exits, after which it is no longer active.
+
+```python
+def calculate_committee_fraction(state: BeaconState, committee_percent: Uint64) -> Gwei:
+    unslashed_signer_indices: set[ValidatorIndex] = set()
+    # [Modified in PQ:FastPath]
+    for index in get_signer_indices(state, get_current_epoch(state)):
+        if not state.validators[index].slashed:
+            unslashed_signer_indices.add(index)
+    total_balance = get_total_balance(state, unslashed_signer_indices)
+    committee_weight = total_balance // Uint64(SLOTS_PER_EPOCH)
+    return (committee_weight * committee_percent) // 100
+```
 
 ### Modified `get_aggregate_due_ms`
 

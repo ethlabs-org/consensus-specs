@@ -156,6 +156,39 @@ def run_fork_test(post_spec, pre_state):
                 post_state, slot
             )
 
+    # The signer set of the fork epoch is the highest-ranked validators that stay
+    # active, with the lottery as tie-break. Before the fork epoch, every active
+    # validator is a signer.
+    fork_epoch = post_spec.get_current_epoch(post_state)
+    seed = post_spec.get_seed(post_state, fork_epoch, post_spec.DOMAIN_SIGNER_SELECTION)
+    candidates = [
+        index
+        for index, validator in enumerate(post_state.validators)
+        if post_spec.is_active_validator(validator, fork_epoch)
+        and not validator.slashed
+        and validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
+    ]
+    if post_spec.config.SIGNER_TIE_BREAK == post_spec.SIGNER_TIE_BREAK_LOTTERY:
+        candidates.sort(
+            key=lambda index: (
+                -int(post_state.validators[index].effective_balance),
+                int.from_bytes(post_spec.sha256(seed + index.to_bytes(8, "little"))[:8], "little"),
+                index,
+            )
+        )
+    else:
+        candidates.sort(
+            key=lambda index: (-int(post_state.validators[index].effective_balance), index)
+        )
+    expected_signers = sorted(candidates[: post_spec.config.SIGNER_SET_SIZE])
+    assert list(post_spec.get_signer_indices(post_state, fork_epoch)) == expected_signers
+    for index in expected_signers:
+        assert index in registered
+    if fork_epoch > 0:
+        assert list(post_spec.get_signer_indices(post_state, fork_epoch - 1)) == list(
+            post_spec.get_active_validator_indices(post_state, fork_epoch - 1)
+        )
+
     # Sync committees are removed
     assert not hasattr(post_state, "current_sync_committee")
     assert not hasattr(post_state, "next_sync_committee")

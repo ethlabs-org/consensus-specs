@@ -15,6 +15,15 @@ from eth_consensus_specs.utils.ssz.bytes import Bytes16
 """
 
     @classmethod
+    def sundry_functions(cls) -> str:
+        return """
+_get_signer_indices = get_signer_indices
+get_signer_indices = cache_this(
+    lambda state, epoch: (state.validators.hash_tree_root(), _signer_roster_root(state), epoch),
+    _get_signer_indices, lru_size=SLOTS_PER_EPOCH * 3)
+"""
+
+    @classmethod
     def deprecate_constants(cls) -> set[str]:
         return {
             "CURRENT_SYNC_COMMITTEE_GINDEX_GLOAS",
