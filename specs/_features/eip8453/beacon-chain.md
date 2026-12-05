@@ -33,6 +33,7 @@
   - [Misc](#misc)
   - [Departure kinds](#departure-kinds)
   - [XMSS leaf offsets](#xmss-leaf-offsets)
+  - [XMSS attestation leaves](#xmss-attestation-leaves)
 - [Presets](#presets)
   - [Finality gadget](#finality-gadget)
   - [Rounds](#rounds)
@@ -77,6 +78,7 @@
     - [New `compute_ac_snapshot_seat_indices`](#new-compute_ac_snapshot_seat_indices)
   - [Predicates](#predicates)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
+    - [New `is_valid_attestation_leaf`](#new-is_valid_attestation_leaf)
     - [New `is_well_formed_attestation_data`](#new-is_well_formed_attestation_data)
     - [New `has_pending_finality`](#new-has_pending_finality)
     - [New `is_valid_attestation_data`](#new-is_valid_attestation_data)
@@ -271,18 +273,22 @@ already slashed. In a finality stall nothing departs.
 *Note*: The churn epoch only paces departures. Bounding what can depart after a
 long stall, and which rule starts a dynasty, are open.
 
-An FG attestation uses the XMSS leaf for its round. A head vote uses the leaf
-for its slot with offset `LEAF_OFFSET_HEAD_VOTE`. The block's `proof` covers
-attestation statements followed by head vote statements. Head vote declarations
-and their support bits add no statements to the proof. Fork choice accepts a
-declaration only if it holds the signed vote.
+An FG attestation uses an XMSS leaf of its target height: a target vote the
+target leaf of that height, and a validator's first timeout at a height the
+first timeout leaf of that height. Any later timeout uses the overflow leaf of
+the round in which it is signed. Votes for the same data in different rounds
+therefore share a leaf. A head vote uses the leaf for its slot with offset
+`LEAF_OFFSET_HEAD_VOTE`. The block's `proof` covers attestation statements
+followed by head vote statements. Head vote declarations and their support bits
+add no statements to the proof. Fork choice accepts a declaration only if it
+holds the signed vote.
 
 *TODO*: Specify how the signatures of head votes are proven. For now, the
 block's `proof` covers them together with the attestations.
 
 *TODO*: Specify how `AttestationProof` fits attestations aggregated over
-multiple slots. For now, an aggregate covers one round, since its signers must
-share an XMSS leaf, and its statements are per attestation committee.
+multiple slots. For now, an aggregate covers one XMSS leaf, which its signers
+must share, and its statements are per attestation committee.
 
 *TODO*: Specify aggregator selection for head votes.
 
@@ -541,6 +547,23 @@ unslashed validator. A consolidation departure is the source of a consolidation.
 | ----------------------- | ----------- |
 | `LEAF_OFFSET_HEAD_VOTE` | `Uint64(5)` |
 
+### XMSS attestation leaves
+
+| Name                        | Value                           |
+| --------------------------- | ------------------------------- |
+| `XMSS_TARGET_LEAVES`        | `Uint64(2**27)` (= 134,217,728) |
+| `XMSS_FIRST_TIMEOUT_LEAVES` | `Uint64(2**27)` (= 134,217,728) |
+| `XMSS_OVERFLOW_LEAVES`      | `Uint64(2**28)` (= 268,435,456) |
+
+The three ranges split the `XMSS_ATTESTATION_LEAVES` of PQ in this order, so
+every other leaf keeps its index. The target and first timeout ranges hold one
+leaf per height, and the overflow range one leaf per round. The height advances
+at most once per slot, so with 12-second slots the height ranges last at least
+51 years and the overflow range about 816 years. Leaf indices are absolute, so a
+new key does not extend them: before the height reaches `XMSS_TARGET_LEAVES`, a
+fork must move the attestation leaves, for example by counting heights from a
+new base height, together with a key rotation.
+
 ## Presets
 
 ### Finality gadget
@@ -664,13 +687,15 @@ class HeadVoteDeclaration(Container):
 
 *Note*: The committees and signature domain of an attestation are those of the
 epoch of the target slot. The aggregate carries this epoch so its proof can be
-checked after the height advances. `round` is not signed. It only selects the
-XMSS leaf at which the attesters signed, so an attestation holds the signatures
-of one round.
+checked after the height advances. `round` and `overflow` are not signed.
+`overflow` is set if the attesters signed at the overflow leaf of `round`.
+Otherwise they signed at the target or first timeout leaf of the target height,
+and `round` is the latest round in which one of them signed. See
+`compute_xmss_attestation_leaf_index`.
 
 ```python
 class Attestation(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=6, gaps=(2,))
+    ACTIVE_FIELDS = active_fields(width=7, gaps=(2,))
 
     aggregation_bits: AggregationBits
     data: AttestationData
@@ -680,6 +705,8 @@ class Attestation(ProgressiveContainer):
     round: Round
     # [New in EIP8453]
     epoch: Epoch
+    # [New in EIP8453]
+    overflow: Boolean
 ```
 
 #### `AttestationData`
@@ -834,13 +861,14 @@ class BeaconState(ProgressiveContainer):
 
 #### `IndexedAttestation`
 
-*Note*: `epoch` selects the signature domain and `round` the XMSS leaf, so that
-slashing evidence can be verified in any later state. Both are outside the
-signed data, and a wrong value makes the proof invalid.
+*Note*: `epoch` selects the signature domain, and the data, `round` and
+`overflow` select the XMSS leaf, as in `Attestation`, so that slashing evidence
+can be verified in any later state. `epoch`, `round` and `overflow` are outside
+the signed data, and a wrong value makes the proof invalid.
 
 ```python
 class IndexedAttestation(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=5)
+    ACTIVE_FIELDS = active_fields(width=6)
 
     attesting_indices: AttestingIndices
     data: AttestationData
@@ -849,6 +877,8 @@ class IndexedAttestation(ProgressiveContainer):
     epoch: Epoch
     # [New in EIP8453]
     round: Round
+    # [New in EIP8453]
+    overflow: Boolean
 ```
 
 #### `PayloadAttestationMessage`
@@ -867,6 +897,9 @@ class PayloadAttestationMessage(Container):
 
 #### `SingleAttestation`
 
+*Note*: `round` is the round of the attester's committee slot, and `overflow`
+selects the leaf as in `Attestation`.
+
 ```python
 class SingleAttestation(Container):
     committee_index: CommitteeIndex
@@ -875,6 +908,8 @@ class SingleAttestation(Container):
     signature: XMSSSignature
     # [New in EIP8453]
     round: Round
+    # [New in EIP8453]
+    overflow: Boolean
 ```
 
 ### New containers
@@ -1076,15 +1111,28 @@ def is_valid_ptc_vrf_proof(
 
 #### Modified `compute_xmss_attestation_leaf_index`
 
-Each validator uses one attestation leaf per round and attests in its
-committee's slot.
+A validator signs its target vote at a height at the target leaf of that height,
+and its first timeout at a height at the first timeout leaf of that height. It
+signs any later timeout at the overflow leaf of the round in which it signs it,
+and it signs at most one attestation per round, so it uses each leaf at most
+once.
 
 ```python
-def compute_xmss_attestation_leaf_index(round: Round) -> Uint64:
+def compute_xmss_attestation_leaf_index(
+    data: AttestationData, round: Round, overflow: Boolean
+) -> Uint64:
     """
-    Return the XMSS leaf at which an attestation is signed in ``round``.
+    Return the XMSS leaf at which an attestation with ``data`` is signed: the
+    overflow leaf of ``round`` if ``overflow`` is set, and otherwise the target
+    or first timeout leaf of the target height.
     """
-    return Uint64(XMSS_RESERVED_LEAVES + round)
+    if overflow:
+        start = XMSS_RESERVED_LEAVES + XMSS_TARGET_LEAVES + XMSS_FIRST_TIMEOUT_LEAVES
+        return Uint64(start + round)
+    if data.timeout:
+        start = XMSS_RESERVED_LEAVES + XMSS_TARGET_LEAVES
+        return Uint64(start + data.target.height)
+    return Uint64(XMSS_RESERVED_LEAVES + data.target.height)
 ```
 
 #### New `compute_round_at_slot`
@@ -1282,7 +1330,7 @@ def is_valid_indexed_attestation(
 ) -> bool:
     """
     Check if ``indexed_attestation`` is not empty, has sorted and unique
-    indices and has a valid stark proof.
+    indices, selects a leaf its data may use and has a valid stark proof.
     """
     # Verify indices are sorted and unique
     indices = indexed_attestation.attesting_indices
@@ -1293,14 +1341,41 @@ def is_valid_indexed_attestation(
         or list(indices) != sorted(set(indices))
     ):
         return False
+    # [New in EIP8453]
+    data = indexed_attestation.data
+    round = indexed_attestation.round
+    overflow = indexed_attestation.overflow
+    if not is_valid_attestation_leaf(data, round, overflow):
+        return False
     pubkeys = [state.validators[index].pubkey for index in indices]
     # [Modified in EIP8453]
     domain = get_domain(state, DOMAIN_FINALITY_ATTESTER, indexed_attestation.epoch)
-    signing_root = compute_signing_root(indexed_attestation.data, domain)
+    signing_root = compute_signing_root(data, domain)
     # [Modified in EIP8453]
-    leaf_index = compute_xmss_attestation_leaf_index(indexed_attestation.round)
+    leaf_index = compute_xmss_attestation_leaf_index(data, round, overflow)
     statement = XMSSAggregateStatement(pubkeys=pubkeys, leaf_index=leaf_index, message=signing_root)
     return stark_verify_aggregates([statement], indexed_attestation.proof)
+```
+
+#### New `is_valid_attestation_leaf`
+
+*Note*: Only a timeout may use the overflow leaf. A verifier never asks whether
+a timeout at a height leaf was the signer's first at that height, and a timeout
+counts the same at either leaf.
+
+```python
+def is_valid_attestation_leaf(data: AttestationData, round: Round, overflow: Boolean) -> bool:
+    """
+    Check if an attestation with ``data`` may be signed at the leaf that
+    ``round`` and ``overflow`` select, within its range.
+    """
+    if overflow:
+        if not data.timeout:
+            return False
+        return round < XMSS_OVERFLOW_LEAVES
+    if data.timeout:
+        return data.target.height < XMSS_FIRST_TIMEOUT_LEAVES
+    return data.target.height < XMSS_TARGET_LEAVES
 ```
 
 #### New `is_well_formed_attestation_data`
@@ -1709,12 +1784,15 @@ def get_indexed_attestation(
         epoch=attestation.epoch,
         # [New in EIP8453]
         round=attestation.round,
+        # [New in EIP8453]
+        overflow=attestation.overflow,
     )
 ```
 
 #### Modified `get_attestation_statements`
 
-Each attester signs at the XMSS leaf for the attestation's `round`.
+Each attester signs at the XMSS leaf that the attestation's data, `round` and
+`overflow` select.
 
 *TODO*: Revisit the statements once the aggregation of attestations over
 multiple slots is specified.
@@ -1732,7 +1810,9 @@ def get_attestation_statements(
     epoch = attestation.epoch
     domain = get_domain(state, DOMAIN_FINALITY_ATTESTER, epoch)
     message = compute_signing_root(attestation.data, domain)
-    leaf_index = compute_xmss_attestation_leaf_index(attestation.round)
+    leaf_index = compute_xmss_attestation_leaf_index(
+        attestation.data, attestation.round, attestation.overflow
+    )
     statements = []
     committee_offset = 0
     for committee_index in get_committee_indices(attestation.committee_bits):
@@ -3033,16 +3113,23 @@ def process_stark(state: BeaconState, body: BeaconBlockBody) -> None:
 ###### Modified `process_attestation`
 
 Each committee of an attestation must have reached its slot in the attestation's
-round, as gossip requires, so no vote counts before its committee's slot. A live
-attestation names the current target, or the previous target with a pending
-finality pair. Its committee epoch must match the epoch of that target. Any
-other attestation is valid only if it earns a reward or records activity for a
-duty in the reward window. A duty accepts committee epochs from the finalized
-epoch recorded at its assignment. Clients can check for a matching duty before
-looking up the committees.
+round, as gossip requires, so no vote counts before its committee's slot. The
+attestation must select a leaf that its data may use. A live attestation names
+the current target, or the previous target with a pending finality pair. Its
+committee epoch must match the epoch of that target. Any other attestation is
+valid only if it earns a reward or records activity for a duty in the reward
+window. A duty accepts committee epochs from the finalized epoch recorded at its
+assignment. Clients can check for a matching duty before looking up the
+committees.
 
 A timeout earns the lower progress reward. A finality pair in the same
 attestation still earns its full reward at that delay.
+
+*Note*: At the target and first timeout leaves, `round` is not bound to the
+signatures, so an aggregate of such votes can name a round before the one in
+which they were signed. In blocks, the committee slot check therefore binds the
+signing time only of timeouts at the overflow leaf. Gossip still checks the
+`round` of each single attestation against the clock.
 
 ```python
 def process_attestation(state: BeaconState, attestation: Attestation) -> None:
@@ -3050,6 +3137,8 @@ def process_attestation(state: BeaconState, attestation: Attestation) -> None:
     epoch = attestation.epoch
     assert is_well_formed_attestation_data(data)
     assert attestation.round <= get_current_round(state)
+    # [New in EIP8453]
+    assert is_valid_attestation_leaf(data, attestation.round, attestation.overflow)
     # [New in EIP8453]
     # Each committee has reached its slot in the attestation's round
     for committee_index in get_committee_indices(attestation.committee_bits):

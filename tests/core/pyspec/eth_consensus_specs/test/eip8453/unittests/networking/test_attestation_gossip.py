@@ -77,24 +77,32 @@ def committee_round(spec, committee_index, slot):
     return spec.Round(round)
 
 
-def sign(spec, state, data, attester=ATTESTER, committee_index=None, round=None, slot=None):
+def sign(
+    spec,
+    state,
+    data,
+    attester=ATTESTER,
+    committee_index=None,
+    round=None,
+    slot=None,
+    overflow=False,
+):
     if committee_index is None:
         committee_index = attester % spec.ATTESTATION_COMMITTEES_PER_ROUND
     if slot is None:
         slot = 2 * spec.SLOTS_PER_ROUND
     if round is None:
         round = committee_round(spec, committee_index, spec.Slot(slot))
-    domain = spec.get_domain(
-        state, spec.DOMAIN_FINALITY_ATTESTER, spec.get_attestation_epoch(state, data)
-    )
-    signing_root = spec.compute_signing_root(data, domain)
-    leaf_index = spec.compute_xmss_attestation_leaf_index(round)
+    epoch = spec.get_attestation_epoch(state, data)
     return spec.SingleAttestation(
         committee_index=committee_index,
         attester_index=attester,
         data=data,
-        signature=spec.xmss_sign(privkeys[attester], leaf_index, signing_root),
+        signature=spec.get_attestation_signature(
+            state, data, epoch, round, overflow, privkeys[attester]
+        ),
         round=round,
+        overflow=overflow,
     )
 
 
@@ -317,11 +325,61 @@ def test_other_round_is_ignored(spec, state, monkeypatch):
         validate(spec, monkeypatch, store, attestation, head)
 
 
-def test_signature_at_another_leaf_is_rejected(spec, state, monkeypatch):
-    head = spec.Root(b"\x01" * 32)
-    store = make_store(spec, head, state)
+def timeout_data(spec, state):
+    data = current_data(spec, state)
+    data.timeout = True
+    return data
+
+
+def test_target_vote_is_signed_at_its_height_leaf_in_any_round(spec, state):
+    # The signature of a target vote does not depend on the round it names
     attestation = sign(spec, state, current_data(spec, state))
     other = sign(spec, state, current_data(spec, state), round=attestation.round + 1)
+    assert attestation.signature == other.signature
+    leaf_index = spec.compute_xmss_attestation_leaf_index(
+        attestation.data, attestation.round, attestation.overflow
+    )
+    assert leaf_index == spec.XMSS_RESERVED_LEAVES + state.target_checkpoint.height
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_timeout_is_accepted_at_either_leaf(spec, state, monkeypatch, overflow):
+    head = spec.Root(b"\x01" * 32)
+    store = make_store(spec, head, state)
+    attestation = sign(spec, state, timeout_data(spec, state), overflow=overflow)
+    seen = validate(spec, monkeypatch, store, attestation, head)
+    assert len(seen.attestation_validator_rounds) == 1
+
+
+def test_target_vote_at_overflow_leaf_is_rejected(spec, state, monkeypatch):
+    head = spec.Root(b"\x01" * 32)
+    store = make_store(spec, head, state)
+    attestation = sign(spec, state, current_data(spec, state), overflow=True)
+    with pytest.raises(spec.GossipReject, match="leaf is not permitted"):
+        validate(spec, monkeypatch, store, attestation, head)
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_height_past_its_leaf_range_is_rejected(spec, state, monkeypatch, timeout):
+    # The leaf of this height would be the first leaf of the next range
+    state.target_checkpoint.height = spec.Height(spec.XMSS_TARGET_LEAVES)
+    head = spec.Root(b"\x01" * 32)
+    store = make_store(spec, head, state)
+    data = current_data(spec, state)
+    data.timeout = timeout
+    with pytest.raises(spec.GossipReject, match="leaf is not permitted"):
+        validate(spec, monkeypatch, store, sign(spec, state, data), head)
+    # A timeout at that height can still use the overflow leaf
+    if timeout:
+        validate(spec, monkeypatch, store, sign(spec, state, data, overflow=True), head)
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_signature_at_another_leaf_is_rejected(spec, state, monkeypatch, overflow):
+    head = spec.Root(b"\x01" * 32)
+    store = make_store(spec, head, state)
+    attestation = sign(spec, state, timeout_data(spec, state), overflow=overflow)
+    other = sign(spec, state, timeout_data(spec, state), overflow=not overflow)
     attestation.signature = other.signature
     with pytest.raises(spec.GossipReject, match="invalid attestation signature"):
         validate(spec, monkeypatch, store, attestation, head)
@@ -384,7 +442,7 @@ def test_pre_fork_duty_is_ignored(spec, monkeypatch, fork_transition):
 @pytest.mark.parametrize(("round_offset", "accepted"), [(-1, True), (1, False)])
 def test_previous_target_row_round_is_not_later(spec, state, monkeypatch, round_offset, accepted):
     # A previous-target row may be relayed after the round it was signed in,
-    # but it is never signed at the leaf of a later round
+    # but it never names a later round
     previous, pending = with_previous_target(spec, state)
     head = spec.Root(b"\x01" * 32)
     store = make_store(spec, head, state)

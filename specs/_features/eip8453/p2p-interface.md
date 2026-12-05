@@ -65,7 +65,7 @@ attestations. Execution payload bids retain the bound specified in
 
 | Name                                 | Value                        |
 | ------------------------------------ | ---------------------------- |
-| `MAX_ATTESTER_SLASHING_SIZE_EIP8453` | `Uint64(4194506)` (= ~4 MiB) |
+| `MAX_ATTESTER_SLASHING_SIZE_EIP8453` | `Uint64(4194524)` (= ~4 MiB) |
 
 ## Helpers
 
@@ -978,8 +978,7 @@ def validate_attestation_gossip(
         if seen_key in seen.attestation_validator_rounds:
             raise GossipIgnore("already seen attestation for this round and validator")
         # [New in EIP8453]
-        # [IGNORE] The attestation is signed at the leaf of the round of its
-        # committee's slot
+        # [IGNORE] The attestation is cast in the round of its committee's slot
         if attestation.round != compute_round_at_slot(slot):
             raise GossipIgnore("attestation round is not the round of its committee's slot")
     else:
@@ -995,8 +994,8 @@ def validate_attestation_gossip(
         if previous_key in seen.attestation_validator_previous_targets:
             raise GossipIgnore("already seen previous-target attestation for this validator")
         # [New in EIP8453]
-        # [IGNORE] The attestation, cast in an earlier slot, is not signed at
-        # the leaf of a later round
+        # [IGNORE] The attestation, cast in an earlier slot, does not name a
+        # later round
         if attestation.round > compute_round_at_slot(slot):
             raise GossipIgnore("attestation round is after the round of its committee's slot")
 
@@ -1012,11 +1011,16 @@ def validate_attestation_gossip(
     if not is_active_validator(state.validators[attester_index], get_current_epoch(state)):
         raise GossipIgnore("attester is not active")
 
+    # [New in EIP8453]
+    # [REJECT] The attestation selects a leaf that its data may use
+    if not is_valid_attestation_leaf(data, attestation.round, attestation.overflow):
+        raise GossipReject("attestation leaf is not permitted for its data")
+
     # [REJECT] The attestation signature is valid
     attester = state.validators[attester_index]
     domain = get_domain(state, DOMAIN_FINALITY_ATTESTER, epoch)
     signing_root = compute_signing_root(data, domain)
-    leaf_index = compute_xmss_attestation_leaf_index(attestation.round)
+    leaf_index = compute_xmss_attestation_leaf_index(data, attestation.round, attestation.overflow)
     if not xmss_verify(attester.pubkey, leaf_index, signing_root, attestation.signature):
         raise GossipReject("invalid attestation signature")
 

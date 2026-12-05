@@ -57,9 +57,10 @@ validator" to implement EIP8453.
 Validators sign with leanXMSS instead of BLS. Every message is signed at the
 leaf that `compute_xmss_leaf_index` assigns to its slot and type, except an
 attestation, which is signed at the leaf that
-`compute_xmss_attestation_leaf_index` assigns to its round, and a message
-without a leaf of its own, such as a voluntary exit, which is signed at a
-reserved leaf, see [Protection best practices](#protection-best-practices).
+`compute_xmss_attestation_leaf_index` assigns to its target height or, for a
+timeout after the first at a height, to its round, and a message without a leaf
+of its own, such as a voluntary exit, which is signed at a reserved leaf, see
+[Protection best practices](#protection-best-practices).
 
 ## Constants
 
@@ -113,9 +114,13 @@ history:
 - `targets[h]`: the first target voted for at height `h`.
 - `timeouts[h]`: the targets named by timeouts signed at height `h`.
 - `finality_locks[h]`: the block named by a finality vote at height `h`.
-- `rounds`: rounds in which an attestation was signed. An attestation is signed
-  at the XMSS leaf of its round, so a second attestation in a round would reuse
-  the leaf.
+- `rounds`: rounds in which an attestation was signed. A validator signs at most
+  one attestation per round, so the overflow leaf of a round is spent once the
+  round is recorded.
+
+The records of heights also mark the spent height leaves: the target leaf of
+height `h` is spent once `h` is in `targets`, and the first timeout leaf of `h`
+once `h` is in `timeouts`.
 
 *Note*: Finality signing locks do not expire and are distinct from the temporary
 AC locks maintained by fork choice.
@@ -554,8 +559,12 @@ def get_finality_attestation_data(
 ##### Record attestation
 
 Before signing, the validator records the selected `attestation_data` and the
-round of its assigned slot. If it has already signed an attestation in that
-round, it sends no new attestation:
+round of its assigned slot, and reserves the XMSS leaf at which it signs. A
+target vote uses the target leaf of its height, the first timeout at a height
+the first timeout leaf of that height, and any later timeout the overflow leaf
+of the round. `record_finality_attestation` returns whether the attestation uses
+the overflow leaf. If the validator has already signed an attestation in that
+round, or the leaf is spent or out of range, it sends no new attestation:
 
 ```python
 def record_finality_attestation(
@@ -563,24 +572,36 @@ def record_finality_attestation(
     data: AttestationData,
     # [New in PQ]
     round: Round,
-) -> None:
+) -> Boolean:
+    height, root = data.target.height, data.target.root
     # [New in PQ]
     assert round not in record.rounds
+    # [New in EIP8453]
+    # A target vote spends the target leaf of its height
+    if not data.timeout:
+        assert height not in record.targets
+    # [New in EIP8453]
+    # A timeout after the first at its height uses the overflow leaf
+    overflow = Boolean(data.timeout and height in record.timeouts)
+    assert is_valid_attestation_leaf(data, round, overflow)
+
+    # [New in PQ]
     record.rounds.add(round)
-    height, root = data.target.height, data.target.root
     if data.finality != HeightCheckpoint.empty():
         record.finality_locks[data.finality.height] = data.finality.root
     if data.timeout:
         if height not in record.timeouts:
             record.timeouts[height] = set()
         record.timeouts[height].add(root)
-    elif height not in record.targets:
+    else:
         record.targets[height] = root
+    return overflow
 ```
 
-Selecting and recording the data must be serialized per validator key. The
-record and selected data must be persisted before signing. See
-[Protection best practices](#protection-best-practices) for interrupted duties.
+Selecting and recording the data and the leaf must be serialized per validator
+key. The record, the selected data and the leaf must be persisted before
+signing. See [Protection best practices](#protection-best-practices) for
+interrupted duties.
 
 #### Construct attestation
 
@@ -592,8 +613,10 @@ fields:
 - Set `attestation.attester_index = validator_index`.
 - Set `attestation.data = attestation_data`.
 - Set `attestation.round` to the round of the assigned slot.
+- Set `attestation.overflow` to the value that `record_finality_attestation`
+  returned.
 - Set `attestation.signature` to
-  `get_attestation_signature(source_state, attestation_data, epoch, attestation.round, privkey)`,
+  `get_attestation_signature(source_state, attestation_data, epoch, attestation.round, attestation.overflow, privkey)`,
   where `epoch = get_attestation_epoch(source_state, attestation_data)`, the
   epoch of the target.
 
@@ -605,21 +628,22 @@ def get_attestation_signature(
     epoch: Epoch,
     # [New in PQ]
     round: Round,
+    # [New in EIP8453]
+    overflow: Boolean,
     # [Modified in PQ]
     privkey: Bytes32,
 ) -> XMSSSignature:
     # [Modified in EIP8453]
     domain = get_domain(state, DOMAIN_FINALITY_ATTESTER, epoch)
     signing_root = compute_signing_root(attestation_data, domain)
-    # [Modified in PQ]
-    leaf_index = compute_xmss_attestation_leaf_index(round)
+    # [Modified in EIP8453]
+    leaf_index = compute_xmss_attestation_leaf_index(attestation_data, round, overflow)
     return xmss_sign(privkey, leaf_index, signing_root)
 ```
 
-The signature covers `attestation.data`, but not `attestation.round` or
-`attestation.committee_index`. It is signed at the leaf of `attestation.round`,
-so a validator MUST NOT sign two different attestations in the same round (see
-`FinalitySigningRecord.rounds`).
+The signature covers `attestation.data`, but not `attestation.round`,
+`attestation.overflow` or `attestation.committee_index`. A validator MUST NOT
+sign at a leaf that its record marks as spent (see `FinalitySigningRecord`).
 
 *Note*: `source_state.target_slot` is the slot of the target block, so every
 validator signing for the same target uses the same epoch. The target is current
@@ -717,23 +741,32 @@ def get_aggregate_head_vote_stark(
 ##### FG attestations
 
 Construct `aggregate_attestation` using `get_aggregate_attestation` with
-individual attestations for the same data and round, where `state` is a state
-whose target is the target of that data, such as the aggregator's source state.
-Attestations cast in different epochs can be aggregated together, but
-attestations cast in different rounds cannot, since their signers sign at
-different XMSS leaves. They are aggregated per round.
+individual attestations for the same data signed at the same XMSS leaf, where
+`state` is a state whose target is the target of that data, such as the
+aggregator's source state. Attestations at the target or first timeout leaf of a
+height can be aggregated across rounds and epochs, and the aggregate names the
+latest of their rounds. Attestations at the overflow leaf are aggregated per
+round. Attestations with different finality pairs sign different data and are
+never aggregated together.
 
 ```python
 def get_aggregate_attestation(
     state: BeaconState, attestations: Sequence[SingleAttestation]
 ) -> Attestation:
     """
-    Aggregate attestations with identical data and round, and distinct signers.
+    Aggregate attestations with identical data, signed at the same XMSS leaf,
+    and distinct signers.
     """
     assert len(attestations) > 0
     data = attestations[0].data
-    round = attestations[0].round
-    assert all(a.data == data and a.round == round for a in attestations)
+    overflow = attestations[0].overflow
+    assert all(a.data == data and a.overflow == overflow for a in attestations)
+    # [New in EIP8453]
+    # Attestations at the overflow leaf share it only within a round
+    rounds = {a.round for a in attestations}
+    if overflow:
+        assert len(rounds) == 1
+    assert is_valid_attestation_leaf(data, max(rounds), overflow)
     participants = {a.attester_index for a in attestations}
     assert len(participants) == len(attestations)
 
@@ -750,7 +783,8 @@ def get_aggregate_attestation(
         data=data,
         committee_bits=committee_bits,
         epoch=epoch,
-        round=round,
+        round=max(rounds),
+        overflow=overflow,
     )
 ```
 
@@ -804,7 +838,8 @@ def get_attestation_aggregation_bits(
 The validator broadcasts the aggregate and its proof for block inclusion.
 
 *TODO*: Specify aggregate gossip messages, their proof wrappers and broadcast
-deadlines. Gossip deduplication must use the data, round and signers.
+deadlines. Gossip deduplication must use the data, `overflow`, the signers and,
+at the overflow leaf, the round.
 
 *Note*: See
 [`process_attestation`](./beacon-chain.md#modified-process_attestation) for the
@@ -820,10 +855,20 @@ different signing root at a recorded leaf, and records each new signing root
 before signing it. Like the slashing protection database, this record must
 survive restarts and move with the key.
 
-An attestation is signed at the leaf of its round, and a head vote at a leaf of
-its slot. The finality signing record and the selected head must be persisted
-before signing, so that an interrupted duty is not signed again with different
-data.
+An attestation is signed at a leaf of its target height or at the overflow leaf
+of its round, and a head vote at a leaf of its slot. The finality signing record
+with its leaf reservation and the selected head must be persisted before
+signing, so that an interrupted duty is not signed again with different data. A
+client SHOULD store the signed attestation and, on retry or restart, send the
+stored attestation instead of signing again. A leaf reserved by an interrupted
+duty stays spent even if nothing was signed: its row is not signed at another
+leaf, and a later timeout at the same height uses the overflow leaf.
+
+The finality signing record is the authority for spent attestation leaves. A key
+MUST NOT sign from two machines, and a record restored from an older backup can
+reuse a leaf. Like the slashing protection database, the record must be exported
+and imported with the key. A client restoring a record SHOULD refuse to sign at
+any height or round at or below the highest one that the key may have signed.
 
 A message without a leaf of its own, such as a voluntary exit, is signed at a
 reserved leaf, one of the first `XMSS_RESERVED_LEAVES` leaves. The signer MUST

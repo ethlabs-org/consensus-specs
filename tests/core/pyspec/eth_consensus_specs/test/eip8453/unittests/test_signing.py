@@ -1,5 +1,6 @@
 """Persistent FG signing records and repeated attestation selection."""
 
+import copy
 from importlib import import_module
 
 import pytest
@@ -156,3 +157,76 @@ def test_second_attestation_in_a_round_is_refused(spec, record):
 def test_entry_state_must_be_at_target_height(spec, record):
     with pytest.raises(AssertionError):
         spec.get_finality_attestation_data(record, checkpoint(spec, 2, 1), entry_state(spec, 1))
+
+
+def leaf_index(spec, data, round, overflow):
+    return spec.compute_xmss_attestation_leaf_index(data, spec.Round(round), overflow)
+
+
+def test_first_timeout_uses_a_height_leaf_and_later_timeouts_overflow(spec, record):
+    entry = entry_state(spec, 5)
+    target_base = spec.XMSS_RESERVED_LEAVES
+    first_timeout_base = target_base + spec.XMSS_TARGET_LEAVES
+    overflow_base = first_timeout_base + spec.XMSS_FIRST_TIMEOUT_LEAVES
+    expected = [
+        # target vote, first timeout, second timeout at height 5
+        (False, target_base + 5),
+        (False, first_timeout_base + 5),
+        (True, overflow_base + 9),
+    ]
+    for root_byte, round, (overflow, leaf) in zip((1, 2, 3), (7, 8, 9), expected, strict=True):
+        data = spec.get_finality_attestation_data(record, checkpoint(spec, 5, root_byte), entry)
+        assert data is not None
+        assert bool(spec.record_finality_attestation(record, data, spec.Round(round))) == overflow
+        assert leaf_index(spec, data, round, overflow) == leaf
+
+    # The first timeout at the next height uses that height's leaf again
+    data = spec.AttestationData(target=checkpoint(spec, 6, 4), timeout=True)
+    record.targets[6] = checkpoint(spec, 6, 5).root
+    assert not spec.record_finality_attestation(record, data, spec.Round(10))
+    assert leaf_index(spec, data, 10, overflow=False) == first_timeout_base + 6
+
+
+def test_target_vote_has_no_fallback_after_an_interrupted_duty(spec, record):
+    # The target leaf of height 1 is reserved, and the validator crashes
+    # before signing
+    target = checkpoint(spec, 1, 1)
+    entry = entry_state(spec, 1)
+    data = spec.get_finality_attestation_data(record, target, entry)
+    assert not spec.record_finality_attestation(record, data, spec.Round(1))
+
+    # After a restart the target vote is not signed again at another leaf
+    assert spec.get_finality_attestation_data(record, target, entry) is None
+    before = copy.deepcopy(record)
+    with pytest.raises(AssertionError):
+        spec.record_finality_attestation(record, data, spec.Round(2))
+    assert record == before
+
+
+def test_timeout_overflows_after_an_interrupted_first_timeout(spec, record):
+    # The first timeout leaf of height 1 is reserved, and the validator
+    # crashes before signing
+    entry = entry_state(spec, 1)
+    record.targets[1] = checkpoint(spec, 1, 1).root
+    first = checkpoint(spec, 1, 2)
+    data = spec.get_finality_attestation_data(record, first, entry)
+    assert data.timeout
+    assert not spec.record_finality_attestation(record, data, spec.Round(1))
+
+    # The same timeout is not signed again, and another one uses the overflow
+    # leaf of its round
+    assert spec.get_finality_attestation_data(record, first, entry) is None
+    data = spec.get_finality_attestation_data(record, checkpoint(spec, 1, 3), entry)
+    assert spec.record_finality_attestation(record, data, spec.Round(2))
+
+
+def test_height_past_its_leaf_range_is_refused(spec, record):
+    data = spec.AttestationData(
+        target=spec.HeightCheckpoint(height=spec.XMSS_TARGET_LEAVES, root=spec.Root(b"\x01" * 32)),
+        timeout=False,
+    )
+    with pytest.raises(AssertionError):
+        spec.record_finality_attestation(record, data, spec.Round(1))
+    assert record == spec.FinalitySigningRecord(
+        targets={}, timeouts={}, finality_locks={}, rounds=set()
+    )
