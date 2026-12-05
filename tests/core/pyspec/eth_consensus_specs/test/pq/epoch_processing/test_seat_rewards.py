@@ -38,7 +38,8 @@ def expected_flag_deltas(spec, state, participants):
     independently. A slashed validator loses the penalty on its own balance.
     Every other validator earns the reward on its own balance, seat or not. A
     seat holder of seat weight ``w`` that misses a flag also loses the reward
-    and the penalty on the base reward of ``w / T`` of the active increments.
+    and the penalty on a base reward of ``w / T`` of all active validators'
+    base rewards.
     """
     previous_epoch = spec.get_previous_epoch(state)
     seats = spec.get_seat_lists(state, previous_epoch)[-1]
@@ -60,7 +61,7 @@ def expected_flag_deltas(spec, state, participants):
     deltas = {}
     for index in spec.get_eligible_validator_indices(state):
         base = int(spec.get_base_reward(state, index))
-        seat_base = increments * weights.get(index, 0) // total * per_increment
+        seat_base = increments * per_increment * weights.get(index, 0) // total
         delta = 0
         for flag_index, flag_weight in enumerate(spec.PARTICIPATION_FLAG_WEIGHTS):
             attesters = {
@@ -236,10 +237,8 @@ def test_absent_holder_pays_per_seat_not_per_balance(spec, state):
     charge = {index: rewards[index] - actual[index] for index in absent}
     assert charge[single[0]] > rewards[single[0]]
     assert charge[low] == charge[single[0]]
-    # A seat's base reward counts whole increments, so two seats can round to
-    # one more increment than twice one seat
-    tolerance = 2 * int(spec.get_base_reward_per_increment(state))
-    assert abs(charge[double[0]] - 2 * charge[single[0]]) <= tolerance
+    # Integer division rounds each of the three flags' parts separately
+    assert abs(charge[double[0]] - 2 * charge[single[0]]) <= 6
 
 
 @with_phases([PQ])
@@ -347,16 +346,17 @@ def test_slashed_validators_penalized_on_own_balance(spec, state):
 def test_missed_flags_charged_separately(spec, state):
     """
     An absent seat holder that has only the head flag pays the per-seat charge
-    for source and target but not for head, and one that has only source and
-    target pays only the per-seat head reward back.
+    for source and target but not for head, one that has only source and
+    target pays only the per-seat head reward back, and one that has only
+    source pays the target and head charges.
     """
     next_epoch(spec, state)
     previous_epoch = spec.get_previous_epoch(state)
     signers = spec.get_signer_indices(state, previous_epoch)
-    head_only, no_head = signers[0], signers[1]
-    rest = set(signers[2:])
+    head_only, no_head, source_only = signers[0], signers[1], signers[2]
+    rest = set(signers[3:])
     participants = {
-        spec.TIMELY_SOURCE_FLAG_INDEX: rest | {no_head},
+        spec.TIMELY_SOURCE_FLAG_INDEX: rest | {no_head, source_only},
         spec.TIMELY_TARGET_FLAG_INDEX: rest | {no_head},
         spec.TIMELY_HEAD_FLAG_INDEX: rest | {head_only},
     }
@@ -365,6 +365,7 @@ def test_missed_flags_charged_separately(spec, state):
 
     rewards = attester_rewards(spec, state, [no_head], rest)
     assert actual[head_only] < 0 < actual[no_head] < rewards[no_head]
+    assert actual[source_only] < 0
 
 
 @with_phases([PQ])
