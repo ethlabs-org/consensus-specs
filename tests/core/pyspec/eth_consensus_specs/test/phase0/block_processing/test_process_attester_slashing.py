@@ -567,7 +567,7 @@ def test_invalid_too_many_attesting_indices(spec, state):
         spec.ValidatorIndex(i)
         for i in range(spec.MAX_VALIDATORS_PER_COMMITTEE * get_max_committees_per_slot(spec) + 1)
     ]
-    # A proof of this many XMSS signatures would exceed `MAX_STARK_PROOF_SIZE`
+    # This many attesters exceeds `MAX_INDEXED_ATTESTERS_PQ`, signed or not
     signed = not is_post_pq(spec)
     attester_slashing = get_valid_attester_slashing_by_indices(
         spec, state, indices, signed_1=signed, signed_2=signed

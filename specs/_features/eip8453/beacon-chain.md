@@ -71,8 +71,8 @@
     - [New `compute_round_at_slot`](#new-compute_round_at_slot)
     - [New `compute_start_slot_at_round`](#new-compute_start_slot_at_round)
     - [New `compute_attestation_committee_slot`](#new-compute_attestation_committee_slot)
-    - [Modified `compute_aggregation_committee`](#modified-compute_aggregation_committee)
-    - [Modified `compute_aggregation_committees`](#modified-compute_aggregation_committees)
+    - [New `compute_aggregation_committee`](#new-compute_aggregation_committee)
+    - [New `compute_aggregation_committees`](#new-compute_aggregation_committees)
     - [Modified `compute_ptc`](#modified-compute_ptc)
     - [New `compute_ac_snapshot_seat_indices`](#new-compute_ac_snapshot_seat_indices)
   - [Predicates](#predicates)
@@ -93,7 +93,7 @@
     - [Modified `is_in_inactivity_leak`](#modified-is_in_inactivity_leak)
     - [New `is_valid_aggregation_bits`](#new-is_valid_aggregation_bits)
   - [Beacon state accessors](#beacon-state-accessors)
-    - [Modified `get_aggregation_committee`](#modified-get_aggregation_committee)
+    - [New `get_aggregation_committee`](#new-get_aggregation_committee)
     - [Modified `get_attesting_indices`](#modified-get_attesting_indices)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
     - [Modified `get_attestation_statements`](#modified-get_attestation_statements)
@@ -135,7 +135,7 @@
     - [Modified `process_block`](#modified-process_block)
     - [Operations](#operations)
       - [Modified `process_operations`](#modified-process_operations)
-      - [Modified `process_stark`](#modified-process_stark)
+      - [New `process_stark`](#new-process_stark)
       - [Attestations](#attestations)
         - [Modified `process_attestation`](#modified-process_attestation)
       - [Head votes](#head-votes-1)
@@ -701,7 +701,7 @@ class AttestationData(Container):
 
 ```python
 class BeaconBlockBody(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=17, gaps=(1, 6, 7, 8, 9, 11))
+    ACTIVE_FIELDS = active_fields(width=18, gaps=(1, 6, 7, 8, 9, 11, 14))
 
     randao_reveal: VRFProof
     graffiti: Bytes32
@@ -821,7 +821,7 @@ signed data, and a wrong value makes the proof invalid.
 
 ```python
 class IndexedAttestation(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=6, gaps=(2,))
+    ACTIVE_FIELDS = active_fields(width=7, gaps=(2, 4))
 
     attesting_indices: AttestingIndices
     data: AttestationData
@@ -1043,7 +1043,7 @@ def compute_attestation_committee_slot(round: Round, index: CommitteeIndex) -> S
     return compute_start_slot_at_round(round) + Slot(position)
 ```
 
-#### Modified `compute_aggregation_committee`
+#### New `compute_aggregation_committee`
 
 ```python
 def compute_aggregation_committee(
@@ -1074,7 +1074,7 @@ def compute_aggregation_committee(
     return AggregationCommittee(data=aggregators)
 ```
 
-#### Modified `compute_aggregation_committees`
+#### New `compute_aggregation_committees`
 
 The window stores one entry per attestation committee scheduled for the slot, in
 committee index order. Each slot is assigned one contiguous block of indices.
@@ -1470,7 +1470,7 @@ def is_valid_aggregation_bits(state: BeaconState, epoch: Epoch, aggregate: Attes
 
 ### Beacon state accessors
 
-#### Modified `get_aggregation_committee`
+#### New `get_aggregation_committee`
 
 ```python
 def get_aggregation_committee(
@@ -2424,7 +2424,7 @@ def process_operations(
     process_head_vote_rewards(state, body.head_votes, parent_slot)
 ```
 
-##### Modified `process_stark`
+##### New `process_stark`
 
 *Note*: The block's `proof` proves the XMSS statements of its attestations,
 followed by those of its head votes. Head vote VRF openings are verified in

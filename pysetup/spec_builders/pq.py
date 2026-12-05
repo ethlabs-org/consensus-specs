@@ -21,7 +21,6 @@ from eth_consensus_specs.utils.ssz.bytes import Bytes16
             "DOMAIN_AGGREGATE_AND_PROOF",
             "DOMAIN_BLS_TO_EXECUTION_CHANGE",
             "DOMAIN_CONTRIBUTION_AND_PROOF",
-            "DOMAIN_SELECTION_PROOF",
             "DOMAIN_SYNC_COMMITTEE",
             "DOMAIN_SYNC_COMMITTEE_SELECTION_PROOF",
             "DOMAIN_VOLUNTARY_EXIT",
@@ -54,7 +53,6 @@ from eth_consensus_specs.utils.ssz.bytes import Bytes16
     @classmethod
     def deprecate_config_vars(cls) -> set[str]:
         return {
-            "AGGREGATE_DUE_BPS",
             "AGGREGATE_DUE_BPS_GLOAS",
             "CONTRIBUTION_DUE_BPS_GLOAS",
             "SYNC_MESSAGE_DUE_BPS_GLOAS",
@@ -145,6 +143,7 @@ from eth_consensus_specs.utils.ssz.bytes import Bytes16
             "is_assigned_to_sync_committee",
             "is_better_update",
             "is_finality_update",
+            "is_non_strict_superset",
             "is_next_sync_committee_known",
             "is_sync_committee_aggregator",
             "is_sync_committee_update",

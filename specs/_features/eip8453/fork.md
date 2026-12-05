@@ -6,7 +6,8 @@
 
 - [Introduction](#introduction)
 - [Configs](#configs)
-- [New `initialize_aggregation_committee_window`](#new-initialize_aggregation_committee_window)
+- [Helpers](#helpers)
+  - [New `initialize_aggregation_committee_window`](#new-initialize_aggregation_committee_window)
 - [Fork to EIP8453](#fork-to-eip8453)
   - [Fork trigger](#fork-trigger)
   - [Upgrading the fork choice store](#upgrading-the-fork-choice-store)
@@ -28,7 +29,9 @@ Warning: this configuration is not definitive.
 | `EIP8453_FORK_VERSION` | `Version("0xe1000000")`               |
 | `EIP8453_FORK_EPOCH`   | `Epoch(18446744073709551615)` **TBD** |
 
-## New `initialize_aggregation_committee_window`
+## Helpers
+
+### New `initialize_aggregation_committee_window`
 
 *[New in EIP8453]*
 

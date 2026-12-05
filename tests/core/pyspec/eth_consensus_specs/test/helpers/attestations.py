@@ -63,22 +63,6 @@ def get_aggregate_and_proof(spec, state, aggregator_index, aggregate, privkey):
     return spec.get_aggregate_and_proof(state, aggregator_index, aggregate, privkey)
 
 
-def get_committee_attesters(spec, state, attestation):
-    """
-    The attesters of ``attestation``, committee by committee and within each in
-    the order of the committee.
-    """
-    attesters = []
-    committee_offset = 0
-    for committee_index in spec.get_committee_indices(attestation.committee_bits):
-        committee = spec.get_beacon_committee(state, attestation.data.slot, committee_index)
-        for i, validator_index in enumerate(committee):
-            if attestation.aggregation_bits[committee_offset + i]:
-                attesters.append(validator_index)
-        committee_offset += len(committee)
-    return attesters
-
-
 def get_indexed_attestation(spec, state, attestation, signed=True):
     """
     The indexed attestation of ``attestation``. From PQ onwards it takes the

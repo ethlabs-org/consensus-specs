@@ -43,7 +43,14 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "AGGREGATE_DUE_BPS_PQ",
             "AGGREGATION_CUTOFF_BPS",
             "AGGREGATOR_DELAY_BPS",
+            "MAX_ATTESTATION_SIGNATURES_PER_BLOCK",
             "X_MAX_COMMITTEE_COUNT_PER_SLOT",
+        }
+
+    @classmethod
+    def deprecate_presets(cls) -> set[str]:
+        return {
+            "MAX_INDEXED_ATTESTERS_PQ",
         }
 
     @classmethod
@@ -53,6 +60,7 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "CommitteeBits",
             "LatestMessage",
             "SignedAggregateAndProof",
+            "XMSSSignatures",
         }
 
     @classmethod
@@ -155,4 +163,5 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "weigh_justification_and_finalization",
             "will_current_target_be_justified",
             "will_no_conflicting_checkpoint_be_justified",
+            "xmss_verify_statements",
         }

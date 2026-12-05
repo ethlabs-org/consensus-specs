@@ -1,8 +1,10 @@
 from eth_consensus_specs.test.context import (
     always_bls,
+    expect_assertion_error,
     spec_configured_state_test,
     spec_state_test,
     with_phases,
+    with_presets,
 )
 from eth_consensus_specs.test.helpers.attestations import (
     get_valid_attestation,
@@ -11,8 +13,9 @@ from eth_consensus_specs.test.helpers.block import (
     build_empty_block,
     build_empty_block_for_next_slot,
     get_block_attestation_signatures,
+    sign_block,
 )
-from eth_consensus_specs.test.helpers.constants import PQ
+from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
 from eth_consensus_specs.test.helpers.keys import privkeys
 from eth_consensus_specs.test.helpers.state import (
     next_slots,
@@ -72,6 +75,7 @@ def get_attestations_with_signatures(spec, state, slot, count):
 
 
 @with_phases([PQ])
+@with_presets([MINIMAL], reason="needs two committees per slot")
 @spec_state_test
 @always_bls
 def test_attestation_signatures_in_aggregation_bit_order(spec, state):
@@ -86,12 +90,17 @@ def test_attestation_signatures_in_aggregation_bit_order(spec, state):
     assert spec.get_committee_count_per_slot(state, spec.get_current_epoch(state)) >= 2
     committee_0 = spec.get_beacon_committee(state, slot, 0)
     committee_1 = spec.get_beacon_committee(state, slot, 1)
-    # Two attesters per committee, so that an attester of the first committee
-    # has a higher index than one of the second
-    assert max(committee_0) > min(committee_1)
+    # Two attesters per committee. In the first committee, the earlier one has
+    # the higher index, so committee order is not index order.
+    first, second = next(
+        (committee_0[i], committee_0[j])
+        for i in range(len(committee_0))
+        for j in range(i + 1, len(committee_0))
+        if committee_0[i] > committee_0[j]
+    )
     attesters_by_committee = {
-        spec.CommitteeIndex(0): [max(committee_0), min(committee_0)],
-        spec.CommitteeIndex(1): [min(committee_1), max(committee_1)],
+        spec.CommitteeIndex(0): [second, first],
+        spec.CommitteeIndex(1): [committee_1[-1], committee_1[0]],
     }
     data = get_valid_attestation(spec, state, slot=slot, index=0).data
     single_attestations = get_single_attestations(spec, state, data, attesters_by_committee)
@@ -116,11 +125,16 @@ def test_attestation_signatures_in_aggregation_bit_order(spec, state):
 
     block = build_empty_block_for_next_slot(spec, state)
     block.body.attestations = spec.Attestations.of(attestation)
+    # The same signatures in attester index order
     block.body.attestation_signatures = spec.XMSSSignatures(
         data=[signature_by_attester[index] for index in sorted(attesters_in_bit_order)]
     )
-    invalid_state = state.copy()
-    state_transition_and_sign_block(spec, invalid_state, block.copy(), expect_fail=True)
+    state_transition_and_sign_block(spec, state.copy(), block.copy(), expect_fail=True)
+    # Only the last signature wrong
+    block.body.attestation_signatures = spec.XMSSSignatures(
+        data=list(signatures)[:-1] + [signatures[0]]
+    )
+    state_transition_and_sign_block(spec, state.copy(), block.copy(), expect_fail=True)
 
     block.body.attestation_signatures = spec.XMSSSignatures(data=signatures)
     signed_block = state_transition_and_sign_block(spec, state, block)
@@ -132,6 +146,70 @@ def test_attestation_signatures_in_aggregation_bit_order(spec, state):
         assert spec.has_flag(
             state.current_epoch_participation[index], spec.TIMELY_TARGET_FLAG_INDEX
         )
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason="needs two committees per slot")
+@spec_state_test
+@always_bls
+def test_attestation_signatures_for_second_committee_only(spec, state):
+    """
+    Test that the signatures of an attestation that covers only the second
+    committee of its slot are verified against that committee.
+    """
+    next_slots(spec, state, 1)
+    slot = state.slot
+    assert spec.get_committee_count_per_slot(state, spec.get_current_epoch(state)) >= 2
+    committee_1 = spec.get_beacon_committee(state, slot, 1)
+    attesters = set(committee_1[:2])
+    attestation = get_valid_attestation(
+        spec,
+        state,
+        slot=slot,
+        index=1,
+        filter_participant_set=lambda participants: participants & attesters,
+    )
+    assert spec.get_committee_indices(attestation.committee_bits) == [1]
+    signatures = get_block_attestation_signatures(spec, state, [attestation])
+
+    yield "pre", state
+
+    block = build_empty_block_for_next_slot(spec, state)
+    block.body.attestations = spec.Attestations.of(attestation)
+    block.body.attestation_signatures = signatures
+    signed_block = state_transition_and_sign_block(spec, state, block)
+
+    yield "blocks", [signed_block]
+    yield "post", state
+
+    for index in attesters:
+        assert spec.has_flag(
+            state.current_epoch_participation[index], spec.TIMELY_TARGET_FLAG_INDEX
+        )
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_invalid_attestations_without_signatures(spec, state):
+    """
+    Test that a block with attestations and no signatures is invalid.
+    """
+    next_slots(spec, state, 1)
+    attestations, _ = get_attestations_with_signatures(spec, state, state.slot, 3)
+
+    yield "pre", state
+
+    block = build_empty_block_for_next_slot(spec, state)
+    block.body.attestations = spec.Attestations.of(*attestations)
+    assert len(block.body.attestation_signatures) == 0
+    # Process the block directly, since the test helpers fill in missing
+    # signatures
+    spec.process_slots(state, block.slot)
+    expect_assertion_error(lambda: spec.process_block(state, block))
+    signed_block = sign_block(spec, state, block)
+
+    yield "blocks", [signed_block]
+    yield "post", None
 
 
 @with_phases([PQ])
@@ -250,11 +328,13 @@ def test_invalid_attestation_signatures_over_cap(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@always_bls
 def test_votes_of_two_slots_after_missed_slot(spec, state):
     """
     Test that the block after a missed slot includes the votes of the slot
-    before it and of the missed slot, and that only the votes of the missed
-    slot, included one slot later, earn the timely head flag.
+    before it and of the missed slot, with their signatures in the order of the
+    attestations, and that only the votes of the missed slot, included one slot
+    later, earn the timely head flag.
     """
     next_slots(spec, state, 1)
     block_1 = build_empty_block_for_next_slot(spec, state)
@@ -276,10 +356,14 @@ def test_votes_of_two_slots_after_missed_slot(spec, state):
     assert newer_attestation.data.beacon_block_root == older_attestation.data.beacon_block_root
 
     block_3 = build_empty_block(spec, state, slot=missed_slot + 1)
-    block_3.body.attestations = spec.Attestations.of(older_attestation, newer_attestation)
+    block_3.body.attestations = spec.Attestations.of(newer_attestation, older_attestation)
     block_3.body.attestation_signatures = spec.XMSSSignatures(
         data=list(older_signatures) + list(newer_signatures)
     )
+    # The signatures do not follow the order of the attestations
+    state_transition_and_sign_block(spec, state.copy(), block_3.copy(), expect_fail=True)
+
+    block_3.body.attestations = spec.Attestations.of(older_attestation, newer_attestation)
     signed_block_3 = state_transition_and_sign_block(spec, state, block_3)
 
     yield "blocks", [signed_block_1, signed_block_3]

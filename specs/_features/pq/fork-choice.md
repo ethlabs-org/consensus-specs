@@ -28,11 +28,16 @@ votes against the boost, so that a proposer cannot reorg a timely block that the
 previous slot's committees voted for. A node that weighs only a fraction `q` of
 those votes keeps that protection only while `q` times the honest share of the
 committees exceeds `PROPOSER_SCORE_BOOST / 100`: a share of 0.8 needs `q` above
-0.5, and a node on 2 of 16 subnets has `q` = 1/8. Honest attesters therefore
-subscribe to every attestation subnet, see the
-[honest validator guide](./validator.md#attestation-subnet-subscription). The
-votes in the next block are processed as before, so a node that misses some on
-the wire still counts them once the block arrives.
+0.5. The bound tightens to `q` times the honest share exceeding
+`PROPOSER_SCORE_BOOST / 100` plus the adversarial share when the adversary
+withholds its own votes from the subnets and releases them in its block, which
+every node sees in full: `q` above 0.75 for a share of 0.8. A node on 2 of 16
+subnets sees 1/8 of the votes on average, and none in a slot whose committees
+all map to other subnets. Honest attesters therefore subscribe to every
+attestation subnet, see the
+[honest validator guide](./validator.md#attestation-subnet-subscription), which
+restores `q` close to 1. The votes in the next block are processed as before, so
+a node that misses some on the wire still counts them once the block arrives.
 
 ## Handlers
 

@@ -675,7 +675,7 @@ subnets it subscribes to, and the rest only when the next block includes them.
   receives the votes it includes. `state.proposer_lookahead` gives the proposers
   in time.
 - A node with attached validators SHOULD subscribe to every attestation subnet.
-  This keeps proposer boost from reorging timely blocks, see
+  Without it, proposer boost lets a proposer reorg timely blocks, see
   [fork choice](./fork-choice.md#introduction). A node that receives `N`
   attestations per slot on all subnets takes in about
   `N * (144 + XMSS_SIGNATURE_SIZE)` unique bytes per slot, times the copy factor

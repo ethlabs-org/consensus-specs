@@ -229,9 +229,10 @@ bounds its size at that many times `XMSS_SIGNATURE_SIZE` bytes and its
 verification at that many XMSS verifications. The cap is a configuration value,
 so a network sets it for its signature size and for the number of attesters per
 slot. Votes that do not fit stay includable in later blocks until their target
-epoch is no longer the current or previous one. A cap of at least twice the
-attesters per slot lets the chain include every vote while up to half of the
-slots are missed.
+epoch is no longer the current or previous one. On average, a cap of at least
+twice the attesters per slot lets the chain include every vote while up to half
+of the slots are missed. Misses clustered around an epoch boundary can still
+leave the oldest votes unincluded when they expire.
 
 `attestation_signatures` takes a new field index in `BeaconBlockBody`, and
 `signatures` a new one in `IndexedAttestation`, so the indices of EIP-8530's
@@ -484,9 +485,9 @@ attestations that it slashes, and splits a larger set over several slashings.
 | `X_COMMITTEE_COUNTS`             | `tuple[Uint64, ...](())` |
 
 *Note*: `X_MAX_COMMITTEE_COUNT_PER_SLOT` is temporary and only for testing. A
-devnet may lower it to put its validators into fewer, larger committees, to test
-aggregation with larger committees than its size would otherwise allow. It must
-not exceed `MAX_COMMITTEES_PER_SLOT_PQ`, the number of bits in `CommitteeBits`.
+devnet may lower it to put its validators into fewer, larger committees than its
+size would otherwise allow. It must not exceed `MAX_COMMITTEES_PER_SLOT_PQ`, the
+number of bits in `CommitteeBits`.
 
 For example, with the mainnet `SLOTS_PER_EPOCH` of 32 and
 `TARGET_COMMITTEE_SIZE` of 128, the committees of each slot are laid out as
@@ -507,18 +508,20 @@ follows:
 
 | Name                                   | Value                     |
 | -------------------------------------- | ------------------------- |
-| `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**12)` (= 4,096) |
+| `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**11)` (= 2,048) |
 
 *Note*: A block's attestation signatures take at most
 `MAX_ATTESTATION_SIGNATURES_PER_BLOCK * XMSS_SIGNATURE_SIZE` bytes. A network
 sets the cap to at least twice the attesters per slot, and low enough that a
-full block stays well within `MAX_PAYLOAD_SIZE`. For example:
+block with every other field at its maximum, about 4.42 MB on mainnet, still
+fits in `MAX_PAYLOAD_SIZE`. That leaves room for 2,525 signatures of 2,404 bytes
+or 4,169 of 1,456 bytes. For example:
 
-| Attesters per slot |   Cap | Full block, 1,456-byte signatures | Full block, 2,404-byte signatures |
-| -----------------: | ----: | --------------------------------: | --------------------------------: |
-|              2,048 | 4,096 |                           5.96 MB |                           9.85 MB |
-|                512 | 1,024 |                           1.49 MB |                           2.46 MB |
-|                256 |   512 |                           0.75 MB |                           1.23 MB |
+| Attesters per slot |   Cap | Signatures at cap, 1,456 bytes each | Signatures at cap, 2,404 bytes each |
+| -----------------: | ----: | ----------------------------------: | ----------------------------------: |
+|              1,024 | 2,048 |                             2.98 MB |                             4.92 MB |
+|                512 | 1,024 |                             1.49 MB |                             2.46 MB |
+|                256 |   512 |                             0.75 MB |                             1.23 MB |
 
 ### Experimental committee rotation
 
@@ -1308,10 +1311,9 @@ def is_valid_indexed_attestation(
 
 *[Modified in PQ:EIP8530]*
 
-*Note*: With an inclusion delay of two slots, the block that a timely
-attestation votes for may be the grandparent of the block being processed. Its
-payload availability is looked up at its own slot, which `get_latest_block_slot`
-finds.
+*Note*: A timely attestation cast in a missed slot votes for the block of an
+earlier slot. Its payload availability is looked up at that block's slot, which
+`get_latest_block_slot` finds.
 
 ```python
 def get_attestation_participation_flag_indices(

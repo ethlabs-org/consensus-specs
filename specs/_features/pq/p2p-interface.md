@@ -277,7 +277,7 @@ field, because sync committees are removed.
 
 ### Topics and messages
 
-*[Modified in PQ:EIP8530:EIPXXXX]*
+*[Modified in PQ:EIP8530:EIPXXXX:RawSignatures]*
 
 Topics follow the same specification as in prior upgrades. Every topic whose
 message holds a validator or builder signature is updated to the modified type,
@@ -291,7 +291,13 @@ aggregated.
 
 ##### Modified `beacon_block`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:RawSignatures]*
+
+*Note*: Gossip validation checks only the proposer's signature. Importing the
+block verifies up to `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` attestation
+signatures in `process_attestation_signatures`. A node MAY skip verifying a
+signature in the block that equals one it has already verified on an attestation
+subnet for the same attester and data, and MAY verify the others in parallel.
 
 ```python
 def validate_beacon_block_gossip(
@@ -392,14 +398,6 @@ def validate_beacon_block_gossip(
 
     seen.proposer_slots.add(proposer_slot_key)
 ```
-
-*[New in PQ:RawSignatures]*
-
-*Note*: Gossip validation checks only the proposer's signature. Importing the
-block verifies up to `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` attestation
-signatures in `process_attestation_signatures`. A node MAY skip verifying a
-signature in the block that equals one it has already verified on an attestation
-subnet for the same attester and data, and MAY verify the others in parallel.
 
 ##### Removed `beacon_aggregate_and_proof`
 
