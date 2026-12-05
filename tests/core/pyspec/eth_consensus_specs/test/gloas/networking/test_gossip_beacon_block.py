@@ -1,4 +1,5 @@
 from eth_consensus_specs.test.context import (
+    spec_configured_state_test,
     spec_state_test,
     with_all_phases_from_to,
     with_gloas_and_later,
@@ -7,6 +8,7 @@ from eth_consensus_specs.test.helpers.block import (
     build_empty_block_for_next_slot,
     sign_block,
 )
+from eth_consensus_specs.test.helpers.bls_to_execution_changes import get_signed_address_change
 from eth_consensus_specs.test.helpers.constants import GLOAS, HEZE
 from eth_consensus_specs.test.helpers.execution_payload import (
     build_signed_execution_payload_envelope,
@@ -21,6 +23,9 @@ from eth_consensus_specs.test.helpers.gossip import (
     run_validate_gossip,
     setup_store_with_failed_block,
     wrap_genesis_block,
+)
+from eth_consensus_specs.test.helpers.proposer_slashings import (
+    get_valid_proposer_slashing,
 )
 
 
@@ -750,4 +755,80 @@ def test_gossip_beacon_block__reject_too_many_payload_attestations(spec, state):
 
     yield from _assert_beacon_block_gossip(
         spec, state, mutate, "reject", "too many payload attestations"
+    )
+
+
+def _run_block_with_switched_off_operation(spec, state, add_operation, reason):
+    anchor_state = state.copy()
+    yield "topic", "meta", "beacon_block"
+
+    store, anchor_block = get_genesis_forkchoice_store_and_block(spec, state)
+    signed_anchor = wrap_genesis_block(spec, anchor_block)
+    yield "state", anchor_state
+    yield get_filename(signed_anchor), signed_anchor
+    yield "blocks", "meta", [{"block": get_filename(signed_anchor)}]
+
+    block = build_empty_block_for_next_slot(spec, state)
+    add_operation(block)
+    signed_block = sign_block(spec, state, block, proposer_index=block.proposer_index)
+    yield get_filename(signed_block), signed_block
+
+    current_time_ms = spec.compute_time_at_slot_ms(store.genesis_time_ms, block.slot) + 500
+    result, got_reason = run_validate_gossip(
+        spec,
+        seen=get_seen(spec),
+        store=store,
+        signed_beacon_block=signed_block,
+        current_time_ms=current_time_ms,
+    )
+    assert result == "ignore"
+    assert got_reason == reason
+
+    yield (
+        "messages",
+        "meta",
+        [
+            {
+                "current_time_ms": int(current_time_ms),
+                "message": get_filename(signed_block),
+                "expected": result,
+                "reason": reason,
+            }
+        ],
+    )
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 0}, activate_at_genesis=True)
+def test_gossip_beacon_block__ignore_proposer_slashing_slashings_off(spec, state):
+    """
+    A block with a proposer slashing is ignored once slashings are off, so
+    peers without the switch are not penalized for forwarding it.
+    """
+    proposer_slashing = get_valid_proposer_slashing(spec, state, signed_1=True, signed_2=True)
+
+    def add_operation(block):
+        block.body.proposer_slashings = spec.ProposerSlashings(data=[proposer_slashing])
+
+    yield from _run_block_with_switched_off_operation(
+        spec, state, add_operation, "slashings are off"
+    )
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"BLS_TO_EXECUTION_CHANGES_OFF_EPOCH": 0}, activate_at_genesis=True)
+def test_gossip_beacon_block__ignore_bls_to_execution_change_off(spec, state):
+    """
+    A block with a BLS to execution change is ignored once these changes are
+    off.
+    """
+    signed_address_change = get_signed_address_change(spec, state)
+
+    def add_operation(block):
+        block.body.bls_to_execution_changes = spec.BLSToExecutionChanges(
+            data=[signed_address_change]
+        )
+
+    yield from _run_block_with_switched_off_operation(
+        spec, state, add_operation, "bls to execution changes are off"
     )

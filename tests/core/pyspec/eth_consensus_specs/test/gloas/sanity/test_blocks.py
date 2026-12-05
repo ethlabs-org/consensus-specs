@@ -4,6 +4,7 @@ from eth_consensus_specs.test.context import (
     always_bls,
     GLOAS,
     HEZE,
+    spec_configured_state_test,
     spec_state_test,
     spec_state_test_with_matching_config,
     with_all_phases_from_to,
@@ -20,6 +21,7 @@ from eth_consensus_specs.test.helpers.attestations import (
 )
 from eth_consensus_specs.test.helpers.attester_slashings import (
     get_max_attester_slashings,
+    get_valid_attester_slashing,
     get_valid_attester_slashing_by_indices,
 )
 from eth_consensus_specs.test.helpers.block import (
@@ -1145,3 +1147,171 @@ def test_builder_payment_weight_no_double_counting_target_equivocation(spec, sta
         state.builder_pending_payments[payment_index].weight
         == state.validators[attester].effective_balance
     )
+
+
+#
+# Emergency switches
+#
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 1}, activate_at_genesis=True)
+def test_proposer_slashing_in_epoch_before_slashings_off(spec, state):
+    """
+    A proposer slashing in the last slot before ``SLASHINGS_OFF_EPOCH`` is
+    still processed.
+    """
+    proposer_slashing = get_valid_proposer_slashings(spec, state, 1)[0]
+    slashed_index = proposer_slashing.signed_header_1.message.proposer_index
+    next_slots(spec, state, spec.SLOTS_PER_EPOCH - 2)
+
+    yield "pre", state
+
+    block = build_empty_block_for_next_slot(spec, state)
+    assert spec.compute_epoch_at_slot(block.slot) + 1 == spec.config.SLASHINGS_OFF_EPOCH
+    block.body.proposer_slashings = spec.ProposerSlashings(data=[proposer_slashing])
+    signed_block = state_transition_and_sign_block(spec, state, block)
+
+    yield "blocks", [signed_block]
+    yield "post", state
+
+    assert state.validators[slashed_index].slashed
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 1}, activate_at_genesis=True)
+def test_invalid_proposer_slashing_at_slashings_off_epoch(spec, state):
+    """
+    From the first slot of ``SLASHINGS_OFF_EPOCH``, a block with a proposer
+    slashing is invalid, although the slashing itself is still valid.
+    """
+    proposer_slashing = get_valid_proposer_slashings(spec, state, 1)[0]
+    next_slots(spec, state, spec.SLOTS_PER_EPOCH - 1)
+
+    yield "pre", state
+
+    block = build_empty_block_for_next_slot(spec, state)
+    assert spec.compute_epoch_at_slot(block.slot) == spec.config.SLASHINGS_OFF_EPOCH
+    block.body.proposer_slashings = spec.ProposerSlashings(data=[proposer_slashing])
+
+    # Only the switch makes the block invalid
+    check_state = state.copy()
+    spec.process_slots(check_state, block.slot)
+    spec.process_proposer_slashing(check_state, proposer_slashing)
+
+    signed_block = state_transition_and_sign_block(spec, state, block, expect_fail=True)
+
+    yield "blocks", [signed_block]
+    yield "post", None
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 0}, activate_at_genesis=True)
+def test_invalid_attester_slashing_slashings_off(spec, state):
+    """
+    Once slashings are off, a block with an attester slashing is invalid,
+    although the slashing itself is still valid.
+    """
+    attester_slashing = get_valid_attester_slashing(spec, state, signed_1=True, signed_2=True)
+
+    yield "pre", state
+
+    block = build_empty_block_for_next_slot(spec, state)
+    block.body.attester_slashings = spec.AttesterSlashings(data=[attester_slashing])
+
+    # Only the switch makes the block invalid
+    check_state = state.copy()
+    spec.process_slots(check_state, block.slot)
+    spec.process_attester_slashing(check_state, attester_slashing)
+
+    signed_block = state_transition_and_sign_block(spec, state, block, expect_fail=True)
+
+    yield "blocks", [signed_block]
+    yield "post", None
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"VOLUNTARY_EXITS_OFF_EPOCH": 0}, activate_at_genesis=True)
+def test_invalid_voluntary_exit_voluntary_exits_off(spec, state):
+    """
+    Once voluntary exits are off, a block with a voluntary exit is invalid,
+    although the exit itself is still valid.
+    """
+    next_slots(spec, state, spec.Uint64(spec.config.SHARD_COMMITTEE_PERIOD) * spec.SLOTS_PER_EPOCH)
+    validator_index = spec.get_active_validator_indices(state, spec.get_current_epoch(state))[0]
+    signed_exit = prepare_signed_exits(spec, state, [validator_index])[0]
+
+    yield "pre", state
+
+    block = build_empty_block_for_next_slot(spec, state)
+    block.body.voluntary_exits = spec.VoluntaryExits(data=[signed_exit])
+
+    # Only the switch makes the block invalid
+    check_state = state.copy()
+    spec.process_slots(check_state, block.slot)
+    spec.process_voluntary_exit(check_state, signed_exit)
+
+    signed_block = state_transition_and_sign_block(spec, state, block, expect_fail=True)
+
+    yield "blocks", [signed_block]
+    yield "post", None
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"BLS_TO_EXECUTION_CHANGES_OFF_EPOCH": 0}, activate_at_genesis=True)
+def test_invalid_bls_to_execution_change_bls_to_execution_changes_off(spec, state):
+    """
+    Once BLS to execution changes are off, a block with one is invalid,
+    although the change itself is still valid.
+    """
+    signed_address_change = get_signed_address_change(spec, state, validator_index=0)
+
+    yield "pre", state
+
+    block = build_empty_block_for_next_slot(spec, state)
+    block.body.bls_to_execution_changes = spec.BLSToExecutionChanges(data=[signed_address_change])
+
+    # Only the switch makes the block invalid
+    check_state = state.copy()
+    spec.process_slots(check_state, block.slot)
+    spec.process_bls_to_execution_change(check_state, signed_address_change)
+
+    signed_block = state_transition_and_sign_block(spec, state, block, expect_fail=True)
+
+    yield "blocks", [signed_block]
+    yield "post", None
+
+
+@with_gloas_and_later
+@spec_configured_state_test(
+    {
+        "SLASHINGS_OFF_EPOCH": 0,
+        "VOLUNTARY_EXITS_OFF_EPOCH": 0,
+        "BLS_TO_EXECUTION_CHANGES_OFF_EPOCH": 0,
+        "SELF_BUILD_ONLY_EPOCH": 0,
+        "PTC_FIRST_VOTE_EPOCH": 0,
+    },
+    activate_at_genesis=True,
+)
+def test_all_emergency_switches_on(spec, state):
+    """
+    With every emergency switch on, self-built blocks with attestations, and
+    without the operations the switches turn off, stay valid.
+    """
+    yield "pre", state
+
+    signed_blocks = []
+    for _ in range(2):
+        block = build_empty_block_for_next_slot(spec, state)
+        assert (
+            block.body.signed_execution_payload_bid.message.builder_index
+            == spec.BUILDER_INDEX_SELF_BUILD
+        )
+        if state.slot > 0:
+            block.body.attestations = spec.Attestations(
+                data=[get_valid_attestation(spec, state, slot=state.slot, signed=True)]
+            )
+        signed_blocks.append(state_transition_and_sign_block(spec, state, block))
+
+    yield "blocks", signed_blocks
+    yield "post", state

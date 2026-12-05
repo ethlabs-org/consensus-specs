@@ -108,6 +108,12 @@ broadcast an accompanying `SignedExecutionPayloadEnvelope` object honoring the
 commitment. If a proposer accepts a builder's bid, the builder will pay the
 proposer what it promised whether it submits the payload or not.
 
+*Note*: From `SELF_BUILD_ONLY_EPOCH` (see
+[emergency switches](./beacon-chain.md#emergency-switches)), blocks only accept
+self-built bids, so builders stop bidding. A builder that fears its BLS key is
+broken can still exit with a `BuilderExitRequest` from its execution address,
+which makes it inactive as soon as the request is processed.
+
 ### Constructing the `SignedExecutionPayloadBid`
 
 Builders can broadcast a payload bid for the current or the next slot's proposer

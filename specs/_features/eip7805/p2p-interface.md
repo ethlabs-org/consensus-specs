@@ -155,6 +155,10 @@ def validate_execution_payload_bid_gossip(
     """
     bid = signed_execution_payload_bid.message
 
+    # [IGNORE] Builder bids are allowed for the bid's slot
+    if compute_epoch_at_slot(bid.slot) >= SELF_BUILD_ONLY_EPOCH:
+        raise GossipIgnore("only self-builds are allowed")
+
     # [IGNORE] This is the highest value bid seen for the slot and parent
     best_bid_key = (bid.slot, bid.parent_block_hash, bid.parent_block_root)
     if best_bid_key in seen.best_execution_payload_bid:

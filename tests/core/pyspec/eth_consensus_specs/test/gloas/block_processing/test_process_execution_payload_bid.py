@@ -1,5 +1,6 @@
 from eth_consensus_specs.test.context import (
     always_bls,
+    spec_configured_state_test,
     spec_state_test,
     with_gloas_and_later,
 )
@@ -765,6 +766,52 @@ def test_process_execution_payload_bid_blob_kzg_commitments_over_limit(spec, sta
         blob_kzg_commitments=spec.BlobKZGCommitments(data=blob_kzg_commitments),
     )
 
+    block.body.signed_execution_payload_bid = signed_bid
+
+    yield from run_execution_payload_bid_processing(spec, state, block, valid=False)
+
+
+#
+# Emergency switches
+#
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SELF_BUILD_ONLY_EPOCH": 0}, activate_at_genesis=True)
+def test_process_execution_payload_bid_self_build_only_valid_self_build(spec, state):
+    """
+    Once only self-builds are allowed, a self-built bid is still valid.
+    """
+    block, _ = prepare_block_with_execution_payload_bid(spec, state, value=spec.Gwei(0))
+    assert spec.compute_epoch_at_slot(block.slot) >= spec.config.SELF_BUILD_ONLY_EPOCH
+
+    yield from run_execution_payload_bid_processing(spec, state, block)
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SELF_BUILD_ONLY_EPOCH": 4}, activate_at_genesis=True)
+@always_bls
+def test_process_execution_payload_bid_self_build_only_invalid_builder(spec, state):
+    """
+    Once only self-builds are allowed, a bid from an active builder that could
+    otherwise be included is invalid.
+    """
+    for _ in range(4):
+        next_epoch_with_full_participation(spec, state)
+    assert state.finalized_checkpoint.epoch == 2
+
+    block, builder_index = prepare_block_with_non_proposer_builder(spec, state)
+    assert spec.is_active_builder(state, builder_index)
+    assert spec.compute_epoch_at_slot(block.slot) == spec.config.SELF_BUILD_ONLY_EPOCH
+
+    signed_bid = prepare_signed_execution_payload_bid(
+        spec,
+        state,
+        builder_index=builder_index,
+        value=spec.Gwei(1000000),
+        slot=block.slot,
+        parent_block_root=block.parent_root,
+    )
     block.body.signed_execution_payload_bid = signed_bid
 
     yield from run_execution_payload_bid_processing(spec, state, block, valid=False)

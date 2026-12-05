@@ -197,6 +197,15 @@ Let `head = get_head(store)`. A proposer may set
 implemented and enabled. Let `head` be the parent node the proposer builds on,
 from which `state` is derived.
 
+*Note*: Once an [emergency switch](./beacon-chain.md#emergency-switches) is on
+at `get_current_epoch(state)`, the block MUST NOT include the operations it
+turns off: no `proposer_slashings` or `attester_slashings` from
+`SLASHINGS_OFF_EPOCH`, no `voluntary_exits` from `VOLUNTARY_EXITS_OFF_EPOCH`,
+and no `bls_to_execution_changes` from `BLS_TO_EXECUTION_CHANGES_OFF_EPOCH`.
+From `SELF_BUILD_ONLY_EPOCH`, the proposer MUST self-build. Validators keep
+their slashing protection: the switches stop the network from acting on
+evidence, they do not make equivocating honest.
+
 ##### Signed execution payload bid
 
 To obtain `signed_execution_payload_bid`, a block proposer building a block on
