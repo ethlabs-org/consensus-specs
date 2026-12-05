@@ -775,7 +775,9 @@ class DepositRequest(Container):
 *Note*: The PQ registration request lists are kept but no longer processed. They
 let the first PQ block carry the requests of a full parent from before the fork,
 and are empty for every later parent, since the execution layer no longer
-produces them.
+produces them. The registrations in the last full EIP-8483 payload are carried
+and dropped: the upgrade copies only registrations already applied to the state,
+and the first PQ block does not apply them.
 
 ```python
 class ExecutionRequests(ProgressiveContainer):
@@ -2821,8 +2823,9 @@ def apply_parent_execution_payload(
 
 *Note*: The bid of a full parent from before the fork commits to the pre-fork
 `ExecutionRequests`, so the parent's execution requests are checked against that
-type. Its PQ registration requests are carried but not processed, since the
-upgrade has already used the registrations.
+type. Its PQ registration requests are carried and dropped. The upgrade copied
+only the registrations already applied to the state, and these were never
+applied, so they take no effect.
 
 ```python
 def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> None:
