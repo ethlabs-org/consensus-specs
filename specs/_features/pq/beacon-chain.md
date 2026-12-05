@@ -1789,9 +1789,11 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 #### Modified `apply_pending_deposit`
 
 *Note*: Deposits carry no signature, so a deposit for a new validator is not
-verified. The validator of a legacy deposit is exited at once without consuming
-exit churn, since it was never active, and becomes withdrawable after
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs, as after any exit.
+verified. As in Heze, a deposit that would create a validator with BLS
+withdrawal credentials is skipped without a refund. The validator of a legacy
+deposit is exited at once without consuming exit churn, since it was never
+active, and becomes withdrawable after `MIN_VALIDATOR_WITHDRAWABILITY_DELAY`
+epochs, as after any exit.
 
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
@@ -1802,6 +1804,9 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
     pubkey = compute_deposit_pubkey(deposit.pubkey)
     validator_pubkeys = [validator.pubkey for validator in state.validators]
     if pubkey not in validator_pubkeys:
+        # Do not create validators with BLS withdrawal credentials
+        if deposit.withdrawal_credentials[:1] == BLS_WITHDRAWAL_PREFIX:
+            return
         # [New in PQ]
         index = get_index_for_new_validator(state)
         add_validator_to_registry(
