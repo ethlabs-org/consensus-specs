@@ -709,15 +709,13 @@ class AttestationData(Container):
 
 ```python
 class BeaconBlockBody(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=17, gaps=(7, 8, 9, 11))
+    ACTIVE_FIELDS = active_fields(width=17, gaps=(1, 6, 7, 8, 9, 11))
 
     randao_reveal: VRFProof
-    eth1_data: Eth1Data
     graffiti: Bytes32
     proposer_slashings: ProposerSlashings
     attester_slashings: AttesterSlashings
     attestations: Attestations
-    deposits: Deposits
     signed_execution_payload_bid: SignedExecutionPayloadBid
     parent_execution_requests: ExecutionRequests
     proof: AttestationProof
@@ -737,7 +735,9 @@ keeps its name but moves to a new position.
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=74, gaps=(15, 16, 17, 18, 19, 20, 22, 23, 46, 47, 60))
+    ACTIVE_FIELDS = active_fields(
+        width=74, gaps=(8, 9, 10, 15, 16, 17, 18, 19, 20, 22, 23, 28, 46, 47, 60)
+    )
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -747,9 +747,6 @@ class BeaconState(ProgressiveContainer):
     block_roots: BlockRoots
     state_roots: StateRoots
     historical_roots: HistoricalRoots
-    eth1_data: Eth1Data
-    eth1_data_votes: Eth1DataVotes
-    eth1_deposit_index: Uint64
     validators: Validators
     balances: Balances
     randao_mixes: RandaoMixes
@@ -771,7 +768,6 @@ class BeaconState(ProgressiveContainer):
     next_withdrawal_index: WithdrawalIndex
     next_withdrawal_validator_index: ValidatorIndex
     historical_summaries: HistoricalSummaries
-    deposit_requests_start_index: Uint64
     deposit_balance_to_consume: Gwei
     exit_balance_to_consume: Gwei
     earliest_exit_epoch: Epoch
@@ -2770,7 +2766,6 @@ def process_epoch(state: BeaconState) -> None:
     # Removed `process_rewards_and_penalties`
     process_registry_updates(state)
     process_slashings(state)
-    process_eth1_data_reset(state)
     process_pending_deposits(state)
     process_pending_consolidations(state)
     process_builder_pending_payments(state)
@@ -2942,7 +2937,6 @@ def process_block(state: BeaconState, block: BeaconBlock) -> None:
     process_withdrawals(state)
     process_execution_payload_bid(state, block.body.signed_execution_payload_bid)
     process_randao(state, block.body)
-    process_eth1_data(state, block.body)
     # [Modified in EIP8453]
     process_operations(state, block.body, parent_slot)
     # [New in EIP8453]
@@ -2986,8 +2980,6 @@ def process_operations(
     body: BeaconBlockBody,
     parent_slot: Slot,
 ) -> None:
-    assert len(body.deposits) == 0
-
     def for_ops(operations: Sequence[Any], fn: Callable[..., None], *args: Any) -> None:
         for operation in operations:
             fn(state, operation, *args)
