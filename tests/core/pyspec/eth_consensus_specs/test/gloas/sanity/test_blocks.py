@@ -1231,13 +1231,15 @@ def test_invalid_attester_slashing_slashings_off(spec, state):
 
 
 @with_gloas_and_later
-@spec_configured_state_test({"VOLUNTARY_EXITS_OFF_EPOCH": 0}, activate_at_genesis=True)
+@spec_configured_state_test(
+    {"VOLUNTARY_EXITS_OFF_EPOCH": 0, "SHARD_COMMITTEE_PERIOD": 0}, activate_at_genesis=True
+)
 def test_invalid_voluntary_exit_voluntary_exits_off(spec, state):
     """
     Once voluntary exits are off, a block with a voluntary exit is invalid,
-    although the exit itself is still valid.
+    although the exit itself is still valid. ``SHARD_COMMITTEE_PERIOD`` is zero
+    so the exit is valid at genesis.
     """
-    next_slots(spec, state, spec.Uint64(spec.config.SHARD_COMMITTEE_PERIOD) * spec.SLOTS_PER_EPOCH)
     validator_index = spec.get_active_validator_indices(state, spec.get_current_epoch(state))[0]
     signed_exit = prepare_signed_exits(spec, state, [validator_index])[0]
 
