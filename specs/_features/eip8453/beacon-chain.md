@@ -109,7 +109,6 @@
     - [New `get_fg_duty_positions`](#new-get_fg_duty_positions)
     - [New `get_aggregate_participants`](#new-get_aggregate_participants)
     - [New `is_last_ac_snapshot_dynasty`](#new-is_last_ac_snapshot_dynasty)
-    - [New `is_next_ac_snapshot_captured`](#new-is_next_ac_snapshot_captured)
     - [New `get_proposer_snapshot_number`](#new-get_proposer_snapshot_number)
     - [New `get_selecting_ac_snapshot_numbers`](#new-get_selecting_ac_snapshot_numbers)
     - [New `compute_snapshot_proposer_index`](#new-compute_snapshot_proposer_index)
@@ -149,7 +148,6 @@
     - [Modified `process_builder_pending_payments`](#modified-process_builder_pending_payments)
     - [Modified `process_registry_updates`](#modified-process_registry_updates)
     - [New `process_ac_snapshot_seed_update`](#new-process_ac_snapshot_seed_update)
-    - [New `process_ac_snapshot_capture`](#new-process_ac_snapshot_capture)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
   - [Block processing](#block-processing)
     - [Modified `process_block`](#modified-process_block)
@@ -573,8 +571,6 @@ certified production healing bound for PQ.
 | `HEAD_VOTE_COMMITTEE_SIZE`      | `Uint64(2**9)` (= 512)                                    |
 | `HEAD_VOTE_SEATS_PER_DYNASTY`   | `Uint64(2**4)` (= 16)                                     |
 | `AC_SNAPSHOT_CYCLE_LENGTH`      | `HEAD_VOTE_COMMITTEE_SIZE // HEAD_VOTE_SEATS_PER_DYNASTY` |
-| `AC_CAPTURE_DYNASTY`            | `AC_SNAPSHOT_CYCLE_LENGTH // 2`                           |
-| `AC_CAPTURE_EPOCH_INTERVAL`     | `Epoch(2**1)` (= 2)                                       |
 | `HEAD_VOTE_FAST_LOCK_THRESHOLD` | `Uint64(327)`                                             |
 | `HEAD_VOTE_UNLOCK_THRESHOLD`    | `Uint64(277)`                                             |
 | `HEAD_VOTE_PAYMENT_TARGET`      | `Uint64(2**8)` (= 256)                                    |
@@ -614,17 +610,6 @@ Fork choice therefore leaves those seat indices out of a slot's tallies at a
 node that received the dynasty late, see
 [`get_quarantined_dynasty`](./fork-choice/available-chain.md#new-get_quarantined_dynasty),
 and the lock thresholds keep their single-committee calibration.
-
-The next snapshot is captured at the end of the first epoch `e` at or after the
-cycle reaches `AC_CAPTURE_DYNASTY` with `e + 1` a multiple of
-`AC_CAPTURE_EPOCH_INTERVAL`, and sealed with the RANDAO mix of epoch `e + 1`.
-The grid limits how far the pace of dynasties can move the seed epoch. From
-`AC_CAPTURE_DYNASTY`, the capture, its seal and a finalized block after the seal
-take up to `AC_CAPTURE_EPOCH_INTERVAL + 2` epochs while heights finalize within
-an epoch. A dynasty lasts at least `DYNASTY_START_DELAY + 1` slots, so the
-mainnet values fit this into the rest of the cycle, and the last dynasty does
-not wait for the capture unless finality slows. Minimal does not target this
-timing.
 
 The active snapshots retain their frozen stake as the committee interpolates
 between them. Through a finality stall, the seat draws remain fresh each slot
@@ -1915,19 +1900,6 @@ def is_last_ac_snapshot_dynasty(dynasty: Dynasty) -> bool:
     return dynasty % AC_SNAPSHOT_CYCLE_LENGTH == AC_SNAPSHOT_CYCLE_LENGTH - 1
 ```
 
-#### New `is_next_ac_snapshot_captured`
-
-Until this cycle captures the next snapshot, its ring entry holds the snapshot
-retired at the start of the cycle, captured in an earlier cycle, or, in the
-first cycle, an empty entry from the upgrade.
-
-```python
-def is_next_ac_snapshot_captured(state: BeaconState) -> bool:
-    snapshot = state.ac_snapshots[compute_next_ac_snapshot_index(state.dynasty)]
-    cycle_start_dynasty = state.dynasty - state.dynasty % AC_SNAPSHOT_CYCLE_LENGTH
-    return len(snapshot.weights) > 0 and snapshot.capture_dynasty >= cycle_start_dynasty
-```
-
 #### New `get_proposer_snapshot_number`
 
 Proposers are drawn from one sealed AC snapshot at a time. A snapshot starts
@@ -1946,7 +1918,8 @@ def get_proposer_snapshot_number(
 ) -> Uint64:
     cycle = Uint64(state.dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
     snapshot_numbers = [cycle + 1]
-    if is_last_ac_snapshot_dynasty(state.dynasty) and is_next_ac_snapshot_captured(state):
+    if is_last_ac_snapshot_dynasty(state.dynasty):
+        # Captured on entry to the last dynasty of the cycle
         snapshot_numbers = [cycle + 2, cycle + 1]
     for snapshot_number in snapshot_numbers:
         snapshot = state.ac_snapshots[snapshot_number % len(state.ac_snapshots)]
@@ -1962,22 +1935,22 @@ def get_proposer_snapshot_number(
 
 The ring holds snapshot `n` at index `n % 3`. During cycle `c`, snapshots `c`
 and `c + 1` select seats and proposers. In the first dynasty of a cycle, seats
-of slots in the previous dynasty still come from snapshot `c - 1`. Once
-captured, in the second half of the cycle, snapshot `c + 2` selects proposers in
-the last dynasty and seats from the next cycle on. Both use the third entry, but
-`AC_CAPTURE_DYNASTY` is never the first dynasty, so they never coincide.
+of slots in the previous dynasty still come from snapshot `c - 1`. In the last
+dynasty of a cycle, snapshot `c + 2`, captured on entry to it, can select
+proposers. In the other dynasties the third entry selects nothing. Each cycle
+has at least two dynasties, so the two cases never coincide.
 
 ```python
 def get_selecting_ac_snapshot_numbers(state: BeaconState) -> Sequence[Uint64]:
     """
-    Return the numbers of the AC snapshots that select, or will select, seats
-    or proposers on this chain.
+    Return the numbers of the AC snapshots that can still select seats or
+    proposers on this chain.
     """
     cycle = Uint64(state.dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
     snapshot_numbers = [cycle, cycle + 1]
     if state.dynasty % AC_SNAPSHOT_CYCLE_LENGTH == 0 and cycle > 0:
         snapshot_numbers.append(cycle - 1)
-    if is_next_ac_snapshot_captured(state):
+    if is_last_ac_snapshot_dynasty(state.dynasty):
         snapshot_numbers.append(cycle + 2)
     return snapshot_numbers
 ```
@@ -2852,7 +2825,6 @@ def process_epoch(state: BeaconState) -> None:
     process_aggregation_committee_window(state)
     # [New in EIP8453]
     process_ac_snapshot_seed_update(state)
-    process_ac_snapshot_capture(state)
     process_preregistration_expiry(state)
 ```
 
@@ -2917,36 +2889,20 @@ def process_registry_updates(state: BeaconState) -> None:
 
 #### New `process_ac_snapshot_seed_update`
 
-Seal at the end of `snapshot.seed_epoch`, the epoch after capture, using that
-epoch's completed RANDAO mix. The capture is made at the end of the epoch
-before, so the weights are fixed before any RANDAO reveal of the seed epoch. A
-slashing before capture can change which weights are recorded.
+Seal at the end of `snapshot.seed_epoch`, the first full epoch after capture,
+using that epoch's completed RANDAO mix. A slashing before capture can change
+which weights are recorded. In the last slot of the capture epoch, the block's
+RANDAO reveal runs before capture, so that epoch's completed mix may already be
+known when the weights are fixed.
 
 ```python
 def process_ac_snapshot_seed_update(state: BeaconState) -> None:
-    if not is_next_ac_snapshot_captured(state):
+    if not is_last_ac_snapshot_dynasty(state.dynasty):
         return
     epoch = get_current_epoch(state)
     snapshot = state.ac_snapshots[compute_next_ac_snapshot_index(state.dynasty)]
     if epoch == snapshot.seed_epoch:
         snapshot.seed = get_randao_mix(state, snapshot.seed_epoch)
-```
-
-#### New `process_ac_snapshot_capture`
-
-Capture the next snapshot at the end of the first epoch on the capture grid once
-the cycle has reached `AC_CAPTURE_DYNASTY`, see
-[the head vote presets](#head-votes).
-
-```python
-def process_ac_snapshot_capture(state: BeaconState) -> None:
-    if state.dynasty % AC_SNAPSHOT_CYCLE_LENGTH < AC_CAPTURE_DYNASTY:
-        return
-    if (get_current_epoch(state) + 1) % AC_CAPTURE_EPOCH_INTERVAL != 0:
-        return
-    if is_next_ac_snapshot_captured(state):
-        return
-    update_ac_snapshots(state)
 ```
 
 #### Modified `process_pending_deposits`
@@ -3521,7 +3477,8 @@ def process_height_events(state: BeaconState) -> None:
 ##### New `advance_dynasty`
 
 The validator set changes only at a dynasty switch: the weights of the dynasty
-rotate, and departures that no weights still able to count include are released.
+rotate, the next AC snapshot is captured on entry to the last dynasty of a
+cycle, and departures that no weights still able to count include are released.
 
 The block that enters a dynasty records the slot from which the dynasty's
 committees are used, `DYNASTY_START_DELAY` slots after its own.
@@ -3532,6 +3489,8 @@ def advance_dynasty(state: BeaconState) -> None:
     state.previous_dynasty_start_slot = state.dynasty_start_slot
     state.dynasty_start_slot = state.slot + DYNASTY_START_DELAY
     update_dynasty_weights(state)
+    if is_last_ac_snapshot_dynasty(state.dynasty):
+        update_ac_snapshots(state)
     process_departure_releases(state)
 ```
 
@@ -3675,11 +3634,10 @@ def compute_next_ac_snapshot_index(dynasty: Dynasty) -> Uint64:
 
 At rollover, the third ring entry becomes the newest descriptor and the old
 entry is retained for votes from the previous dynasty. Capture into the retired
-entry in the second half of the cycle, see
-[`process_ac_snapshot_capture`](#new-process_ac_snapshot_capture). Registry
-indices are append-only on descendants of the capture block. The snapshot copies
-the weights of the current dynasty, which were captured on entry to the previous
-one, less the validators slashed since.
+entry on entry to the last dynasty of the cycle. Registry indices are
+append-only on descendants of the capture block. The snapshot copies the weights
+of the dynasty just entered, which were captured on entry to the previous one,
+less the validators slashed since.
 
 ```python
 def update_ac_snapshots(state: BeaconState) -> None:
@@ -3702,11 +3660,10 @@ def update_ac_snapshots(state: BeaconState) -> None:
 
 A dynasty is entered only after the current one has started, so at most one
 dynasty waits to start and each slot has the state's dynasty or the one before.
-Rollover requires this cycle's capture of the next descriptor and a finalized
-block from after its seal. It also waits until the newer snapshot of the cycle
-selects proposers, so after rollover the cycle's own snapshot is never newer
-than the proposer snapshot of a chain that has not rolled over. Heights can
-advance while a dynasty waits.
+Rollover requires a finalized block from after the next descriptor's seal. It
+also waits until the newer snapshot of the cycle selects proposers, so after
+rollover the cycle's own snapshot is never newer than the proposer snapshot of a
+chain that has not rolled over. Heights can advance while a dynasty waits.
 
 ```python
 def is_dynasty_ready_to_advance(state: BeaconState) -> bool:
@@ -3723,9 +3680,6 @@ def is_dynasty_ready_to_advance(state: BeaconState) -> bool:
         return False
 
     if is_last_ac_snapshot_dynasty(state.dynasty):
-        # The next descriptor must be this cycle's capture
-        if not is_next_ac_snapshot_captured(state):
-            return False
         newer_snapshot_number = Uint64(state.dynasty // AC_SNAPSHOT_CYCLE_LENGTH) + 1
         newer_snapshot = state.ac_snapshots[newer_snapshot_number % len(state.ac_snapshots)]
         if get_current_epoch(state) < newer_snapshot.seed_epoch + PROPOSER_SNAPSHOT_DELAY:

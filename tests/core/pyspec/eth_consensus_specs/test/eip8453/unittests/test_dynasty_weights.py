@@ -22,9 +22,6 @@ CYCLE_LENGTH = 4
 def spec(preset, monkeypatch):
     spec = import_module(f"eth_consensus_specs.eip8453.{context.DEFAULT_TEST_PRESET}")
     monkeypatch.setattr(spec, "AC_SNAPSHOT_CYCLE_LENGTH", spec.Uint64(CYCLE_LENGTH))
-    monkeypatch.setattr(spec, "AC_CAPTURE_DYNASTY", spec.Uint64(CYCLE_LENGTH // 2))
-    # Every epoch is on the capture grid
-    monkeypatch.setattr(spec, "AC_CAPTURE_EPOCH_INTERVAL", spec.Epoch(1))
     return spec
 
 
@@ -79,8 +76,6 @@ def next_epoch(spec, state):
 def next_dynasty(spec, state):
     state.slot += 1
     spec.advance_dynasty(state)
-    # Capture as at the end of the epoch, once per cycle from mid-cycle on
-    spec.process_ac_snapshot_capture(state)
 
 
 def counting_weights(spec, state):
