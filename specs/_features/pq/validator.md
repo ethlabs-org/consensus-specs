@@ -325,7 +325,11 @@ a legacy deposit, so the validator it creates is exited at once.
 
 *Note*: The body is unchanged, but each slot now has at most
 `X_MAX_COMMITTEE_COUNT_PER_SLOT` committees, so a validator's committee and
-committee index may differ.
+committee index may differ. Committees hold only seat holders, so a validator
+without a seat in the epoch has no assignment and does not attest. It still
+proposes, serves on the payload timeliness committee and is paid, and it should
+check its assignment each epoch, since a new dynasty can give it a seat from
+`state.dynasty_start_epoch`.
 
 <!-- eth_consensus_specs: skip -->
 

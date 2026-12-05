@@ -142,6 +142,7 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "process_participation_flag_updates",
             "process_rewards_and_penalties",
             "record_block_timeliness",
+            "scale_builder_payment_weights",
             "should_apply_proposer_boost",
             "should_broadcast_aggregate",
             "store_target_checkpoint_state",
