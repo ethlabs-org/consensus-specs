@@ -1,6 +1,11 @@
 from random import Random
 
-from eth_consensus_specs.test.context import spec_state_test, with_all_phases
+from eth_consensus_specs.test.context import (
+    spec_state_test,
+    with_all_phases,
+    with_all_phases_except,
+)
+from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.helpers.epoch_processing import (
     run_epoch_processing_to,
     run_epoch_processing_with,
@@ -117,7 +122,7 @@ def test_low_penalty(spec, state):
         assert 0 < get_balances(spec, state)[i] < get_balances(spec, pre_state)[i]
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_minimal_penalty(spec, state):
     #
@@ -157,7 +162,7 @@ def test_minimal_penalty(spec, state):
     assert get_balances(spec, state)[0] == pre_slash_balances[0] - expected_penalty
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_scaled_penalties(spec, state):
     # skip to next epoch

@@ -31,12 +31,28 @@ def rotated_positions(spec, dynasty):
 
 def to_dynasty_one(spec, state):
     """
-    The genesis checkpoint counts as finalized in the first dynasty, so the
-    first epoch transition enters dynasty 1, which starts two epochs later.
+    Finalize epoch 1 by hand, so that the transition at the end of epoch 2
+    enters dynasty 1, which starts two epochs later.
     """
     next_epoch(spec, state)
+    next_epoch(spec, state)
+    assert state.dynasty == 0
+    finalize(spec, state, 1)
+    next_epoch(spec, state)
     assert state.dynasty == 1
-    assert state.dynasty_start_epoch == spec.GENESIS_EPOCH + spec.MIN_SEED_LOOKAHEAD + 1
+    assert state.dynasty_start_epoch == 2 + spec.MIN_SEED_LOOKAHEAD + 1
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_genesis_checkpoint_does_not_enter_dynasty(spec, state):
+    next_epoch(spec, state)
+    assert state.finalized_checkpoint.epoch == spec.GENESIS_EPOCH
+
+    yield from run_epoch_processing_with(spec, state, "process_dynasty_update")
+
+    assert state.dynasty == 0
+    assert state.dynasty_start_epoch == spec.GENESIS_EPOCH
 
 
 @with_phases([PQ])
@@ -53,7 +69,7 @@ def test_no_advance_without_finality_in_current_dynasty(spec, state):
     yield from run_epoch_processing_with(spec, state, "process_dynasty_update")
 
     assert state.dynasty == 1
-    assert state.dynasty_start_epoch == spec.GENESIS_EPOCH + spec.MIN_SEED_LOOKAHEAD + 1
+    assert state.dynasty_start_epoch == 2 + spec.MIN_SEED_LOOKAHEAD + 1
     assert [list(seats) for seats in state.dynasty_seats] == pre_seats
 
 

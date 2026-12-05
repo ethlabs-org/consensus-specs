@@ -1,6 +1,19 @@
 """Helper functions for builder registry management in tests."""
 
+from eth_consensus_specs.test.helpers.forks import is_post_pq
 from eth_consensus_specs.test.helpers.registry import append_builder, get_builders
+
+
+def get_builder_payment_quorum(spec, state, payment_index=0):
+    """
+    Return the quorum that the pending payment at ``payment_index`` of the
+    previous-epoch half must reach when the current epoch ends. From PQ on, the
+    quorum depends on the payment's slot.
+    """
+    if not is_post_pq(spec):
+        return spec.get_builder_payment_quorum_threshold(state)
+    start_slot = spec.compute_start_slot_at_epoch(spec.get_current_epoch(state) - 1)
+    return spec.get_builder_payment_quorum_threshold(state, spec.Slot(start_slot + payment_index))
 
 
 def add_builder_to_registry(

@@ -66,6 +66,7 @@ def test_balance_without_seats_does_not_justify(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"DYNASTY_SEAT_COUNT": 32})
 def test_two_thirds_of_seats_justify(spec, state):
     """
     Seats count, not validators: holders of two thirds of the seats justify,
@@ -140,6 +141,7 @@ def test_dual_quorum_with_both_dynasties(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"DYNASTY_SEAT_COUNT": 32})
 def test_inactive_seats_lose_weight(spec, state):
     """
     Seats whose holder has the maximum inactivity score weigh nothing, so the
@@ -161,6 +163,7 @@ def test_inactive_seats_lose_weight(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"DYNASTY_SEAT_COUNT": 32})
 def test_exited_holder_leaves_total(spec, state):
     count = spec.config.DYNASTY_SEAT_COUNT
     seats = [spec.ValidatorIndex(i) for i in range(count)]
@@ -179,6 +182,7 @@ def test_exited_holder_leaves_total(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"DYNASTY_SEAT_COUNT": 32})
 def test_slashed_holder_stays_in_total(spec, state):
     count = spec.config.DYNASTY_SEAT_COUNT
     seats = [spec.ValidatorIndex(i) for i in range(count)]

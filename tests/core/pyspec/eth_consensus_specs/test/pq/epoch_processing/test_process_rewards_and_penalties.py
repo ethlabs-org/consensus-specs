@@ -1,4 +1,4 @@
-from eth_consensus_specs.test.context import spec_state_test, with_phases
+from eth_consensus_specs.test.context import spec_state_test, with_config_overrides, with_phases
 from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_to
 from eth_consensus_specs.test.helpers.state import next_epoch
@@ -63,6 +63,7 @@ def expected_flag_delta(spec, state, index, flag_index, duty, participants):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_full_participation_pays_everyone_alike(spec, state):
     duties = prepare(spec, state)
     set_previous_flags(spec, state, duties)
@@ -82,6 +83,7 @@ def test_full_participation_pays_everyone_alike(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_partial_participation_unseated_get_average(spec, state):
     duties = prepare(spec, state)
     participants = {}

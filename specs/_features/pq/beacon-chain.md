@@ -757,8 +757,13 @@ configuration hashes solely for rotation.
   longer active at the dynasty's start are replaced as well.
 - `DYNASTY_QUORUM_COUNT` is 1 for a single quorum, two thirds of the seats of
   the epoch's dynasty, or 2 for a dual quorum, which also needs two thirds of
-  the seats of the dynasty before it. With a dual quorum the holders of both
+  the seats of the dynasty before it. It must not exceed
+  `DYNASTY_SEATS_WINDOW_LENGTH - 1`. With a dual quorum the holders of both
   dynasties vote, so each dynasty adds the signatures of the seats it replaced.
+  A single quorum needs `DYNASTY_ROTATION_SEAT_COUNT` to be a small fraction of
+  `DYNASTY_SEAT_COUNT`: two chains that finalize the same checkpoint in
+  different epochs draw different seats, and their quorums lose up to twice that
+  fraction of overlap.
 - One committee member in `HEAD_VOTE_SUBSET_DIVISOR` is a head voter. A divisor
   of 1 makes every member one.
 - A seat's weight falls with the square of its holder's inactivity score and
@@ -1436,8 +1441,9 @@ def compute_pre_fork_execution_requests_root(requests: ExecutionRequests) -> Roo
 
 *Note*: Each new holder is drawn as a proposer is, so a validator's expected
 number of seats is proportional to its effective balance. New holders are drawn
-from validators that are not exiting, while a holder that is exiting keeps its
-seat until it leaves the active set.
+from the unslashed validators active at the dynasty's start that are not
+exiting, or from those that are exiting if no other is left. A holder that is
+exiting keeps its seat until it leaves the active set.
 
 ```python
 def compute_dynasty_seats(state: BeaconState, dynasty: Uint64, start_epoch: Epoch) -> DynastySeats:
@@ -1447,12 +1453,17 @@ def compute_dynasty_seats(state: BeaconState, dynasty: Uint64, start_epoch: Epoc
     holder is slashed or not active at ``start_epoch`` drawn anew.
     """
     previous_seats = get_dynasty_seats(state, Uint64(saturating_sub(dynasty, 1)))
-    candidates = [
+    active_indices = [
         index
-        for index in get_active_validator_indices(state, get_current_epoch(state))
+        for index in get_active_validator_indices(state, start_epoch)
         if not state.validators[index].slashed
-        and state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
     ]
+    candidates = [
+        index for index in active_indices if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
+    ]
+    # Exiting validators are drawn only when no other validator is left
+    if len(candidates) == 0:
+        candidates = active_indices
     # With no validator to draw, the seats stay as they are
     if len(candidates) == 0:
         return previous_seats
@@ -2104,9 +2115,11 @@ def has_quorum(state: BeaconState, epoch: Epoch) -> bool:
 
 *[Modified in PQ:FastPath]*
 
-*Note*: The quorum is measured against the voting committees of the payment's
-slot instead of a slot's share of the total active balance, since only they
-attest.
+*Note*: Only finality voters add weight to a builder payment, since a head
+voter's only flag needs inclusion at the minimum delay. The quorum is therefore
+measured against the finality voters in the committees of the payment's slot. A
+slot before the fork keeps the quorum it had then, since its weight was counted
+over whole committees.
 
 ```python
 def get_builder_payment_quorum_threshold(
@@ -2117,12 +2130,18 @@ def get_builder_payment_quorum_threshold(
     """
     Calculate the quorum threshold for the builder payment of ``slot``.
     """
-    # [Modified in PQ:FastPath]
-    voting_balance = Gwei(0)
-    for index in range(get_committee_count_per_slot(state, compute_epoch_at_slot(slot))):
-        for validator_index in get_voting_committee(state, slot, CommitteeIndex(index)):
-            voting_balance += state.validators[validator_index].effective_balance
-    quorum = voting_balance * BUILDER_PAYMENT_THRESHOLD_NUMERATOR
+    epoch = compute_epoch_at_slot(slot)
+    # [New in PQ:FastPath]
+    if epoch < state.fork.epoch:
+        per_slot_balance = get_total_active_balance(state) // Uint64(SLOTS_PER_EPOCH)
+    else:
+        finality_voters = get_finality_voter_indices(state, epoch)
+        per_slot_balance = Gwei(0)
+        for index in range(get_committee_count_per_slot(state, epoch)):
+            for validator_index in get_beacon_committee(state, slot, CommitteeIndex(index)):
+                if validator_index in finality_voters:
+                    per_slot_balance += state.validators[validator_index].effective_balance
+    quorum = per_slot_balance * BUILDER_PAYMENT_THRESHOLD_NUMERATOR
     return quorum // BUILDER_PAYMENT_THRESHOLD_DENOMINATOR
 ```
 
@@ -2428,7 +2447,8 @@ it would earn if every active validator had it. A validator without the duty,
 and not slashed, earns the average net reward of those with it, or nothing if
 that is negative or the chain is in an inactivity leak. A slashed validator
 counts as one with the duty that never participates. At full participation,
-issuance is unchanged.
+issuance is unchanged. The participating balance has no one-increment floor, so
+nobody earns a reward for a flag that nobody set.
 
 ```python
 def get_flag_index_deltas(
@@ -2449,7 +2469,10 @@ def get_flag_index_deltas(
         if index in duty_indices
     }
     weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
-    unslashed_participating_balance = get_total_balance(state, unslashed_participating_indices)
+    # [Modified in PQ:FastPath]
+    unslashed_participating_balance = sum(
+        state.validators[index].effective_balance for index in unslashed_participating_indices
+    )
     unslashed_participating_increments = (
         unslashed_participating_balance // EFFECTIVE_BALANCE_INCREMENT
     )
@@ -2566,7 +2589,8 @@ def process_builder_pending_payments(state: BeaconState) -> None:
     for offset, payment in enumerate(state.builder_pending_payments[:SLOTS_PER_EPOCH]):
         # [Modified in PQ:FastPath]
         quorum = get_builder_payment_quorum_threshold(state, Slot(start_slot + offset))
-        if payment.weight >= quorum:
+        # [Modified in PQ:FastPath]
+        if payment.withdrawal.amount > 0 and payment.weight >= quorum:
             state.builder_pending_withdrawals.append(payment.withdrawal)
 
     old_payments = state.builder_pending_payments[SLOTS_PER_EPOCH:]
@@ -2585,14 +2609,15 @@ def process_builder_pending_payments(state: BeaconState) -> None:
 current one is finalized, which is EIP-8453's
 [`is_dynasty_ready_to_advance`](https://github.com/ethlabs-org/consensus-specs/blob/3d6dc40efa99c8f62a880eef7e95c6ea697d087d/specs/_features/eip8453/beacon-chain.md#new-is_dynasty_ready_to_advance)
 at epoch granularity. It runs after justification and finalization, so the epoch
-that finalizes is counted under the seats it was cast for. Its seats start at
-the first epoch whose committees are not yet fixed by its shuffling dependent
-root, so the finality voters of every epoch whose committees are known no longer
-change.
+that finalizes is counted under the seats it was cast for. The genesis
+checkpoint does not count as finalized. Its seats start at the first epoch whose
+committees are not yet fixed by its shuffling dependent root, so the finality
+voters of every epoch whose committees are known no longer change.
 
 ```python
 def process_dynasty_update(state: BeaconState) -> None:
-    if state.finalized_checkpoint.epoch < state.dynasty_start_epoch:
+    finalized_epoch = state.finalized_checkpoint.epoch
+    if finalized_epoch == GENESIS_EPOCH or finalized_epoch < state.dynasty_start_epoch:
         return
     dynasty = Uint64(state.dynasty + 1)
     start_epoch = Epoch(get_current_epoch(state) + MIN_SEED_LOOKAHEAD + 1)
@@ -3028,7 +3053,8 @@ verifies the signatures of all attestations in the block instead.
 source and target flags are set only for finality voters, and the head flag only
 for head voters. The proposer's reward for each flag is scaled by the inverse of
 the share of stake with its duty, so that it keeps its expected size. The
-builder payment counts the same attesters as before.
+builder payment counts only finality voters, since head voters set no flag when
+included late.
 
 ```python
 def process_attestation(
@@ -3116,6 +3142,8 @@ def process_attestation(
         if (
             will_set_new_flag
             and had_no_participation
+            # [New in PQ:FastPath]
+            and index in finality_voters
             and is_attestation_same_slot(state, data)
             and payment.withdrawal.amount > 0
         ):

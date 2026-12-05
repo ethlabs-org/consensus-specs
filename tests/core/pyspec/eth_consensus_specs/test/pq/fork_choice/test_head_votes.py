@@ -1,4 +1,4 @@
-from eth_consensus_specs.test.context import spec_state_test, with_phases
+from eth_consensus_specs.test.context import spec_state_test, with_config_overrides, with_phases
 from eth_consensus_specs.test.helpers.attestations import get_valid_attestation
 from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.helpers.fork_choice import (
@@ -30,6 +30,7 @@ def seat_non_head_members(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_only_head_voters_update_latest_messages(spec, state):
     """
     An attestation from head voters and finality voters moves the latest
@@ -55,6 +56,7 @@ def test_only_head_voters_update_latest_messages(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_finality_only_attestation_leaves_fork_choice(spec, state):
     finality_voters = seat_non_head_members(spec, state)
     store, block_root, block_state, _, test_steps = yield from setup_one_block_store(spec, state)

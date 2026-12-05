@@ -2,6 +2,7 @@ from eth_consensus_specs.test.context import (
     spec_state_test,
     with_gloas_and_later,
 )
+from eth_consensus_specs.test.helpers.builders import get_builder_payment_quorum
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
 from eth_consensus_specs.test.helpers.state import next_epoch
 
@@ -59,7 +60,7 @@ def test_process_builder_pending_payments_below_quorum(spec, state):
 
     builder_index = 0
     amount = spec.MIN_ACTIVATION_BALANCE
-    quorum = spec.get_builder_payment_quorum_threshold(state)
+    quorum = get_builder_payment_quorum(spec, state)
     weight = quorum - 1  # Below threshold
 
     # Add pending payment with weight below quorum
@@ -87,7 +88,7 @@ def test_process_builder_pending_payments_equal_quorum(spec, state):
 
     builder_index = 0
     amount = spec.MIN_ACTIVATION_BALANCE
-    quorum = spec.get_builder_payment_quorum_threshold(state)
+    quorum = get_builder_payment_quorum(spec, state)
     weight = quorum  # Equal to threshold
     fee_recipient = b"\x41" * 20
 
@@ -121,7 +122,7 @@ def test_process_builder_pending_payments_above_quorum(spec, state):
 
     builder_index = 0
     amount = spec.MIN_ACTIVATION_BALANCE
-    quorum = spec.get_builder_payment_quorum_threshold(state)
+    quorum = get_builder_payment_quorum(spec, state)
     weight = quorum + 1  # Above threshold
     fee_recipient = b"\x42" * 20
 
@@ -154,12 +155,10 @@ def test_process_builder_pending_payments_multiple_above_quorum(spec, state):
     next_epoch(spec, state)
     next_epoch(spec, state)
 
-    quorum = spec.get_builder_payment_quorum_threshold(state)
-    weight = quorum + 1
-
     # Add multiple payments above quorum
     num_payments = min(3, spec.SLOTS_PER_EPOCH)
     for i in range(num_payments):
+        weight = get_builder_payment_quorum(spec, state, i) + 1
         builder_index = i
         amount = spec.MIN_ACTIVATION_BALANCE + i * spec.EFFECTIVE_BALANCE_INCREMENT
         fee_recipient = bytes([0x10 + i]) + b"\x00" * 19
@@ -197,15 +196,15 @@ def test_process_builder_pending_payments_mixed_weights(spec, state):
     next_epoch(spec, state)
     next_epoch(spec, state)
 
-    quorum = spec.get_builder_payment_quorum_threshold(state)
+    quorums = [get_builder_payment_quorum(spec, state, i) for i in range(5)]
 
     # Add payments with different weights ordered least to greatest
     payments_data = [
-        (0, spec.MIN_ACTIVATION_BALANCE, quorum // 2),  # Below threshold
-        (1, spec.MIN_ACTIVATION_BALANCE, quorum - 1),  # Below threshold
-        (2, spec.MIN_ACTIVATION_BALANCE, quorum),  # Equal to threshold
-        (3, spec.MIN_ACTIVATION_BALANCE, quorum + 1),  # Above threshold
-        (4, spec.MIN_ACTIVATION_BALANCE, quorum + 100),  # Above threshold
+        (0, spec.MIN_ACTIVATION_BALANCE, quorums[0] // 2),  # Below threshold
+        (1, spec.MIN_ACTIVATION_BALANCE, quorums[1] - 1),  # Below threshold
+        (2, spec.MIN_ACTIVATION_BALANCE, quorums[2]),  # Equal to threshold
+        (3, spec.MIN_ACTIVATION_BALANCE, quorums[3] + 1),  # Above threshold
+        (4, spec.MIN_ACTIVATION_BALANCE, quorums[4] + 100),  # Above threshold
     ]
 
     for i, (builder_index, amount, weight) in enumerate(payments_data):
@@ -223,7 +222,7 @@ def test_process_builder_pending_payments_mixed_weights(spec, state):
     expected_processed = 0
     num_payments_added = min(len(payments_data), spec.SLOTS_PER_EPOCH)
     for i in range(num_payments_added):
-        if payments_data[i][2] >= quorum:  # weight >= quorum
+        if payments_data[i][2] >= quorums[i]:  # weight >= quorum
             expected_processed += 1
     assert (
         len(state.builder_pending_withdrawals)

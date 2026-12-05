@@ -2,6 +2,7 @@ from eth_consensus_specs.test.context import (
     spec_state_test,
     with_gloas_and_later,
 )
+from eth_consensus_specs.test.helpers.builders import get_builder_payment_quorum
 from eth_consensus_specs.test.helpers.keys import (
     builder_pubkeys,
     get_request_pubkey,
@@ -190,7 +191,7 @@ def test_process_builder_exit_request__pending_payment(spec, state):
     # Add pending payment for this builder
     payment_amount = spec.MIN_ACTIVATION_BALANCE
     payment = spec.BuilderPendingPayment(
-        weight=spec.get_builder_payment_quorum_threshold(state) + 1,
+        weight=get_builder_payment_quorum(spec, state) + 1,
         withdrawal=spec.BuilderPendingWithdrawal(
             fee_recipient=spec.ExecutionAddress(b"\x60" * 20),
             amount=payment_amount,

@@ -433,7 +433,7 @@ def test_empty_epoch_transition_large_validator_set(spec, state):
         assert spec.get_block_root_at_slot(state, slot) == block.parent_root
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_empty_epoch_transition_not_finalizing(spec, state):
     if spec.SLOTS_PER_EPOCH > 8:

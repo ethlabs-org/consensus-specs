@@ -1,4 +1,9 @@
-from eth_consensus_specs.test.context import spec_state_test, with_phases, with_presets
+from eth_consensus_specs.test.context import (
+    spec_state_test,
+    with_config_overrides,
+    with_phases,
+    with_presets,
+)
 from eth_consensus_specs.test.helpers.attestations import (
     get_valid_attestation,
     run_attestation_processing,
@@ -6,7 +11,11 @@ from eth_consensus_specs.test.helpers.attestations import (
 )
 from eth_consensus_specs.test.helpers.block import apply_empty_block
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
-from eth_consensus_specs.test.helpers.state import next_slot, next_slots
+from eth_consensus_specs.test.helpers.state import (
+    next_slot,
+    next_slots,
+    transition_to_slot_via_block,
+)
 
 
 def run_grandparent_attestation(spec, state, block_available, other_available):
@@ -117,6 +126,7 @@ def committee_with_outsider(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_invalid_bit_outside_voting_committee(spec, state):
     committee, outsider = committee_with_outsider(spec, state)
     set_seats(spec, state, [outsider])
@@ -132,6 +142,7 @@ def test_invalid_bit_outside_voting_committee(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_flags_follow_duties(spec, state):
     """
     A finality voter at a position other than a head vote position gets the
@@ -155,6 +166,7 @@ def test_flags_follow_duties(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_head_voter_holding_a_seat_gets_all_flags(spec, state):
     committee, _ = committee_with_outsider(spec, state)
     set_seats(spec, state, [committee[0]])
@@ -172,6 +184,7 @@ def test_head_voter_holding_a_seat_gets_all_flags(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_proposer_reward_scaled_by_duty_share(spec, state):
     committee, outsider = committee_with_outsider(spec, state)
     head_voter, finality_voter = committee[0], committee[1]
@@ -208,3 +221,35 @@ def test_proposer_reward_scaled_by_duty_share(spec, state):
         // spec.PROPOSER_WEIGHT
     )
     assert state.balances[proposer_index] == pre_balance + numerator // denominator
+
+
+@with_phases([PQ])
+@spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
+def test_builder_payment_weight_from_finality_voters_only(spec, state):
+    """
+    A same-slot vote adds the builder payment weight of its finality voters,
+    but not that of head voters without a seat.
+    """
+    transition_to_slot_via_block(spec, state, 2)
+    committee = spec.get_beacon_committee(state, 0, 0)
+    head_voter, finality_voter = committee[0], committee[1]
+    set_seats(spec, state, [finality_voter])
+    attestation = get_valid_attestation(spec, state, slot=0, index=0, payload_index=0, signed=True)
+    assert spec.is_attestation_same_slot(state, attestation.data)
+    assert spec.get_attesting_indices(state, attestation) == {head_voter, finality_voter}
+    payment_index = spec.SLOTS_PER_EPOCH
+    state.builder_pending_payments[payment_index] = spec.BuilderPendingPayment(
+        weight=spec.Gwei(0),
+        withdrawal=spec.BuilderPendingWithdrawal(
+            fee_recipient=spec.ExecutionAddress(),
+            amount=spec.Gwei(10**9),
+            builder_index=0,
+        ),
+    )
+
+    yield from run_attestation_processing(spec, state, attestation)
+
+    assert state.builder_pending_payments[payment_index].weight == (
+        state.validators[finality_voter].effective_balance
+    )

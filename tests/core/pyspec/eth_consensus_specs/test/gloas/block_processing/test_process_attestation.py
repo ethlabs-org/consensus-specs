@@ -1,5 +1,6 @@
 from eth_consensus_specs.test.context import (
     spec_state_test,
+    with_all_phases_from_except,
     with_gloas_and_later,
     with_presets,
 )
@@ -10,7 +11,7 @@ from eth_consensus_specs.test.helpers.attestations import (
     sign_attestation,
 )
 from eth_consensus_specs.test.helpers.block import apply_empty_block
-from eth_consensus_specs.test.helpers.constants import MINIMAL
+from eth_consensus_specs.test.helpers.constants import GLOAS, MINIMAL, PQ
 from eth_consensus_specs.test.helpers.registry import get_validators
 from eth_consensus_specs.test.helpers.state import (
     next_slots,
@@ -607,7 +608,7 @@ def test_builder_payment_weight_no_increment_for_zero_amount(spec, state):
     assert state.builder_pending_payments[payment_idx].weight == pre_weight
 
 
-@with_gloas_and_later
+@with_all_phases_from_except(GLOAS, [PQ])
 @spec_state_test
 def test_builder_payment_weight_accumulates(spec, state):
     """

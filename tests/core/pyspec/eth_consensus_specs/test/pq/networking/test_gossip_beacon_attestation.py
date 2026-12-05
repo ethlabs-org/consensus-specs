@@ -1,4 +1,4 @@
-from eth_consensus_specs.test.context import spec_state_test, with_phases
+from eth_consensus_specs.test.context import spec_state_test, with_config_overrides, with_phases
 from eth_consensus_specs.test.helpers.attestations import (
     get_valid_attestation,
     to_single_attestation,
@@ -71,6 +71,7 @@ def run_single_attestation_from(spec, state, position, holder_position):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_gossip_beacon_attestation__reject_outside_voting_committee(spec, state):
     result, reason = yield from run_single_attestation_from(spec, state, 1, 2)
     assert result == "reject"
@@ -79,6 +80,7 @@ def test_gossip_beacon_attestation__reject_outside_voting_committee(spec, state)
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_gossip_beacon_attestation__valid_finality_voter(spec, state):
     result, _ = yield from run_single_attestation_from(spec, state, 1, 1)
     assert result == "valid"
@@ -86,6 +88,7 @@ def test_gossip_beacon_attestation__valid_finality_voter(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_gossip_beacon_attestation__valid_head_voter(spec, state):
     result, _ = yield from run_single_attestation_from(spec, state, 0, 2)
     assert result == "valid"

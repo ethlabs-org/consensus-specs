@@ -649,6 +649,10 @@ of the last `DYNASTY_QUORUM_COUNT` dynasties at the epoch. A block that includes
 the attestation of any other member is invalid. The voting committees of the
 next epoch are known one epoch ahead, with the committees themselves.
 
+An aggregator is drawn from the whole committee, so it may not be in the voting
+committee. It still subscribes to the committee's subnet and aggregates the
+attestations of the voting committee, but publishes no `SingleAttestation`.
+
 #### Construct attestation
 
 ##### Signature

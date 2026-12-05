@@ -29,6 +29,11 @@ Only head voters vote in fork choice, so an attestation updates the latest
 messages of its attesters at a head vote position only, and committee fractions
 are measured against the head voters of a slot.
 
+*Note*: The [fast confirmation rule](../../phase0/fast-confirmation.md) is not
+adapted. Its committee weights count whole committees and its FFG estimates read
+latest messages, which hold only head votes, so it must not be used with this
+upgrade.
+
 ## Handlers
 
 ### Modified `on_block`

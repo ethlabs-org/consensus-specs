@@ -1,9 +1,10 @@
-from eth_consensus_specs.test.context import spec_state_test, with_phases
+from eth_consensus_specs.test.context import spec_state_test, with_config_overrides, with_phases
 from eth_consensus_specs.test.helpers.constants import PQ
 
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_committee_fraction_counts_head_voters(spec, state):
     total = int(spec.get_total_active_balance(state))
     committee_weight = total // (
@@ -14,6 +15,7 @@ def test_committee_fraction_counts_head_voters(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_head_voters_are_every_divisor_th_member(spec, state):
     epoch = spec.get_current_epoch(state)
     expected = set()
@@ -31,6 +33,7 @@ def test_head_voters_are_every_divisor_th_member(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_voting_committee_is_head_voters_and_seat_holders(spec, state):
     epoch = spec.get_current_epoch(state)
     holders = set(spec.get_finality_voter_indices(state, epoch))
@@ -47,27 +50,39 @@ def test_voting_committee_is_head_voters_and_seat_holders(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_builder_payment_quorum_of_voting_committee(spec, state):
+def test_builder_payment_quorum_of_finality_voters(spec, state):
     slot = state.slot
     epoch = spec.get_current_epoch(state)
-    voting_balance = sum(
+    voters = spec.get_finality_voter_indices(state, epoch)
+    voter_balance = sum(
         int(state.validators[member].effective_balance)
         for index in range(spec.get_committee_count_per_slot(state, epoch))
-        for member in spec.get_voting_committee(state, slot, spec.CommitteeIndex(index))
+        for member in spec.get_beacon_committee(state, slot, spec.CommitteeIndex(index))
+        if member in voters
     )
     expected = (
-        voting_balance
+        voter_balance
         * spec.BUILDER_PAYMENT_THRESHOLD_NUMERATOR
         // spec.BUILDER_PAYMENT_THRESHOLD_DENOMINATOR
     )
     assert spec.get_builder_payment_quorum_threshold(state, slot) == expected
-    # Below the share of all active stake the threshold had before
-    assert expected < (
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_builder_payment_quorum_before_fork(spec, state):
+    """
+    A slot before the fork keeps the quorum of a slot's share of all active
+    stake, since its weight was counted over whole committees.
+    """
+    state.fork.epoch = spec.get_current_epoch(state) + 1
+    expected = (
         int(spec.get_total_active_balance(state))
         // int(spec.SLOTS_PER_EPOCH)
         * spec.BUILDER_PAYMENT_THRESHOLD_NUMERATOR
         // spec.BUILDER_PAYMENT_THRESHOLD_DENOMINATOR
     )
+    assert spec.get_builder_payment_quorum_threshold(state, state.slot) == expected
 
 
 @with_phases([PQ])
