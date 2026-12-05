@@ -388,12 +388,12 @@ def validate_beacon_block_gossip(
     if bid.parent_block_root != block.parent_root:
         raise GossipReject("bid's parent does not equal block's parent")
 
-    # [Modified in EIP8453]
-    # [REJECT] The block is proposed by a valid proposer for the slot
+    # [REJECT] The block is proposed by the expected proposer for the slot
     pre_state = store.block_states[block.parent_root].copy()
     process_slots(pre_state, block.slot)
-    if not is_valid_proposer_index(pre_state, block.proposer_index):
-        raise GossipReject("block proposer_index is not a valid proposer")
+    expected_proposer = get_beacon_proposer_index(pre_state)
+    if block.proposer_index != expected_proposer:
+        raise GossipReject("block proposer_index does not match expected proposer")
 
     # [REJECT] If the parent is not full, the bid builds on the parent's execution head
     if not is_parent_node_full(store, block):
@@ -859,17 +859,9 @@ def validate_proposer_preferences_gossip(
     if state.slot < lookahead_start_slot:
         process_slots(state, lookahead_start_slot)
 
-    # [Modified in EIP8453]
-    # [REJECT] The validator is the clock-due or the finalized-snapshot proposer for the slot
-    # (the finalized-snapshot proposer is read at the lookahead start, so rarely an
-    # elected proposer's preferences are rejected and its slot gets no bid)
+    # [REJECT] The validator is the proposer for the given slot in the proposer lookahead
     lookahead_index = preferences.proposal_slot - lookahead_start_slot
-    finalized_epoch = compute_epoch_at_slot(state.finalized_slot)
-    valid_proposer_indices = (
-        state.proposer_lookahead[lookahead_index],
-        get_snapshot_proposer_index(state, preferences.proposal_slot, finalized_epoch),
-    )
-    if preferences.validator_index not in valid_proposer_indices:
+    if state.proposer_lookahead[lookahead_index] != preferences.validator_index:
         raise GossipReject("validator is not the proposer for the given slot")
 
     # [REJECT] The signature is valid

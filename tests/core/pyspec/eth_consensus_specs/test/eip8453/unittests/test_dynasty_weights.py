@@ -373,3 +373,47 @@ def test_counting_validators_stay_accountable(spec, state, monkeypatch, seed):
     assert len(state.pending_consolidations) > 0
     entrants = state.validators[original_count:]
     assert any(validator.activation_epoch < spec.FAR_FUTURE_EPOCH for validator in entrants)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_lookahead_proposers_have_not_exited(spec, state, seed):
+    """
+    Random exits, epochs and dynasty switches. The proposer lookahead can name a
+    validator that was released since, drawn from a snapshot that no longer
+    selects. Every validator it names is still active in the epoch of its slot.
+    """
+    rng = Random(seed)
+    epoch = spec.get_current_epoch(state)
+    state.proposer_lookahead = spec.ProposerLookahead(
+        data=list(spec.get_beacon_proposer_indices(state, epoch))
+        + list(spec.get_beacon_proposer_indices(state, epoch + 1))
+    )
+    released_proposer_count = 0
+    for _ in range(600):
+        action = rng.choice(["exit", "epoch", "dynasty", "dynasty"])
+        candidates = [
+            index
+            for index, validator in enumerate(state.validators)
+            if validator.exit_epoch == spec.FAR_FUTURE_EPOCH
+        ]
+        if action == "exit" and len(candidates) > 8:
+            index = rng.choice(candidates)
+            spec.process_withdrawal_request(
+                state, withdrawal_request(spec, state, index, spec.FULL_EXIT_REQUEST_AMOUNT)
+            )
+        elif action == "epoch":
+            spec.process_proposer_lookahead(state)
+            next_epoch(spec, state)
+        elif action == "dynasty":
+            spec.advance_dynasty(state)
+
+        epoch = spec.get_current_epoch(state)
+        for offset, index in enumerate(state.proposer_lookahead):
+            validator = state.validators[index]
+            slot_epoch = spec.Epoch(epoch + offset // int(spec.SLOTS_PER_EPOCH))
+            assert spec.is_active_validator(validator, slot_epoch)
+            if validator.exit_epoch < spec.EXIT_QUEUED_EPOCH:
+                released_proposer_count += 1
+
+    # The run reached lookaheads that name a released validator
+    assert released_proposer_count > 0

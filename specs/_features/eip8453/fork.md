@@ -50,6 +50,12 @@ one use the eligible weights at the fork and the completed pre-fork RANDAO mix
 that mix. Their snapshot numbers distinguish their draws. The third entry
 captures its first snapshot on entry to the last dynasty of the first cycle.
 
+Proposers are drawn from the bootstrap snapshot from the upgrade epoch on, and
+through the first cycle, whose two active snapshots are both copies of it.
+Chains that fork before the upgrade each capture their own bootstrap snapshot
+and so name their own proposers. Once a block after the upgrade is finalized,
+one of these chains remains.
+
 The weights of the previous, current and next dynasty all start as the weights
 captured at the fork, which count as captured on entry to dynasty zero. The
 bootstrap snapshots copy them. They hold the active, unslashed validators that

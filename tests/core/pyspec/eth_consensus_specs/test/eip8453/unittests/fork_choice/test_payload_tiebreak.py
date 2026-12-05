@@ -64,8 +64,6 @@ def make_store(spec):
     )
     f_root = add_block(spec, store, "F", None, 0)
     store.finalized_checkpoint = store.justified_checkpoint = spec.HeightCheckpoint(root=f_root)
-    # Validator 0, the proposer of every synthetic block, is every slot's elected proposer
-    store.block_states[f_root].ac_snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=[1]))
     store.latest_confirmed = spec.ForkChoiceNode(
         root=f_root, payload_status=spec.PAYLOAD_STATUS_PENDING
     )

@@ -220,9 +220,9 @@ All validator responsibilities remain unchanged other than those noted below.
 
 A validator proposes in a slot only if it is the slot's
 [elected proposer](./fork-choice/available-chain.md#new-get_elected_proposer_index),
-`get_elected_proposer_index(store, slot)`, computed at the start of the slot.
-While a due snapshot waits for finality, a block may also be valid for another
-validator, which honest validators do not sign.
+`get_elected_proposer_index(store, slot)`, computed at the start of the slot. It
+is the proposer of the slot on the parent that the AC proposal procedure returns
+at the same time, so the block is valid on that parent.
 
 #### Preparing for a `BeaconBlock`
 
