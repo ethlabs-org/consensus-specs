@@ -919,10 +919,12 @@ store.
 
 A chain fixes the proposer of a slot when it fills its proposer lookahead, at
 the end of the epoch two before the slot's. Nodes whose proposal heads share
-that fill elect the same validator. Every block in the FG frame is in the
-dynasty of the node's finalized block or the next one, and the chains of the
-frame hold the same snapshots for the draws. So over the frame a slot has at
-most two valid proposers, and one in all but one slot of an epoch.
+that fill elect the same validator. While no chain of the FG frame has finalized
+a block past the node's finalized block, every block in the frame is in the
+dynasty of that block or the next one, and the chains of the frame hold the same
+snapshots for the draws. Over the frame a slot then has at most two valid
+proposers, and one in all but one slot of an epoch. Each further dynasty between
+two chains moves one more slot.
 
 The election is a function of the store, and nothing is kept per slot. A change
 to the store moves it only by moving the proposal head across a fork older than

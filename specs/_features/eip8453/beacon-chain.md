@@ -1901,7 +1901,9 @@ The ring holds snapshot `n` at index `n % 3`. During cycle `c`, snapshots `c`
 and `c + 1` select seats and proposers. In the first dynasty of a cycle, seats
 of slots in the previous dynasty still come from snapshot `c - 1`. In the last
 dynasty of a cycle, snapshot `c + 2`, captured on entry to it, selects nothing
-yet and is listed because it selects from the rollover on. In the other
+yet and is listed because it selects from the rollover on. With the capture on
+entry to the last dynasty, the weights of the current dynasty already cover it;
+the entry would matter if the capture came earlier in the cycle. In the other
 dynasties the third entry selects nothing. Each cycle has at least two
 dynasties, so the two cases never coincide.
 
