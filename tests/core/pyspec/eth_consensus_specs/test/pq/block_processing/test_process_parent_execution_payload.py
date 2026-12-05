@@ -200,3 +200,102 @@ def test_invalid_too_many_voluntary_exit_requests(spec, state):
     )
 
     yield from run_parent_execution_payload_processing(spec, state, requests, valid=False)
+
+
+# How a full post-fork parent's PQ registration request lists are treated.
+# "accept" is the behaviour of the spec (and of upstream pq 0ee8a0e2f): the
+# lists are bounded by their limits but neither required empty nor applied.
+# "reject" is the alternative under discussion: nonempty lists are invalid
+# after the fork. Only the selected expectation is checked.
+POST_FORK_REGISTRATION_POLICY = "accept"
+
+
+def post_fork_registration_requests(spec, validator_count, builder_count):
+    """
+    Execution requests of a full post-fork parent that carry ``validator_count``
+    validator and ``builder_count`` builder PQ registration requests.
+    """
+    validator_request = spec.ValidatorPQRegistrationRequest(
+        source_address=spec.ExecutionAddress(b"\x11" * 20),
+        validator_pubkey=spec.BLSPubkey(b"\x22" * 48),
+        pq_data=spec.Bytes64(b"\x33" * 64),
+    )
+    builder_request = spec.BuilderPQRegistrationRequest(
+        source_address=spec.ExecutionAddress(b"\x44" * 20),
+        builder_pubkey=spec.BLSPubkey(b"\x55" * 48),
+        pq_data=spec.Bytes32(b"\x66" * 32),
+    )
+    return spec.ExecutionRequests(
+        validator_pq_registrations=spec.ValidatorPQRegistrationRequests(
+            data=[validator_request] * validator_count
+        ),
+        builder_pq_registrations=spec.BuilderPQRegistrationRequests(
+            data=[builder_request] * builder_count
+        ),
+    )
+
+
+def run_post_fork_registration_lists(spec, state, validator_count, builder_count):
+    """
+    Process a full post-fork parent whose lists are within their limits, and
+    check the selected policy.
+    """
+    assert (
+        spec.compute_epoch_at_slot(state.latest_execution_payload_bid.slot)
+        >= spec.config.PQ_FORK_EPOCH
+    )
+    assert 0 < validator_count <= spec.MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD
+    assert 0 < builder_count <= spec.MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD
+    requests = post_fork_registration_requests(spec, validator_count, builder_count)
+    pre_validators = state.validators.copy()
+    pre_builders = state.builders.copy()
+    pre_validator_preregistrations = state.validator_preregistrations.copy()
+    pre_builder_preregistrations = state.builder_preregistrations.copy()
+
+    if POST_FORK_REGISTRATION_POLICY == "reject":
+        yield from run_parent_execution_payload_processing(spec, state, requests, valid=False)
+        return
+
+    yield from run_parent_execution_payload_processing(spec, state, requests)
+    # The registrations are not applied
+    assert state.validators == pre_validators
+    assert state.builders == pre_builders
+    assert state.validator_preregistrations == pre_validator_preregistrations
+    assert state.builder_preregistrations == pre_builder_preregistrations
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_post_fork_parent_pq_registration_lists(spec, state):
+    yield from run_post_fork_registration_lists(spec, state, 2, 3)
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_post_fork_parent_pq_registration_lists_at_limits(spec, state):
+    yield from run_post_fork_registration_lists(
+        spec,
+        state,
+        spec.MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD,
+        spec.MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD,
+    )
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_invalid_post_fork_parent_too_many_validator_pq_registrations(spec, state):
+    requests = post_fork_registration_requests(
+        spec, spec.MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD + 1, 1
+    )
+
+    yield from run_parent_execution_payload_processing(spec, state, requests, valid=False)
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_invalid_post_fork_parent_too_many_builder_pq_registrations(spec, state):
+    requests = post_fork_registration_requests(
+        spec, 1, spec.MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD + 1
+    )
+
+    yield from run_parent_execution_payload_processing(spec, state, requests, valid=False)
