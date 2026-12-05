@@ -71,18 +71,19 @@ def get_ac_frame(store: Store) -> ForkChoiceNode | None:
 
 ### New `get_ac_proposal`
 
-*Note*: At the start of a slot, selects the proposal head using received and
-resolved P2P votes from the previous slot, and every PTC vote of the previous
-slot that the node holds, with no binding and no cutoff. The head's payload
-status decides whether the block builds on its parent's payload. Returns the
-head, declarations and support bits. PTC votes are not declared. The proposal
-walk and its anchor use a temporary unlocked view; the node retains its original
-locks for voting. The receipt and resolution thresholds are infinite, so whether
-a vote is support depends only on its data and the store, not on when the vote
-or its block was received. If the head-vote declaration cap is exceeded, votes
-by pubkeys with seats under the dynasty of their slot, including their
-equivocation evidence, take priority. Within each priority group, declarations
-keep pool order.
+*Note*: At the start of a slot, selects the proposal head, see
+[`get_proposal_head`](./fork-choice/available-chain.md#new-get_proposal_head),
+using received and resolved P2P votes from the previous slot, and every PTC vote
+of the previous slot that the node holds, with no binding and no cutoff. The
+head's payload status decides whether the block builds on its parent's payload.
+Returns the head, declarations and support bits. PTC votes are not declared. The
+proposal walk and its anchor use a temporary unlocked view; the node retains its
+original locks for voting. The receipt and resolution thresholds are infinite,
+so whether a vote is support depends only on its data and the store, not on when
+the vote or its block was received. If the head-vote declaration cap is
+exceeded, votes by pubkeys with seats under the dynasty of their slot, including
+their equivocation evidence, take priority. Within each priority group,
+declarations keep pool order.
 
 See
 [the Lean proposal construction](https://github.com/ethlabs-org/verified-consensus/commit/43a5db7af687087aad91520567199df476404743)
@@ -97,7 +98,6 @@ def get_ac_proposal(
     current_slot = get_current_slot(store)
     assert current_slot > GENESIS_SLOT
 
-    fg_frame = get_fg_frame(store)
     # Build the view from P2P votes only
     votes, support_votes = get_head_votes_by_cutoff(
         store,
@@ -105,19 +105,9 @@ def get_ac_proposal(
         receipt_threshold_ms=INFINITE_TIME_MS,
         resolution_threshold_ms=INFINITE_TIME_MS,
     )
-    proposal_store = replace(store)
-    unlock(proposal_store, fg_frame, current_slot - 1, votes, support_votes)
-    head = get_head_in_tree(
-        store=proposal_store,
-        fg_frame=fg_frame,
-        viable_tree=get_viable_subtree(store, fg_frame, fg_frame.tree),
-        votes=votes,
-        support_votes=support_votes,
-        slot=current_slot - 1,
-        # [New in EIP8453]
-        full_bound_root=None,
-        ptc_cutoff_ms=INFINITE_TIME_MS,
-    )
+    # [Modified in EIP8453]
+    # The head that also elects the proposer of the slot
+    head = get_proposal_head(store, current_slot)
 
     # Convert a pending head to empty for proposal construction
     if head.payload_status == PAYLOAD_STATUS_PENDING:
@@ -249,15 +239,15 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
     if elapsed > get_head_vote_due_ms():
         return None
     fg_frame = get_fg_frame(store)
-    # [New in EIP8453]
-    # Only the elected proposer's blocks are proposals of this slot
-    fg_frame = replace(fg_frame, tree=get_elected_tree(store, fg_frame.tree, current_slot))
 
     if current_slot == GENESIS_SLOT:
         if elapsed < get_head_vote_due_ms():
             return None
         store.prepared_head_vote = (current_slot, fg_frame.finalized_node)
         return fg_frame.finalized_node
+    # [New in EIP8453]
+    # Only the elected proposer's blocks are proposals of this slot
+    fg_frame = replace(fg_frame, tree=get_elected_tree(store, fg_frame.tree, current_slot))
     votes, support_votes = get_merged_head_votes(store, fg_frame.tree, current_slot)
     head, locks = prepare_head_vote(store, fg_frame, votes, support_votes, current_slot)
     if store.blocks[head.root].slot != current_slot:

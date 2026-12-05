@@ -45,6 +45,7 @@
   - [New `is_eligible_for_head_walk`](#new-is_eligible_for_head_walk)
   - [New `get_head_in_tree`](#new-get_head_in_tree)
 - [Voter's merged view](#voters-merged-view)
+  - [New `get_proposal_head`](#new-get_proposal_head)
   - [New `get_elected_proposer_index`](#new-get_elected_proposer_index)
   - [New `get_elected_tree`](#new-get_elected_tree)
   - [New `get_slot_proposals`](#new-get_slot_proposals)
@@ -873,28 +874,81 @@ def get_head_in_tree(
 
 ## Voter's merged view
 
+### New `get_proposal_head`
+
+*Note*: The head that a proposer of `slot` builds on. The walk uses the received
+and resolved P2P votes of the previous slot and every PTC vote of that slot that
+the node holds, with no binding and no cutoff, in a temporary unlocked view. It
+leaves out the blocks of `slot` itself, which a proposer of `slot` cannot build
+on.
+
+```python
+def get_proposal_head(store: Store, slot: Slot) -> ForkChoiceNode:
+    assert slot > GENESIS_SLOT
+
+    fg_frame = get_fg_frame(store)
+    earlier_tree = [node for node in fg_frame.tree if store.blocks[node.root].slot < slot]
+    fg_frame = replace(fg_frame, tree=earlier_tree)
+    votes, support_votes = get_head_votes_by_cutoff(
+        store,
+        slot - 1,
+        receipt_threshold_ms=INFINITE_TIME_MS,
+        resolution_threshold_ms=INFINITE_TIME_MS,
+    )
+    proposal_store = replace(store)
+    unlock(proposal_store, fg_frame, slot - 1, votes, support_votes)
+    return get_head_in_tree(
+        store=proposal_store,
+        fg_frame=fg_frame,
+        viable_tree=get_viable_subtree(store, fg_frame, fg_frame.tree),
+        votes=votes,
+        support_votes=support_votes,
+        slot=slot - 1,
+        full_bound_root=None,
+        ptc_cutoff_ms=INFINITE_TIME_MS,
+    )
+```
+
 ### New `get_elected_proposer_index`
 
-*Note*: The node elects the proposer of `slot` from the state of its finalized
-block, with that block's epoch as the finality it knows. Every block in the FG
-frame descends from the finalized block, so the elected proposer is the same for
-every parent in the frame, and nodes that know the same finality elect the same
-validator. On a parent whose own finality the store has adopted, it is the
-clock-due or the finalized proposer of that parent, so its block is valid there.
+*Note*: The node elects the proposer of `slot` that its own head chain names:
+the proposer of `slot` on the block it would itself propose on. A validator that
+its own store elects is therefore the valid proposer on the parent that
+[`get_ac_proposal`](../fork-choice.md#new-get_ac_proposal) returns from the same
+store.
+
+A chain fixes the proposer of a slot when it fills its proposer lookahead, at
+the end of the epoch two before the slot's. Nodes whose proposal heads share
+that fill elect the same validator. Every block in the FG frame is in the
+dynasty of the node's finalized block or the next one, and the chains of the
+frame hold the same snapshots for the draws. So over the frame a slot has at
+most two valid proposers, and one in all but one slot of an epoch.
+
+The election is a function of the store, and nothing is kept per slot. A change
+to the store moves it only by moving the proposal head across a fork older than
+the proposer lookahead, and the election then follows the head. Clients may
+cache it until the store changes.
+
+When the head's lookahead ends before `slot`, only empty slots lie between the
+head and the epoch that fills the proposer of `slot`. Empty slots change neither
+the dynasty nor the active snapshots, so the draw under the head's state is the
+entry that the state would hold once advanced.
 
 ```python
 def get_elected_proposer_index(store: Store, slot: Slot) -> ValidatorIndex:
-    finalized_root = store.finalized_checkpoint.root
-    finalized_epoch = compute_epoch_at_slot(store.blocks[finalized_root].slot)
-    return get_snapshot_proposer_index(store.block_states[finalized_root], slot, finalized_epoch)
+    head = get_proposal_head(store, slot)
+    state = store.block_states[head.root]
+    lookahead_index = slot - compute_start_slot_at_epoch(get_current_epoch(state))
+    if lookahead_index < len(state.proposer_lookahead):
+        return state.proposer_lookahead[lookahead_index]
+    return compute_snapshot_proposer_index(get_proposer_snapshot(state, slot), slot)
 ```
 
 ### New `get_elected_tree`
 
-*Note*: Only blocks of the elected proposer count as proposals of `slot`. The
-other valid proposer of a slot whose snapshot waits for finality, and blocks
-from any other branch's schedule, are left out of the walk, the merged views and
-the voter subtree.
+*Note*: Only blocks of the elected proposer count as proposals of `slot`. A
+block of `slot` signed by the proposer of another chain of the frame is left out
+of the walk, the merged views and the voter subtree.
 
 ```python
 def get_elected_tree(

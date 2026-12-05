@@ -7,6 +7,7 @@ from typing import get_origin
 import pytest
 
 from eth_consensus_specs.test import context
+from eth_consensus_specs.test.eip8453.unittests.test_height_events import full_attestation
 from eth_consensus_specs.test.helpers.block import (
     build_empty_block,
     build_empty_block_for_next_slot,
@@ -14,6 +15,8 @@ from eth_consensus_specs.test.helpers.block import (
 )
 from eth_consensus_specs.test.helpers.genesis import create_genesis_state
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
+
+from .test_locks import patch_synthetic_seats, vote
 
 FORK_EPOCH = 1
 
@@ -187,3 +190,175 @@ def test_pre_fork_block_is_ignored_on_gossip(spec, anchor):
     signed.message.slot = spec.compute_start_slot_at_epoch(spec.Epoch(FORK_EPOCH)) - 1
     with pytest.raises(spec.GossipIgnore, match="before the eip8453 fork"):
         spec.validate_beacon_block_gossip(make_seen(spec), store, signed, store.time_ms)
+
+
+def test_upgrade_draws_proposers_from_the_bootstrap_snapshot(spec, fork):
+    _, signed_a, upgraded = fork
+    bootstrap = upgraded.ac_snapshots[0]
+    assert upgraded.ac_snapshots[1] == bootstrap
+    fork_slot = int(upgraded.slot)
+    # The upgrade epoch and the next, which PQ had filled from its own shuffling
+    assert list(upgraded.proposer_lookahead) == [
+        spec.compute_snapshot_proposer_index(bootstrap, spec.Slot(fork_slot + offset))
+        for offset in range(2 * int(spec.SLOTS_PER_EPOCH))
+    ]
+    # The first block after the upgrade is valid for the bootstrap proposer only
+    proposer = upgraded.proposer_lookahead[0]
+    block = build_empty_block(spec, upgraded, upgraded.slot)
+    block.parent_root = signed_a.message.hash_tree_root()
+    assert block.proposer_index == proposer
+    spec.process_block_header(upgraded.copy(), block)
+    block.proposer_index = spec.ValidatorIndex((int(proposer) + 1) % len(upgraded.validators))
+    with pytest.raises(AssertionError):
+        spec.process_block_header(upgraded.copy(), block)
+
+
+def build_voted_block(spec, state, slot, record=None, proposer_index=None):
+    """
+    Return a signed block at ``slot`` on ``state`` and its post-state, or
+    ``None`` as post-state if the block is invalid. With ``record``, the block
+    carries every validator's FG vote. With ``proposer_index``, that validator
+    signs it.
+    """
+    post = state.copy()
+    spec.process_slots(post, slot)
+    block = build_empty_block(spec, post, slot)
+    if proposer_index is not None:
+        block.proposer_index = proposer_index
+    if record is not None:
+        data = spec.get_finality_attestation_data(record, post.target_checkpoint, state)
+        block.body.attestations.append(full_attestation(spec, post, data))
+    signer_index = block.proposer_index
+    try:
+        spec.process_block(post, block)
+        block.state_root = post.hash_tree_root()
+    except AssertionError:
+        post = None
+    return sign_block(spec, state, block, proposer_index=signer_index), post
+
+
+def test_store_elects_the_proposer_of_its_proposal_head_on_real_blocks(spec, anchor, monkeypatch):
+    """
+    Real blocks through gossip validation and fork choice, from the anchor into
+    the second snapshot cycle, then two branches one dynasty apart. At every
+    slot the store elects the proposer whose block the chain accepts. On the two
+    branches it elects the proposer of the branch that its votes put the
+    proposal head on, each branch accepts its own proposer and no other, and a
+    block of the slot on the other branch is not a proposal.
+    """
+    if spec.AC_SNAPSHOT_CYCLE_LENGTH > 16:
+        pytest.skip("a cycle of the mainnet preset takes over five hundred blocks")
+    monkeypatch.setattr(spec.stark, "VerifyAggregates", lambda statements, proof: True)
+    patch_synthetic_seats(spec, monkeypatch)
+    store, anchor_block, state = anchor
+    record = spec.FinalitySigningRecord(targets={}, timeouts={}, finality_locks={}, rounds=set())
+    seen = make_seen(spec)
+    cycle_length = int(spec.AC_SNAPSHOT_CYCLE_LENGTH)
+    slots_per_epoch = int(spec.SLOTS_PER_EPOCH)
+
+    def deliver(signed):
+        spec.validate_beacon_block_gossip(seen, store, signed, store.time_ms)
+        spec.on_block(store, signed)
+
+    # One chain: every block carries the FG votes, so finality and dynasties advance
+    slot = int(anchor_block.slot)
+    while True:
+        slot += 1
+        assert slot < 40 * cycle_length
+        spec.on_tick(store, slot_time(spec, slot))
+        signed, post = build_voted_block(spec, state, slot, record)
+        # From the blocks of earlier slots, the store elects the proposer that the chain accepts
+        elected = spec.get_elected_proposer_index(store, spec.Slot(slot))
+        assert elected == signed.message.proposer_index
+        dynasty_position = int(state.dynasty) % cycle_length
+        if (
+            state.dynasty > cycle_length
+            and dynasty_position < slots_per_epoch
+            and post.dynasty > state.dynasty
+        ):
+            # Stop before the block that enters the next dynasty
+            fork_state, entering_block = state, signed
+            break
+        deliver(signed)
+        state = post
+    assert store.finalized_checkpoint.height > 0
+
+    # Branch "ahead" takes the entering block, branch "behind" a block without
+    # votes a slot later. Both go on without votes, so they stay one dynasty apart.
+    deliver(entering_block)
+    ahead = fork_state.copy()
+    spec.process_slots(ahead, spec.Slot(slot))
+    spec.process_block(ahead, entering_block.message)
+    behind = fork_state
+    tips = {}
+    last_slot = (slot // slots_per_epoch + 4) * slots_per_epoch
+    for branch_slot in range(slot + 1, last_slot):
+        spec.on_tick(store, slot_time(spec, branch_slot))
+        if branch_slot % 2 == 0:
+            signed, ahead = build_voted_block(spec, ahead, branch_slot)
+            tips["ahead"] = signed.message
+        else:
+            signed, behind = build_voted_block(spec, behind, branch_slot)
+            tips["behind"] = signed.message
+        deliver(signed)
+    assert ahead.dynasty == behind.dynasty + 1
+
+    # The slot whose proposer the entered dynasty moved, in an epoch that both
+    # branches filled after the fork
+    moved_slot = last_slot + dynasty_position
+    states = {}
+    for name, branch_state in (("ahead", ahead), ("behind", behind)):
+        states[name] = branch_state.copy()
+        spec.process_slots(states[name], spec.Slot(moved_slot))
+    proposers = {name: spec.get_beacon_proposer_index(states[name]) for name in states}
+    assert proposers["ahead"] != proposers["behind"]
+    for index in range(slots_per_epoch):
+        if index != dynasty_position:
+            ahead_proposer = states["ahead"].proposer_lookahead[index]
+            assert ahead_proposer == states["behind"].proposer_lookahead[index]
+
+    def empty_node(block):
+        return spec.ForkChoiceNode(
+            root=block.hash_tree_root(), payload_status=spec.PAYLOAD_STATUS_EMPTY
+        )
+
+    # The store elects the proposer of the branch that the previous slot's votes support
+    spec.on_tick(store, slot_time(spec, moved_slot - 1))
+    for name, validators in (("ahead", (0, 1, 2)), ("behind", (3, 4))):
+        for validator in validators:
+            vote(spec, store, empty_node(tips[name]), validator, slot=moved_slot - 1)
+    spec.on_tick(store, slot_time(spec, moved_slot))
+    proposal_head = spec.get_proposal_head(store, spec.Slot(moved_slot))
+    assert proposal_head.root == tips["ahead"].hash_tree_root()
+    assert spec.get_elected_proposer_index(store, spec.Slot(moved_slot)) == proposers["ahead"]
+
+    # Each branch accepts its own proposer at that slot, and not the other branch's
+    own_blocks = {}
+    for name, branch_state in (("ahead", ahead), ("behind", behind)):
+        other = "behind" if name == "ahead" else "ahead"
+        wrong, post = build_voted_block(
+            spec, branch_state, moved_slot, proposer_index=proposers[other]
+        )
+        assert post is None
+        with pytest.raises(spec.GossipReject, match="does not match expected proposer"):
+            spec.validate_beacon_block_gossip(make_seen(spec), store, wrong, store.time_ms)
+        with pytest.raises(AssertionError):
+            spec.on_block(store, wrong)
+        own_blocks[name], post = build_voted_block(spec, branch_state, moved_slot)
+        assert post is not None
+        assert own_blocks[name].message.proposer_index == proposers[name]
+        deliver(own_blocks[name])
+
+    # Both blocks are in the store. Only the elected proposer's is a proposal of the slot.
+    frame = spec.get_fg_frame(store)
+    elected_roots = {
+        node.root for node in spec.get_elected_tree(store, frame.tree, spec.Slot(moved_slot))
+    }
+    assert own_blocks["ahead"].message.hash_tree_root() in elected_roots
+    assert own_blocks["behind"].message.hash_tree_root() not in elected_roots
+    assert spec.get_ac_vote_head(store).root == own_blocks["ahead"].message.hash_tree_root()
+
+    # A node whose votes put its proposal head on the other branch elects that branch's proposer
+    for validator in (5, 6, 7):
+        vote(spec, store, empty_node(tips["behind"]), validator, slot=moved_slot - 1)
+    assert spec.get_elected_proposer_index(store, spec.Slot(moved_slot)) == proposers["behind"]

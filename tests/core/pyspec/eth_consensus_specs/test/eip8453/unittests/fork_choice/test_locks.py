@@ -75,8 +75,6 @@ def tree(spec, monkeypatch):
         blocks[root] = block
         states[root] = spec.BeaconState(slot=11)
         nodes[name] = spec.ForkChoiceNode(root=root, payload_status=spec.PAYLOAD_STATUS_EMPTY)
-    # Validator 0, the proposer of every synthetic block, is every slot's elected proposer
-    states[nodes["F"].root].ac_snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=[1]))
     finalized = spec.HeightCheckpoint(height=0, root=nodes["F"].root)
     store = spec.Store(
         time_ms=at_slot(spec, 11) + spec.get_support_cutoff_ms(),
@@ -704,6 +702,10 @@ def test_older_split_votes_for_proposal_on_empty(spec, tree, full_voters):
     # proposal on P's empty node, the head presented after the slot-2 votes.
     store.payloads[nodes["P"].root] = spec.ExecutionPayloadEnvelope()
     store.payload_receipt_times[nodes["P"].root] = spec.Uint64(0)
+    # The synthetic states sit at slot 11. This test votes in slot 3, so the
+    # proposer of slot 3 is read from states that precede it.
+    for state in store.block_states.values():
+        state.slot = spec.Slot(2)
     p_full = replace(nodes["P"], payload_status=spec.PAYLOAD_STATUS_FULL)
     p_empty = replace(nodes["P"], payload_status=spec.PAYLOAD_STATUS_EMPTY)
     for validator in range(4):
@@ -1404,24 +1406,162 @@ def test_queued_vote_preserves_authenticated_opening(spec, tree):
     assert (held.validator_index, held.secret) == (admitted.validator_index, admitted.secret)
 
 
+def name_slot_11_proposers(spec, store, nodes):
+    """
+    Make the two branches name different proposers for slot 11, as chains that
+    forked before the proposer lookahead was filled can: validator 1 on the
+    branch of A, validator 2 on the branch of B.
+    """
+    lookahead_index = 11 % spec.SLOTS_PER_EPOCH
+    for name in ("A", "A1"):
+        store.block_states[nodes[name].root].proposer_lookahead[lookahead_index] = 1
+    for name in ("B", "B1"):
+        store.block_states[nodes[name].root].proposer_lookahead[lookahead_index] = 2
+
+
 @pytest.mark.parametrize("proposer_index", [0, 1])
 def test_responsive_vote_accepts_only_elected_proposer(spec, tree, proposer_index):
     store, nodes = tree
     store.time_ms = at_slot(spec, 11)
-    # Validator 0 is elected. Validator 1 is the proposer that B1's own state expects.
+    # The node's head chain names validator 1 for slot 11, so the node elects validator 1
     for state in store.block_states.values():
         state.proposer_lookahead[11 % spec.SLOTS_PER_EPOCH] = 1
     proposal = store.blocks[nodes["B1"].root]
     proposal.slot = spec.Slot(11)
     proposal.proposer_index = proposer_index
     vote(spec, store, nodes["B"], 0)
-    if proposer_index == 0:
+    if proposer_index == 1:
         assert spec.get_ac_vote_head(store) == replace(
             nodes["B1"], payload_status=spec.PAYLOAD_STATUS_PENDING
         )
     else:
         # Not a proposal for this voter: the walk stops at B and the voter waits
         assert spec.get_ac_vote_head(store) is None
+
+
+@pytest.mark.parametrize("finalized", ["F", "P"])
+@pytest.mark.parametrize(("voted", "elected"), [("A", 1), ("B", 2)])
+def test_elected_proposer_is_the_one_the_proposal_head_names(spec, tree, voted, elected, finalized):
+    store, nodes = tree
+    store.time_ms = at_slot(spec, 11)
+    # The election does not depend on which common ancestor the store has finalized
+    store.finalized_checkpoint = spec.HeightCheckpoint(
+        height=0 if finalized == "F" else 1, root=nodes[finalized].root
+    )
+    store.justified_checkpoint = store.finalized_checkpoint
+    name_slot_11_proposers(spec, store, nodes)
+    # B1 is a block of slot 11, signed by the proposer that its own chain names
+    proposal = store.blocks[nodes["B1"].root]
+    proposal.slot = spec.Slot(11)
+    proposal.proposer_index = 2
+    vote(spec, store, nodes[voted], 0)
+    assert spec.get_proposal_head(store, spec.Slot(11)).root == nodes[voted].root
+    assert spec.get_elected_proposer_index(store, spec.Slot(11)) == elected
+    # A voter whose proposal head is on the other branch does not count B1 as a proposal
+    frame = spec.get_fg_frame(store)
+    elected_tree = spec.get_elected_tree(store, frame.tree, spec.Slot(11))
+    b1_pending = replace(nodes["B1"], payload_status=spec.PAYLOAD_STATUS_PENDING)
+    assert (b1_pending in elected_tree) == (voted == "B")
+
+    # A late vote of the previous slot that moves the proposal head moves the
+    # election with it, and the proposal is built on the head that elects
+    other = "B" if voted == "A" else "A"
+    for validator in (1, 2):
+        vote(spec, store, nodes[other], validator, seat_count=3)
+    assert spec.get_elected_proposer_index(store, spec.Slot(11)) == 3 - elected
+    head, _, _ = spec.get_ac_proposal(store)
+    assert head.root == nodes[other].root
+    lookahead_index = 11 % spec.SLOTS_PER_EPOCH
+    assert store.block_states[head.root].proposer_lookahead[lookahead_index] == 3 - elected
+
+
+def test_proposal_head_is_never_a_block_of_the_slot(spec, tree):
+    store, nodes = tree
+    store.time_ms = at_slot(spec, 11)
+    name_slot_11_proposers(spec, store, nodes)
+    for validator in range(3):
+        vote(spec, store, nodes["B1"], validator, seat_count=3)
+    assert spec.get_proposal_head(store, spec.Slot(11)).root == nodes["B1"].root
+    # B1 becomes a block of slot 11, which votes of slot 10 name. A proposer of
+    # slot 11 cannot build on it, and its own proposer does not enter the election.
+    store.blocks[nodes["B1"].root].slot = spec.Slot(11)
+    store.blocks[nodes["B1"].root].proposer_index = 7
+    proposal_head = spec.get_proposal_head(store, spec.Slot(11))
+    assert store.blocks[proposal_head.root].slot < 11
+    head, _, _ = spec.get_ac_proposal(store)
+    assert head.root == proposal_head.root
+    lookahead_index = 11 % spec.SLOTS_PER_EPOCH
+    elected = store.block_states[head.root].proposer_lookahead[lookahead_index]
+    assert spec.get_elected_proposer_index(store, spec.Slot(11)) == elected != 7
+
+
+def test_election_follows_finality_onto_the_other_branch(spec, tree):
+    store, nodes = tree
+    store.time_ms = at_slot(spec, 11)
+    name_slot_11_proposers(spec, store, nodes)
+    proposal = store.blocks[nodes["B1"].root]
+    proposal.slot = spec.Slot(11)
+    proposal.proposer_index = 2
+    vote(spec, store, nodes["A"], 0)
+    assert spec.get_elected_proposer_index(store, spec.Slot(11)) == 1
+    frame = spec.get_fg_frame(store)
+    b1_pending = replace(nodes["B1"], payload_status=spec.PAYLOAD_STATUS_PENDING)
+    assert b1_pending not in spec.get_elected_tree(store, frame.tree, spec.Slot(11))
+    # During the slot, finality moves onto the other branch. Its proposal counts
+    # from then on.
+    store.finalized_checkpoint = spec.HeightCheckpoint(height=1, root=nodes["B"].root)
+    store.justified_checkpoint = store.finalized_checkpoint
+    assert spec.get_elected_proposer_index(store, spec.Slot(11)) == 2
+    frame = spec.get_fg_frame(store)
+    assert b1_pending in spec.get_elected_tree(store, frame.tree, spec.Slot(11))
+
+
+def test_election_at_slot_start_reads_every_queued_vote(spec, tree):
+    store, nodes = tree
+    name_slot_11_proposers(spec, store, nodes)
+    # The node got no tick in slot 10, so its votes of slot 10 are still queued
+    # at the start of slot 11. The first of them alone puts the head on A.
+    store.time_ms = at_slot(spec, 9)
+    vote(spec, store, nodes["A"], 0, slot=10)
+    for validator in (1, 2):
+        vote(spec, store, nodes["B"], validator, slot=10, seat_count=3)
+    store.pending_head_votes = list(store.head_votes.pop(10))
+    spec.on_tick(store, at_slot(spec, 11))
+    assert not store.pending_head_votes
+    assert spec.get_elected_proposer_index(store, spec.Slot(11)) == 2
+
+
+def test_election_past_the_lookahead_is_the_draw_under_the_head_state(spec, tree):
+    store, _ = tree
+    slot = spec.Slot(5 * spec.SLOTS_PER_EPOCH + 3)
+    store.time_ms = at_slot(spec, slot)
+    head = spec.get_proposal_head(store, slot)
+    state = store.block_states[head.root]
+    # The head's state is at slot 11, and its lookahead ends before the slot
+    assert slot >= state.slot + len(state.proposer_lookahead)
+    weights = [0] * 8
+    weights[5] = 1
+    state.ac_snapshots[0] = spec.ACSnapshot(weights=spec.ACWeights(data=weights))
+    assert spec.get_elected_proposer_index(store, slot) == 5
+    # Empty slots up to the slot give the same proposer
+    advanced = state.copy()
+    advanced.slot = spec.compute_start_slot_at_epoch(spec.compute_epoch_at_slot(slot))
+    assert spec.get_beacon_proposer_indices(advanced, spec.get_current_epoch(advanced))[3] == 5
+
+
+def test_proposal_is_built_on_the_head_that_elects(spec, tree):
+    store, nodes = tree
+    store.time_ms = at_slot(spec, 11)
+    vote(spec, store, nodes["B"], 0)
+    # A lock that only the proposal's unlocked view moves
+    store.locks = {lock(spec, nodes["A1"], slot=9, expiry=13)}
+    for validator in range(1, 1 + int(spec.HEAD_VOTE_UNLOCK_THRESHOLD)):
+        vote(spec, store, nodes["B1"], validator)
+    head, _, _ = spec.get_ac_proposal(store)
+    assert head.root == spec.get_proposal_head(store, spec.Slot(11)).root == nodes["B1"].root
+    lookahead_index = 11 % spec.SLOTS_PER_EPOCH
+    store.block_states[nodes["B1"].root].proposer_lookahead[lookahead_index] = 2
+    assert spec.get_elected_proposer_index(store, spec.Slot(11)) == 2
 
 
 def test_unknown_head_vote_counts_as_participation_until_its_block_arrives(spec, tree):

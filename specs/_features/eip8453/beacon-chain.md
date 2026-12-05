@@ -109,13 +109,10 @@
     - [New `get_fg_duty_positions`](#new-get_fg_duty_positions)
     - [New `get_aggregate_participants`](#new-get_aggregate_participants)
     - [New `is_last_ac_snapshot_dynasty`](#new-is_last_ac_snapshot_dynasty)
-    - [New `get_proposer_snapshot_number`](#new-get_proposer_snapshot_number)
     - [New `get_selecting_ac_snapshot_numbers`](#new-get_selecting_ac_snapshot_numbers)
     - [New `compute_snapshot_proposer_index`](#new-compute_snapshot_proposer_index)
-    - [New `get_snapshot_proposer_index`](#new-get_snapshot_proposer_index)
-    - [New `is_valid_proposer_index`](#new-is_valid_proposer_index)
+    - [New `get_proposer_snapshot`](#new-get_proposer_snapshot)
     - [Modified `get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices)
-    - [Modified `get_beacon_proposer_index`](#modified-get_beacon_proposer_index)
     - [New `compute_snapshot_seat_count`](#new-compute_snapshot_seat_count)
     - [New `compute_ac_seat_count`](#new-compute_ac_seat_count)
     - [New `compute_ptc_seat_count`](#new-compute_ptc_seat_count)
@@ -150,7 +147,6 @@
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
   - [Block processing](#block-processing)
     - [Modified `process_block`](#modified-process_block)
-    - [Modified `process_block_header`](#modified-process_block_header)
     - [Operations](#operations)
       - [Modified `process_operations`](#modified-process_operations)
       - [Modified `process_stark`](#modified-process_stark)
@@ -204,11 +200,12 @@ AC draws fresh balance-proportional seats every slot from two frozen balance
 snapshots. Each new dynasty switches `HEAD_VOTE_SEATS_PER_DYNASTY` seat indices
 to the newer snapshot. Its committees start `DYNASTY_START_DELAY` slots after
 the block that enters it, so every slot has one dynasty and nodes hold that
-block before the slot. A block declares the previous slot's votes that its
-proposer holds, with one support bit per declaration. Fork choice merges those
-declarations with signed votes. For epoch settlement of pending builder
-payments, blocks also carry head vote aggregates with a credential for each
-distinct voter.
+block before the slot. Proposers are drawn from the same two snapshots, and each
+new dynasty moves the proposer of one slot of every epoch to the newer snapshot.
+A block declares the previous slot's votes that its proposer holds, with one
+support bit per declaration. Fork choice merges those declarations with signed
+votes. For epoch settlement of pending builder payments, blocks also carry head
+vote aggregates with a credential for each distinct voter.
 
 Validators cast FG attestations in rounds of `SLOTS_PER_ROUND` slots. Each
 validator sits on the attestation committee given by its index modulo
@@ -510,14 +507,13 @@ to `4 + 4 + 2 * (24 + 3) = 62`. PQ has no sync committee duties.
 
 ### Misc
 
-| Name                      | Value               |
-| ------------------------- | ------------------- |
-| `GENESIS_ROUND`           | `Round(0)`          |
-| `TIMEOUT_DELAY_SLOTS`     | `SLOTS_PER_ROUND`   |
-| `FG_REWARD_WINDOW`        | `Slot(16)`          |
-| `PROPOSER_SNAPSHOT_DELAY` | `Epoch(2**3)` (= 8) |
-| `DYNASTY_START_DELAY`     | `SLOTS_PER_ROUND`   |
-| `EXIT_QUEUED_EPOCH`       | `Epoch(2**64 - 2)`  |
+| Name                  | Value              |
+| --------------------- | ------------------ |
+| `GENESIS_ROUND`       | `Round(0)`         |
+| `TIMEOUT_DELAY_SLOTS` | `SLOTS_PER_ROUND`  |
+| `FG_REWARD_WINDOW`    | `Slot(16)`         |
+| `DYNASTY_START_DELAY` | `SLOTS_PER_ROUND`  |
+| `EXIT_QUEUED_EPOCH`   | `Epoch(2**64 - 2)` |
 
 `EXIT_QUEUED_EPOCH` is the exit epoch of a validator whose full departure is
 queued and not yet released. It is below `FAR_FUTURE_EPOCH`, so every check that
@@ -600,7 +596,9 @@ must be a positive divisor of `HEAD_VOTE_COMMITTEE_SIZE` and must not exceed
 `HEAD_VOTE_COMMITTEE_SIZE // 2`. Each snapshot cycle therefore has at least two
 dynasties. Presets must set `PTC_SIZE` to a power of two and a multiple of
 `AC_SNAPSHOT_CYCLE_LENGTH`, so each dynasty replaces the same positive number of
-PTC seat indices.
+PTC seat indices. Presets must set `AC_SNAPSHOT_CYCLE_LENGTH` to at least
+`SLOTS_PER_EPOCH`, so each dynasty moves the proposer of at most one slot of an
+epoch to the newer snapshot.
 
 Two nodes that weigh a slot under adjacent dynasties draw the seat indices that
 the later dynasty switched from different snapshots, and so count two lotteries
@@ -1897,51 +1895,26 @@ def is_last_ac_snapshot_dynasty(dynasty: Dynasty) -> bool:
     return dynasty % AC_SNAPSHOT_CYCLE_LENGTH == AC_SNAPSHOT_CYCLE_LENGTH - 1
 ```
 
-#### New `get_proposer_snapshot_number`
-
-Proposers are drawn from one sealed AC snapshot at a time. A snapshot starts
-selecting proposers `PROPOSER_SNAPSHOT_DELAY` epochs after its seed epoch, once
-a finalized slot after its seed epoch is known, and selects them until the next
-snapshot starts. A snapshot whose seal is final was captured by an ancestor of
-the finalized block, so every branch that descends from that block holds the
-same snapshot. Passing `FAR_FUTURE_EPOCH` as `finalized_epoch` gives the
-snapshot that is due by the clock alone. Until the newer snapshot of the cycle
-qualifies, the older one selects; after the upgrade, both are the bootstrap
-snapshot.
-
-```python
-def get_proposer_snapshot_number(
-    state: BeaconState, epoch: Epoch, finalized_epoch: Epoch
-) -> Uint64:
-    cycle = Uint64(state.dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
-    snapshot_numbers = [cycle + 1]
-    if is_last_ac_snapshot_dynasty(state.dynasty):
-        # Captured on entry to the last dynasty of the cycle
-        snapshot_numbers = [cycle + 2, cycle + 1]
-    for snapshot_number in snapshot_numbers:
-        snapshot = state.ac_snapshots[snapshot_number % len(state.ac_snapshots)]
-        if (
-            finalized_epoch > snapshot.seed_epoch
-            and epoch >= snapshot.seed_epoch + PROPOSER_SNAPSHOT_DELAY
-        ):
-            return snapshot_number
-    return cycle
-```
-
 #### New `get_selecting_ac_snapshot_numbers`
 
 The ring holds snapshot `n` at index `n % 3`. During cycle `c`, snapshots `c`
 and `c + 1` select seats and proposers. In the first dynasty of a cycle, seats
 of slots in the previous dynasty still come from snapshot `c - 1`. In the last
-dynasty of a cycle, snapshot `c + 2`, captured on entry to it, can select
-proposers. In the other dynasties the third entry selects nothing. Each cycle
-has at least two dynasties, so the two cases never coincide.
+dynasty of a cycle, snapshot `c + 2`, captured on entry to it, selects nothing
+yet and is listed because it selects from the rollover on. In the other
+dynasties the third entry selects nothing. Each cycle has at least two
+dynasties, so the two cases never coincide.
+
+The proposer lookahead can hold a proposer drawn from a snapshot that has since
+left this list. It still proposes before it can exit, since a released validator
+exits after the epochs that the lookahead holds, see
+[`process_departure_releases`](#new-process_departure_releases).
 
 ```python
 def get_selecting_ac_snapshot_numbers(state: BeaconState) -> Sequence[Uint64]:
     """
-    Return the numbers of the AC snapshots that can still select seats or
-    proposers on this chain.
+    Return the numbers of the AC snapshots that select seats or proposers on
+    this chain, now or from the next rollover on.
     """
     cycle = Uint64(state.dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
     snapshot_numbers = [cycle, cycle + 1]
@@ -1958,9 +1931,10 @@ The proposer of a slot is drawn in proportion to the snapshot's frozen weights,
 with the snapshot's seed. The draw does not use the snapshot number, so the two
 bootstrap copies draw the same proposer. Clients may cache the cumulative
 weights of each snapshot and search them. A validator slashed after capture can
-still be drawn, and its slot is then empty. A validator that exited after
-capture can still be drawn and propose. A snapshot's whole schedule is public
-from its seal, at least `PROPOSER_SNAPSHOT_DELAY` epochs before it is used.
+still be drawn, and its slot is then empty. A snapshot's draws are public from
+its seal. The snapshot becomes active only after a finalized block follows the
+seal, and a proposer is drawn into the lookahead at least an epoch before its
+slot.
 
 ```python
 def compute_snapshot_proposer_index(snapshot: ACSnapshot, slot: Slot) -> ValidatorIndex:
@@ -1983,60 +1957,53 @@ def compute_snapshot_proposer_index(snapshot: ACSnapshot, slot: Slot) -> Validat
     return ValidatorIndex(index)
 ```
 
-#### New `get_snapshot_proposer_index`
+#### New `get_proposer_snapshot`
+
+Proposers are drawn from the two active AC snapshots, which also select seats:
+for dynasty `d` and cycle length `C`, the snapshots numbered `d // C` and
+`d // C + 1`. A slot uses the newer snapshot if its position in its epoch is
+below `d % C`, and the older snapshot otherwise. Each new dynasty therefore
+moves one slot of every epoch to the newer snapshot, until every slot uses it.
+Two states one dynasty apart name different snapshots for at most one slot of an
+epoch, also across a rollover. After the upgrade, both active snapshots are the
+bootstrap snapshot.
+
+A chain activates a snapshot only after it has finalized a block from after the
+snapshot's seal, so chains that share this block hold the same weights and seed
+for the snapshot. The snapshot captured in the last dynasty of a cycle draws no
+proposer before the rollover.
 
 ```python
-def get_snapshot_proposer_index(
-    state: BeaconState, slot: Slot, finalized_epoch: Epoch
-) -> ValidatorIndex:
-    snapshot_number = get_proposer_snapshot_number(
-        state, compute_epoch_at_slot(slot), finalized_epoch
-    )
-    snapshot = state.ac_snapshots[snapshot_number % len(state.ac_snapshots)]
-    return compute_snapshot_proposer_index(snapshot, slot)
-```
-
-#### New `is_valid_proposer_index`
-
-A block at `state.slot` may be signed by the proposer drawn from the snapshot
-due by the clock, or by the proposer drawn from the snapshot this chain has
-finalized. The two are the same except while a due snapshot's seal waits for
-finality. Fork choice decides which of them the node accepts.
-
-```python
-def is_valid_proposer_index(state: BeaconState, proposer_index: ValidatorIndex) -> bool:
-    clock_due_proposer_index = state.proposer_lookahead[state.slot % SLOTS_PER_EPOCH]
-    finalized_epoch = compute_epoch_at_slot(state.finalized_slot)
-    finalized_proposer_index = get_snapshot_proposer_index(state, state.slot, finalized_epoch)
-    return proposer_index in (clock_due_proposer_index, finalized_proposer_index)
+def get_proposer_snapshot(state: BeaconState, slot: Slot) -> ACSnapshot:
+    """
+    Return the active AC snapshot that draws the proposer of ``slot`` under the
+    dynasty of ``state``.
+    """
+    snapshot_number = Uint64(state.dynasty // AC_SNAPSHOT_CYCLE_LENGTH)
+    slot_position = Uint64(slot % SLOTS_PER_EPOCH)
+    dynasty_position = Uint64(state.dynasty % AC_SNAPSHOT_CYCLE_LENGTH)
+    if slot_position < dynasty_position:
+        snapshot_number += 1
+    return state.ac_snapshots[snapshot_number % len(state.ac_snapshots)]
 ```
 
 #### Modified `get_beacon_proposer_indices`
 
-*Note*: The proposer lookahead holds the proposers drawn from the snapshot due
-by the clock. It no longer reads the chain's RANDAO mix or live balances.
+*Note*: The proposers of an epoch are drawn from the active AC snapshots, under
+the dynasty of the state that fills the proposer lookahead, at the end of the
+epoch two before. They no longer depend on the chain's RANDAO mix or live
+balances. A dynasty that the chain enters after the lookahead is filled moves
+the proposers of later epochs only. Each slot therefore has one valid proposer
+on a chain, its lookahead entry.
 
 ```python
 def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerIndices:
     start_slot = compute_start_slot_at_epoch(epoch)
-    return ProposerIndices(
-        data=[
-            get_snapshot_proposer_index(state, Slot(start_slot + offset), FAR_FUTURE_EPOCH)
-            for offset in range(SLOTS_PER_EPOCH)
-        ]
-    )
-```
-
-#### Modified `get_beacon_proposer_index`
-
-*Note*: Once the block of `state.slot` is processed, its proposer is the one in
-the block header. For a missed slot, it is the proposer due by the clock.
-
-```python
-def get_beacon_proposer_index(state: BeaconState) -> ValidatorIndex:
-    if state.latest_block_header.slot == state.slot:
-        return state.latest_block_header.proposer_index
-    return state.proposer_lookahead[state.slot % SLOTS_PER_EPOCH]
+    proposer_indices = []
+    for slot in range(start_slot, start_slot + SLOTS_PER_EPOCH):
+        snapshot = get_proposer_snapshot(state, Slot(slot))
+        proposer_indices.append(compute_snapshot_proposer_index(snapshot, Slot(slot)))
+    return ProposerIndices(data=proposer_indices)
 ```
 
 #### New `compute_snapshot_seat_count`
@@ -2949,33 +2916,6 @@ def process_block(state: BeaconState, block: BeaconBlock) -> None:
     process_height_events(state)
 ```
 
-#### Modified `process_block_header`
-
-```python
-def process_block_header(state: BeaconState, block: BeaconBlock) -> None:
-    # Verify that the slots match
-    assert block.slot == state.slot
-    # Verify that the block is newer than latest block header
-    assert block.slot > state.latest_block_header.slot
-    # [Modified in EIP8453]
-    # Verify that the proposer is drawn from the clock-due or the finalized snapshot
-    assert is_valid_proposer_index(state, block.proposer_index)
-    # Verify that the parent matches
-    assert block.parent_root == hash_tree_root(state.latest_block_header)
-    # Cache current block as the new latest block
-    state.latest_block_header = BeaconBlockHeader(
-        slot=block.slot,
-        proposer_index=block.proposer_index,
-        parent_root=block.parent_root,
-        state_root=Root(),  # Overwritten in the next process_slot call
-        body_root=hash_tree_root(block.body),
-    )
-
-    # Verify proposer is not slashed
-    proposer = state.validators[block.proposer_index]
-    assert not proposer.slashed
-```
-
 #### Operations
 
 ##### Modified `process_operations`
@@ -3620,10 +3560,8 @@ def update_ac_snapshots(state: BeaconState) -> None:
 
 A dynasty is entered only after the current one has started, so at most one
 dynasty waits to start and each slot has the state's dynasty or the one before.
-Rollover requires a finalized block from after the next descriptor's seal. It
-also waits until the newer snapshot of the cycle selects proposers, so after
-rollover the cycle's own snapshot is never newer than the proposer snapshot of a
-chain that has not rolled over. Heights can advance while a dynasty waits.
+Rollover requires a finalized block from after the next descriptor's seal.
+Heights can advance while a dynasty waits.
 
 ```python
 def is_dynasty_ready_to_advance(state: BeaconState) -> bool:
@@ -3640,10 +3578,6 @@ def is_dynasty_ready_to_advance(state: BeaconState) -> bool:
         return False
 
     if is_last_ac_snapshot_dynasty(state.dynasty):
-        newer_snapshot_number = Uint64(state.dynasty // AC_SNAPSHOT_CYCLE_LENGTH) + 1
-        newer_snapshot = state.ac_snapshots[newer_snapshot_number % len(state.ac_snapshots)]
-        if get_current_epoch(state) < newer_snapshot.seed_epoch + PROPOSER_SNAPSHOT_DELAY:
-            return False
         snapshot = state.ac_snapshots[compute_next_ac_snapshot_index(state.dynasty)]
         return compute_epoch_at_slot(state.finalized_slot) > snapshot.seed_epoch
     return True
