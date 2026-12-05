@@ -126,6 +126,7 @@
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
+    - [Modified `process_pending_consolidations`](#modified-process_pending_consolidations)
     - [New `process_seat_rotation`](#new-process_seat_rotation)
     - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
     - [Modified `weigh_justification_and_finalization`](#modified-weigh_justification_and_finalization)
@@ -722,10 +723,10 @@ which re-draws 10%. A seat holder's exit can wait up to about
 `SEAT_ROTATION_PERIOD` epochs for its seats to be re-drawn.
 `SEAT_ROTATION_INTERVAL` batches the re-draws, so that the proposers at the end
 of an epoch, who can withhold their RANDAO reveals, choose between fewer
-outcomes per seat. It must not exceed `SEAT_ROTATION_PERIOD`, which must be
-greater than `MAX_SEED_LOOKAHEAD + 1`, so that a seat's change takes effect
-before its next turn at the cursor. A slashed holder's exit also waits for its
-seats, so `SEAT_ROTATION_PERIOD + SEAT_ROTATION_INTERVAL` must stay below about
+outcomes per seat. It must divide `SEAT_ROTATION_PERIOD`, which must be greater
+than `MAX_SEED_LOOKAHEAD + 1`, so that a seat's change takes effect before its
+next turn at the cursor. A slashed holder's exit also waits for its seats, so
+`SEAT_ROTATION_PERIOD + SEAT_ROTATION_INTERVAL` must stay below about
 `3 * EPOCHS_PER_SLASHINGS_VECTOR // 2 - MIN_VALIDATOR_WITHDRAWABILITY_DELAY`
 (about 12,000 epochs on mainnet); otherwise `process_slashings` would reach the
 holder after its slashing has left `state.slashings`.
@@ -2303,6 +2304,44 @@ def process_epoch(state: BeaconState) -> None:
     process_aggregation_committee_window(state)
     # [New in PQ:EIP8205]
     process_preregistration_expiry(state)
+```
+
+#### Modified `process_pending_consolidations`
+
+*[Modified in PQ:Seats]*
+
+*Note*: A source that holds seats becomes withdrawable only once its seats are
+re-drawn, so the queue is no longer sorted by `withdrawable_epoch`. An entry
+that is not ready no longer stops the scan; it stays in the queue, in order, and
+later entries that are ready are processed. Otherwise a seated source would hold
+up every consolidation behind it, and the withdrawal sweep would withdraw those
+sources in full instead.
+
+```python
+def process_pending_consolidations(state: BeaconState) -> None:
+    next_epoch = get_current_epoch(state) + 1
+    # [Modified in PQ:Seats]
+    remaining: list[PendingConsolidation] = []
+    for pending_consolidation in state.pending_consolidations:
+        source_validator = state.validators[pending_consolidation.source_index]
+        if source_validator.slashed:
+            continue
+        if source_validator.withdrawable_epoch > next_epoch:
+            # [Modified in PQ:Seats]
+            remaining.append(pending_consolidation)
+            continue
+
+        # Calculate the consolidated balance
+        source_effective_balance = min(
+            state.balances[pending_consolidation.source_index], source_validator.effective_balance
+        )
+
+        # Move active balance to target. Excess balance is withdrawable.
+        decrease_balance(state, pending_consolidation.source_index, source_effective_balance)
+        increase_balance(state, pending_consolidation.target_index, source_effective_balance)
+
+    # [Modified in PQ:Seats]
+    state.pending_consolidations = PendingConsolidations(data=remaining)
 ```
 
 #### New `process_seat_rotation`

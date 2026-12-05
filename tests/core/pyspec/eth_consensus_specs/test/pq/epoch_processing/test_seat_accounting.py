@@ -417,3 +417,36 @@ def test_builder_payment_quorum_at_least_one_seat(spec, state):
     next_epoch(spec, state)
     assert spec.get_builder_payment_quorum_threshold(state) == 1
     yield "post", state
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_seated_consolidation_does_not_block_queue(spec, state):
+    """
+    A seated source becomes withdrawable only once its seats are re-drawn.
+    A later, unseated source that is ready is still consolidated, not left to
+    the withdrawal sweep, and the seated one stays queued.
+    """
+    next_epoch(spec, state)
+    epoch = spec.get_current_epoch(state)
+    counts = count_seats(spec, state, epoch)
+    holders = {int(seat.holder) for seat in state.seats} | set(counts)
+    # The holder whose seats are re-drawn last
+    seated = max(sorted(counts), key=lambda index: spec.get_seat_release_epoch(state, index))
+    unseated = next(i for i in range(len(state.validators)) if i not in holders)
+    target = next(i for i in range(len(state.validators)) if i not in (seated, unseated))
+    spec.initiate_validator_consolidation(state, seated, target)
+    spec.initiate_validator_consolidation(state, unseated, target)
+    seated_ready = state.validators[seated].withdrawable_epoch
+    unseated_ready = state.validators[unseated].withdrawable_epoch
+    assert unseated_ready < seated_ready
+    yield "pre", state
+    # The end of the epoch before the unseated source becomes withdrawable
+    state.slot = spec.compute_start_slot_at_epoch(unseated_ready - 1)
+    unseated_balance = state.validators[unseated].effective_balance
+    pre_target_balance = int(state.balances[target])
+    spec.process_pending_consolidations(state)
+    yield "post", state
+
+    assert int(state.balances[target]) == pre_target_balance + unseated_balance
+    assert [c.source_index for c in state.pending_consolidations] == [seated]
