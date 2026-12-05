@@ -88,7 +88,7 @@ def validate_resulting_balances(spec, pre_state, post_state, attestations):
             assert get_balances(spec, post_state)[index] < get_balances(spec, pre_state)[index]
 
 
-@with_all_phases_except([PQ])
+@with_all_phases
 @spec_state_test
 def test_genesis_epoch_no_attestations_no_penalties(spec, state):
     pre_state = state.copy()
@@ -101,7 +101,7 @@ def test_genesis_epoch_no_attestations_no_penalties(spec, state):
         assert get_balances(spec, state)[index] == get_balances(spec, pre_state)[index]
 
 
-@with_all_phases_except([PQ])
+@with_all_phases
 @spec_state_test
 def test_genesis_epoch_full_attestations_no_rewards(spec, state):
     attestations = []
@@ -308,7 +308,7 @@ def test_full_attestation_participation_with_leak(spec, state):
     yield from run_with_participation(spec, state, lambda slot, comm_index, comm: comm)
 
 
-@with_all_phases_except([PQ])
+@with_all_phases
 @spec_state_test
 def test_duplicate_attestation(spec, state):
     """

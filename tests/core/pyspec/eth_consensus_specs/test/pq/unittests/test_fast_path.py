@@ -1,5 +1,6 @@
 from eth_consensus_specs.test.context import spec_state_test, with_config_overrides, with_phases
 from eth_consensus_specs.test.helpers.constants import PQ
+from eth_consensus_specs.test.helpers.pq.dynasty import seat_half
 
 
 @with_phases([PQ])
@@ -35,6 +36,7 @@ def test_head_voters_are_every_divisor_th_member(spec, state):
 @spec_state_test
 @with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_voting_committee_is_head_voters_and_seat_holders(spec, state):
+    seat_half(spec, state)
     epoch = spec.get_current_epoch(state)
     holders = set(spec.get_finality_voter_indices(state, epoch))
     assert len(holders) > 0
@@ -51,6 +53,7 @@ def test_voting_committee_is_head_voters_and_seat_holders(spec, state):
 @with_phases([PQ])
 @spec_state_test
 def test_builder_payment_quorum_of_finality_voters(spec, state):
+    seat_half(spec, state)
     slot = state.slot
     epoch = spec.get_current_epoch(state)
     voters = spec.get_finality_voter_indices(state, epoch)
@@ -70,12 +73,12 @@ def test_builder_payment_quorum_of_finality_voters(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"PQ_FORK_EPOCH": 1})
 def test_builder_payment_quorum_before_fork(spec, state):
     """
     A slot before the fork keeps the quorum of a slot's share of all active
     stake, since its weight was counted over whole committees.
     """
-    state.fork.epoch = spec.get_current_epoch(state) + 1
     expected = (
         int(spec.get_total_active_balance(state))
         // int(spec.SLOTS_PER_EPOCH)

@@ -642,13 +642,14 @@ class BeaconBlockBody(ProgressiveContainer):
 #### `BeaconState`
 
 *Note*: The positions of the epoch participation and Casper FFG fields are left
-as gaps, so their generalized indices are never reused. `finalized_checkpoint`
-keeps its name but moves to a new position.
+as gaps, so their generalized indices are never reused. So are the positions of
+the PQ fast path's dynasty fields. `finalized_checkpoint` keeps its name but
+moves to a new position.
 
 ```python
 class BeaconState(ProgressiveContainer):
     ACTIVE_FIELDS = active_fields(
-        width=69, gaps=(8, 9, 10, 15, 16, 17, 18, 19, 20, 22, 23, 28, 46, 47, 60)
+        width=72, gaps=(8, 9, 10, 15, 16, 17, 18, 19, 20, 22, 23, 28, 46, 47, 51, 52, 53, 63)
     )
 
     genesis_time: Uint64

@@ -762,8 +762,8 @@ configuration hashes solely for rotation.
   dynasties vote, so each dynasty adds the signatures of the seats it replaced.
   A single quorum needs `DYNASTY_ROTATION_SEAT_COUNT` to be a small fraction of
   `DYNASTY_SEAT_COUNT`: two chains that finalize the same checkpoint in
-  different epochs draw different seats, and their quorums lose up to twice that
-  fraction of overlap.
+  different epochs draw different holders for the rotated seats, and their
+  quorums lose up to that fraction of overlap.
 - One committee member in `HEAD_VOTE_SUBSET_DIVISOR` is a head voter. A divisor
   of 1 makes every member one.
 - A seat's weight falls with the square of its holder's inactivity score and
@@ -2119,7 +2119,8 @@ def has_quorum(state: BeaconState, epoch: Epoch) -> bool:
 voter's only flag needs inclusion at the minimum delay. The quorum is therefore
 measured against the finality voters in the committees of the payment's slot. A
 slot before the fork keeps the quorum it had then, since its weight was counted
-over whole committees.
+over whole committees. A payment with no weight is never paid, even in a slot
+without finality voters.
 
 ```python
 def get_builder_payment_quorum_threshold(
@@ -2132,7 +2133,7 @@ def get_builder_payment_quorum_threshold(
     """
     epoch = compute_epoch_at_slot(slot)
     # [New in PQ:FastPath]
-    if epoch < state.fork.epoch:
+    if epoch < PQ_FORK_EPOCH:
         per_slot_balance = get_total_active_balance(state) // Uint64(SLOTS_PER_EPOCH)
     else:
         finality_voters = get_finality_voter_indices(state, epoch)
@@ -2590,7 +2591,7 @@ def process_builder_pending_payments(state: BeaconState) -> None:
         # [Modified in PQ:FastPath]
         quorum = get_builder_payment_quorum_threshold(state, Slot(start_slot + offset))
         # [Modified in PQ:FastPath]
-        if payment.withdrawal.amount > 0 and payment.weight >= quorum:
+        if payment.withdrawal.amount > 0 and payment.weight > 0 and payment.weight >= quorum:
             state.builder_pending_withdrawals.append(payment.withdrawal)
 
     old_payments = state.builder_pending_payments[SLOTS_PER_EPOCH:]

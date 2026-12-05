@@ -212,3 +212,42 @@ def test_single_quorum_finality_voters(spec, state):
     epoch = state.dynasty_start_epoch
     assert spec.get_finality_voter_indices(state, epoch) == set(state.dynasty_seats[2])
     assert spec.get_finality_voter_indices(state, epoch - 1) == set(state.dynasty_seats[1])
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_draws_exiting_validators_when_no_other_is_left(spec, state):
+    current_epoch = spec.get_current_epoch(state)
+    start_epoch = current_epoch + spec.MIN_SEED_LOOKAHEAD + 1
+    for validator in state.validators:
+        validator.exit_epoch = start_epoch + 10
+        validator.withdrawable_epoch = start_epoch + 20
+    state.dynasty_seats[0] = spec.DynastySeats()
+    yield "pre", state
+
+    seats = spec.compute_dynasty_seats(state, 0, start_epoch)
+
+    yield "post", state
+    assert len(seats) == spec.config.DYNASTY_SEAT_COUNT
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_draws_validator_activating_at_start(spec, state):
+    """
+    A validator active from the dynasty's start, but not yet, can be drawn: here
+    it is the only unslashed one, so it takes every seat.
+    """
+    current_epoch = spec.get_current_epoch(state)
+    start_epoch = current_epoch + spec.MIN_SEED_LOOKAHEAD + 1
+    entrant = spec.ValidatorIndex(5)
+    for index, validator in enumerate(state.validators):
+        validator.slashed = index != entrant
+    state.validators[entrant].activation_epoch = start_epoch
+    state.dynasty_seats[0] = spec.DynastySeats()
+    yield "pre", state
+
+    seats = spec.compute_dynasty_seats(state, 0, start_epoch)
+
+    yield "post", state
+    assert set(seats) == {entrant}

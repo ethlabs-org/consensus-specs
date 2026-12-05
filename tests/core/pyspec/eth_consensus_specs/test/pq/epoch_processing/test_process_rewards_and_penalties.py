@@ -108,6 +108,7 @@ def test_partial_participation_unseated_get_average(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_low_participation_unseated_get_nothing(spec, state):
     duties = prepare(spec, state)
     participants = {}
@@ -118,6 +119,7 @@ def test_low_participation_unseated_get_nothing(spec, state):
     deltas = yield from run_rewards(spec, state)
 
     with_duty = set().union(*duties.values())
+    assert len(with_duty) < len(state.validators)
     head_duty = duties[spec.TIMELY_HEAD_FLAG_INDEX]
     for index in range(len(state.validators)):
         if index in with_duty:
@@ -136,6 +138,7 @@ def test_low_participation_unseated_get_nothing(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
 def test_flags_without_duty_are_ignored(spec, state):
     """
     Flags left by the fork on validators without the duty change neither the
@@ -154,3 +157,68 @@ def test_flags_without_duty_are_ignored(spec, state):
         for index in range(len(state.validators))
     ]
     assert deltas_all == expected
+
+
+@with_phases([PQ])
+@spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
+def test_no_participation_pays_nobody(spec, state):
+    """
+    With no flag set, nobody earns a reward: validators without a duty get
+    nothing and duty holders lose their source and target weight.
+    """
+    duties = prepare(spec, state)
+    set_previous_flags(spec, state, {})
+    deltas = yield from run_rewards(spec, state)
+
+    finality_duty = duties[spec.TIMELY_TARGET_FLAG_INDEX]
+    assert len(finality_duty) < len(state.validators)
+    for index in range(len(state.validators)):
+        if index in finality_duty:
+            assert deltas[index] < 0
+        else:
+            assert deltas[index] == 0
+
+
+@with_phases([PQ])
+@spec_state_test
+@with_config_overrides({"HEAD_VOTE_SUBSET_DIVISOR": 4})
+def test_leak_charges_only_finality_duty_and_slashed(spec, state):
+    """
+    In an inactivity leak, only seat holders that miss the target and slashed
+    validators gain inactivity score and pay inactivity penalties; validators
+    without a finality duty neither gain score nor lose balance.
+    """
+    seat_half(spec, state)
+    for _ in range(spec.MIN_EPOCHS_TO_INACTIVITY_PENALTY + 2):
+        next_epoch(spec, state)
+    run_epoch_processing_to(spec, state, "process_inactivity_updates")
+    assert spec.is_in_inactivity_leak(state)
+    previous_epoch = spec.get_previous_epoch(state)
+    finality_duty = spec.get_finality_voter_indices(state, previous_epoch)
+    unseated = [i for i in range(len(state.validators)) if i not in finality_duty]
+    slashed_unseated = unseated[0]
+    state.validators[slashed_unseated].slashed = True
+    participants = set(sorted(finality_duty)[: len(finality_duty) // 2])
+    target = spec.TIMELY_TARGET_FLAG_INDEX
+    set_previous_flags(spec, state, {target: participants})
+    for index in range(len(state.validators)):
+        state.inactivity_scores[index] = spec.Uint64(8)
+    pre_balances = list(state.balances)
+
+    yield "pre", state
+    spec.process_inactivity_updates(state)
+    spec.process_rewards_and_penalties(state)
+    yield "post", state
+
+    for index in range(len(state.validators)):
+        delta = int(state.balances[index]) - int(pre_balances[index])
+        score = state.inactivity_scores[index]
+        if index in participants:
+            assert score == 7
+        elif index in finality_duty or index == slashed_unseated:
+            assert score == 8 + spec.config.INACTIVITY_SCORE_BIAS
+            assert delta < 0
+        else:
+            assert score == 8
+            assert delta == 0
