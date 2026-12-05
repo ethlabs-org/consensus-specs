@@ -648,7 +648,7 @@ keeps its name but moves to a new position.
 ```python
 class BeaconState(ProgressiveContainer):
     ACTIVE_FIELDS = active_fields(
-        width=69, gaps=(8, 9, 10, 15, 16, 17, 18, 19, 20, 22, 23, 28, 46, 47, 60)
+        width=70, gaps=(8, 9, 10, 15, 16, 17, 18, 19, 20, 22, 23, 28, 46, 47, 51, 61)
     )
 
     genesis_time: Uint64
@@ -700,6 +700,7 @@ class BeaconState(ProgressiveContainer):
     validator_preregistrations: ValidatorPreregistrations
     builder_preregistrations: BuilderPreregistrations
     aggregation_committee_window: AggregationCommitteeWindow
+    # Removed `signer_roster`
     # [New in EIP8453]
     previous_target_checkpoint: HeightCheckpoint
     # [New in EIP8453]

@@ -7,7 +7,9 @@
 - [Introduction](#introduction)
 - [Fast Confirmation Rule](#fast-confirmation-rule)
   - [LMD-GHOST helpers](#lmd-ghost-helpers)
+    - [Modified `get_node_support_between_slots`](#modified-get_node_support_between_slots)
     - [Modified `compute_committee_weight_between_slots`](#modified-compute_committee_weight_between_slots)
+    - [Modified `get_equivocation_score`](#modified-get_equivocation_score)
   - [FFG helpers](#ffg-helpers)
     - [Modified `get_current_target_score`](#modified-get_current_target_score)
     - [Modified `compute_honest_ffg_support_for_current_target`](#modified-compute_honest_ffg_support_for_current_target)
@@ -28,6 +30,57 @@ measured against it.
 ## Fast Confirmation Rule
 
 ### LMD-GHOST helpers
+
+*Note*: The participants of the committees of a span of slots are counted only
+if they are signers in the view of `balance_source`, so that no sum exceeds the
+balance of a full epoch. A balance source that lags behind a seat change, or
+sits in the fork epoch with committees from before it, would otherwise also
+count validators outside its signer set.
+
+#### Modified `get_node_support_between_slots`
+
+*[Modified in PQ:FastPath]*
+
+```python
+def get_node_support_between_slots(
+    store: Store,
+    balance_source: BeaconState,
+    nodes: set[ForkChoiceNode],
+    start_slot: Slot,
+    end_slot: Slot,
+) -> Gwei:
+    """
+    Return support of any of the ``nodes`` by validators assigned to slots
+    between ``start_slot`` and ``end_slot`` (inclusive of both).
+    """
+    participants: set[ValidatorIndex] = set()
+    for slot in range(start_slot, end_slot + 1):
+        participants.update(get_slot_committee(store, Slot(slot)))
+
+    # [Modified in PQ:FastPath]
+    # Keep validators that are signers at the balance_source epoch to be consistent
+    # with get_total_signer_balance() computation, also filter out slashed validators
+    signer_indices = set(get_signer_indices(balance_source, get_current_epoch(balance_source)))
+    unslashed_signer_indices = [
+        index
+        for index in participants
+        if index in signer_indices and not balance_source.validators[index].slashed
+    ]
+
+    return Gwei(
+        sum(
+            balance_source.validators[index].effective_balance
+            for index in unslashed_signer_indices
+            # Check that validator has voted in the support of any of the nodes
+            # and has not been slashed
+            if (
+                index in store.latest_messages
+                and get_supported_node(store, store.latest_messages[index]) in nodes
+                and index not in store.equivocating_indices
+            )
+        )
+    )
+```
 
 #### Modified `compute_committee_weight_between_slots`
 
@@ -56,15 +109,48 @@ def compute_committee_weight_between_slots(
     for slot in range(start_slot, end_slot + 1):
         participants.update(get_slot_committee(store, Slot(slot)))
 
-    # Sort out validators not active in the view of a balance source
-    active_participants: set[ValidatorIndex] = set()
-    current_epoch = get_current_epoch(balance_source)
-    for index in participants:
-        if is_active_validator(balance_source.validators[index], current_epoch):
-            active_participants.add(index)
+    # [Modified in PQ:FastPath]
+    # Sort out validators that are not signers in the view of a balance source
+    signer_indices = set(get_signer_indices(balance_source, get_current_epoch(balance_source)))
+    signer_participants = participants.intersection(signer_indices)
 
     # Return total balance of the participants
-    return get_total_balance(balance_source, active_participants)
+    return get_total_balance(balance_source, signer_participants)
+```
+
+#### Modified `get_equivocation_score`
+
+*[Modified in PQ:FastPath]*
+
+```python
+def get_equivocation_score(
+    store: Store,
+    balance_source: BeaconState,
+    start_slot: Slot,
+    end_slot: Slot,
+) -> Gwei:
+    """
+    Return total weight of equivocating participants of all committees
+    in the slots between ``start_slot`` and ``end_slot`` (inclusive of both).
+    """
+    committee_indices: set[ValidatorIndex] = set()
+    for slot in range(start_slot, end_slot + 1):
+        committee_indices.update(get_slot_committee(store, Slot(slot)))
+
+    # [Modified in PQ:FastPath]
+    # Keep equivocating validators that are signers at the balance_source epoch to be
+    # consistent with get_total_signer_balance() computation
+    signer_indices = set(get_signer_indices(balance_source, get_current_epoch(balance_source)))
+    signer_equivocating_indices = committee_indices.intersection(
+        store.equivocating_indices
+    ).intersection(signer_indices)
+
+    return Gwei(
+        sum(
+            balance_source.validators[index].effective_balance
+            for index in signer_equivocating_indices
+        )
+    )
 ```
 
 ### FFG helpers

@@ -1,3 +1,4 @@
+from eth_consensus_specs.test.context import get_copy_of_spec, spec_with_config_overrides
 from eth_consensus_specs.test.helpers.constants import (
     PQ,
 )
@@ -46,6 +47,11 @@ def register_builder_xmss_pubkeys(spec, state, indices=None):
 
 def run_fork_test(post_spec, pre_state):
     yield "pre", pre_state
+
+    # The signer set applies from `PQ_FORK_EPOCH`, so the upgrade runs at it
+    post_spec, _ = spec_with_config_overrides(
+        get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": pre_state.slot // post_spec.SLOTS_PER_EPOCH}
+    )
 
     post_state = post_spec.upgrade_to_pq(pre_state.copy())
 

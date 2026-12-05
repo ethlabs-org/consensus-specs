@@ -68,7 +68,7 @@ def get_root_confirmed_before_restart() -> Root:
 def _signer_roster_root(state):
     # The signer roster (PQ) decides committees as well as the validators
     roster = getattr(state, "signer_roster", None)
-    return None if roster is None else (roster.hash_tree_root(), state.fork.epoch)
+    return None if roster is None else roster.hash_tree_root()
 
 
 def cache_this(key_fn, value_fn, lru_size):

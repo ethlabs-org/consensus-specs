@@ -1658,8 +1658,8 @@ def get_committee_count_per_slot(state: BeaconState, epoch: Epoch) -> Uint64:
 *Note*: Before `PQ_FORK_EPOCH`, every active validator attests. The signer set
 of an epoch from the fork epoch on is final once `process_signer_roster` has run
 `MIN_SEED_LOOKAHEAD + 1` epochs earlier, which is when the shuffling of the
-epoch is fixed. It can be queried for the previous, current and lookahead
-epochs.
+epoch is fixed. It can be queried from two epochs before the current epoch to
+the lookahead epochs.
 
 ```python
 def get_signer_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
@@ -2231,8 +2231,8 @@ def weigh_justification_and_finalization(
 
 *Note*: A validator that was not a signer in the previous epoch had no
 attestation duty, so its inactivity score does not grow, unless it is slashed.
-It still recovers in a leak-free epoch, so a score left from before the fork or
-from an earlier leak decays as a participating validator's does.
+It still recovers by `INACTIVITY_SCORE_RECOVERY_RATE` in a leak-free epoch, so a
+score left from before the fork or from an earlier leak decays.
 
 ```python
 def process_inactivity_updates(state: BeaconState) -> None:
@@ -2393,9 +2393,10 @@ def process_slashings(state: BeaconState) -> None:
 
 *[New in PQ:TopN]*
 
-*Note*: A roster entry is kept while its validator is active at the current
-epoch or later, so the signer set of every epoch from the next epoch's previous
-epoch on is still known. The seats of the epoch `MIN_SEED_LOOKAHEAD + 1` epochs
+*Note*: A roster entry is kept while its validator is active at the previous
+epoch or later, so after the transition the signer sets of the two epochs before
+the new current epoch are still known. The fast confirmation rule reads
+committees that far back. The seats of the epoch `MIN_SEED_LOOKAHEAD + 1` epochs
 ahead are then filled. That is the epoch whose shuffling the current epoch's
 RANDAO mix fixes, and `process_aggregation_committee_window` reads its
 committees next.
@@ -2407,7 +2408,7 @@ def process_signer_roster(state: BeaconState) -> None:
         data=[
             signer
             for signer in state.signer_roster
-            if state.validators[signer.index].exit_epoch > current_epoch
+            if state.validators[signer.index].exit_epoch >= current_epoch
         ]
     )
     fill_signer_roster(state, Epoch(current_epoch + MIN_SEED_LOOKAHEAD + 1))

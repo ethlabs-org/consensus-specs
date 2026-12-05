@@ -143,14 +143,21 @@ def test_exiting_signer_is_replaced_from_its_exit_epoch(spec, state):
     # The two outsiders with the most stake cannot take the seat: one is slashed
     # and one is exiting. The third-richest outsider must take it.
     slashed, exiting, winner = outside[:3]
+    increment = spec.EFFECTIVE_BALANCE_INCREMENT
+    state.balances[winner] -= increment
+    state.validators[winner].effective_balance -= increment
     for index in outside[3:]:
-        state.balances[index] -= spec.EFFECTIVE_BALANCE_INCREMENT
-        state.validators[index].effective_balance -= spec.EFFECTIVE_BALANCE_INCREMENT
+        state.balances[index] -= 2 * increment
+        state.validators[index].effective_balance -= 2 * increment
     leaving = min(before)
     spec.initiate_validator_exit(state, leaving)
-    spec.initiate_validator_exit(state, exiting)
     state.validators[slashed].slashed = True
     exit_epoch = int(state.validators[leaving].exit_epoch)
+    # Still active at the exit epoch, but already exiting
+    state.validators[exiting].exit_epoch = exit_epoch + 1
+    state.validators[exiting].withdrawable_epoch = (
+        exit_epoch + 1 + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
 
     # Run epoch processing until the exit epoch's seats are filled
     while spec.get_current_epoch(state) + spec.MIN_SEED_LOOKAHEAD + 1 < exit_epoch:
@@ -221,18 +228,21 @@ def test_lookahead_committees_unchanged_by_roster_update(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(SMALL_SIGNER_SET)
-def test_prunes_signers_inactive_from_current_epoch(spec, state):
+def test_prunes_signers_inactive_from_previous_epoch(spec, state):
+    next_epoch(spec, state)
+    next_epoch(spec, state)
     current_epoch = spec.get_current_epoch(state)
     signers = sorted(_signers(spec, state, current_epoch))
-    gone, leaving_next = signers[0], signers[1]
-    # Pretend that one signer already exited and one exits at the next epoch
-    state.validators[gone].exit_epoch = current_epoch
-    state.validators[leaving_next].exit_epoch = current_epoch + 1
+    gone, leaving_now = signers[0], signers[1]
+    # Pretend that one signer exited at the previous epoch and one exits now
+    state.validators[gone].exit_epoch = current_epoch - 1
+    state.validators[leaving_now].exit_epoch = current_epoch
 
     yield from run_epoch_processing_with(spec, state, "process_signer_roster")
 
     rostered = [int(signer.index) for signer in state.signer_roster]
     assert gone not in rostered
-    assert leaving_next in rostered
-    # The next epoch's previous epoch still sees the signer that leaves at the next epoch
-    assert leaving_next in _signers(spec, state, current_epoch)
+    assert leaving_now in rostered
+    # Two epochs after it, the fast confirmation rule still reads the committees
+    # of the last epoch the signer that leaves now was active in
+    assert leaving_now in _signers(spec, state, current_epoch - 1)
