@@ -13,7 +13,7 @@ from eth_consensus_specs.test.helpers.churn import get_exit_churn_limit
 from eth_consensus_specs.test.helpers.constants import MINIMAL
 from eth_consensus_specs.test.helpers.deposits import mock_deposit
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
-from eth_consensus_specs.test.helpers.forks import is_post_electra
+from eth_consensus_specs.test.helpers.forks import is_post_electra, is_post_pq
 from eth_consensus_specs.test.helpers.registry import get_validators
 from eth_consensus_specs.test.helpers.state import next_epoch, next_slots
 
@@ -239,6 +239,16 @@ def test_ejection(spec, state):
     )
 
 
+def get_seat_release_epochs(spec, state, indices):
+    """
+    From PQ on, a seat holder exits only once its seats are re-drawn: the
+    earliest exit epoch of each of ``indices``.
+    """
+    if not is_post_pq(spec):
+        return dict.fromkeys(indices, spec.GENESIS_EPOCH)
+    return {index: spec.get_seat_release_epoch(state, index) for index in indices}
+
+
 def run_test_ejection_past_churn_limit(spec, state):
     churn_limit = spec.get_validator_churn_limit(state)
 
@@ -249,6 +259,7 @@ def run_test_ejection_past_churn_limit(spec, state):
         get_validators(spec, state)[i].effective_balance = spec.config.EJECTION_BALANCE
 
     expected_ejection_epoch = spec.compute_activation_exit_epoch(spec.get_current_epoch(state))
+    release_epochs = get_seat_release_epochs(spec, state, range(mock_ejections))
 
     yield from run_process_registry_updates(spec, state)
 
@@ -276,7 +287,7 @@ def run_test_ejection_past_churn_limit(spec, state):
                 return expected_ejection_epoch + 2
 
     for i in range(mock_ejections):
-        target_exit_epoch = map_index_to_exit_epoch(i)
+        target_exit_epoch = max(map_index_to_exit_epoch(i), release_epochs[i])
         assert get_validators(spec, state)[i].exit_epoch == target_exit_epoch
 
 
@@ -337,6 +348,7 @@ def run_test_activation_queue_activation_and_ejection(spec, state, num_per_statu
         ].effective_balance = spec.config.EJECTION_BALANCE
 
     churn_limit = spec.get_validator_churn_limit(state)
+    release_epochs = get_seat_release_epochs(spec, state, ejection_indices)
     yield from run_process_registry_updates(spec, state)
 
     # all eligible validators moved into activation queue
@@ -371,9 +383,11 @@ def run_test_activation_queue_activation_and_ejection(spec, state, num_per_statu
         assert validator.exit_epoch != spec.FAR_FUTURE_EPOCH
         assert spec.is_active_validator(validator, spec.get_current_epoch(state))
         queue_offset = i // churn_limit
+        exit_bound = (
+            spec.compute_activation_exit_epoch(spec.get_current_epoch(state)) + queue_offset
+        )
         assert not spec.is_active_validator(
-            validator,
-            spec.compute_activation_exit_epoch(spec.get_current_epoch(state)) + queue_offset,
+            validator, max(exit_bound, release_epochs[validator_index])
         )
 
 

@@ -14,24 +14,16 @@ from eth_consensus_specs.test.helpers.forks import is_post_pq
 
 def expected_weak_subjectivity_period(spec, state, delta):
     """
-    The Gloas period for weighted churn ``delta``. From PQ on, seat rotation
-    also counts (see ``test_seats.py`` in the PQ unit tests).
+    The Gloas period for weighted churn ``delta``. From PQ on, seats change
+    hands only by rotation, which alone sets the period (see ``test_seats.py``
+    in the PQ unit tests).
     """
+    if is_post_pq(spec):
+        rotation_epochs = spec.SAFETY_DECAY * spec.config.SEAT_ROTATION_PERIOD // 100
+        return max(0, rotation_epochs - spec.config.SEAT_ROTATION_INTERVAL)
     t = spec.get_total_active_balance(state)
-    if not is_post_pq(spec):
-        epochs = spec.Epoch(spec.SAFETY_DECAY * t // (2 * delta * 100))
-        return spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY + epochs
-    t = int(t // spec.EFFECTIVE_BALANCE_INCREMENT)
-    delta = int(delta // spec.EFFECTIVE_BALANCE_INCREMENT)
-    period = int(spec.config.SEAT_ROTATION_PERIOD)
-    withdrawability_delay = int(spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY)
-    if spec.SAFETY_DECAY * period // 100 <= withdrawability_delay:
-        return spec.SAFETY_DECAY * period // 100
-    return (
-        period
-        * (spec.SAFETY_DECAY * t + 200 * delta * withdrawability_delay)
-        // (100 * (t + 2 * period * delta))
-    )
+    epochs = spec.Epoch(spec.SAFETY_DECAY * t // (2 * delta * 100))
+    return spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY + epochs
 
 
 @with_gloas_and_later
