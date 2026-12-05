@@ -27,9 +27,8 @@ def _transition_to_pq_after_full_payload(spec, post_spec, state, fork_epoch, pre
     """
     Build blocks up to the last pre-fork slot, whose bid commits to
     ``requests``, then upgrade the state at the fork slot. Return the pre-fork
-    blocks and the post-fork state.
+    blocks and the post-fork state. The XMSS keys must already be registered.
     """
-    register_xmss_pubkeys(spec, state)
     last_pre_fork_slot = spec.Uint64(fork_epoch) * spec.SLOTS_PER_EPOCH - 1
     blocks = [
         pre_tag(block)
@@ -93,6 +92,9 @@ def test_transition_full_last_pre_fork_payload(
     post_spec, _ = spec_with_config_overrides(
         get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
     )
+    # Register XMSS keys before the pre state is emitted, so the vectors
+    # replay from it without unrecorded mutations
+    register_xmss_pubkeys(spec, state)
     yield "pre", state
 
     pre_fork_requests = spec.ExecutionRequests(
@@ -132,6 +134,9 @@ def test_transition_full_last_pre_fork_payload_with_pq_registrations(
     post_spec, _ = spec_with_config_overrides(
         get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
     )
+    # Register XMSS keys before the pre state is emitted, so the vectors
+    # replay from it without unrecorded mutations
+    register_xmss_pubkeys(spec, state)
     yield "pre", state
 
     pre_fork_requests = spec.ExecutionRequests(
@@ -179,6 +184,9 @@ def test_transition_full_last_pre_fork_payload_with_voluntary_exit(
     post_spec, _ = spec_with_config_overrides(
         get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
     )
+    # Register XMSS keys before the pre state is emitted, so the vectors
+    # replay from it without unrecorded mutations
+    register_xmss_pubkeys(spec, state)
     yield "pre", state
 
     pre_fork_requests = spec.ExecutionRequests(
