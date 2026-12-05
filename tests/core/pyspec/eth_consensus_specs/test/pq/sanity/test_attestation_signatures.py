@@ -162,21 +162,18 @@ def test_attestation_signatures_for_second_committee_only(spec, state):
     assert spec.get_committee_count_per_slot(state, spec.get_current_epoch(state)) >= 2
     committee_1 = spec.get_beacon_committee(state, slot, 1)
     attesters = set(committee_1[:2])
-    attestation = get_valid_attestation(
-        spec,
-        state,
-        slot=slot,
-        index=1,
-        filter_participant_set=lambda participants: participants & attesters,
+    data = get_valid_attestation(spec, state, slot=slot, index=1).data
+    single_attestations = get_single_attestations(
+        spec, state, data, {spec.CommitteeIndex(1): list(committee_1[:2])}
     )
+    attestation, signatures = spec.compute_on_chain_attestation(state, single_attestations)
     assert spec.get_committee_indices(attestation.committee_bits) == [1]
-    signatures = get_block_attestation_signatures(spec, state, [attestation])
 
     yield "pre", state
 
     block = build_empty_block_for_next_slot(spec, state)
     block.body.attestations = spec.Attestations.of(attestation)
-    block.body.attestation_signatures = signatures
+    block.body.attestation_signatures = spec.XMSSSignatures(data=signatures)
     signed_block = state_transition_and_sign_block(spec, state, block)
 
     yield "blocks", [signed_block]
@@ -195,16 +192,34 @@ def test_invalid_attestations_without_signatures(spec, state):
     Test that a block with attestations and no signatures is invalid.
     """
     next_slots(spec, state, 1)
-    attestations, _ = get_attestations_with_signatures(spec, state, state.slot, 3)
+    attestations, signatures = get_attestations_with_signatures(spec, state, state.slot, 3)
 
     yield "pre", state
 
     block = build_empty_block_for_next_slot(spec, state)
     block.body.attestations = spec.Attestations.of(*attestations)
     assert len(block.body.attestation_signatures) == 0
+    spec.process_slots(state, block.slot)
+
+    # The state root is that of a client that skips the missing signatures, so
+    # that only the signature check rejects the block
+    skipping_state = state.copy()
+    signed_body = block.body.copy()
+    signed_body.attestation_signatures = signatures
+    spec.process_block(
+        skipping_state,
+        spec.BeaconBlock(
+            slot=block.slot,
+            proposer_index=block.proposer_index,
+            parent_root=block.parent_root,
+            body=signed_body,
+        ),
+    )
+    skipping_state.latest_block_header.body_root = spec.hash_tree_root(block.body)
+    block.state_root = skipping_state.hash_tree_root()
+
     # Process the block directly, since the test helpers fill in missing
     # signatures
-    spec.process_slots(state, block.slot)
     expect_assertion_error(lambda: spec.process_block(state, block))
     signed_block = sign_block(spec, state, block)
 

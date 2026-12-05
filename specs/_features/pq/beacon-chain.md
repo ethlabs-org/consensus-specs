@@ -513,9 +513,9 @@ follows:
 *Note*: A block's attestation signatures take at most
 `MAX_ATTESTATION_SIGNATURES_PER_BLOCK * XMSS_SIGNATURE_SIZE` bytes. A network
 sets the cap to at least twice the attesters per slot, and low enough that a
-block with every other field at its maximum, about 4.42 MB on mainnet, still
-fits in `MAX_PAYLOAD_SIZE`. That leaves room for 2,525 signatures of 2,404 bytes
-or 4,169 of 1,456 bytes. For example:
+block with every other field at its maximum, about 4.65 MB on mainnet, still
+fits in `MAX_PAYLOAD_SIZE`. That leaves room for 2,426 signatures of 2,404 bytes
+or 4,006 of 1,456 bytes. For example:
 
 | Attesters per slot |   Cap | Signatures at cap, 1,456 bytes each | Signatures at cap, 2,404 bytes each |
 | -----------------: | ----: | ----------------------------------: | ----------------------------------: |

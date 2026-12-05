@@ -132,8 +132,12 @@ def build_max_size_execution_requests_pq(spec):
         return list_type(data=[item_type()] * count)
 
     return spec.ExecutionRequests(
+        # Deposit requests have no consensus limit since Gloas. Electra's limit
+        # is well above what an execution payload's gas allows today.
         deposits=full(
-            spec.DepositRequests, spec.DepositRequest, spec.MAX_DEPOSIT_REQUESTS_PER_PAYLOAD
+            spec.DepositRequests,
+            spec.DepositRequest,
+            spec.electra.MAX_DEPOSIT_REQUESTS_PER_PAYLOAD,
         ),
         withdrawals=full(
             spec.WithdrawalRequests,
