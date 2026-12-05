@@ -106,11 +106,21 @@ def test_check_if_validator_active(spec, state):
 #
 
 
+def get_validator_with_duty(spec, state, epoch):
+    """
+    The last validator, or from PQ on the last seat holder, which has an
+    attestation duty in ``epoch``.
+    """
+    if is_post_pq(spec):
+        return max(spec.get_seat_counts(state, epoch))
+    return len(state.validators) - 1
+
+
 @with_all_phases
 @spec_state_test
 def test_get_committee_assignment_current_epoch(spec, state):
     epoch = spec.get_current_epoch(state)
-    validator_index = len(state.validators) - 1
+    validator_index = get_validator_with_duty(spec, state, epoch)
     run_get_committee_assignment(spec, state, epoch, validator_index, valid=True)
 
 
@@ -118,7 +128,7 @@ def test_get_committee_assignment_current_epoch(spec, state):
 @spec_state_test
 def test_get_committee_assignment_next_epoch(spec, state):
     epoch = spec.get_current_epoch(state) + 1
-    validator_index = len(state.validators) - 1
+    validator_index = get_validator_with_duty(spec, state, epoch)
     run_get_committee_assignment(spec, state, epoch, validator_index, valid=True)
 
 

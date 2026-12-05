@@ -1,4 +1,5 @@
 from eth_consensus_specs.test.context import (
+    dump_skipping_message,
     MINIMAL,
     never_bls,
     only_generator,
@@ -102,6 +103,10 @@ def _run_empty_slot_discount_with_pending_and_payload_votes(spec, state, parent_
     for slot in range(fcr.current_slot(), fcr.current_slot() + 2):
         skipped_voters.update(spec.get_slot_committee(store, spec.Slot(slot)))
     pending_voters &= skipped_voters
+    if len(pending_voters) == 0:
+        # From PQ on, committees hold only seat holders, and with the minimal
+        # preset's seats the committees of these slots may not overlap
+        return dump_skipping_message("no voter of P is assigned to the skipped slots")
     voters = sorted(skipped_voters - pending_voters)
     # Give the selected branch a majority, with the pending votes deciding
     # confirmation after five slots of votes for B.

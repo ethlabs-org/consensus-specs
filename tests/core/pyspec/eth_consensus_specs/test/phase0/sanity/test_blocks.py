@@ -456,7 +456,12 @@ def test_empty_epoch_transition_not_finalizing(spec, state):
     assert state.slot == block.slot
     assert state.finalized_checkpoint.epoch < spec.get_current_epoch(state) - 4
     for index in range(len(state.validators)):
-        assert get_balances(spec, state)[index] < pre_balances[index]
+        if is_post_pq(spec):
+            # Validators without a seat in these epochs had no duty and lose nothing
+            assert get_balances(spec, state)[index] <= pre_balances[index]
+        else:
+            assert get_balances(spec, state)[index] < pre_balances[index]
+    assert sum(get_balances(spec, state)) < sum(pre_balances)
 
 
 @with_all_phases

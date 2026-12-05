@@ -8,7 +8,7 @@ from ssz.uint import Uint64
 from eth_consensus_specs.test.helpers.attestations import (
     cached_prepare_state_with_attestations,
 )
-from eth_consensus_specs.test.helpers.forks import is_post_altair, is_post_bellatrix
+from eth_consensus_specs.test.helpers.forks import is_post_altair, is_post_bellatrix, is_post_pq
 from eth_consensus_specs.test.helpers.random import (
     exit_random_validators,
     randomize_state,
@@ -28,6 +28,16 @@ class Uint64List(ProgressiveList[Uint64]):
 class Deltas(Container):
     rewards: Uint64List
     penalties: Uint64List
+
+
+def is_unseated(spec, state, index):
+    """
+    From PQ on, an unslashed validator without a seat in the previous epoch had
+    no attestation duty. It earns the seated average and is never penalized.
+    """
+    if not is_post_pq(spec) or state.validators[index].slashed:
+        return False
+    return index not in spec.get_seat_counts(state, spec.get_previous_epoch(state))
 
 
 def make_deltas(rewards, penalties):
@@ -175,7 +185,11 @@ def run_attestation_component_deltas(spec, state, component_delta_fn, matching_a
 
         validator = get_validators(spec, state)[index]
         enough_for_reward = has_enough_for_reward(spec, state, index)
-        if index in matching_indices and not validator.slashed:
+        if is_unseated(spec, state, index):
+            assert penalties[index] == 0
+            if spec.is_in_inactivity_leak(state):
+                assert rewards[index] == 0
+        elif index in matching_indices and not validator.slashed:
             if is_post_altair(spec):
                 if not spec.is_in_inactivity_leak(state) and enough_for_reward:
                     assert rewards[index] > 0
@@ -280,7 +294,7 @@ def run_get_inactivity_penalty_deltas(spec, state):
     eligible_indices = spec.get_eligible_validator_indices(state)
     for index in range(len(state.validators)):
         assert rewards[index] == 0
-        if index not in eligible_indices:
+        if index not in eligible_indices or is_unseated(spec, state, index):
             assert penalties[index] == 0
             continue
 

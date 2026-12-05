@@ -76,6 +76,11 @@ def cache_this(key_fn, value_fn, lru_size):
     return wrapper
 
 
+def _seats_root(state):
+    # From PQ on, committees are drawn from the holders of the signer seats
+    return state.seats.hash_tree_root() if hasattr(state, "seats") else None
+
+
 _compute_shuffled_permutation = compute_shuffled_permutation
 compute_shuffled_permutation = cache_this(
     lambda index_count, seed: (index_count, seed),
@@ -93,7 +98,7 @@ get_base_reward = cache_this(
 
 _get_committee_count_per_slot = get_committee_count_per_slot
 get_committee_count_per_slot = cache_this(
-    lambda state, epoch: (state.validators.hash_tree_root(), epoch),
+    lambda state, epoch: (state.validators.hash_tree_root(), _seats_root(state), epoch),
     _get_committee_count_per_slot, lru_size=SLOTS_PER_EPOCH * 3)
 
 _get_active_validator_indices = get_active_validator_indices
@@ -103,13 +108,16 @@ get_active_validator_indices = cache_this(
 
 _get_beacon_committee = get_beacon_committee
 get_beacon_committee = cache_this(
-    lambda state, slot, index: (state.validators.hash_tree_root(), state.randao_mixes.hash_tree_root(), slot, index),
+    lambda state, slot, index: (
+        state.validators.hash_tree_root(), state.randao_mixes.hash_tree_root(),
+        _seats_root(state), slot, index
+    ),
     _get_beacon_committee, lru_size=SLOTS_PER_EPOCH * MAX_COMMITTEES_PER_SLOT * 3)
 
 _get_attesting_indices = get_attesting_indices
 get_attesting_indices = cache_this(
     lambda state, attestation: (
         state.randao_mixes.hash_tree_root(),
-        state.validators.hash_tree_root(), attestation.hash_tree_root()
+        state.validators.hash_tree_root(), _seats_root(state), attestation.hash_tree_root()
     ),
     _get_attesting_indices, lru_size=SLOTS_PER_EPOCH * MAX_COMMITTEES_PER_SLOT * 3)'''

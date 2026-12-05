@@ -24,9 +24,10 @@ from eth_consensus_specs.test.helpers.attester_slashings import get_indexed_atte
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
 from eth_consensus_specs.test.helpers.forks import (
     is_post_altair,
+    is_post_pq,
 )
 from eth_consensus_specs.test.helpers.registry import get_balances, get_validators
-from eth_consensus_specs.test.helpers.rewards import leaking
+from eth_consensus_specs.test.helpers.rewards import is_unseated, leaking
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     next_slot,
@@ -52,6 +53,12 @@ def validate_resulting_balances(spec, pre_state, post_state, attestations):
     for index in range(len(pre_state.validators)):
         if not spec.is_active_validator(get_validators(spec, pre_state)[index], current_epoch):
             assert get_balances(spec, post_state)[index] == get_balances(spec, pre_state)[index]
+        elif is_unseated(spec, pre_state, index):
+            # Without a seat a validator earns the seated average and is never penalized
+            if spec.is_in_inactivity_leak(post_state):
+                assert get_balances(spec, post_state)[index] == get_balances(spec, pre_state)[index]
+            else:
+                assert get_balances(spec, post_state)[index] >= get_balances(spec, pre_state)[index]
         elif not is_post_altair(spec):
             proposer_indices = [a.proposer_index for a in post_state.previous_epoch_attestations]
             if spec.is_in_inactivity_leak(post_state):
@@ -186,7 +193,12 @@ def test_full_attestations_default_balances_except_a_validator_with_one_gwei(spe
 
     # Few assertions. Mainly to check that this extreme case can run without exception
     attesting_indices = _get_unslashed_attesting_indices(spec, state, attestations)
-    assert len(attesting_indices) == len(state.validators)
+    if is_post_pq(spec):
+        # Only seat holders attest
+        seated = spec.get_seat_counts(state, spec.get_previous_epoch(state))
+        assert len(attesting_indices) == len(seated)
+    else:
+        assert len(attesting_indices) == len(state.validators)
 
 
 @with_all_phases

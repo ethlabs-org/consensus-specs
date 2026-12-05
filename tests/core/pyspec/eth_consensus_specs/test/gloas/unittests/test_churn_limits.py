@@ -9,6 +9,29 @@ from eth_consensus_specs.test.context import (
     with_presets,
 )
 from eth_consensus_specs.test.helpers.constants import MINIMAL
+from eth_consensus_specs.test.helpers.forks import is_post_pq
+
+
+def expected_weak_subjectivity_period(spec, state, delta):
+    """
+    The Gloas period for weighted churn ``delta``. From PQ on, seat rotation
+    also counts (see ``test_seats.py`` in the PQ unit tests).
+    """
+    t = spec.get_total_active_balance(state)
+    if not is_post_pq(spec):
+        epochs = spec.Epoch(spec.SAFETY_DECAY * t // (2 * delta * 100))
+        return spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY + epochs
+    t = int(t // spec.EFFECTIVE_BALANCE_INCREMENT)
+    delta = int(delta // spec.EFFECTIVE_BALANCE_INCREMENT)
+    period = int(spec.config.SEAT_ROTATION_PERIOD)
+    withdrawability_delay = int(spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY)
+    if spec.SAFETY_DECAY * period // 100 <= withdrawability_delay:
+        return spec.SAFETY_DECAY * period // 100
+    return (
+        period
+        * (spec.SAFETY_DECAY * t + 200 * delta * withdrawability_delay)
+        // (100 * (t + 2 * period * delta))
+    )
 
 
 @with_gloas_and_later
@@ -68,14 +91,12 @@ def test_exit_churn_approximately_double_consolidation(spec, state):
 @spec_state_test
 def test_compute_weak_subjectivity_period_weighted_delta(spec, state):
     """WSP uses the EIP-8061 weighted formula: delta = 2*E//3 + A//3 + C."""
-    t = spec.get_total_active_balance(state)
     exit_churn = spec.get_exit_churn_limit(state)
     activation_churn = spec.get_activation_churn_limit(state)
     consolidation_churn = spec.get_consolidation_churn_limit(state)
 
     expected_delta = 2 * exit_churn // 3 + activation_churn // 3 + consolidation_churn
-    expected_epochs = spec.Epoch(spec.SAFETY_DECAY * t // (2 * expected_delta * 100))
-    expected_wsp = spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY + expected_epochs
+    expected_wsp = expected_weak_subjectivity_period(spec, state, expected_delta)
 
     actual_wsp = spec.compute_weak_subjectivity_period(state)
     assert actual_wsp == expected_wsp
@@ -98,11 +119,9 @@ def test_compute_weak_subjectivity_period_scaled(spec, state):
     activation_churn = spec.get_activation_churn_limit(state)
     assert exit_churn > activation_churn
 
-    t = spec.get_total_active_balance(state)
     consolidation_churn = spec.get_consolidation_churn_limit(state)
     expected_delta = 2 * exit_churn // 3 + activation_churn // 3 + consolidation_churn
-    expected_epochs = spec.Epoch(spec.SAFETY_DECAY * t // (2 * expected_delta * 100))
-    expected_wsp = spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY + expected_epochs
+    expected_wsp = expected_weak_subjectivity_period(spec, state, expected_delta)
 
     actual_wsp = spec.compute_weak_subjectivity_period(state)
     assert actual_wsp == expected_wsp

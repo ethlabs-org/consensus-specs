@@ -325,7 +325,10 @@ a legacy deposit, so the validator it creates is exited at once.
 
 *Note*: The body is unchanged, but each slot now has at most
 `X_MAX_COMMITTEE_COUNT_PER_SLOT` committees, so a validator's committee and
-committee index may differ.
+committee index may differ. Committees hold only seat holders, so a validator
+without a seat in `epoch` has no assignment and does not attest in it. Seats are
+fixed `MAX_SEED_LOOKAHEAD` epochs ahead, so a validator can see a coming seat in
+`state.seats` before its committee is known.
 
 <!-- eth_consensus_specs: skip -->
 

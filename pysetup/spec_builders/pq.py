@@ -15,6 +15,17 @@ from eth_consensus_specs.utils.ssz.bytes import Bytes16
 """
 
     @classmethod
+    def sundry_functions(cls) -> str:
+        return """
+_get_seat_counts = get_seat_counts
+get_seat_counts = cache_this(
+    lambda state, epoch: (
+        state.seats.hash_tree_root(), state.validators.hash_tree_root(), state.slot, epoch
+    ),
+    _get_seat_counts, lru_size=SLOTS_PER_EPOCH * 3)
+"""
+
+    @classmethod
     def deprecate_constants(cls) -> set[str]:
         return {
             "CURRENT_SYNC_COMMITTEE_GINDEX_GLOAS",

@@ -12,7 +12,7 @@ from eth_consensus_specs.test.helpers.random import (
     randomize_state,
 )
 from eth_consensus_specs.test.helpers.registry import get_validators
-from eth_consensus_specs.test.helpers.rewards import leaking
+from eth_consensus_specs.test.helpers.rewards import is_unseated, leaking
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     next_epoch_via_block,
@@ -93,8 +93,12 @@ def test_all_zero_inactivity_scores_empty_participation_leaking(spec, state):
     # Should still in be leak
     assert spec.is_in_inactivity_leak(state)
 
-    for score in state.inactivity_scores:
-        assert score > 0
+    for index, score in enumerate(state.inactivity_scores):
+        if is_unseated(spec, state, index):
+            # Without a seat there is no duty, so the score does not grow
+            assert score == 0
+        else:
+            assert score > 0
 
 
 @with_altair_and_later

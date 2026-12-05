@@ -1,5 +1,6 @@
 from eth_consensus_specs.test.context import (
     always_bls,
+    dump_skipping_message,
     spec_state_test,
     with_all_phases_from_except,
     with_electra_and_later,
@@ -147,6 +148,9 @@ def test_one_committee_with_gap(spec, state):
     """
     EIP-7549 test
     """
+    if spec.get_committee_count_per_slot(state, spec.get_current_epoch(state)) < 2:
+        # From PQ on, the minimal preset's seat holders fill one committee per slot
+        return dump_skipping_message("need multiple committees per slot")
     attestation = get_valid_attestation(spec, state, index=1, signed=True)
     next_slots(spec, state, get_min_attestation_inclusion_delay(spec))
 

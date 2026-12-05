@@ -29,6 +29,7 @@ from eth_consensus_specs.test.helpers.block import (
     build_empty_block_for_next_slot,
 )
 from eth_consensus_specs.test.helpers.bls_to_execution_changes import get_signed_address_change
+from eth_consensus_specs.test.helpers.builders import get_builder_payment_weight
 from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.helpers.execution_requests import (
     get_non_empty_execution_requests,
@@ -1148,7 +1149,6 @@ def test_builder_payment_weight_no_double_counting_target_equivocation(spec, sta
     yield "post", state
 
     # Credited once, not once per flag set.
-    assert (
-        state.builder_pending_payments[payment_index].weight
-        == get_validators(spec, state)[attester].effective_balance
+    assert state.builder_pending_payments[payment_index].weight == get_builder_payment_weight(
+        spec, state, attester, attestation_slot
     )

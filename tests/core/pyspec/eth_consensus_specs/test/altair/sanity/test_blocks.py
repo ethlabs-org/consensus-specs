@@ -11,7 +11,7 @@ from eth_consensus_specs.test.helpers.block import (
 )
 from eth_consensus_specs.test.helpers.constants import ALTAIR, PQ
 from eth_consensus_specs.test.helpers.inactivity_scores import randomize_inactivity_scores
-from eth_consensus_specs.test.helpers.rewards import leaking
+from eth_consensus_specs.test.helpers.rewards import is_unseated, leaking
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     set_full_participation_previous_epoch,
@@ -100,6 +100,8 @@ def test_inactivity_scores_leaking(spec, state):
     assert len(set(state.inactivity_scores)) > 1
 
     previous_inactivity_scores = state.inactivity_scores.copy()
+    # From PQ on, validators without a seat have no duty and keep their score
+    unseated = {i for i in range(len(state.validators)) if is_unseated(spec, state, i)}
 
     yield "pre", state
 
@@ -111,8 +113,13 @@ def test_inactivity_scores_leaking(spec, state):
     yield "post", state
 
     # No participation during a leak so all scores should increase
-    for pre, post in zip(previous_inactivity_scores, state.inactivity_scores, strict=False):
-        assert post == pre + spec.config.INACTIVITY_SCORE_BIAS
+    for index, (pre, post) in enumerate(
+        zip(previous_inactivity_scores, state.inactivity_scores, strict=False)
+    ):
+        if index in unseated:
+            assert post == pre
+        else:
+            assert post == pre + spec.config.INACTIVITY_SCORE_BIAS
 
 
 @with_altair_and_later

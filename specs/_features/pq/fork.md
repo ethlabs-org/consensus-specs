@@ -15,6 +15,7 @@
   - [New `compute_builder_pending_withdrawals`](#new-compute_builder_pending_withdrawals)
   - [New `compute_builder_pending_payments`](#new-compute_builder_pending_payments)
   - [New `initialize_aggregation_committee_window`](#new-initialize_aggregation_committee_window)
+  - [New `initialize_seats`](#new-initialize_seats)
 - [Fork to PQ](#fork-to-pq)
   - [Fork trigger](#fork-trigger)
   - [Upgrading the state](#upgrading-the-state)
@@ -324,6 +325,46 @@ def initialize_aggregation_committee_window(state: BeaconState) -> AggregationCo
     return AggregationCommitteeWindow(data=empty_previous_epoch + aggregation_committees)
 ```
 
+### New `initialize_seats`
+
+*[New in PQ:Seats]*
+
+*Note*: Every seat takes effect at once and has the same holder in every earlier
+epoch. Participation in the epoch before the fork is therefore weighed by the
+seats, although every active validator could attest in it. If no validator is
+active, as when none registered, every seat goes to validator `0`, which is
+inactive, so no seat counts.
+
+```python
+def initialize_seats(state: BeaconState) -> Seats:
+    """
+    Return ``SEAT_COUNT`` seats drawn by effective balance from the active
+    validators of the current epoch. Used to initialize the ``seats`` field in
+    the beacon state at genesis and after forks.
+    """
+    epoch = get_current_epoch(state)
+    candidates = [
+        index
+        for index in get_active_validator_indices(state, epoch)
+        if not state.validators[index].slashed
+    ]
+    if len(candidates) == 0:
+        seat = Seat(
+            holder=ValidatorIndex(0), previous_holder=ValidatorIndex(0), start_epoch=GENESIS_EPOCH
+        )
+        return Seats(data=[seat] * SEAT_COUNT)
+    seed = get_seed(state, epoch, DOMAIN_SEAT_SELECTION)
+    holders = compute_balance_weighted_selection(
+        state, candidates, seed, size=SEAT_COUNT, shuffle_indices=True
+    )
+    return Seats(
+        data=[
+            Seat(holder=holder, previous_holder=holder, start_epoch=GENESIS_EPOCH)
+            for holder in holders
+        ]
+    )
+```
+
 ## Fork to PQ
 
 ### Fork trigger
@@ -332,7 +373,7 @@ The fork is triggered at epoch `PQ_FORK_EPOCH`.
 
 ### Upgrading the state
 
-*[New in PQ:EIP8205:EIP8530]*
+*[New in PQ:EIP8205:EIP8530:Seats]*
 
 If `state.slot % SLOTS_PER_EPOCH == 0` and
 `compute_epoch_at_slot(state.slot) == PQ_FORK_EPOCH`, an irregular state change
@@ -416,8 +457,14 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         builder_preregistrations=BuilderPreregistrations(),
         # [New in PQ:EIP8530]
         aggregation_committee_window=AggregationCommitteeWindow(),
+        # [New in PQ:Seats]
+        seats=Seats(),
+        # [New in PQ:Seats]
+        seat_cursor=Uint64(0),
     )
 
+    # [New in PQ:Seats]
+    post.seats = initialize_seats(post)
     # [New in PQ:EIP8530]
     post.aggregation_committee_window = initialize_aggregation_committee_window(post)
 

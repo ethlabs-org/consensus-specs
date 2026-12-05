@@ -1,4 +1,5 @@
 from eth_consensus_specs.test.context import (
+    dump_skipping_message,
     spec_state_test,
     with_all_phases_from_to,
     with_electra_and_later,
@@ -55,6 +56,9 @@ def test_gossip_beacon_aggregate_and_proof__accept_same_data_for_disjoint_commit
     [New in Electra:EIP7549] Test that two committee-local aggregates with equal
     ``AttestationData`` and disjoint ``committee_bits`` are both accepted.
     """
+    if spec.get_committee_count_per_slot(state, spec.get_current_epoch(state)) < 2:
+        # From PQ on, the minimal preset's seat holders fill one committee per slot
+        return dump_skipping_message("need multiple committees per slot")
     anchor_state = state.copy()
     yield "topic", "meta", "beacon_aggregate_and_proof"
     yield "state", anchor_state

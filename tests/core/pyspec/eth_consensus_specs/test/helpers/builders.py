@@ -1,5 +1,6 @@
 """Helper functions for builder registry management in tests."""
 
+from eth_consensus_specs.test.helpers.forks import is_post_pq
 from eth_consensus_specs.test.helpers.registry import append_builder, get_builders
 
 
@@ -46,3 +47,15 @@ def add_builder_to_registry(
         withdrawable_epoch if withdrawable_epoch is not None else spec.FAR_FUTURE_EPOCH
     )
     builder.version = 0
+
+
+def get_builder_payment_weight(spec, state, validator_index, slot):
+    """
+    The weight a same-slot attestation by ``validator_index`` at ``slot`` adds
+    to the slot's builder payment: its effective balance, or from PQ on its
+    seats in the slot's epoch.
+    """
+    if is_post_pq(spec):
+        epoch = spec.compute_epoch_at_slot(slot)
+        return spec.get_seat_counts(state, epoch)[validator_index]
+    return state.validators[validator_index].effective_balance

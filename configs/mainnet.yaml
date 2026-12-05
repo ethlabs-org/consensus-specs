@@ -176,6 +176,10 @@ MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS: 256000000000
 X_MAX_COMMITTEE_COUNT_PER_SLOT: 16
 # Ordered committee counts, eight epochs each from PQ genesis; [] disables rotation
 X_COMMITTEE_COUNTS: []
+# 10,000 seats
+SEAT_COUNT: 10000
+# 4,500 epochs (= 20 days), 5% of seats per day
+SEAT_ROTATION_PERIOD: 4500
 
 # Fork choice
 # ---------------------------------------------------------------
