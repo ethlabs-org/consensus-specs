@@ -49,8 +49,10 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
     def deprecate_containers(cls) -> set[str]:
         return {
             "AggregateAndProof",
+            "DynastySeats",
             "CommitteeBits",
             "LatestMessage",
+            "Seats",
             "SignedAggregateAndProof",
         }
 
@@ -70,6 +72,7 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "compute_proposer_score",
             "compute_pulled_up_tip",
             "compute_safety_threshold",
+            "compute_seat_holders",
             "compute_validators",
             "filter_node_tree",
             "find_latest_confirmed_descendant",
@@ -104,9 +107,16 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "get_proposer_score",
             "get_pulled_up_head_state",
             "get_restart_resilient_confirmed_root",
+            "get_seat_counts",
+            "get_seat_lists",
+            "get_seat_weights",
+            "get_signer_indices",
             "get_slot_committee",
             "get_support_discount",
             "get_supported_node",
+            "get_total_seat_weight",
+            "has_seat_quorum",
+            "initialize_dynasty_seats",
             "get_unslashed_participating_indices",
             "get_validator_pq_registrations",
             "get_voting_source",
@@ -128,6 +138,7 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "on_inclusion_list",
             "on_tick_per_slot",
             "process_justification_and_finalization",
+            "process_dynasty_rotation",
             "process_participation_flag_updates",
             "process_rewards_and_penalties",
             "record_block_timeliness",

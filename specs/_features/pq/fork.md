@@ -15,6 +15,7 @@
   - [New `compute_builder_pending_withdrawals`](#new-compute_builder_pending_withdrawals)
   - [New `compute_builder_pending_payments`](#new-compute_builder_pending_payments)
   - [New `initialize_aggregation_committee_window`](#new-initialize_aggregation_committee_window)
+  - [New `initialize_dynasty_seats`](#new-initialize_dynasty_seats)
 - [Fork to PQ](#fork-to-pq)
   - [Fork trigger](#fork-trigger)
   - [Upgrading the state](#upgrading-the-state)
@@ -324,6 +325,22 @@ def initialize_aggregation_committee_window(state: BeaconState) -> AggregationCo
     return AggregationCommitteeWindow(data=empty_previous_epoch + aggregation_committees)
 ```
 
+### New `initialize_dynasty_seats`
+
+*[New in PQ]*
+
+```python
+def initialize_dynasty_seats(state: BeaconState) -> DynastySeats:
+    """
+    Return the seats of the first dynasty, ``SEAT_COUNT`` seats drawn by
+    effective balance from the validators active at the current epoch, in every
+    entry. Used to initialize the ``dynasty_seats`` field in the beacon state
+    at genesis and after forks.
+    """
+    seats = Seats(data=compute_seat_holders(state, get_current_epoch(state), SEAT_COUNT))
+    return DynastySeats(data=[seats.copy() for _ in range(DYNASTY_SEATS_LENGTH)])
+```
+
 ## Fork to PQ
 
 ### Fork trigger
@@ -416,8 +433,16 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         builder_preregistrations=BuilderPreregistrations(),
         # [New in PQ:EIP8530]
         aggregation_committee_window=AggregationCommitteeWindow(),
+        # [New in PQ]
+        dynasty=Uint64(0),
+        # [New in PQ]
+        dynasty_start_epoch=epoch,
+        # [New in PQ]
+        dynasty_seats=DynastySeats(),
     )
 
+    # [New in PQ]
+    post.dynasty_seats = initialize_dynasty_seats(post)
     # [New in PQ:EIP8530]
     post.aggregation_committee_window = initialize_aggregation_committee_window(post)
 
