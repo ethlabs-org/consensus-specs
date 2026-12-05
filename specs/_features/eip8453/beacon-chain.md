@@ -574,7 +574,7 @@ certified production healing bound for PQ.
 | `HEAD_VOTE_SEATS_PER_DYNASTY`   | `Uint64(2**4)` (= 16)                                     |
 | `AC_SNAPSHOT_CYCLE_LENGTH`      | `HEAD_VOTE_COMMITTEE_SIZE // HEAD_VOTE_SEATS_PER_DYNASTY` |
 | `AC_CAPTURE_DYNASTY`            | `AC_SNAPSHOT_CYCLE_LENGTH // 2`                           |
-| `AC_CAPTURE_EPOCH_INTERVAL`     | `Epoch(2**4)` (= 16)                                      |
+| `AC_CAPTURE_EPOCH_INTERVAL`     | `Epoch(2**1)` (= 2)                                       |
 | `HEAD_VOTE_FAST_LOCK_THRESHOLD` | `Uint64(327)`                                             |
 | `HEAD_VOTE_UNLOCK_THRESHOLD`    | `Uint64(277)`                                             |
 | `HEAD_VOTE_PAYMENT_TARGET`      | `Uint64(2**8)` (= 256)                                    |
@@ -620,9 +620,11 @@ cycle reaches `AC_CAPTURE_DYNASTY` with `e + 1` a multiple of
 `AC_CAPTURE_EPOCH_INTERVAL`, and sealed with the RANDAO mix of epoch `e + 1`.
 The grid limits how far the pace of dynasties can move the seed epoch. From
 `AC_CAPTURE_DYNASTY`, the capture, its seal and a finalized block after the seal
-take up to `AC_CAPTURE_EPOCH_INTERVAL + 4` epochs. With dynasties of at least 44
-slots the mainnet values fit this into the rest of the cycle; faster cycles wait
-in their last dynasty.
+take up to `AC_CAPTURE_EPOCH_INTERVAL + 2` epochs while heights finalize within
+an epoch. A dynasty lasts at least `DYNASTY_START_DELAY + 1` slots, so the
+mainnet values fit this into the rest of the cycle, and the last dynasty does
+not wait for the capture unless finality slows. Minimal does not target this
+timing.
 
 The active snapshots retain their frozen stake as the committee interpolates
 between them. Through a finality stall, the seat draws remain fresh each slot
