@@ -36,7 +36,7 @@ def test_transition_full_last_pre_fork_payload(
     spec, _ = spec_with_config_overrides(
         get_copy_of_spec(spec), {"PQ_FORK_EPOCH": spec.GENESIS_EPOCH}
     )
-    post_spec, _ = spec_with_config_overrides(
+    post_spec, output_config = spec_with_config_overrides(
         get_copy_of_spec(post_spec),
         {"PQ_FORK_EPOCH": spec.GENESIS_EPOCH, "EIP8453_FORK_EPOCH": fork_epoch},
     )
@@ -48,6 +48,8 @@ def test_transition_full_last_pre_fork_payload(
         deposits=spec.DepositRequests.of(deposit),
         validator_preregistrations=spec.ValidatorPreregistrationRequests.of(preregistration),
     )
+    # Consumers replay with this config, which holds both fork epochs
+    yield "config", "cfg", output_config
     yield "pre", state
 
     # Build blocks up to the last pre-fork slot, whose bid commits to ``requests``
