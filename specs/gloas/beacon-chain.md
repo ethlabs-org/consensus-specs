@@ -644,6 +644,15 @@ is a configuration change. Once on, the switches in the state transition only
 make blocks invalid that were valid before, so blocks built under them stay
 valid for nodes that run without them.
 
+*Note*: A switch epoch MUST be set only to an epoch that has not started when
+the value is published, and with enough of the stake running it by then: earlier
+blocks may legitimately contain the operations it turns off, and nodes that miss
+the change stay on the same network without noticing. With both
+`VOLUNTARY_EXITS_OFF_EPOCH` and `BLS_TO_EXECUTION_CHANGES_OFF_EPOCH` on,
+validators with BLS withdrawal credentials cannot exit at all. A later upgrade
+that brings back slashing with new evidence must remove the
+`SLASHINGS_OFF_EPOCH` checks.
+
 | Name                                 | Value                         |
 | ------------------------------------ | ----------------------------- |
 | `SLASHINGS_OFF_EPOCH`                | `Epoch(18446744073709551615)` |

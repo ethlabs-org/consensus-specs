@@ -7,10 +7,15 @@ from eth_consensus_specs.test.helpers.attester_slashings import (
 )
 from eth_consensus_specs.test.helpers.gossip import (
     get_filename,
+    get_optional_time,
     get_seen,
     get_store_from_state,
     run_validate_gossip,
 )
+
+
+def _time(spec, store):
+    return get_optional_time(spec, "validate_attester_slashing_gossip", store.time_ms)
 
 
 @with_gloas_and_later
@@ -31,7 +36,11 @@ def test_gossip_attester_slashing__ignore_slashings_off(spec, state):
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=get_seen(spec), store=store, attester_slashing=attester_slashing
+        spec,
+        seen=get_seen(spec),
+        store=store,
+        attester_slashing=attester_slashing,
+        **_time(spec, store),
     )
     assert result == "ignore"
     assert reason == "slashings are off"
@@ -39,5 +48,12 @@ def test_gossip_attester_slashing__ignore_slashings_off(spec, state):
     yield (
         "messages",
         "meta",
-        [{"message": get_filename(attester_slashing), "expected": "ignore", "reason": reason}],
+        [
+            {
+                **_time(spec, store),
+                "message": get_filename(attester_slashing),
+                "expected": "ignore",
+                "reason": reason,
+            }
+        ],
     )

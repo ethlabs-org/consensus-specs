@@ -24,7 +24,11 @@ accompanying Gloas.
 `compute_adversarial_weight` no longer discounts equivocators, and their first
 votes count towards support. The rule is unchanged, but its
 `CONFIRMATION_BYZANTINE_THRESHOLD` must then cover every key the attacker holds,
-including broken ones.
+including broken ones. It also assumes that the attacker cannot break the
+aggregate key of a whole slot's committees within that slot's lookahead: such a
+key forges the votes of every member of the slot, offline ones included, which
+can exceed the threshold for that slot. If breaks may be that fast, confirmed
+blocks should not be relied on beyond finality.
 
 ## Fast Confirmation Rule
 

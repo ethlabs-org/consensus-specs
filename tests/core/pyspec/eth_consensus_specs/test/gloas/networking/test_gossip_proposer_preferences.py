@@ -1611,3 +1611,46 @@ def test_gossip_proposer_preferences__reject_non_genesis_dependent_root_at_looka
     )
 
     yield "messages", "meta", messages
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SELF_BUILD_ONLY_EPOCH": 0}, activate_at_genesis=True)
+def test_gossip_proposer_preferences__ignore_self_build_only(spec, state):
+    """Preferences are ignored once only self-builds are allowed."""
+    anchor_state = state.copy()
+    yield "topic", "meta", "proposer_preferences"
+
+    target_slot = spec.compute_start_slot_at_epoch(spec.Epoch(spec.MIN_SEED_LOOKAHEAD + 1))
+    store, blocks = setup_store_with_advanced_state(spec, state, target_slot)
+
+    yield "state", anchor_state
+    for signed in blocks:
+        yield get_filename(signed), signed
+    yield "blocks", "meta", [{"block": get_filename(b)} for b in blocks]
+
+    signed_prefs = build_signed_proposer_preferences(spec, state)
+    yield get_filename(signed_prefs), signed_prefs
+
+    current_time_ms = spec.compute_time_at_slot_ms(store.genesis_time_ms, state.slot) + 100
+    result, reason = run_validate_gossip(
+        spec,
+        seen=get_seen(spec),
+        store=store,
+        signed_proposer_preferences=signed_prefs,
+        current_time_ms=current_time_ms,
+    )
+    assert result == "ignore"
+    assert reason == "only self-builds are allowed"
+
+    yield (
+        "messages",
+        "meta",
+        [
+            {
+                "current_time_ms": int(current_time_ms),
+                "message": get_filename(signed_prefs),
+                "expected": result,
+                "reason": reason,
+            }
+        ],
+    )

@@ -32,6 +32,7 @@
   - [New `get_max_payload_gas_limit`](#new-get_max_payload_gas_limit)
   - [New `verify_attestation_payload_status`](#new-verify_attestation_payload_status)
   - [New `verify_block_body_operation_limits`](#new-verify_block_body_operation_limits)
+  - [New `is_emergency_switch_on`](#new-is_emergency_switch_on)
   - [New `verify_block_body_emergency_switches`](#new-verify_block_body_emergency_switches)
   - [New `verify_execution_requests_limits`](#new-verify_execution_requests_limits)
   - [New `keccak256`](#new-keccak256)
@@ -559,12 +560,31 @@ def verify_block_body_operation_limits(body: BeaconBlockBody) -> None:
         raise GossipReject("too many payload attestations")
 ```
 
+### New `is_emergency_switch_on`
+
+```python
+def is_emergency_switch_on(store: Store, switch_epoch: Epoch, current_time_ms: Uint64) -> bool:
+    """
+    Check if the epoch at ``current_time_ms`` is at or after ``switch_epoch``.
+    """
+    if current_time_ms < store.genesis_time_ms:
+        return False
+    current_slot = compute_slot_at_time_ms(store.genesis_time_ms, current_time_ms)
+    return compute_epoch_at_slot(current_slot) >= switch_epoch
+```
+
 ### New `verify_block_body_emergency_switches`
 
 *Note*: A block that breaks an
 [emergency switch](./beacon-chain.md#emergency-switches) is invalid, but it is
 ignored rather than rejected, so that peers still running without the switch are
 not penalized for forwarding it.
+
+*Note*: The block still fails `on_block`. Its descendants, and execution payload
+envelopes, payload attestations and attestations for it, then fail the checks
+that require a valid parent or block and are rejected. During activation, nodes
+running without the switch may therefore still be penalized for forwarding those
+messages. Activation needs most of the network to run the switch.
 
 ```python
 def verify_block_body_emergency_switches(body: BeaconBlockBody, epoch: Epoch) -> None:
@@ -1010,7 +1030,7 @@ def validate_voluntary_exit_gossip(
 
     # [New in Gloas]
     # [IGNORE] Voluntary exits are not off
-    if not is_future_epoch(store, VOLUNTARY_EXITS_OFF_EPOCH, current_time_ms):
+    if is_emergency_switch_on(store, VOLUNTARY_EXITS_OFF_EPOCH, current_time_ms):
         raise GossipIgnore("voluntary exits are off")
 
     # [IGNORE] The voluntary exit is the first valid voluntary exit received for the validator
@@ -1061,13 +1081,16 @@ def validate_voluntary_exit_gossip(
 ##### Modified `proposer_slashing`
 
 *Note*: This function is modified to ignore proposer slashings from
-`SLASHINGS_OFF_EPOCH`.
+`SLASHINGS_OFF_EPOCH`, and takes `current_time_ms` to tell when that epoch
+starts.
 
 ```python
 def validate_proposer_slashing_gossip(
     seen: Seen,
     store: Store,
     proposer_slashing: ProposerSlashing,
+    # [New in Gloas]
+    current_time_ms: Uint64,
 ) -> None:
     """
     Validate a ProposerSlashing for gossip propagation.
@@ -1079,7 +1102,7 @@ def validate_proposer_slashing_gossip(
 
     # [New in Gloas]
     # [IGNORE] Slashings are not off
-    if get_current_store_epoch(store) >= SLASHINGS_OFF_EPOCH:
+    if is_emergency_switch_on(store, SLASHINGS_OFF_EPOCH, current_time_ms):
         raise GossipIgnore("slashings are off")
 
     # [IGNORE] The proposer slashing is the first valid proposer slashing received for this proposer
@@ -1125,13 +1148,16 @@ def validate_proposer_slashing_gossip(
 ##### Modified `attester_slashing`
 
 *Note*: This function is modified to ignore attester slashings from
-`SLASHINGS_OFF_EPOCH`.
+`SLASHINGS_OFF_EPOCH`, and takes `current_time_ms` to tell when that epoch
+starts.
 
 ```python
 def validate_attester_slashing_gossip(
     seen: Seen,
     store: Store,
     attester_slashing: AttesterSlashing,
+    # [New in Gloas]
+    current_time_ms: Uint64,
 ) -> None:
     """
     Validate an AttesterSlashing for gossip propagation.
@@ -1142,7 +1168,7 @@ def validate_attester_slashing_gossip(
 
     # [New in Gloas]
     # [IGNORE] Slashings are not off
-    if get_current_store_epoch(store) >= SLASHINGS_OFF_EPOCH:
+    if is_emergency_switch_on(store, SLASHINGS_OFF_EPOCH, current_time_ms):
         raise GossipIgnore("slashings are off")
 
     attesting_indices_1 = set(attestation_1.attesting_indices)
@@ -1211,7 +1237,7 @@ def validate_bls_to_execution_change_gossip(
 
     # [New in Gloas]
     # [IGNORE] BLS to execution changes are not off
-    if not is_future_epoch(store, BLS_TO_EXECUTION_CHANGES_OFF_EPOCH, current_time_ms):
+    if is_emergency_switch_on(store, BLS_TO_EXECUTION_CHANGES_OFF_EPOCH, current_time_ms):
         raise GossipIgnore("bls to execution changes are off")
 
     # [IGNORE] This is the first valid bls_to_execution_change received for the validator
@@ -1627,6 +1653,10 @@ def validate_proposer_preferences_gossip(
     proposal_epoch = compute_epoch_at_slot(preferences.proposal_slot)
     if proposal_epoch < GLOAS_FORK_EPOCH:
         raise GossipIgnore("proposal epoch is pre-gloas")
+
+    # [IGNORE] Builder bids are allowed for the proposal slot
+    if proposal_epoch >= SELF_BUILD_ONLY_EPOCH:
+        raise GossipIgnore("only self-builds are allowed")
 
     # [IGNORE] The proposal slot has not started yet
     if is_past_slot(store, preferences.proposal_slot, current_time_ms):

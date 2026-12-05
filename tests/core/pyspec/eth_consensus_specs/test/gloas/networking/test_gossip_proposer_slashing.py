@@ -4,6 +4,7 @@ from eth_consensus_specs.test.context import (
 )
 from eth_consensus_specs.test.helpers.gossip import (
     get_filename,
+    get_optional_time,
     get_seen,
     get_store_from_state,
     run_validate_gossip,
@@ -11,6 +12,10 @@ from eth_consensus_specs.test.helpers.gossip import (
 from eth_consensus_specs.test.helpers.proposer_slashings import (
     get_valid_proposer_slashing,
 )
+
+
+def _time(spec, store):
+    return get_optional_time(spec, "validate_proposer_slashing_gossip", store.time_ms)
 
 
 def _run_proposer_slashing_gossip_in_epoch(spec, state, epoch, expected):
@@ -27,10 +32,14 @@ def _run_proposer_slashing_gossip_in_epoch(spec, state, epoch, expected):
     yield get_filename(proposer_slashing), proposer_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=get_seen(spec), store=store, proposer_slashing=proposer_slashing
+        spec,
+        seen=get_seen(spec),
+        store=store,
+        proposer_slashing=proposer_slashing,
+        **_time(spec, store),
     )
     assert result == expected
-    message = {"message": get_filename(proposer_slashing), "expected": result}
+    message = {**_time(spec, store), "message": get_filename(proposer_slashing), "expected": result}
     if reason is not None:
         assert reason == "slashings are off"
         message["reason"] = reason

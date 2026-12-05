@@ -3737,8 +3737,8 @@ def test_gossip_execution_payload_bid__valid_requires_state_advanced_across_epoc
 @spec_configured_state_test({"SELF_BUILD_ONLY_EPOCH": 0}, activate_at_genesis=True)
 def test_gossip_execution_payload_bid__ignore_self_build_only(spec, state):
     """
-    A bid that would otherwise be valid is ignored once only self-builds are
-    allowed.
+    A builder bid is ignored once only self-builds are allowed. Proposer
+    preferences are ignored too, so none are seeded.
     """
     anchor_state = state.copy()
     yield "topic", "meta", "execution_payload_bid"
@@ -3761,7 +3761,9 @@ def test_gossip_execution_payload_bid__ignore_self_build_only(spec, state):
         proposal_slot,
         parent_block_hash,
         current_time_ms,
-    ) = yield from _seed_bid_context(spec, state, store, head_payload, messages, current_time_ms)
+    ) = yield from _seed_bid_context(
+        spec, state, store, head_payload, messages, current_time_ms, seed_prefs=False
+    )
 
     signed_bid = build_signed_bid(
         spec,

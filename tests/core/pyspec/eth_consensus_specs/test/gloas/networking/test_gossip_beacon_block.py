@@ -4,6 +4,9 @@ from eth_consensus_specs.test.context import (
     with_all_phases_from_to,
     with_gloas_and_later,
 )
+from eth_consensus_specs.test.helpers.attester_slashings import (
+    get_valid_attester_slashing,
+)
 from eth_consensus_specs.test.helpers.block import (
     build_empty_block_for_next_slot,
     sign_block,
@@ -27,6 +30,7 @@ from eth_consensus_specs.test.helpers.gossip import (
 from eth_consensus_specs.test.helpers.proposer_slashings import (
     get_valid_proposer_slashing,
 )
+from eth_consensus_specs.test.helpers.voluntary_exits import prepare_signed_exits
 
 
 @with_gloas_and_later
@@ -831,4 +835,52 @@ def test_gossip_beacon_block__ignore_bls_to_execution_change_off(spec, state):
 
     yield from _run_block_with_switched_off_operation(
         spec, state, add_operation, "bls to execution changes are off"
+    )
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 0}, activate_at_genesis=True)
+def test_gossip_beacon_block__ignore_attester_slashing_slashings_off(spec, state):
+    """
+    A block with an attester slashing is ignored once slashings are off.
+    """
+    attester_slashing = get_valid_attester_slashing(spec, state, signed_1=True, signed_2=True)
+
+    def add_operation(block):
+        block.body.attester_slashings = spec.AttesterSlashings(data=[attester_slashing])
+
+    yield from _run_block_with_switched_off_operation(
+        spec, state, add_operation, "slashings are off"
+    )
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"VOLUNTARY_EXITS_OFF_EPOCH": 0}, activate_at_genesis=True)
+def test_gossip_beacon_block__ignore_voluntary_exit_voluntary_exits_off(spec, state):
+    """
+    A block with a voluntary exit is ignored once voluntary exits are off.
+    Gossip does not validate the exit itself, so its validity does not matter.
+    """
+    signed_exit = prepare_signed_exits(spec, state, [spec.ValidatorIndex(0)])[0]
+
+    def add_operation(block):
+        block.body.voluntary_exits = spec.VoluntaryExits(data=[signed_exit])
+
+    yield from _run_block_with_switched_off_operation(
+        spec, state, add_operation, "voluntary exits are off"
+    )
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SELF_BUILD_ONLY_EPOCH": 0}, activate_at_genesis=True)
+def test_gossip_beacon_block__ignore_builder_bid_self_build_only(spec, state):
+    """
+    A block with a builder bid is ignored once only self-builds are allowed.
+    """
+
+    def add_operation(block):
+        block.body.signed_execution_payload_bid.message.builder_index = spec.BuilderIndex(0)
+
+    yield from _run_block_with_switched_off_operation(
+        spec, state, add_operation, "only self-builds are allowed"
     )
