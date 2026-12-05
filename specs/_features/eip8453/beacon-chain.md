@@ -277,7 +277,9 @@ An FG attestation uses an XMSS leaf of its target height: a target vote the
 target leaf of that height, and a validator's first timeout at a height the
 first timeout leaf of that height. Any later timeout uses the overflow leaf of
 the round in which it is signed. Votes for the same data in different rounds
-therefore share a leaf. A head vote uses the leaf for its slot with offset
+therefore share a leaf. The round of a vote at a height leaf is not signed, so
+blocks bind the committee slot of a vote only at the overflow leaf, and gossip
+checks it against the clock. A head vote uses the leaf for its slot with offset
 `LEAF_OFFSET_HEAD_VOTE`. The block's `proof` covers attestation statements
 followed by head vote statements. Head vote declarations and their support bits
 add no statements to the proof. Fork choice accepts a declaration only if it

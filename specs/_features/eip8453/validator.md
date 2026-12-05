@@ -744,10 +744,10 @@ Construct `aggregate_attestation` using `get_aggregate_attestation` with
 individual attestations for the same data signed at the same XMSS leaf, where
 `state` is a state whose target is the target of that data, such as the
 aggregator's source state. Attestations at the target or first timeout leaf of a
-height can be aggregated across rounds and epochs, and the aggregate names the
-latest of their rounds. Attestations at the overflow leaf are aggregated per
-round. Attestations with different finality pairs sign different data and are
-never aggregated together.
+height can be aggregated across rounds, and the aggregate names the latest of
+their rounds. Attestations at the overflow leaf are aggregated per round.
+Attestations with different finality pairs sign different data and are never
+aggregated together.
 
 ```python
 def get_aggregate_attestation(

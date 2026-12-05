@@ -96,6 +96,8 @@ class Seen:
     # [New in EIP8453]
     attestation_validator_rounds: set[tuple[Round, ValidatorIndex]]
     # [New in EIP8453]
+    attestation_validator_height_leaves: set[tuple[ValidatorIndex, Height, Boolean]]
+    # [New in EIP8453]
     attestation_validator_previous_targets: set[tuple[ValidatorIndex, Root]]
     # [New in EIP8453]
     head_vote_validator_slots: dict[tuple[Slot, XMSSPubkey], set[Root]]
@@ -903,13 +905,17 @@ def validate_proposer_preferences_gossip(
 The `attestation_{subnet_id}` topics, where each committee index maps to some
 `subnet_id`, are used to propagate FG attestations as `SingleAttestation`. FG
 attestations carry neither a slot nor a block root. Each validator may propagate
-one attestation per round, in the slot of its attestation committee. Only
-attestations for the current target of the head state, and attestations for its
-previous target whose finality pair names a pending justification of the head
-state, are propagated, as only those can be included with an effect. An
-attestation for the previous target uses its own seen key, one per validator and
-previous target, so it does not take the round of the validator's attestation
-for the current target.
+one attestation for the current target per round, in the slot of its attestation
+committee. An attestation at a height leaf is seen once per leaf, not per round,
+since its `round` is not signed: anyone could replay it with a later round and
+take that round's seen key. So each validator propagates at most one target vote
+and one timeout per height at height leaves, and one timeout per round at the
+overflow leaf. Only attestations for the current target of the head state, and
+attestations for its previous target whose finality pair names a pending
+justification of the head state, are propagated, as only those can be included
+with an effect. An attestation for the previous target uses its own seen key,
+one per validator and previous target, so it does not take the round of the
+validator's attestation for the current target.
 
 There are `ATTESTATION_SUBNET_COUNT_PQ` attestation subnets. `Attnets` keeps its
 length of `ATTESTATION_SUBNET_COUNT` bits, so `MetaData` and the `attnets` ENR
@@ -972,11 +978,19 @@ def validate_attestation_gossip(
         raise GossipIgnore("attestation is not for the current or previous target")
 
     if data.target == target:
-        # [IGNORE] No other valid attestation for the current target seen for
-        # this round and validator
-        seen_key = (compute_round_at_slot(slot), attester_index)
-        if seen_key in seen.attestation_validator_rounds:
-            raise GossipIgnore("already seen attestation for this round and validator")
+        if attestation.overflow:
+            # [IGNORE] No other valid attestation at the overflow leaf seen for
+            # this round and validator
+            seen_key = (compute_round_at_slot(slot), attester_index)
+            if seen_key in seen.attestation_validator_rounds:
+                raise GossipIgnore("already seen attestation for this round and validator")
+        else:
+            # [New in EIP8453]
+            # [IGNORE] No other valid attestation at this height leaf seen for
+            # this validator
+            leaf_key = (attester_index, data.target.height, data.timeout)
+            if leaf_key in seen.attestation_validator_height_leaves:
+                raise GossipIgnore("already seen attestation at this leaf for this validator")
         # [New in EIP8453]
         # [IGNORE] The attestation is cast in the round of its committee's slot
         if attestation.round != compute_round_at_slot(slot):
@@ -1025,8 +1039,10 @@ def validate_attestation_gossip(
         raise GossipReject("invalid attestation signature")
 
     # Mark this attestation as seen
-    if data.target == target:
+    if data.target == target and attestation.overflow:
         seen.attestation_validator_rounds.add(seen_key)
+    elif data.target == target:
+        seen.attestation_validator_height_leaves.add(leaf_key)
     else:
         seen.attestation_validator_previous_targets.add(previous_key)
 ```

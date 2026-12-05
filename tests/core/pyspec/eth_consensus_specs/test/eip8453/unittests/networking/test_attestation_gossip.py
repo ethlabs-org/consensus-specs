@@ -1,5 +1,6 @@
 """Gossip validation of FG attestations on ``attestation_{subnet_id}``."""
 
+import copy
 from dataclasses import fields
 from importlib import import_module
 from typing import get_origin
@@ -67,6 +68,11 @@ def make_seen(spec):
     return spec.Seen(
         **{field.name: (get_origin(field.type) or field.type)() for field in fields(spec.Seen)}
     )
+
+
+def current_target_keys(seen):
+    """The number of seen keys taken by attestations for the current target."""
+    return len(seen.attestation_validator_rounds) + len(seen.attestation_validator_height_leaves)
 
 
 def committee_round(spec, committee_index, slot):
@@ -137,7 +143,7 @@ def test_current_target_is_accepted(spec, state, monkeypatch):
     head = spec.Root(b"\x01" * 32)
     store = make_store(spec, head, state)
     seen = validate(spec, monkeypatch, store, sign(spec, state, current_data(spec, state)), head)
-    assert len(seen.attestation_validator_rounds) == 1
+    assert current_target_keys(seen) == 1
 
 
 def test_non_current_target_is_ignored(spec, state, monkeypatch):
@@ -174,7 +180,7 @@ def test_previous_target_with_pending_pair_is_accepted(spec, state, monkeypatch)
     data = spec.AttestationData(target=previous, timeout=False, finality=pending)
     seen = validate(spec, monkeypatch, store, sign(spec, state, data), head)
     assert len(seen.attestation_validator_previous_targets) == 1
-    assert len(seen.attestation_validator_rounds) == 0
+    assert current_target_keys(seen) == 0
     # A second row for the same previous target is ignored
     with pytest.raises(spec.GossipIgnore, match="already seen previous-target"):
         validate(spec, monkeypatch, store, sign(spec, state, data), head, seen=seen)
@@ -226,7 +232,7 @@ def test_previous_and_current_target_rows_keep_separate_keys(
     seen = make_seen(spec)
     for row in rows:
         validate(spec, monkeypatch, store, row, head, seen=seen)
-    assert len(seen.attestation_validator_rounds) == 1
+    assert current_target_keys(seen) == 1
     assert len(seen.attestation_validator_previous_targets) == 1
 
 
@@ -308,11 +314,11 @@ def test_stale_row_does_not_take_the_round(spec, state, monkeypatch):
     seen = make_seen(spec)
     with pytest.raises(spec.GossipIgnore, match="not for the current or previous target"):
         validate(spec, monkeypatch, store, sign(spec, state, stale), head, seen=seen)
-    assert len(seen.attestation_validator_rounds) == 0
+    assert current_target_keys(seen) == 0
     validate(
         spec, monkeypatch, store, sign(spec, state, current_data(spec, state)), head, seen=seen
     )
-    assert len(seen.attestation_validator_rounds) == 1
+    assert current_target_keys(seen) == 1
 
 
 def test_other_round_is_ignored(spec, state, monkeypatch):
@@ -348,7 +354,7 @@ def test_timeout_is_accepted_at_either_leaf(spec, state, monkeypatch, overflow):
     store = make_store(spec, head, state)
     attestation = sign(spec, state, timeout_data(spec, state), overflow=overflow)
     seen = validate(spec, monkeypatch, store, attestation, head)
-    assert len(seen.attestation_validator_rounds) == 1
+    assert current_target_keys(seen) == 1
 
 
 def test_target_vote_at_overflow_leaf_is_rejected(spec, state, monkeypatch):
@@ -413,7 +419,7 @@ def test_height_one_with_post_fork_head(spec, monkeypatch, fork_transition):
     data = current_data(spec, head_state)
     attestation = sign(spec, head_state, data, slot=slot)
     seen = validate(spec, monkeypatch, store, attestation, head, slot=slot)
-    assert len(seen.attestation_validator_rounds) == 1
+    assert current_target_keys(seen) == 1
     # A stored block that did not open height 2 is not its target
     data.target = spec.HeightCheckpoint(height=2, root=head)
     with pytest.raises(spec.GossipReject, match="did not open the target height"):
@@ -456,3 +462,25 @@ def test_previous_target_row_round_is_not_later(spec, state, monkeypatch, round_
     else:
         with pytest.raises(spec.GossipIgnore, match="round is after the round"):
             validate(spec, monkeypatch, store, attestation, head)
+
+
+def test_replayed_vote_with_a_later_round_does_not_block_a_new_attestation(
+    spec, state, monkeypatch
+):
+    # The round of a target vote is not signed, so anyone can replay it in the
+    # next round. It must not take the key of the validator's next attestation.
+    head = spec.Root(b"\x01" * 32)
+    store = make_store(spec, head, state)
+    slot = spec.Slot(2 * spec.SLOTS_PER_ROUND)
+    vote = sign(spec, state, current_data(spec, state), slot=slot)
+    seen = validate(spec, monkeypatch, store, vote, head, slot=slot)
+
+    next_slot = slot + spec.SLOTS_PER_ROUND
+    replayed = vote.copy()
+    replayed.round = committee_round(spec, vote.committee_index, next_slot)
+    with pytest.raises(spec.GossipIgnore, match="already seen attestation at this leaf"):
+        validate(spec, monkeypatch, store, replayed, head, seen=seen, slot=next_slot)
+
+    for overflow in (False, True):
+        timeout = sign(spec, state, timeout_data(spec, state), slot=next_slot, overflow=overflow)
+        validate(spec, monkeypatch, store, timeout, head, seen=copy.deepcopy(seen), slot=next_slot)
