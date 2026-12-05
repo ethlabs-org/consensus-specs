@@ -44,6 +44,14 @@ penalty before the sweep. A validator with `0x00` withdrawal credentials has no
 withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
+Until an exited validator that did not register becomes withdrawable, its
+withdrawal address can still register an XMSS public key and VRF root for it,
+and the validator then rejoins with the same index and balance, see
+[`process_validator_pq_registration_request`](./beacon-chain.md#modified-process_validator_pq_registration_request).
+This lets owners whose withdrawal address could not register before the fork,
+such as a contract that needs an upgrade first, come back without exiting and
+depositing again.
+
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its
 XMSS public key, as a validator does, so a legacy deposit for it still tops it
