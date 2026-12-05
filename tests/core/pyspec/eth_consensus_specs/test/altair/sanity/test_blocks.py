@@ -12,6 +12,7 @@ from eth_consensus_specs.test.helpers.block import (
 from eth_consensus_specs.test.helpers.constants import ALTAIR, PQ
 from eth_consensus_specs.test.helpers.inactivity_scores import randomize_inactivity_scores
 from eth_consensus_specs.test.helpers.rewards import leaking
+from eth_consensus_specs.test.helpers.seats import SCORES_PER_VALIDATOR, skip_with_seats
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     set_full_participation_previous_epoch,
@@ -94,6 +95,7 @@ def test_sync_committee_committee_genesis__empty(spec, state):
 @spec_state_test
 @leaking()
 def test_inactivity_scores_leaking(spec, state):
+    skip_with_seats(spec, SCORES_PER_VALIDATOR)
     assert spec.is_in_inactivity_leak(state)
 
     randomize_inactivity_scores(spec, state, rng=Random(5252))
@@ -119,6 +121,7 @@ def test_inactivity_scores_leaking(spec, state):
 @spec_state_test
 @leaking()
 def test_inactivity_scores_full_participation_leaking(spec, state):
+    skip_with_seats(spec, SCORES_PER_VALIDATOR)
     randomize_inactivity_scores(spec, state, rng=Random(5252))
     assert len(set(state.inactivity_scores)) > 1
 

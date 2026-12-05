@@ -16,6 +16,7 @@ from eth_consensus_specs.test.helpers.random import (
     slash_random_validators,
 )
 from eth_consensus_specs.test.helpers.registry import get_validators
+from eth_consensus_specs.test.helpers.seats import REWARDS_PER_VALIDATOR, skip_with_seats
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
 )
@@ -97,6 +98,7 @@ def run_deltas(spec, state):
           - inclusion delay deltas ('inclusion_delay_deltas')
       - inactivity penalty deltas ('inactivity_penalty_deltas')
     """
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     yield "pre", state
 
     if is_post_altair(spec):

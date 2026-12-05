@@ -13,6 +13,7 @@ from eth_consensus_specs.test.helpers.random import (
 )
 from eth_consensus_specs.test.helpers.registry import get_validators
 from eth_consensus_specs.test.helpers.rewards import leaking
+from eth_consensus_specs.test.helpers.seats import SCORES_PER_VALIDATOR, skip_with_seats
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     next_epoch_via_block,
@@ -86,6 +87,7 @@ def test_all_zero_inactivity_scores_empty_participation(spec, state):
 @spec_state_test
 @leaking()
 def test_all_zero_inactivity_scores_empty_participation_leaking(spec, state):
+    skip_with_seats(spec, SCORES_PER_VALIDATOR)
     yield from run_inactivity_scores_test(
         spec, state, set_empty_participation, zero_inactivity_scores
     )
@@ -281,6 +283,7 @@ def test_some_slashed_zero_scores_full_participation(spec, state):
 @spec_state_test
 @leaking()
 def test_some_slashed_zero_scores_full_participation_leaking(spec, state):
+    skip_with_seats(spec, SCORES_PER_VALIDATOR)
     slash_some_validators_for_inactivity_scores_test(spec, state, rng=Random(332243))
     yield from run_inactivity_scores_test(
         spec,

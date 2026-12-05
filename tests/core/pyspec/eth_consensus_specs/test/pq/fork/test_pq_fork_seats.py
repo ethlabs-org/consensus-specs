@@ -61,3 +61,37 @@ def test_fork_draws_first_dynasty(spec, phases, state):
     for _ in range(3):
         next_epoch(post_spec, post_state)
     assert post_state.dynasty == 0
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@with_presets([MINIMAL], reason="seat draws are slow with the mainnet seat count")
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_scales_builder_payment_weights(spec, phases, state):
+    """
+    Builder payment weights counted in effective balance before the fork are
+    scaled to seat weight, so a payment that met the pre-fork quorum still meets
+    the PQ quorum and one that held half of it still does not.
+    """
+    next_epoch(spec, state)
+    register_xmss_pubkeys(spec, state)
+    register_builder_xmss_pubkeys(spec, state)
+    quorum = spec.get_builder_payment_quorum_threshold(state)
+    for index, weight in ((0, quorum), (1, quorum // 2)):
+        state.builder_pending_payments[index] = spec.BuilderPendingPayment(
+            weight=weight,
+            withdrawal=spec.BuilderPendingWithdrawal(
+                fee_recipient=spec.ExecutionAddress(),
+                amount=spec.Gwei(10**9),
+                builder_index=index,
+            ),
+        )
+    post_spec = phases[PQ]
+    post_state = post_spec.upgrade_to_pq(state.copy())
+    yield "pre", state
+    yield "post", post_state
+
+    pq_quorum = post_spec.get_builder_payment_quorum_threshold(post_state)
+    assert post_state.builder_pending_payments[0].weight >= pq_quorum
+    assert post_state.builder_pending_payments[1].weight < pq_quorum

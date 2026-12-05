@@ -22,6 +22,7 @@ from eth_consensus_specs.test.helpers.gossip import (
     wrap_genesis_block,
 )
 from eth_consensus_specs.test.helpers.keys import privkeys
+from eth_consensus_specs.test.helpers.seats import COMMITTEES_OF_ALL, skip_with_seats
 from eth_consensus_specs.test.helpers.state import next_slot
 
 
@@ -55,6 +56,7 @@ def test_gossip_beacon_aggregate_and_proof__accept_same_data_for_disjoint_commit
     [New in Electra:EIP7549] Test that two committee-local aggregates with equal
     ``AttestationData`` and disjoint ``committee_bits`` are both accepted.
     """
+    skip_with_seats(spec, COMMITTEES_OF_ALL)
     anchor_state = state.copy()
     yield "topic", "meta", "beacon_aggregate_and_proof"
     yield "state", anchor_state

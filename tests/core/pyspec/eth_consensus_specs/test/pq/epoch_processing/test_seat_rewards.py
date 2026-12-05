@@ -14,7 +14,7 @@ SLOW_MAINNET = "seat draws are slow with the mainnet seat count"
 def expected_flag_deltas(spec, state, participants):
     """
     The deltas of every flag for the previous epoch, from the rule written out
-    independently: a seat holder earns ``base * weight * P / (T * D)`` for a
+    independently: a seat holder earns ``base * weight / D * P / T`` for a
     flag it has and loses ``base * weight / D`` for a source or target flag it
     misses, where ``P / T`` is the share of seat weight with the flag. A
     validator without a seat earns ``reward * P / T - penalty * (T - P) / T``
@@ -42,7 +42,7 @@ def expected_flag_deltas(spec, state, participants):
         delta = 0
         for flag_index, flag_weight in enumerate(spec.PARTICIPATION_FLAG_WEIGHTS):
             weight = int(flag_weight)
-            reward = 0 if leak else base * weight * participating // (total * denominator)
+            reward = 0 if leak else base * weight // denominator * participating // total
             penalty = (
                 0 if flag_index == spec.TIMELY_HEAD_FLAG_INDEX else base * weight // denominator
             )
@@ -227,7 +227,8 @@ def test_inactivity_scores_move_only_for_seat_holders(spec, state):
     """
     In a leak, a seat holder that missed its target gains
     ``INACTIVITY_SCORE_BIAS`` and one that met it loses one point. A validator
-    without a seat had no duty, so its score does not move.
+    without a seat had no duty, so its score does not move, unless it is
+    slashed.
     """
     for _ in range(int(spec.MIN_EPOCHS_TO_INACTIVITY_PENALTY) + 3):
         next_epoch(spec, state)
@@ -239,11 +240,16 @@ def test_inactivity_scores_move_only_for_seat_holders(spec, state):
     set_participation(spec, state, previous_epoch, participants)
     for index in range(len(state.validators)):
         state.inactivity_scores[index] = 10
+    slashed_index = unseated[0]
+    state.validators[slashed_index].slashed = True
 
     yield from run_epoch_processing_with(spec, state, "process_inactivity_updates")
 
     for index in unseated:
-        assert state.inactivity_scores[index] == 10
+        if index != slashed_index:
+            assert state.inactivity_scores[index] == 10
+    # A slashed validator counts as missing its duty, with or without a seat
+    assert state.inactivity_scores[slashed_index] == 10 + spec.config.INACTIVITY_SCORE_BIAS
     for index in participants:
         assert state.inactivity_scores[index] == 9
     for index in signers:

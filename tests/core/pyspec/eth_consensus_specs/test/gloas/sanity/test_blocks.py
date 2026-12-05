@@ -42,6 +42,7 @@ from eth_consensus_specs.test.helpers.proposer_slashings import (
     get_valid_proposer_slashings,
 )
 from eth_consensus_specs.test.helpers.registry import get_builders, get_validators
+from eth_consensus_specs.test.helpers.seats import PAYMENT_IN_BALANCE, skip_with_seats
 from eth_consensus_specs.test.helpers.signatures import get_execution_payload_bid_signature
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
@@ -1095,6 +1096,7 @@ def test_builder_payment_weight_no_double_counting_target_equivocation(spec, sta
     target roots) is credited to the builder payment weight at most once, even when
     both attestations land in the same block.
     """
+    skip_with_seats(spec, PAYMENT_IN_BALANCE)
     # Block at slot 1, then advance so slot 1's block root is retrievable from state.
     transition_to_slot_via_block(spec, state, 1)
     next_slots(spec, state, 1)

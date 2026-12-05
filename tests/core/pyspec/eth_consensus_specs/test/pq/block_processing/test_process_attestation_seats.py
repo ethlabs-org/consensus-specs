@@ -219,3 +219,30 @@ def test_builder_payment_weight_in_seats(spec, state):
     next_epoch(spec, state)
     assert int(spec.get_builder_payment_quorum_threshold(state)) == quorum
     assert quorum < per_slot
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_builder_payment_quorum_never_zero(spec, state):
+    """
+    When every seat holder's score reaches the cap, the seat weight is all but
+    gone, yet a builder payment still needs at least one unit of weight, so an
+    unattested bid is not paid.
+    """
+    next_epoch(spec, state)
+    for index in range(len(state.validators)):
+        state.inactivity_scores[index] = spec.config.SEAT_INACTIVITY_SCORE_CAP
+    assert spec.get_total_seat_weight(state, spec.get_previous_epoch(state)) == 1
+    assert spec.get_builder_payment_quorum_threshold(state) == 1
+    set_pending_payment(
+        spec, state, spec.compute_start_slot_at_epoch(spec.get_previous_epoch(state))
+    )
+    state.builder_pending_payments[0] = state.builder_pending_payments[spec.SLOTS_PER_EPOCH]
+    pending_withdrawals = len(state.builder_pending_withdrawals)
+
+    yield "pre", state
+    spec.process_builder_pending_payments(state)
+    yield "post", state
+
+    assert len(state.builder_pending_withdrawals) == pending_withdrawals

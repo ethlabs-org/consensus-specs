@@ -1,4 +1,33 @@
+from eth_consensus_specs.test.context import dump_skipping_message
 from eth_consensus_specs.test.helpers.state import next_epoch
+
+REWARDS_PER_VALIDATOR = (
+    "expects every active validator to attest and be paid on its own flags, "
+    "but only seat holders attest"
+)
+SCORES_PER_VALIDATOR = (
+    "expects every active validator's inactivity score to move, but only seat holders' scores move"
+)
+FFG_IN_BALANCE = "measures justification in balances, but it is measured in seat weight"
+SLASHINGS_IN_BALANCE = (
+    "measures the correlation penalty against the active balance, "
+    "but it is measured against the seat holders' balance"
+)
+PAYMENT_IN_BALANCE = "expects builder payment weight in effective balance, but it is seat weight"
+FCR_IN_BALANCE = "measures fast confirmation weights in balances, but they are seat weights"
+COMMITTEES_OF_ALL = (
+    "expects every active validator in a committee or several committees per slot, "
+    "but committees hold only seat holders"
+)
+
+
+def skip_with_seats(spec, reason):
+    """
+    Skip a test inherited from an earlier fork that checks a rule the seats
+    replace.
+    """
+    if hasattr(spec, "get_signer_indices"):
+        dump_skipping_message(f"seats: {reason}")
 
 
 def get_dynasty_seats(spec, state, dynasty):
