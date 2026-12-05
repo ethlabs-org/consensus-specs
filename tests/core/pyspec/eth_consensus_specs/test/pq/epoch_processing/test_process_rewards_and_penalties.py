@@ -1,6 +1,7 @@
 from eth_consensus_specs.test.context import spec_state_test, with_config_overrides, with_phases
 from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_to
+from eth_consensus_specs.test.helpers.pq.dynasty import seat_half
 from eth_consensus_specs.test.helpers.state import next_epoch
 
 
@@ -22,6 +23,7 @@ def run_rewards(spec, state):
 
 
 def prepare(spec, state):
+    seat_half(spec, state)
     for _ in range(2):
         next_epoch(spec, state)
     run_epoch_processing_to(spec, state, "process_rewards_and_penalties")

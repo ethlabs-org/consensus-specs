@@ -1,6 +1,7 @@
 from eth_consensus_specs.test.context import spec_state_test, with_phases
 from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_to
+from eth_consensus_specs.test.helpers.pq.dynasty import seat_half
 
 
 @with_phases([PQ])
@@ -10,6 +11,7 @@ def test_correlation_penalty_against_finality_voters(spec, state):
     Slashing a third of the finality voters' stake burns the whole balance of
     the slashed, as slashing a third of all stake does without the fast path.
     """
+    seat_half(spec, state)
     epoch = spec.get_current_epoch(state)
     voters = sorted(spec.get_finality_voter_indices(state, epoch))
     voter_balance = sum(state.validators[i].effective_balance for i in voters)
