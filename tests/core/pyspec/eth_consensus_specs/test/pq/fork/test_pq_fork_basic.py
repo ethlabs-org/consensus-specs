@@ -285,6 +285,48 @@ def test_fork_registration_of_builder_legacy_pubkey(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_builder_payment_weights_in_seats(spec, phases, state):
+    """
+    Pending payment weights, in effective balance before the fork, become the
+    same share of the seats, so that a payment short of the quorum stays short.
+    """
+    post_spec = phases[PQ]
+    register_xmss_pubkeys(spec, state)
+    register_builder_xmss_pubkeys(spec, state)
+    quorum = spec.get_builder_payment_quorum_threshold(state)
+    weights = {0: quorum, 1: spec.Gwei(quorum // 8)}
+    for slot, weight in weights.items():
+        state.builder_pending_payments[slot] = spec.BuilderPendingPayment(
+            weight=weight,
+            withdrawal=spec.BuilderPendingWithdrawal(
+                fee_recipient=spec.ExecutionAddress(b"\x42" * 20),
+                amount=spec.EFFECTIVE_BALANCE_INCREMENT,
+                builder_index=slot,
+            ),
+        )
+    total_increments = spec.get_total_active_balance(state) // spec.EFFECTIVE_BALANCE_INCREMENT
+    post_state = yield from run_fork_test(post_spec, state)
+
+    for slot, weight in weights.items():
+        expected = (
+            weight
+            // spec.EFFECTIVE_BALANCE_INCREMENT
+            * post_spec.config.SEAT_COUNT
+            // total_increments
+        )
+        assert post_state.builder_pending_payments[slot].weight == expected
+    seat_quorum = post_spec.get_builder_payment_quorum_threshold(post_state)
+    assert post_state.builder_pending_payments[1].weight < seat_quorum
+    assert (
+        post_state.builder_pending_payments[0].weight
+        > post_state.builder_pending_payments[1].weight
+    )
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_next_epoch(spec, phases, state):
     register_xmss_pubkeys(spec, state)
     next_epoch(spec, state)

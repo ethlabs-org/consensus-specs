@@ -59,7 +59,8 @@ def expected_flag_delta(spec, state, index, flag_index, counts, participating, t
     loss = 0 if is_head else (total - participating) * total
     if gain <= loss:
         return 0
-    return base * weight * (gain - loss) // (total * total * denominator)
+    # The average per unit of base reward, rounded down to a ``1 / total`` step
+    return base * weight * ((gain - loss) // total) // (total * denominator)
 
 
 def advance_into_leak(spec, state):
@@ -171,9 +172,8 @@ def test_rewards_unseated_low_participation(spec, state):
         head_only = (
             base
             * head_weight
-            * participating
-            * participating
-            // (total * total * spec.WEIGHT_DENOMINATOR)
+            * (participating * participating // total)
+            // (total * spec.WEIGHT_DENOMINATOR)
         )
         assert 0 < expected[index] == head_only
 
@@ -306,29 +306,35 @@ def test_slashing_third_of_seats_draws_full_penalty(spec, state):
     pre_slashings = sum(state.slashings)
     for index in slashed:
         spec.slash_validator(state, index)
+    total_increments = total_balance // spec.EFFECTIVE_BALANCE_INCREMENT
     assert sum(state.slashings) - pre_slashings == sum(
         max(
             state.validators[index].effective_balance,
-            counts[index] * total_balance // spec.config.SEAT_COUNT,
+            counts[index]
+            * total_increments
+            // spec.config.SEAT_COUNT
+            * spec.EFFECTIVE_BALANCE_INCREMENT,
         )
         for index in slashed
     )
-    # Move to the epoch at which the correlation penalty applies
-    withdrawable_epoch = state.validators[slashed[0]].withdrawable_epoch
-    state.slot = spec.compute_start_slot_at_epoch(
-        withdrawable_epoch - spec.EPOCHS_PER_SLASHINGS_VECTOR // 2
-    )
-    pre = {}
-
-    def capture(state):
-        pre["balances"] = {index: int(state.balances[index]) for index in slashed}
-
-    yield from run_epoch_processing_capturing(spec, state, "process_slashings", capture)
-
-    # The penalty is the whole effective balance, which exceeds what is left
-    for index in slashed:
-        assert 0 < pre["balances"][index] <= state.validators[index].effective_balance
-        assert state.balances[index] == 0
+    # Each offender's exit waits for its seat, so each meets the correlation
+    # penalty in its own epoch. Visit them in order without resetting the
+    # slashings, which the minimal preset keeps for fewer epochs than the
+    # withdrawability delay.
+    yield "pre", state
+    withdrawable_epochs = sorted({state.validators[index].withdrawable_epoch for index in slashed})
+    for withdrawable_epoch in withdrawable_epochs:
+        due = [i for i in slashed if state.validators[i].withdrawable_epoch == withdrawable_epoch]
+        state.slot = spec.compute_start_slot_at_epoch(
+            withdrawable_epoch - spec.EPOCHS_PER_SLASHINGS_VECTOR // 2
+        )
+        pre_balances = {index: int(state.balances[index]) for index in due}
+        spec.process_slashings(state)
+        # The penalty is the whole effective balance, which exceeds what is left
+        for index in due:
+            assert 0 < pre_balances[index] <= state.validators[index].effective_balance
+            assert state.balances[index] == 0
+    yield "post", state
 
 
 @with_phases([PQ])
@@ -373,4 +379,41 @@ def test_ptc_drawn_from_all_active(spec, state):
     for slot in range(start_slot, start_slot + spec.SLOTS_PER_EPOCH):
         members |= {int(index) for index in spec.compute_ptc(state, spec.Slot(slot))}
     assert len(members - seated) > 0
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_configured_state_test({"SEAT_COUNT": 16})
+def test_attester_slashing_records_at_least_one_seat(spec, state):
+    """
+    An attester slashing records at least one seat for an offender, even one
+    whose seats have moved away since its offense. A seat here stands for four
+    times a validator's effective balance.
+    """
+    next_epoch(spec, state)
+    epoch = spec.get_current_epoch(state)
+    counts = count_seats(spec, state, epoch)
+    previous_counts = count_seats(spec, state, epoch - 1)
+    unseated = next(
+        i for i in range(len(state.validators)) if i not in counts and i not in previous_counts
+    )
+    total_increments = spec.get_total_active_balance(state) // spec.EFFECTIVE_BALANCE_INCREMENT
+    seat_balance = total_increments // sum(counts.values()) * spec.EFFECTIVE_BALANCE_INCREMENT
+    pre_slashings = sum(state.slashings)
+    spec.slash_validator(state, unseated, min_seats=1)
+    assert seat_balance > state.validators[unseated].effective_balance
+    assert sum(state.slashings) - pre_slashings == seat_balance
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_configured_state_test({"SEAT_COUNT": 8})
+def test_builder_payment_quorum_at_least_one_seat(spec, state):
+    """
+    With few seats the quorum would round down to zero, and pay builders whose
+    blocks no seat attested to.
+    """
+    next_epoch(spec, state)
+    next_epoch(spec, state)
+    assert spec.get_builder_payment_quorum_threshold(state) == 1
     yield "post", state

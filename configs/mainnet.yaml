@@ -180,6 +180,8 @@ X_COMMITTEE_COUNTS: []
 SEAT_COUNT: 10000
 # 4,500 epochs (= 20 days), 5% of seats per day
 SEAT_ROTATION_PERIOD: 4500
+# 100 epochs
+SEAT_ROTATION_INTERVAL: 100
 
 # Fork choice
 # ---------------------------------------------------------------

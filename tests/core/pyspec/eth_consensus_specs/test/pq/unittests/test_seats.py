@@ -14,14 +14,19 @@ from eth_consensus_specs.test.helpers.pq.seats import count_seats
 
 
 def check_rotation_counts(spec):
-    period = spec.config.SEAT_ROTATION_PERIOD
-    low = spec.config.SEAT_COUNT // period
-    for start in (0, 1, 7, 12345):
+    period = int(spec.config.SEAT_ROTATION_PERIOD)
+    interval = int(spec.config.SEAT_ROTATION_INTERVAL)
+    low = spec.config.SEAT_COUNT * interval // period
+    for start in (0, interval * 7, interval * 12345):
         counts = [spec.compute_seat_rotation_count(start + i) for i in range(period)]
-        # Every window of a period re-draws every seat once
+        # Every window of a period, starting at a step boundary, re-draws every seat once
         assert sum(counts) == spec.config.SEAT_COUNT
-        # and spreads the seats evenly over its epochs
-        assert set(counts) <= {low, low + 1}
+        # Steps happen only at the end of every ``interval``-th epoch, and are even
+        for i, count in enumerate(counts):
+            if (start + i + 1) % interval == 0:
+                assert count in (low, low + 1)
+            else:
+                assert count == 0
 
 
 @with_phases([PQ])
@@ -33,13 +38,16 @@ def test_rotation_counts_cover_every_seat_once_per_period(spec):
 
 @with_phases([PQ])
 @spec_test
-@with_config_overrides({"SEAT_COUNT": 10000, "SEAT_ROTATION_PERIOD": 4500})
+@with_config_overrides(
+    {"SEAT_COUNT": 10000, "SEAT_ROTATION_PERIOD": 4500, "SEAT_ROTATION_INTERVAL": 100}
+)
 @single_phase
 def test_rotation_counts_mainnet_values(spec):
     check_rotation_counts(spec)
-    # 2.2 seats per epoch on average: two in most epochs, three in some
+    # 222.2 seats every 100 epochs: 222 in most steps, 223 in some
     counts = [spec.compute_seat_rotation_count(epoch) for epoch in range(4500)]
-    assert counts.count(3) == 10000 - 2 * 4500
+    assert counts.count(223) == 10000 - 222 * 45
+    assert counts.count(222) == 45 - counts.count(223)
 
 
 @with_phases([PQ])
@@ -80,55 +88,41 @@ def test_initial_seats(spec, state):
     yield "post", state
 
 
-def largest_safe_period(spec, state):
+def largest_safe_period(spec):
     """
-    The largest ``s`` with ``s / SEAT_ROTATION_PERIOD + 2 * delta * max(0, s -
-    MIN_VALIDATOR_WITHDRAWABILITY_DELAY) / t <= SAFETY_DECAY / 100``, found by
-    search in exact arithmetic.
+    The largest ``s`` with ``(s + SEAT_ROTATION_INTERVAL) / SEAT_ROTATION_PERIOD
+    <= SAFETY_DECAY / 100``, found by search in exact arithmetic.
     """
-    increment = spec.EFFECTIVE_BALANCE_INCREMENT
-    t = int(spec.get_total_active_balance(state) // increment)
-    delta = int(
-        (
-            2 * spec.get_exit_churn_limit(state) // 3
-            + spec.get_activation_churn_limit(state) // 3
-            + spec.get_consolidation_churn_limit(state)
-        )
-        // increment
-    )
-    withdrawability_delay = int(spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY)
-
-    def loss(s):
-        churn = Fraction(2 * delta * max(0, s - withdrawability_delay), t)
-        return Fraction(s, int(spec.config.SEAT_ROTATION_PERIOD)) + churn
-
+    period = int(spec.config.SEAT_ROTATION_PERIOD)
+    interval = int(spec.config.SEAT_ROTATION_INTERVAL)
     s = 0
-    while loss(s + 1) <= Fraction(int(spec.SAFETY_DECAY), 100):
+    while Fraction(s + 1 + interval, period) <= Fraction(int(spec.SAFETY_DECAY), 100):
         s += 1
     return s
 
 
 @with_phases([PQ])
 @spec_state_test
-def test_weak_subjectivity_period_rotation_only(spec, state):
-    # With the minimal rotation period, rotation ends the period long before
-    # the withdrawability delay
+def test_weak_subjectivity_period_minimal(spec, state):
+    # A 16-epoch rotation re-draws more than SAFETY_DECAY of the seats in two epochs
     period = spec.compute_weak_subjectivity_period(state)
-    assert period == spec.SAFETY_DECAY * spec.config.SEAT_ROTATION_PERIOD // 100
-    assert period == largest_safe_period(spec, state)
+    assert period == largest_safe_period(spec) == 0
     yield "post", state
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"SEAT_ROTATION_PERIOD": 4500})
-def test_weak_subjectivity_period_rotation_and_churn(spec, state):
-    # Rotation alone would allow 450 epochs, so churn also counts
-    assert spec.SAFETY_DECAY * spec.config.SEAT_ROTATION_PERIOD // 100 > (
-        spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-    )
+@spec_configured_state_test({"SEAT_ROTATION_PERIOD": 4500, "SEAT_ROTATION_INTERVAL": 100})
+def test_weak_subjectivity_period_mainnet_rotation(spec, state):
     period = spec.compute_weak_subjectivity_period(state)
-    assert period == largest_safe_period(spec, state)
-    assert period < spec.SAFETY_DECAY * spec.config.SEAT_ROTATION_PERIOD // 100
+    assert period == largest_safe_period(spec) == 350
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_configured_state_test({"SEAT_ROTATION_PERIOD": 2250, "SEAT_ROTATION_INTERVAL": 1})
+def test_weak_subjectivity_period_ten_percent_per_day(spec, state):
+    period = spec.compute_weak_subjectivity_period(state)
+    assert period == largest_safe_period(spec) == 224
     yield "post", state
 
 

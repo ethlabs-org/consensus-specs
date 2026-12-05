@@ -176,6 +176,8 @@ X_COMMITTEE_COUNTS: []
 SEAT_COUNT: 64
 # [customized] 16 epochs, 4 seats per epoch
 SEAT_ROTATION_PERIOD: 16
+# [customized] 1 epoch
+SEAT_ROTATION_INTERVAL: 1
 
 # Fork choice
 # ---------------------------------------------------------------

@@ -93,7 +93,7 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
 
 ### Modified `on_attestation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:Seats]*
 
 *Note*: An attestation carries no signature, so `on_attestation` does not check
 one. Gossip validation checks the signature or `proof` of an attestation from
@@ -102,7 +102,10 @@ its target. `process_stark` proves the signatures of the attestations in a block
 against the committees of that block, so an attestation from a block, whose root
 is given as `block_root`, only counts if that block and the target have the same
 shuffling for the target epoch. Otherwise, its votes would go to the target's
-committee members, who did not sign it.
+committee members, who did not sign it. The committees of `PQ_FORK_EPOCH` also
+depend on the seats drawn at the upgrade, from the state at the end of the epoch
+before, which the shuffling dependent root does not fix. For that epoch the
+block must also descend from the target.
 
 ```python
 def on_attestation(
@@ -130,6 +133,9 @@ def on_attestation(
         block_dependent_root = get_shuffling_dependent_root(store, block_root, target.epoch)
         target_dependent_root = get_shuffling_dependent_root(store, target.root, target.epoch)
         assert block_dependent_root == target_dependent_root
+        # [New in PQ:Seats]
+        if target.epoch == PQ_FORK_EPOCH:
+            assert get_checkpoint_block(store, block_root, target.epoch) == target.root
 
     store_target_checkpoint_state(store, attestation.data.target)
 

@@ -87,6 +87,7 @@
     - [New `compute_aggregation_committees`](#new-compute_aggregation_committees)
     - [Modified `compute_ptc`](#modified-compute_ptc)
     - [New `compute_seat_rotation_count`](#new-compute_seat_rotation_count)
+    - [New `compute_seat_redraw_epoch`](#new-compute_seat_redraw_epoch)
     - [New `compute_pre_fork_execution_requests_root`](#new-compute_pre_fork_execution_requests_root)
   - [Predicates](#predicates)
     - [New `is_legacy_pubkey`](#new-is_legacy_pubkey)
@@ -103,6 +104,7 @@
     - [New `get_seat_total`](#new-get_seat_total)
     - [New `get_total_seats`](#new-get_total_seats)
     - [New `get_seat_base_reward`](#new-get_seat_base_reward)
+    - [New `get_seat_release_epoch`](#new-get_seat_release_epoch)
     - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
     - [Modified `get_committee_count_per_slot`](#modified-get_committee_count_per_slot)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
@@ -148,6 +150,8 @@
       - [Modified `process_operations`](#modified-process_operations)
       - [New `process_stark`](#new-process_stark)
       - [Modified `process_proposer_slashing`](#modified-process_proposer_slashing)
+      - [Attester slashings](#attester-slashings)
+        - [Modified `process_attester_slashing`](#modified-process_attester_slashing)
       - [Attestations](#attestations)
         - [Modified `process_attestation`](#modified-process_attestation)
       - [Deposit requests](#deposit-requests)
@@ -252,16 +256,17 @@ validators. Each seat is a draw from the active validators weighted by effective
 balance, as `compute_balance_weighted_selection` draws, so a validator can hold
 several seats. Committees list each holder once, and FFG, builder payments, the
 correlation slashing penalty and fork choice count seats instead of effective
-balance. Each epoch, `process_seat_rotation` re-draws the next seats at a
-round-robin cursor, so that every seat is re-drawn once every
-`SEAT_ROTATION_PERIOD` epochs, and also re-draws the seats of exiting holders. A
-re-drawn seat changes hands at `compute_activation_exit_epoch`, the epoch at
-which activations and exits take effect, so the committees of an epoch never
-change once their shuffling is known. Every active validator keeps proposing and
-can be drawn into the payload timeliness committee. A seated validator is
-rewarded and penalized on its own participation, measured in seats. An unseated
-validator earns the seated validators' average net reward, or nothing when that
-average is negative.
+balance. Every `SEAT_ROTATION_INTERVAL` epochs, `process_seat_rotation` re-draws
+the next seats at a round-robin cursor, so that every seat is re-drawn once
+every `SEAT_ROTATION_PERIOD` epochs. A re-drawn seat changes hands at
+`compute_activation_exit_epoch`, the epoch at which activations and exits take
+effect, so the committees of an epoch never change once their shuffling is
+known. A seat holder cannot exit before the cursor has re-drawn its seats, so
+seats change hands only at the cursor, in the same positions on every chain.
+Every active validator keeps proposing and can be drawn into the payload
+timeliness committee. A seated validator is rewarded and penalized on its own
+participation, measured in seats. An unseated validator earns the seated
+validators' average net reward, or nothing when that average is negative.
 
 Attestations no longer carry a signature. A block instead carries one `proof` of
 the signatures of all its attestations, which replaces verifying each
@@ -698,23 +703,32 @@ configuration hashes solely for rotation.
 
 *[New in PQ:Seats]*
 
-| Name                   | Value                     |
-| ---------------------- | ------------------------- |
-| `SEAT_COUNT`           | `Uint64(10000)`           |
-| `SEAT_ROTATION_PERIOD` | `Epoch(4500)` (= 20 days) |
+| Name                     | Value                     |
+| ------------------------ | ------------------------- |
+| `SEAT_COUNT`             | `Uint64(10000)`           |
+| `SEAT_ROTATION_PERIOD`   | `Epoch(4500)` (= 20 days) |
+| `SEAT_ROTATION_INTERVAL` | `Epoch(100)`              |
 
-*Note*: Both values are open decisions. `SEAT_COUNT` sets the signatures per
-slot, about `SEAT_COUNT / SLOTS_PER_EPOCH` seats or fewer distinct signers, and
-the slashable stake behind a safety violation. `SEAT_ROTATION_PERIOD` is the
-number of epochs in which every seat is re-drawn once, so
-`225 / SEAT_ROTATION_PERIOD` of the seats change each day. With `SAFETY_DECAY`
-of 10, rotation alone limits the weak subjectivity period to
-`SEAT_ROTATION_PERIOD // 10` epochs, and less with churn (see
-[the weak subjectivity guide](./weak-subjectivity.md)). The value above re-draws
-5% of seats each day, for a period of 1.8 days with 44M ETH active; 2,250
-re-draws 10% each day, for one day. `SEAT_ROTATION_PERIOD` must be greater than
-`MAX_SEED_LOOKAHEAD + 1`, so that a seat's change takes effect before its next
-turn at the cursor.
+*Note*: `SEAT_COUNT` and `SEAT_ROTATION_PERIOD` are open decisions. `SEAT_COUNT`
+sets the signatures per slot, about `SEAT_COUNT / SLOTS_PER_EPOCH` seats or
+fewer distinct signers, and the slashable stake behind a safety violation.
+`SEAT_ROTATION_PERIOD` is the number of epochs in which every seat is re-drawn
+once, so `225 / SEAT_ROTATION_PERIOD` of the seats change each day. With
+`SAFETY_DECAY` of 10, the weak subjectivity period is
+`SEAT_ROTATION_PERIOD // 10 - SEAT_ROTATION_INTERVAL` epochs (see
+[the weak subjectivity guide](./weak-subjectivity.md)): 1.56 days with the
+values above, which re-draw 5% of seats each day, and 0.56 days with 2,250,
+which re-draws 10%. A seat holder's exit can wait up to about
+`SEAT_ROTATION_PERIOD` epochs for its seats to be re-drawn.
+`SEAT_ROTATION_INTERVAL` batches the re-draws, so that the proposers at the end
+of an epoch, who can withhold their RANDAO reveals, choose between fewer
+outcomes per seat. It must not exceed `SEAT_ROTATION_PERIOD`, which must be
+greater than `MAX_SEED_LOOKAHEAD + 1`, so that a seat's change takes effect
+before its next turn at the cursor. A slashed holder's exit also waits for its
+seats, so `SEAT_ROTATION_PERIOD + SEAT_ROTATION_INTERVAL` must stay below about
+`3 * EPOCHS_PER_SLASHINGS_VECTOR // 2 - MIN_VALIDATOR_WITHDRAWABILITY_DELAY`
+(about 12,000 epochs on mainnet); otherwise `process_slashings` would reach the
+holder after its slashing has left `state.slashings`.
 
 ### Time parameters
 
@@ -1398,8 +1412,10 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
 
 *[New in PQ:Seats]*
 
-*Note*: Over any `SEAT_ROTATION_PERIOD` consecutive epochs the counts add up to
-`SEAT_COUNT`, so the cursor visits every seat once in that time.
+*Note*: Re-draws happen at the end of every `SEAT_ROTATION_INTERVAL`-th epoch.
+Over the steps of any `SEAT_ROTATION_PERIOD` epochs the counts add up to about
+`SEAT_COUNT`, so the cursor visits every seat once in that time. The count
+depends only on the epoch, so every chain moves its cursor alike.
 
 ```python
 def compute_seat_rotation_count(epoch: Epoch) -> Uint64:
@@ -1407,10 +1423,38 @@ def compute_seat_rotation_count(epoch: Epoch) -> Uint64:
     Return the number of seats at the cursor that are re-drawn at the end of
     ``epoch``.
     """
+    if (epoch + 1) % SEAT_ROTATION_INTERVAL != 0:
+        return Uint64(0)
     return Uint64(
         (epoch + 1) * SEAT_COUNT // SEAT_ROTATION_PERIOD
-        - epoch * SEAT_COUNT // SEAT_ROTATION_PERIOD
+        - (epoch + 1 - SEAT_ROTATION_INTERVAL) * SEAT_COUNT // SEAT_ROTATION_PERIOD
     )
+```
+
+#### New `compute_seat_redraw_epoch`
+
+*[New in PQ:Seats]*
+
+*Note*: The cursor reaches every seat within
+`SEAT_ROTATION_PERIOD + SEAT_ROTATION_INTERVAL` epochs, and a seat it passes too
+early is re-drawn at its next turn, so the loop ends.
+
+```python
+def compute_seat_redraw_epoch(state: BeaconState, position: int) -> Epoch:
+    """
+    Return the epoch at the end of which the cursor re-draws the seat at
+    ``position``.
+    """
+    seat = state.seats[position]
+    epoch = get_current_epoch(state)
+    cursor = state.seat_cursor
+    while True:
+        rotation_count = compute_seat_rotation_count(epoch)
+        offset = (Uint64(position) + SEAT_COUNT - cursor) % SEAT_COUNT
+        if offset < rotation_count and is_seat_replaceable(seat, epoch):
+            return epoch
+        cursor = (cursor + rotation_count) % SEAT_COUNT
+        epoch = Epoch(epoch + 1)
 ```
 
 #### New `compute_pre_fork_execution_requests_root`
@@ -1752,6 +1796,29 @@ def get_seat_base_reward(state: BeaconState, epoch: Epoch) -> Gwei:
     )
 ```
 
+#### New `get_seat_release_epoch`
+
+*[New in PQ:Seats]*
+
+*Note*: A validator holds a seat until the seat's next holder takes it over:
+`start_epoch` for a seat it is about to hand over, and the start of the cursor's
+next re-draw for a seat it holds.
+
+```python
+def get_seat_release_epoch(state: BeaconState, index: ValidatorIndex) -> Epoch:
+    """
+    Return the first epoch from which validator ``index`` holds no seat.
+    """
+    release_epoch = GENESIS_EPOCH
+    for position, seat in enumerate(state.seats):
+        if seat.holder == index:
+            redraw_epoch = compute_seat_redraw_epoch(state, position)
+            release_epoch = max(release_epoch, compute_activation_exit_epoch(redraw_epoch))
+        elif seat.previous_holder == index:
+            release_epoch = max(release_epoch, seat.start_epoch)
+    return release_epoch
+```
+
 #### Modified `get_beacon_committee`
 
 *[Modified in PQ:EIP8530:Seats]*
@@ -1849,11 +1916,13 @@ def get_builder_payment_quorum_threshold(state: BeaconState) -> Uint64:
     """
     # [Modified in PQ:Seats]
     total_seats = get_total_seats(state, get_previous_epoch(state))
-    return (
+    quorum = (
         total_seats
         * BUILDER_PAYMENT_THRESHOLD_NUMERATOR
         // (Uint64(SLOTS_PER_EPOCH) * BUILDER_PAYMENT_THRESHOLD_DENOMINATOR)
     )
+    # A payment always needs at least one seat
+    return max(Uint64(1), quorum)
 ```
 
 #### New `get_aggregation_committee`
@@ -2002,10 +2071,13 @@ def queue_excess_active_balance(state: BeaconState, index: ValidatorIndex) -> No
 
 #### Modified `initiate_validator_exit`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:Seats]*
 
 *Note*: PQ removes the PQ registrations from the state, so an exit no longer
-removes one.
+removes one. A seat holder exits only once the cursor has re-drawn its seats, so
+that seats change hands only at the cursor (see
+[the weak subjectivity guide](./weak-subjectivity.md)). The exit churn is still
+consumed at the epoch the queue gives.
 
 ```python
 def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
@@ -2018,16 +2090,18 @@ def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
 
     exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
 
-    validator.exit_epoch = exit_queue_epoch
+    # [Modified in PQ:Seats]
+    validator.exit_epoch = max(exit_queue_epoch, get_seat_release_epoch(state, index))
     validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
 ```
 
 #### Modified `initiate_validator_consolidation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:Seats]*
 
 *Note*: PQ removes the PQ registrations from the state, so a consolidation no
-longer removes one.
+longer removes one. A source that holds seats exits only once the cursor has
+re-drawn them, as in `initiate_validator_exit`.
 
 ```python
 def initiate_validator_consolidation(
@@ -2040,8 +2114,12 @@ def initiate_validator_consolidation(
     the validator with index ``target_index``.
     """
     source_validator = state.validators[source_index]
-    source_validator.exit_epoch = compute_consolidation_epoch_and_update_churn(
+    consolidation_epoch = compute_consolidation_epoch_and_update_churn(
         state, source_validator.effective_balance
+    )
+    # [Modified in PQ:Seats]
+    source_validator.exit_epoch = max(
+        consolidation_epoch, get_seat_release_epoch(state, source_index)
     )
     source_validator.withdrawable_epoch = (
         source_validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
@@ -2078,22 +2156,35 @@ the total, by the factor of total active balance to seats, so a slashed
 validator records the larger of its effective balance and the balance its seats
 stand for. A third of the seats slashed together thus records about a third of
 the total active balance and draws the full penalty, as a third of the stake
-does without seats. Seats the validator held only in earlier epochs are not
-counted.
+does without seats. The seats counted are the most the validator holds in the
+previous or current epoch, and at least `min_seats`: an attester slashing passes
+one, since only a seat holder's attestations count, so an offender whose seats
+have since moved still records at least one seat.
 
 ```python
 def slash_validator(
     state: BeaconState,
     slashed_index: ValidatorIndex,
     whistleblower_index: ValidatorIndex | None = None,
+    # [New in PQ:Seats]
+    min_seats: Uint64 | None = None,
 ) -> None:
     """
     Slash the validator with index ``slashed_index``.
     """
     epoch = get_current_epoch(state)
     # [New in PQ:Seats]
-    seats = get_seat_counts(state, epoch).get(slashed_index, Uint64(0))
-    seat_balance = Gwei(seats * get_total_active_balance(state) // get_total_seats(state, epoch))
+    if min_seats is None:
+        min_seats = Uint64(0)
+    seats = max(
+        min_seats,
+        get_seat_counts(state, get_previous_epoch(state)).get(slashed_index, Uint64(0)),
+        get_seat_counts(state, epoch).get(slashed_index, Uint64(0)),
+    )
+    total_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
+    seat_balance = Gwei(
+        seats * total_increments // get_total_seats(state, epoch) * EFFECTIVE_BALANCE_INCREMENT
+    )
     initiate_validator_exit(state, slashed_index)
     validator = state.validators[slashed_index]
     validator.slashed = Boolean(True)
@@ -2222,41 +2313,32 @@ def process_epoch(state: BeaconState) -> None:
 `MAX_SEED_LOOKAHEAD + 1` epochs ahead, so the seat holders, and hence the
 committees, of every epoch whose shuffling can be known stay fixed. A seat is
 re-drawn only once its last change took effect before the current epoch (see
-`is_seat_replaceable`). A seat whose holder will not be active when the change
-takes effect is re-drawn ahead of its turn, so an exit, including that of a
-slashed validator, hands the seat over at the exit epoch. Exits are limited by
-the exit churn, which bounds how fast a chain can re-draw seats out of turn. A
-slashed holder is not re-drawn before its exit, since slashings are not limited
-in that way. The cursor advances whether or not the seats it passes are
-re-drawn, so every chain re-draws the same seats in the same epochs. The seed
-comes from the RANDAO mix at the end of the current epoch, as the proposer
-lookahead's does.
+`is_seat_replaceable`). The cursor advances whether or not the seats it passes
+are re-drawn, so every chain re-draws the same seats in the same epochs, and no
+seat changes hands in any other way: a holder cannot exit before its seats are
+re-drawn, and new holders have no exit pending. The seed comes from the RANDAO
+mix at the end of the current epoch, as the proposer lookahead's does.
 
 ```python
 def process_seat_rotation(state: BeaconState) -> None:
     current_epoch = get_current_epoch(state)
     start_epoch = compute_activation_exit_epoch(current_epoch)
 
-    # Seats whose holder will not be active at ``start_epoch``
-    positions = [
-        position
-        for position, seat in enumerate(state.seats)
-        if is_seat_replaceable(seat, current_epoch)
-        and not is_active_validator(state.validators[seat.holder], start_epoch)
-    ]
-    # The next seats at the cursor
     rotation_count = compute_seat_rotation_count(current_epoch)
-    for offset in range(rotation_count):
-        position = (state.seat_cursor + offset) % SEAT_COUNT
-        seat = state.seats[position]
-        if is_seat_replaceable(seat, current_epoch) and position not in positions:
-            positions.append(position)
+    positions = [
+        (state.seat_cursor + offset) % SEAT_COUNT
+        for offset in range(rotation_count)
+        if is_seat_replaceable(
+            state.seats[(state.seat_cursor + offset) % SEAT_COUNT], current_epoch
+        )
+    ]
     state.seat_cursor = (state.seat_cursor + rotation_count) % SEAT_COUNT
 
     candidates = [
         index
         for index in get_active_validator_indices(state, start_epoch)
         if not state.validators[index].slashed
+        and state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
     ]
     if len(positions) == 0 or len(candidates) == 0:
         return
@@ -2431,6 +2513,10 @@ def get_flag_index_deltas(
     average_loss = 0
     if flag_index != TIMELY_HEAD_FLAG_INDEX:
         average_loss = (total_seats - participating_seats) * total_seats
+    # The seated average per unit of base reward, in units of ``1 / total_seats``
+    average_seats = 0
+    if average_gain > average_loss:
+        average_seats = (average_gain - average_loss) // total_seats
     for index in get_eligible_validator_indices(state):
         base_reward = get_base_reward(state, index)
         if index in unslashed_participating_indices:
@@ -2443,9 +2529,9 @@ def get_flag_index_deltas(
             if flag_index != TIMELY_HEAD_FLAG_INDEX:
                 penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
         # [New in PQ:Seats]
-        elif average_gain > average_loss:
-            reward_numerator = base_reward * weight * (average_gain - average_loss)
-            rewards[index] += reward_numerator // (total_seats * total_seats * WEIGHT_DENOMINATOR)
+        else:
+            reward_numerator = base_reward * weight * average_seats
+            rewards[index] += reward_numerator // (total_seats * WEIGHT_DENOMINATOR)
     return rewards, penalties
 ```
 
@@ -2892,6 +2978,33 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
         assert xmss_verify(proposer.pubkey, signing_root, signed_header.signature)
 
     slash_validator(state, header_1.proposer_index)
+```
+
+##### Attester slashings
+
+###### Modified `process_attester_slashing`
+
+*[Modified in PQ:Seats]*
+
+*Note*: Each offender records at least one seat in `state.slashings` (see
+`slash_validator`).
+
+```python
+def process_attester_slashing(state: BeaconState, attester_slashing: AttesterSlashing) -> None:
+    attestation_1 = attester_slashing.attestation_1
+    attestation_2 = attester_slashing.attestation_2
+    assert is_slashable_attestation_data(attestation_1.data, attestation_2.data)
+    assert is_valid_indexed_attestation(state, attestation_1)
+    assert is_valid_indexed_attestation(state, attestation_2)
+
+    slashed_any = False
+    indices = set(attestation_1.attesting_indices).intersection(attestation_2.attesting_indices)
+    for index in sorted(indices):
+        if is_slashable_validator(state.validators[index], get_current_epoch(state)):
+            # [Modified in PQ:Seats]
+            slash_validator(state, index, min_seats=Uint64(1))
+            slashed_any = True
+    assert slashed_any
 ```
 
 ##### Attestations

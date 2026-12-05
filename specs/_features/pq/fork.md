@@ -280,17 +280,25 @@ def compute_builder_pending_withdrawals(
 
 ### New `compute_builder_pending_payments`
 
-*[New in PQ:EIP8530]*
+*[New in PQ:EIP8530:Seats]*
+
+*Note*: From PQ on a payment's weight counts seats, so the weight a payment
+gathered before the fork, in effective balance, is converted to the share of
+`SEAT_COUNT` that the same share of the total active balance would hold.
 
 ```python
 def compute_builder_pending_payments(pre: heze.BeaconState) -> BuilderPendingPayments:
     """
     Return the builder pending payments, with those of unregistered builders
-    cleared.
+    cleared, and their weights converted from effective balance to seats.
     """
     builder_pubkeys = [
         registration.builder_pubkey for registration in get_builder_pq_registrations(pre)
     ]
+    # [New in PQ:Seats]
+    total_increments = max(
+        Uint64(1), heze.get_total_active_balance(pre) // EFFECTIVE_BALANCE_INCREMENT
+    )
     payments = []
     for payment in pre.builder_pending_payments:
         if payment.withdrawal.amount == 0:
@@ -300,7 +308,11 @@ def compute_builder_pending_payments(pre: heze.BeaconState) -> BuilderPendingPay
         if builder.pubkey not in builder_pubkeys:
             payments.append(BuilderPendingPayment.empty())
         else:
-            payments.append(payment)
+            # [New in PQ:Seats]
+            seat_payment = payment.copy()
+            weight_increments = payment.weight // EFFECTIVE_BALANCE_INCREMENT
+            seat_payment.weight = Gwei(weight_increments * SEAT_COUNT // total_increments)
+            payments.append(seat_payment)
     return BuilderPendingPayments(data=payments)
 ```
 
@@ -339,7 +351,7 @@ inactive, so no seat counts.
 def initialize_seats(state: BeaconState) -> Seats:
     """
     Return ``SEAT_COUNT`` seats drawn by effective balance from the active
-    validators of the current epoch. Used to initialize the ``seats`` field in
+    validators of the current epoch that are not slashed and not exiting. Used to initialize the ``seats`` field in
     the beacon state at genesis and after forks.
     """
     epoch = get_current_epoch(state)
@@ -347,6 +359,7 @@ def initialize_seats(state: BeaconState) -> Seats:
         index
         for index in get_active_validator_indices(state, epoch)
         if not state.validators[index].slashed
+        and state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
     ]
     if len(candidates) == 0:
         seat = Seat(

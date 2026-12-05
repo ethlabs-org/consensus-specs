@@ -328,7 +328,9 @@ a legacy deposit, so the validator it creates is exited at once.
 committee index may differ. Committees hold only seat holders, so a validator
 without a seat in `epoch` has no assignment and does not attest in it. Seats are
 fixed `MAX_SEED_LOOKAHEAD` epochs ahead, so a validator can see a coming seat in
-`state.seats` before its committee is known.
+`state.seats` before its committee is known. A seat holder's exit takes effect
+only once the cursor has re-drawn its seats, up to about `SEAT_ROTATION_PERIOD`
+epochs later, and it keeps attesting until then.
 
 <!-- eth_consensus_specs: skip -->
 

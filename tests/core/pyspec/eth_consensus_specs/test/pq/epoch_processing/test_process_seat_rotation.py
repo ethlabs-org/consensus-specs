@@ -107,22 +107,39 @@ def test_holders_fixed_through_lookahead(spec, state):
     assert any(seat.start_epoch == start_epoch for seat in state.seats)
 
 
-@with_phases([PQ])
-@spec_state_test
-def test_exiting_holder_hands_over_at_exit_epoch(spec, state):
+def run_until_seat_redrawn(spec, state, position):
+    """
+    Process empty epochs until the cursor re-draws the seat at ``position``.
+    Return the epoch at the end of which it did, and the seat's new start.
+    """
+    while True:
+        epoch = spec.get_current_epoch(state)
+        pre_seat = state.seats[position].copy()
+        next_epoch(spec, state)
+        if state.seats[position] != pre_seat:
+            return epoch, state.seats[position].start_epoch
+
+
+def run_exit_waits_for_seats(spec, state, initiate):
     next_epoch(spec, state)
     current_epoch = spec.get_current_epoch(state)
     exclude = {int(state.seats[position].holder) for position in cursor_positions(spec, state)}
     holder = find_holder_with_seats(spec, state, current_epoch, 1, exclude=exclude)
-    spec.initiate_validator_exit(state, holder)
+    position = next(p for p, seat in enumerate(state.seats) if seat.holder == holder)
+    yield "pre", state
+    initiate(holder)
     exit_epoch = state.validators[holder].exit_epoch
-    assert exit_epoch == spec.compute_activation_exit_epoch(current_epoch)
-    holder_positions = [p for p, seat in enumerate(state.seats) if seat.holder == holder]
+    # The churn alone would let it exit at the earliest possible epoch
+    assert exit_epoch > spec.compute_activation_exit_epoch(current_epoch)
+    assert exit_epoch == spec.get_seat_release_epoch(state, holder)
 
-    pre = yield from run_rotation(spec, state)
+    redraw_epoch, start_epoch = run_until_seat_redrawn(spec, state, position)
+    yield "post", state
 
-    assert_redrawn(spec, state, pre["seats"], holder_positions + pre["positions"])
-    # No gap: the holder counts until its exit epoch and its successor from then on
+    # The cursor re-drew the seat in its turn, and the exit takes effect just as
+    # the next holder takes over, with no gap
+    assert start_epoch == spec.compute_activation_exit_epoch(redraw_epoch)
+    assert start_epoch == exit_epoch
     assert count_seats(spec, state, exit_epoch - 1)[holder] == 1
     assert count_seats(spec, state, exit_epoch)[holder] == 0
     assert sum(count_seats(spec, state, exit_epoch).values()) == spec.config.SEAT_COUNT
@@ -130,37 +147,40 @@ def test_exiting_holder_hands_over_at_exit_epoch(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_slashed_holder_kept_until_exit(spec, state):
+def test_exit_waits_for_seat_redraw(spec, state):
+    yield from run_exit_waits_for_seats(
+        spec, state, lambda index: spec.initiate_validator_exit(state, index)
+    )
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_slashed_holder_exit_waits_for_seat_redraw(spec, state):
+    yield from run_exit_waits_for_seats(
+        spec, state, lambda index: spec.slash_validator(state, index)
+    )
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_candidates_exclude_pending_exits(spec, state):
     """
-    A slashed holder keeps its seat until its exit epoch, which the exit churn
-    sets, and hands it over then.
+    A validator with an exit pending is never drawn, so a draw cannot hand a
+    seat to a holder that leaves before its turn at the cursor.
     """
     next_epoch(spec, state)
     current_epoch = spec.get_current_epoch(state)
-    exclude = {int(state.seats[position].holder) for position in cursor_positions(spec, state)}
-    holder = find_holder_with_seats(spec, state, current_epoch, 1, exclude=exclude)
-    # Fill the exit queue so that the slashed holder exits later than the
-    # earliest possible epoch
-    state.earliest_exit_epoch = spec.compute_activation_exit_epoch(current_epoch) + 3
-    state.exit_balance_to_consume = 0
-    spec.slash_validator(state, holder)
-    exit_epoch = state.validators[holder].exit_epoch
-    assert exit_epoch > spec.compute_activation_exit_epoch(current_epoch)
+    exiting = set()
+    for index in range(len(state.validators)):
+        if index % 2 == 0 and index not in count_seats(spec, state, current_epoch):
+            state.validators[index].exit_epoch = current_epoch + 100
+            exiting.add(index)
+    assert len(exiting) > 0
 
     pre = yield from run_rotation(spec, state)
 
-    # Not re-drawn yet
-    assert_redrawn(spec, state, pre["seats"], pre["positions"])
-    assert count_seats(spec, state, exit_epoch - 1)[holder] == 1
-    # Re-drawn in the step whose changes take effect at its exit epoch
-    while spec.compute_activation_exit_epoch(spec.get_current_epoch(state)) < exit_epoch:
-        next_epoch(spec, state)
-    assert spec.compute_activation_exit_epoch(spec.get_current_epoch(state)) == exit_epoch
-    assert sum(seat.holder == holder for seat in state.seats) == 1
-    next_epoch(spec, state)
-    assert sum(seat.holder == holder for seat in state.seats) == 0
-    assert count_seats(spec, state, exit_epoch - 1)[holder] == 1
-    assert sum(count_seats(spec, state, exit_epoch).values()) == spec.config.SEAT_COUNT
+    for position in pre["positions"]:
+        assert state.seats[position].holder not in exiting
 
 
 @with_phases([PQ])
@@ -222,3 +242,25 @@ def test_draw_weighted_by_effective_balance(spec, state):
     # Expected ratio 4; 1,024 draws keep it within 3 and 5.5 with overwhelming probability
     assert 3 * light_seats < heavy_seats < 5.5 * light_seats
     yield "post", None
+
+
+@with_phases([PQ])
+@spec_configured_state_test({"SEAT_ROTATION_INTERVAL": 4})
+def test_redraws_batched_by_interval(spec, state):
+    """
+    With an interval of four epochs, steps happen only at the end of every
+    fourth epoch and re-draw four epochs' worth of seats at once.
+    """
+    per_epoch = spec.config.SEAT_COUNT // spec.config.SEAT_ROTATION_PERIOD
+    for epoch in range(8):
+        pre_seats = list(state.seats)
+        pre_cursor = int(state.seat_cursor)
+        next_epoch(spec, state)
+        changed = sum(pre != post for pre, post in zip(pre_seats, state.seats, strict=True))
+        if (epoch + 1) % 4 == 0:
+            assert changed == 4 * per_epoch
+            assert state.seat_cursor == (pre_cursor + 4 * per_epoch) % spec.config.SEAT_COUNT
+        else:
+            assert changed == 0
+            assert state.seat_cursor == pre_cursor
+    yield "post", state
