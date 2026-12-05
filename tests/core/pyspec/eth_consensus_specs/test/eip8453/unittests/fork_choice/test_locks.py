@@ -1832,7 +1832,9 @@ def test_admitted_vote_is_reweighed_when_dynasty_of_its_slot_advances(spec, tree
     block = spec.BeaconBlock(slot=10, parent_root=nodes["A"].root)
     spec.on_block(store, spec.SignedBeaconBlock(message=block))
     assert spec.get_ac_snapshots_and_dynasty(store, slot)[1] == 1
-    assert spec.count_head_vote_seats(store, votes, slot) == draws.count(0)
+    # Dynasty 1 draws the seat indices below its boundary from the newer snapshot
+    switched = [draw for draw in draws if draw < spec.HEAD_VOTE_SEATS_PER_DYNASTY]
+    assert spec.count_head_vote_seats(store, votes, slot) == len(switched)
 
 
 @pytest.mark.parametrize("larger_first", [False, True])

@@ -568,7 +568,7 @@ certified production healing bound for PQ.
 | Name                            | Value                                                     |
 | ------------------------------- | --------------------------------------------------------- |
 | `HEAD_VOTE_COMMITTEE_SIZE`      | `Uint64(2**9)` (= 512)                                    |
-| `HEAD_VOTE_SEATS_PER_DYNASTY`   | `Uint64(1)`                                               |
+| `HEAD_VOTE_SEATS_PER_DYNASTY`   | `Uint64(2**3)` (= 8)                                      |
 | `AC_SNAPSHOT_CYCLE_LENGTH`      | `HEAD_VOTE_COMMITTEE_SIZE // HEAD_VOTE_SEATS_PER_DYNASTY` |
 | `HEAD_VOTE_FAST_LOCK_THRESHOLD` | `Uint64(327)`                                             |
 | `HEAD_VOTE_UNLOCK_THRESHOLD`    | `Uint64(277)`                                             |
@@ -601,6 +601,12 @@ must be a positive divisor of `HEAD_VOTE_COMMITTEE_SIZE` and must not exceed
 dynasties. Presets must set `PTC_SIZE` to a power of two and a multiple of
 `AC_SNAPSHOT_CYCLE_LENGTH`, so each dynasty replaces the same positive number of
 PTC seat indices.
+
+Two nodes that weigh a slot under adjacent dynasties draw the seat indices that
+the later dynasty switched from different snapshots, and so count two lotteries
+for them. With 8 of them, this raises the chance of conflicting fast locks about
+ninefold in such a slot. Such slots need the block that enters the dynasty to
+reach some nodes after the dynasty has started.
 
 The active snapshots retain their frozen stake as the committee interpolates
 between them. Through a finality stall, the seat draws remain fresh each slot
@@ -2124,9 +2130,10 @@ def compute_ptc_seat_count(
 `dynasty_start_slot` is the first slot whose committees use the state's dynasty,
 `DYNASTY_START_DELAY` slots after the block that entered it. Each slot has one
 dynasty: the state's own from `dynasty_start_slot` on, and the one before it for
-earlier slots. The first dynasty starts at the fork. The result is meaningful
-only from `previous_dynasty_start_slot` on, since the state does not record when
-older dynasties started.
+earlier slots. The first dynasty starts at the fork. Only AC committees wait for
+the start slot: the FG weights rotate at the block that enters the dynasty. The
+result is meaningful only from `previous_dynasty_start_slot` on, since the state
+does not record when older dynasties started.
 
 ```python
 def get_dynasty_at_slot(state: BeaconState, slot: Slot) -> Dynasty:
