@@ -263,9 +263,8 @@ seats, each held by a validator drawn by effective balance, so a validator can
 hold several seats. Only seat holders are in beacon committees, and each
 attestation counts once per seat its validator holds, in both justification and
 fork choice. Every active validator is still paid, proposes blocks and serves on
-the payload timeliness committee. Every unslashed validator earns the average
-reward of a seat, and a seat holder also earns or pays, per seat, how much its
-own votes did better or worse than that average.
+the payload timeliness committee. Every unslashed validator is paid as one that
+attested, and a seat holder that misses its duty pays for it per seat.
 
 The seats rotate slowly in dynasties. When a checkpoint from the current dynasty
 or later is finalized, the next dynasty replaces
@@ -2338,24 +2337,23 @@ def process_inactivity_updates(state: BeaconState) -> None:
 *[Modified in PQ]*
 
 *Note*: Participation is measured as a share of the seat weight of the previous
-epoch's dynasty. Every unslashed validator earns, on its own balance, the
-average net reward of a seat, `p * reward - (1 - p) * penalty` where `p` is the
-share of seat weight that has the flag, and is not penalized when that is
-negative. Issuance therefore stays on the curve of the whole active balance.
+epoch's dynasty. Every unslashed validator, with or without a seat, earns the
+reward of a validator that has the flag, on its own balance. A seat holder that
+misses the flag gives that reward back and pays the penalty, at a fixed amount
+per unit of seat weight: each unit stands for an equal share of all active
+validators' base rewards, as in the proposer reward of `process_attestation`.
 
-*Note*: A seat holder also earns what its own flag earned above that average, or
-pays what it fell below it, at a fixed amount per unit of seat weight: each unit
-stands for an equal share of all active validators' base rewards, as in the
-proposer reward of `process_attestation`. Seats are drawn by effective balance,
-so a validator's expected seat weight, and with it its expected reward or
-penalty for its own votes, is proportional to its balance, as each validator's
-is today. Measured on its own balance instead, it would also grow with its
-chance of holding a seat, about 1% for 32 ETH on mainnet, so a validator that
-never votes would keep nearly all of its income. With full participation the
-seat holder's addition is zero, and it sums to zero over all seats unless the
-average is cut at zero, as in a leak, where only absent seat holders pay it.
-With `SEAT_QUORUM_DYNASTIES` of 2, a validator that holds seats only in the
-dynasty before is paid as one without a seat.
+*Note*: Seats are drawn by effective balance, so a validator's expected seat
+weight is proportional to its balance. In expectation over seat draws, a
+validator that misses a share of its votes therefore earns what it would today
+with the same misses, and issuance at a participation share `p` of seat weight
+is today's at participation `p`. A validator without a seat bears others'
+absence only through `p`, as an attesting validator does today. Charged on its
+own balance instead, a miss would cost only while the validator holds a seat,
+about 1% of the time for 32 ETH on mainnet, so a validator that never votes
+would keep nearly all of its income. A holder whose seat weight the inactivity
+discount has removed, and one that holds seats only in the dynasty before with
+`SEAT_QUORUM_DYNASTIES` of 2, is paid as one without a seat.
 
 ```python
 def get_flag_index_deltas(
@@ -2399,17 +2397,11 @@ def get_flag_index_deltas(
         if state.validators[index].slashed:
             penalties[index] += penalty
             continue
+        rewards[index] += reward
         # [New in PQ]
-        average_reward = reward * participating_seat_weight // total_seat_weight
-        average_penalty = (
-            penalty * (total_seat_weight - participating_seat_weight) // total_seat_weight
-        )
-        if average_reward > average_penalty:
-            rewards[index] += average_reward - average_penalty
-        # [New in PQ]
-        # A seat holder also earns its own flag's net reward per unit of seat
-        # weight and pays the average one
-        if seat_weights[index] > 0:
+        # A seat holder that missed the flag gives back the reward and pays the
+        # penalty, per unit of seat weight
+        if seat_weights[index] > 0 and index not in unslashed_participating_indices:
             seat_base_reward = total_base_reward * seat_weights[index] // total_seat_weight
             seat_reward = Gwei(0)
             if not is_in_inactivity_leak(state):
@@ -2423,16 +2415,7 @@ def get_flag_index_deltas(
             seat_penalty = Gwei(0)
             if flag_index != TIMELY_HEAD_FLAG_INDEX:
                 seat_penalty = seat_base_reward * weight // WEIGHT_DENOMINATOR
-            if index in unslashed_participating_indices:
-                rewards[index] += seat_reward
-            else:
-                penalties[index] += seat_penalty
-            seat_average_reward = seat_reward * participating_seat_weight // total_seat_weight
-            seat_average_penalty = (
-                seat_penalty * (total_seat_weight - participating_seat_weight) // total_seat_weight
-            )
-            if seat_average_reward > seat_average_penalty:
-                penalties[index] += seat_average_reward - seat_average_penalty
+            penalties[index] += seat_reward + seat_penalty
     return rewards, penalties
 ```
 
