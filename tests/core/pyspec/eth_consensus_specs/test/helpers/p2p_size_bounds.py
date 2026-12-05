@@ -7,10 +7,6 @@ def build_max_size_aggregate_signature(spec):
     return spec.BLSSignature()
 
 
-def build_max_size_attestation_proof(spec):
-    return spec.AttestationProof(data=b"\x00" * spec.MAX_STARK_PROOF_SIZE)
-
-
 def build_max_size_attestation(spec):
     aggregation_bits = spec.AggregationBits(
         data=[True] * (spec.MAX_VALIDATORS_PER_COMMITTEE * get_max_committees_per_slot(spec))
@@ -26,16 +22,20 @@ def build_max_size_attestation(spec):
 
 
 def build_max_size_indexed_attestation(spec):
+    if is_post_pq(spec):
+        return spec.IndexedAttestation(
+            attesting_indices=spec.AttestingIndices(
+                data=[spec.ValidatorIndex(0)] * spec.MAX_INDEXED_ATTESTERS_PQ
+            ),
+            data=spec.AttestationData(),
+            signatures=spec.XMSSSignatures(
+                data=[spec.XMSSSignature()] * spec.MAX_INDEXED_ATTESTERS_PQ
+            ),
+        )
     attesting_indices = spec.AttestingIndices(
         data=[spec.ValidatorIndex(0)]
         * (spec.MAX_VALIDATORS_PER_COMMITTEE * get_max_committees_per_slot(spec))
     )
-    if is_post_pq(spec):
-        return spec.IndexedAttestation(
-            attesting_indices=spec.AttestingIndices(data=attesting_indices),
-            data=spec.AttestationData(),
-            proof=build_max_size_attestation_proof(spec),
-        )
     return spec.IndexedAttestation(
         attesting_indices=spec.AttestingIndices(data=attesting_indices),
         data=spec.AttestationData(),
@@ -55,10 +55,7 @@ def build_max_size_signed_aggregate_and_proof(spec):
         aggregator_index=spec.ValidatorIndex(0),
         aggregate=build_max_size_attestation(spec),
     )
-    if is_post_pq(spec):
-        aggregate_and_proof.proof = spec.AttestationProof(data=b"\x00" * spec.MAX_STARK_PROOF_SIZE)
-    else:
-        aggregate_and_proof.selection_proof = get_dummy_signature(spec)
+    aggregate_and_proof.selection_proof = get_dummy_signature(spec)
     return spec.SignedAggregateAndProof(
         message=aggregate_and_proof,
         signature=get_dummy_signature(spec),
@@ -104,8 +101,6 @@ def build_max_size_signed_execution_proof_envelope(spec):
 
 
 def get_max_signed_aggregate_and_proof_size(spec):
-    if is_post_pq(spec):
-        return spec.MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ
     return spec.MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE
 
 

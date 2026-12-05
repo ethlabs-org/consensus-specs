@@ -9,9 +9,6 @@
   - [Modified `on_block`](#modified-on_block)
   - [Modified `on_attestation`](#modified-on_attestation)
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
-- [Helpers](#helpers)
-  - [Modified `get_aggregate_due_ms`](#modified-get_aggregate_due_ms)
-  - [New `get_aggregation_cutoff_ms`](#new-get_aggregation_cutoff_ms)
 
 <!-- mdformat-toc end -->
 
@@ -22,6 +19,20 @@ This is the modification of the fork-choice accompanying the PQ upgrade.
 Blocks no longer carry payload attestations, so the votes of the payload
 timeliness committee reach fork choice only from the wire. Attestations no
 longer carry a signature, so `on_attestation` no longer checks one.
+
+Attestations are not aggregated, so no topic carries every vote of a slot. A
+node sees a slot's votes from the attestation subnets it subscribes to, and the
+rest from the next block, which includes them. Fork choice itself is unchanged.
+Proposer boost assumes that an honest node weighs all of the previous slot's
+votes against the boost, so that a proposer cannot reorg a timely block that the
+previous slot's committees voted for. A node that weighs only a fraction `q` of
+those votes keeps that protection only while `q` times the honest share of the
+committees exceeds `PROPOSER_SCORE_BOOST / 100`: a share of 0.8 needs `q` above
+0.5, and a node on 2 of 16 subnets has `q` = 1/8. Honest attesters therefore
+subscribe to every attestation subnet, see the
+[honest validator guide](./validator.md#attestation-subnet-subscription). The
+votes in the next block are processed as before, so a node that misses some on
+the wire still counts them once the block arrives.
 
 ## Handlers
 
@@ -83,13 +94,13 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
 *[Modified in PQ:EIP8530]*
 
 *Note*: An attestation carries no signature, so `on_attestation` does not check
-one. Gossip validation checks the signature or `proof` of an attestation from
-the wire against the committees of the block it votes for, which are those of
-its target. `process_stark` proves the signatures of the attestations in a block
-against the committees of that block, so an attestation from a block, whose root
-is given as `block_root`, only counts if that block and the target have the same
-shuffling for the target epoch. Otherwise, its votes would go to the target's
-committee members, who did not sign it.
+one. Gossip validation checks the signature of an attestation from the wire
+against the committees of the block it votes for, which are those of its target.
+`process_attestation_signatures` verifies the signatures of the attestations in
+a block against the committees of that block, so an attestation from a block,
+whose root is given as `block_root`, only counts if that block and the target
+have the same shuffling for the target epoch. Otherwise, its votes would go to
+the target's committee members, who did not sign it.
 
 ```python
 def on_attestation(
@@ -178,39 +189,4 @@ def on_payload_attestation_message(
     for ptc_index in ptc_indices:
         payload_timeliness_vote[ptc_index] = data.payload_present
         payload_data_availability_vote[ptc_index] = data.blob_data_available
-```
-
-## Helpers
-
-### Modified `get_aggregate_due_ms`
-
-*[Modified in PQ:EIP8530]*
-
-```python
-def get_aggregate_due_ms(
-    # [New in PQ:EIP8530]
-    position: Uint64,
-) -> Uint64:
-    """
-    Return how many milliseconds into the slot the aggregator at ``position``
-    in its aggregation committee broadcasts its aggregate.
-    """
-    # [New in PQ:EIP8530]
-    delay_ms = position * get_slot_component_duration_ms(AGGREGATOR_DELAY_BPS)
-    # [Modified in PQ:EIP8530]
-    return get_slot_component_duration_ms(AGGREGATE_DUE_BPS_PQ) + delay_ms
-```
-
-### New `get_aggregation_cutoff_ms`
-
-*[New in PQ:EIP8530]*
-
-```python
-def get_aggregation_cutoff_ms(position: Uint64) -> Uint64:
-    """
-    Return how many milliseconds into the slot the aggregator at ``position``
-    in its aggregation committee stops collecting attestations.
-    """
-    delay_ms = position * get_slot_component_duration_ms(AGGREGATOR_DELAY_BPS)
-    return get_slot_component_duration_ms(AGGREGATION_CUTOFF_BPS) + delay_ms
 ```

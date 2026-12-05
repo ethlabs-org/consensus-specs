@@ -122,12 +122,6 @@ SLOT_DURATION_MS_EIP8198: 5000
 # PQ
 # 2**14 (= 16,384) epochs
 UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: 16384
-# 4000 basis points, 40% of SLOT_DURATION_MS
-AGGREGATION_CUTOFF_BPS: 4000
-# 6000 basis points, 60% of SLOT_DURATION_MS
-AGGREGATE_DUE_BPS_PQ: 6000
-# 500 basis points, 5% of SLOT_DURATION_MS
-AGGREGATOR_DELAY_BPS: 500
 # EIP8453
 # 2500 basis points, 25% of SLOT_DURATION_MS
 HEAD_VOTE_DUE_BPS: 2500
@@ -172,6 +166,8 @@ MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS: 128000000000
 X_MAX_COMMITTEE_COUNT_PER_SLOT: 4
 # Ordered committee counts, eight epochs each from PQ genesis; [] disables rotation
 X_COMMITTEE_COUNTS: []
+# 2**12 (= 4,096) signatures
+MAX_ATTESTATION_SIGNATURES_PER_BLOCK: 4096
 
 # Fork choice
 # ---------------------------------------------------------------

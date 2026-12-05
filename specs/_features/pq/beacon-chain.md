@@ -8,32 +8,29 @@
 - [Types](#types)
   - [Modified `CommitteeBits`](#modified-committeebits)
   - [New `VRFProof`](#new-vrfproof)
-  - [New `AttestationProof`](#new-attestationproof)
   - [New `XMSSPubkey`](#new-xmsspubkey)
   - [New `XMSSSignature`](#new-xmsssignature)
+  - [New `XMSSSignatures`](#new-xmsssignatures)
   - [New `ValidatorPreregistrationRequests`](#new-validatorpreregistrationrequests)
   - [New `BuilderPreregistrationRequests`](#new-builderpreregistrationrequests)
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
   - [New `BuilderPreregistrations`](#new-builderpreregistrations)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
-  - [New `AggregationCommittee`](#new-aggregationcommittee)
-  - [New `AggregationCommittees`](#new-aggregationcommittees)
-  - [New `AggregationCommitteeWindow`](#new-aggregationcommitteewindow)
 - [Constants](#constants)
-  - [Misc](#misc)
   - [XMSS](#xmss)
   - [VRF](#vrf)
   - [Deposits](#deposits)
   - [Legacy domains](#legacy-domains)
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
-  - [Misc](#misc-1)
+  - [Misc](#misc)
   - [Time parameters](#time-parameters)
   - [XMSS](#xmss-1)
   - [Max operations per block](#max-operations-per-block)
   - [Execution](#execution)
 - [Configs](#configs)
-  - [Misc](#misc-2)
+  - [Misc](#misc-1)
+  - [Attestation signatures](#attestation-signatures)
   - [Experimental committee rotation](#experimental-committee-rotation)
   - [Time parameters](#time-parameters-1)
 - [Containers](#containers)
@@ -70,17 +67,13 @@
   - [Crypto](#crypto)
     - [New `xmss_sign`](#new-xmss_sign)
     - [New `xmss_verify`](#new-xmss_verify)
-    - [New `stark_prove_aggregates`](#new-stark_prove_aggregates)
-    - [New `stark_merge_proofs`](#new-stark_merge_proofs)
-    - [New `stark_verify_aggregates`](#new-stark_verify_aggregates)
-  - [Misc](#misc-3)
+    - [New `xmss_verify_statements`](#new-xmss_verify_statements)
+  - [Misc](#misc-2)
     - [New `compute_legacy_xmss_pubkey`](#new-compute_legacy_xmss_pubkey)
     - [New `compute_legacy_vrf_root`](#new-compute_legacy_vrf_root)
     - [New `compute_deposit_pubkey`](#new-compute_deposit_pubkey)
     - [New `compute_vrf_leaf`](#new-compute_vrf_leaf)
     - [New `compute_deposit_vrf_root`](#new-compute_deposit_vrf_root)
-    - [New `compute_aggregation_committee`](#new-compute_aggregation_committee)
-    - [New `compute_aggregation_committees`](#new-compute_aggregation_committees)
     - [New `compute_pre_fork_execution_requests_root`](#new-compute_pre_fork_execution_requests_root)
   - [Predicates](#predicates)
     - [New `is_legacy_pubkey`](#new-is_legacy_pubkey)
@@ -93,7 +86,6 @@
     - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
     - [Modified `get_committee_count_per_slot`](#modified-get_committee_count_per_slot)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
-    - [New `get_aggregation_committee`](#new-get_aggregation_committee)
     - [New `get_attestation_statements`](#new-get_attestation_statements)
     - [New `get_latest_block_slot`](#new-get_latest_block_slot)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
@@ -109,7 +101,6 @@
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
-    - [New `process_aggregation_committee_window`](#new-process_aggregation_committee_window)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
@@ -124,7 +115,7 @@
       - [Modified `process_execution_payload_bid`](#modified-process_execution_payload_bid)
     - [Operations](#operations)
       - [Modified `process_operations`](#modified-process_operations)
-      - [New `process_stark`](#new-process_stark)
+      - [New `process_attestation_signatures`](#new-process_attestation_signatures)
       - [Modified `process_proposer_slashing`](#modified-process_proposer_slashing)
       - [Attestations](#attestations)
         - [Modified `process_attestation`](#modified-process_attestation)
@@ -171,8 +162,9 @@ carries its leaf index, and verification accepts a signature at any leaf. An
 honest signer picks its leaves so that it never reuses one, see the
 [honest validator guide](./validator.md#introduction).
 
-XMSS has no native aggregation. A STARK instead proves many XMSS signatures at
-once, such as those of attestations in an `AttestationProof`.
+XMSS has no native aggregation, and this upgrade does not depend on a STARK that
+proves many XMSS signatures at once. A block instead carries the signature of
+each attester it includes, see below.
 
 XMSS signatures are not unique, so a proposer could grind a signature-based
 RANDAO reveal. Each validator instead has a secret random value for each slot,
@@ -181,9 +173,9 @@ commits to the slot's secret. Its RANDAO reveal is the secret for the slot with
 the leaf's Merkle branch, a `VRFProof`, which the proposer committed to before
 the fork. The branch holds only commitments, so it reveals no other secret.
 
-Aggregators no longer select themselves. Each beacon committee has an
-aggregation committee, sampled by effective balance and kept in
-`aggregation_committee_window`.
+Attestations are not aggregated. Validators broadcast their attestations on the
+attestation subnets, and the proposer packs those with equal data into one
+`Attestation`.
 
 A validator's record carries the XMSS public key and VRF root it registered
 before the fork in place of its BLS public key, and a builder's record the XMSS
@@ -224,13 +216,26 @@ Blocks no longer carry payload attestations, which spares proposers from
 aggregating them. The payload timeliness committee still broadcasts its votes,
 which fork choice uses as before.
 
-Attestations no longer carry a signature. A block instead carries one `proof` of
-the signatures of all its attestations, which replaces verifying each
-attestation's aggregate signature in turn. An aggregate on the wire carries a
-`proof` of its own in `AggregateAndProof`, and the proposer merges those into
-the block's `proof`. A block includes attestations from at least
-`MIN_ATTESTATION_INCLUSION_DELAY_PQ` slots before it, which gives the proposer
-an extra slot to receive aggregates and merge their proofs.
+Attestations no longer carry a signature. A block instead lists the signatures
+of the attesters of all its attestations in `attestation_signatures`, in the
+order of its attestations and, within each, of its aggregation bits. The bits
+thus say whose signature each one is, and verifying the list replaces verifying
+each attestation's aggregate signature in turn. A block includes attestations
+from at least `MIN_ATTESTATION_INCLUSION_DELAY_PQ` slots before it, one slot as
+before PQ, so a slot's votes reach every node in the next block.
+
+A block carries at most `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` signatures, which
+bounds its size at that many times `XMSS_SIGNATURE_SIZE` bytes and its
+verification at that many XMSS verifications. The cap is a configuration value,
+so a network sets it for its signature size and for the number of attesters per
+slot. Votes that do not fit stay includable in later blocks until their target
+epoch is no longer the current or previous one. A cap of at least twice the
+attesters per slot lets the chain include every vote while up to half of the
+slots are missed.
+
+`attestation_signatures` takes a new field index in `BeaconBlockBody`, and
+`signatures` a new one in `IndexedAttestation`, so the indices of EIP-8530's
+`proof` stay free for a later upgrade that aggregates with a STARK.
 
 *Note*: This specification is built upon [Heze](../../heze/beacon-chain.md).
 
@@ -264,19 +269,6 @@ class VRFProof(Vector[Bytes32]):
     LENGTH = VRF_TREE_DEPTH + 1
 ```
 
-### New `AttestationProof`
-
-*[New in PQ:EIP8530]*
-
-```python
-class AttestationProof(ByteList):
-    """
-    A STARK proof of the XMSS signatures of attestations.
-    """
-
-    LIMIT = MAX_STARK_PROOF_SIZE
-```
-
 ### New `XMSSPubkey`
 
 *[New in PQ:EIP8530]*
@@ -299,6 +291,17 @@ class XMSSSignature(ByteVector):
     """
 
     LENGTH = XMSS_SIGNATURE_SIZE
+```
+
+### New `XMSSSignatures`
+
+*[New in PQ:RawSignatures]*
+
+```python
+class XMSSSignatures(ProgressiveList[XMSSSignature]):
+    """
+    XMSS signatures, in the order of the public keys they are verified against.
+    """
 ```
 
 ### New `ValidatorPreregistrationRequests`
@@ -358,52 +361,7 @@ class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
     """
 ```
 
-### New `AggregationCommittee`
-
-*[New in PQ:EIP8530]*
-
-```python
-class AggregationCommittee(ProgressiveList[ValidatorIndex]):
-    """
-    The aggregators of a beacon committee.
-    """
-```
-
-### New `AggregationCommittees`
-
-*[New in PQ:EIP8530]*
-
-```python
-class AggregationCommittees(ProgressiveList[AggregationCommittee]):
-    """
-    The aggregation committee of each beacon committee of a slot, in committee
-    order.
-    """
-```
-
-### New `AggregationCommitteeWindow`
-
-*[New in PQ:EIP8530]*
-
-```python
-class AggregationCommitteeWindow(Vector[AggregationCommittees]):
-    """
-    A rolling window of the aggregation committees of the previous, current, and
-    lookahead epochs.
-    """
-
-    LENGTH = Uint64(MIN_SEED_LOOKAHEAD + 2) * Uint64(SLOTS_PER_EPOCH)
-```
-
 ## Constants
-
-### Misc
-
-*[New in PQ:EIP8530]*
-
-| Name                        | Value                |
-| --------------------------- | -------------------- |
-| `AGGREGATORS_PER_COMMITTEE` | `Uint64(2**2)` (= 4) |
 
 ### XMSS
 
@@ -470,19 +428,24 @@ class AggregationCommitteeWindow(Vector[AggregationCommittees]):
 
 | Name                                 | Value              |
 | ------------------------------------ | ------------------ |
-| `MIN_ATTESTATION_INCLUSION_DELAY_PQ` | `Slot(2**1)` (= 2) |
+| `MIN_ATTESTATION_INCLUSION_DELAY_PQ` | `Slot(2**0)` (= 1) |
+
+*Note*: EIP-8530 sets `MIN_ATTESTATION_INCLUSION_DELAY_PQ` to two slots to give
+the proposer time to merge aggregate proofs. Without aggregation the proposer
+needs no extra slot, so PQ:RawSignatures sets it back to one.
 
 ### XMSS
 
-*[New in PQ:EIP8530]*
+*[New in PQ:RawSignatures]*
 
-| Name                   | Value                         |
-| ---------------------- | ----------------------------- |
-| `MAX_STARK_PROOF_SIZE` | `Uint64(2**20)` (= 1,048,576) |
+| Name                       | Value                  |
+| -------------------------- | ---------------------- |
+| `MAX_INDEXED_ATTESTERS_PQ` | `Uint64(2**9)` (= 512) |
 
-*Note*: `MAX_STARK_PROOF_SIZE` is a placeholder for the size of a STARK proof.
-The reference concatenation fits at most
-`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE` signatures in a proof.
+*Note*: An indexed attestation carries one signature per attester, so
+`MAX_INDEXED_ATTESTERS_PQ` bounds the size of an attester slashing. Since each
+signature stands alone, a slasher keeps only the attesters of the two
+attestations that it slashes, and splits a larger set over several slashings.
 
 ### Max operations per block
 
@@ -537,6 +500,25 @@ follows:
 |      65,536       |                16                |         16          |           128            |
 |      65,536       |                4                 |          4          |           512            |
 |      65,536       |                1                 |          1          |          2,048           |
+
+### Attestation signatures
+
+*[New in PQ:RawSignatures]*
+
+| Name                                   | Value                     |
+| -------------------------------------- | ------------------------- |
+| `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**12)` (= 4,096) |
+
+*Note*: A block's attestation signatures take at most
+`MAX_ATTESTATION_SIGNATURES_PER_BLOCK * XMSS_SIGNATURE_SIZE` bytes. A network
+sets the cap to at least twice the attesters per slot, and low enough that a
+full block stays well within `MAX_PAYLOAD_SIZE`. For example:
+
+| Attesters per slot |   Cap | Full block, 1,456-byte signatures | Full block, 2,404-byte signatures |
+| -----------------: | ----: | --------------------------------: | --------------------------------: |
+|              2,048 | 4,096 |                           5.96 MB |                           9.85 MB |
+|                512 | 1,024 |                           1.49 MB |                           2.46 MB |
+|                256 |   512 |                           0.75 MB |                           1.23 MB |
 
 ### Experimental committee rotation
 
@@ -613,20 +595,20 @@ the fixed-size experiment. Do not crash, re-filter stages or select a fallback
 count because the assumption changed. Existing consensus validity rules continue
 to apply.
 
-All count consumers MUST use the queried vote/duty epoch, including lookahead
-aggregation-committee windows, duty APIs, subnet assignments, and validation of
-older attestations. The same slot's shuffled validator range is partitioned into
-more or fewer committees; each validator still receives one attestation duty per
-epoch. Existing previous-epoch inclusion rules and proof merging apply across
-geometry boundaries. No new gossip topics, stagger rules or inclusion delays are
-introduced. Use a distinct agreed network/fork identity and never reuse a
-database under different rotation configuration.
+All count consumers MUST use the queried vote/duty epoch, including duty APIs,
+subnet assignments, and validation of older attestations. The same slot's
+shuffled validator range is partitioned into more or fewer committees; each
+validator still receives one attestation duty per epoch. Existing previous-epoch
+inclusion rules and signature verification apply across geometry boundaries. No
+new gossip topics, stagger rules or inclusion delays are introduced. Use a
+distinct agreed network/fork identity and never reuse a database under different
+rotation configuration.
 
 Before deployment, participating clients MUST compare shared boundary fixtures:
-committee counts and exact assignments, genesis aggregation-window roots,
-lookahead from epoch 7 into epoch 8, cycle wrap, next-epoch duties/subnets, and
-a block containing eligible votes from both geometries. Prepared boundary states
-can exercise these cases without running an entire proving-network cycle.
+committee counts and exact assignments, lookahead from epoch 7 into epoch 8,
+cycle wrap, next-epoch duties/subnets, and a block containing eligible votes
+from both geometries. Prepared boundary states can exercise these cases without
+running an entire proving-network cycle.
 
 Geometry-dependent gossip-scoring assumptions are a client integration concern,
 not new consensus rules. Clients SHOULD document their expected-rate policy and
@@ -665,11 +647,11 @@ class Attestation(ProgressiveContainer):
 
 #### `BeaconBlockBody`
 
-*[Modified in PQ:EIP8530:EIPXXXX]*
+*[Modified in PQ:EIP8530:EIPXXXX:RawSignatures]*
 
 ```python
 class BeaconBlockBody(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=14, gaps=(1, 6, 7, 8, 9, 11))
+    ACTIVE_FIELDS = active_fields(width=15, gaps=(1, 6, 7, 8, 9, 11, 13))
 
     # [Modified in PQ:EIP8530]
     randao_reveal: VRFProof
@@ -687,17 +669,19 @@ class BeaconBlockBody(ProgressiveContainer):
     # [Modified in PQ:EIP8530]
     # Removed `payload_attestations`
     parent_execution_requests: ExecutionRequests
-    # [New in PQ:EIP8530]
-    proof: AttestationProof
+    # [Modified in PQ:RawSignatures]
+    # Removed `proof`
+    # [New in PQ:RawSignatures]
+    attestation_signatures: XMSSSignatures
 ```
 
 #### `BeaconState`
 
-*[Modified in PQ:EIP8205:EIP8530]*
+*[Modified in PQ:EIP8205:EIP8530:RawSignatures]*
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=51, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -751,8 +735,8 @@ class BeaconState(ProgressiveContainer):
     validator_preregistrations: ValidatorPreregistrations
     # [New in PQ:EIP8205]
     builder_preregistrations: BuilderPreregistrations
-    # [New in PQ:EIP8530]
-    aggregation_committee_window: AggregationCommitteeWindow
+    # [Modified in PQ:RawSignatures]
+    # Removed `aggregation_committee_window`
 ```
 
 #### `Builder`
@@ -853,18 +837,18 @@ class ExecutionRequests(ProgressiveContainer):
 
 #### `IndexedAttestation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:RawSignatures]*
 
 ```python
 class IndexedAttestation(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=4, gaps=(2,))
+    ACTIVE_FIELDS = active_fields(width=5, gaps=(2, 3))
 
     attesting_indices: AttestingIndices
     data: AttestationData
     # [Modified in PQ:EIP8530]
     # Removed `signature`
-    # [New in PQ:EIP8530]
-    proof: AttestationProof
+    # [New in PQ:RawSignatures]
+    signatures: XMSSSignatures
 ```
 
 #### `PayloadAttestationMessage`
@@ -1094,51 +1078,29 @@ def xmss_verify(pubkey: XMSSPubkey, message: Bytes32, signature: XMSSSignature) 
     return xmss.Verify(pubkey, message, signature)
 ```
 
-#### New `stark_prove_aggregates`
+#### New `xmss_verify_statements`
 
-*[New in PQ:EIP8530]*
+*[New in PQ:RawSignatures]*
 
 ```python
-def stark_prove_aggregates(
+def xmss_verify_statements(
     statements: Sequence[XMSSAggregateStatement],
-    signatures: Sequence[Sequence[XMSSSignature]],
-) -> AttestationProof:
-    """
-    Return a proof of ``signatures``, which holds the signatures for each of
-    ``statements`` in order, and within a statement in the order of its public
-    keys.
-    """
-    return AttestationProof(data=stark.ProveAggregates(statements, signatures))
-```
-
-#### New `stark_merge_proofs`
-
-*[New in PQ:EIP8530]*
-
-```python
-def stark_merge_proofs(proofs: Sequence[AttestationProof]) -> AttestationProof:
-    """
-    Return one proof of the concatenation, in order, of the lists of statements
-    that ``proofs`` prove.
-    """
-    return AttestationProof(data=stark.MergeProofs(proofs))
-```
-
-#### New `stark_verify_aggregates`
-
-*[New in PQ:EIP8530]*
-
-```python
-def stark_verify_aggregates(
-    statements: Sequence[XMSSAggregateStatement],
-    proof: AttestationProof,
+    signatures: Sequence[XMSSSignature],
 ) -> bool:
     """
-    Return ``True`` only if ``proof`` proves, for each of ``statements`` and
-    each of its public keys, a signature that
+    Return ``True`` only if ``signatures`` holds, for each of ``statements`` in
+    order and each of its public keys in order, one signature that
     ``xmss_verify(pubkey, statement.message, signature)`` accepts.
     """
-    return stark.VerifyAggregates(statements, proof)
+    claims = [
+        (pubkey, statement.message) for statement in statements for pubkey in statement.pubkeys
+    ]
+    if len(claims) != len(signatures):
+        return False
+    for index, (pubkey, message) in enumerate(claims):
+        if not xmss_verify(pubkey, message, signatures[index]):
+            return False
+    return True
 ```
 
 ### Misc
@@ -1209,58 +1171,6 @@ def compute_deposit_vrf_root(deposit: PendingDeposit) -> Root:
     if is_legacy_pubkey(deposit.pubkey):
         return compute_legacy_vrf_root(deposit.pubkey)
     return Root(deposit.signature[:32])
-```
-
-#### New `compute_aggregation_committee`
-
-*[New in PQ:EIP8530]*
-
-```python
-def compute_aggregation_committee(
-    state: BeaconState,
-    slot: Slot,
-    index: CommitteeIndex,
-) -> AggregationCommittee:
-    """
-    Return the aggregation committee of the beacon committee at ``slot`` for
-    ``index``, sampled by effective balance without duplicates.
-    """
-    epoch = compute_epoch_at_slot(slot)
-    seed = sha256(
-        get_seed(state, epoch, DOMAIN_SELECTION_PROOF) + uint_to_bytes(slot) + uint_to_bytes(index)
-    )
-    candidates = list(get_beacon_committee(state, slot, index))
-    aggregators: list[ValidatorIndex] = []
-    while len(aggregators) < AGGREGATORS_PER_COMMITTEE and len(candidates) > 0:
-        aggregator = compute_balance_weighted_selection(
-            state,
-            candidates,
-            sha256(seed + uint_to_bytes(Uint64(len(aggregators)))),
-            size=Uint64(1),
-            shuffle_indices=False,
-        )[0]
-        aggregators.append(aggregator)
-        candidates = [candidate for candidate in candidates if candidate != aggregator]
-    return AggregationCommittee(data=aggregators)
-```
-
-#### New `compute_aggregation_committees`
-
-*[New in PQ:EIP8530]*
-
-```python
-def compute_aggregation_committees(state: BeaconState, slot: Slot) -> AggregationCommittees:
-    """
-    Return the aggregation committee of each beacon committee at ``slot``, in
-    committee order.
-    """
-    committees_per_slot = get_committee_count_per_slot(state, compute_epoch_at_slot(slot))
-    return AggregationCommittees(
-        data=[
-            compute_aggregation_committee(state, slot, CommitteeIndex(index))
-            for index in range(committees_per_slot)
-        ]
-    )
 ```
 
 #### New `compute_pre_fork_execution_requests_root`
@@ -1361,10 +1271,10 @@ def is_pending_validator(
 
 #### Modified `is_valid_indexed_attestation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:RawSignatures]*
 
-*Note*: The `proof` of an indexed attestation proves one statement, over the
-public keys of its attesting indices in order.
+*Note*: The `signatures` of an indexed attestation are those of its attesting
+indices, in order.
 
 ```python
 def is_valid_indexed_attestation(
@@ -1373,13 +1283,13 @@ def is_valid_indexed_attestation(
 ) -> bool:
     """
     Check if ``indexed_attestation`` is not empty, has sorted and unique
-    indices and has a valid stark proof.
+    indices and has a valid signature for each of them.
     """
     indices = indexed_attestation.attesting_indices
     if (
         len(indices) == 0
-        # [Modified in PQ:EIP8530]
-        or len(indices) > MAX_VALIDATORS_PER_COMMITTEE * MAX_COMMITTEES_PER_SLOT_PQ
+        # [Modified in PQ:RawSignatures]
+        or len(indices) > MAX_INDEXED_ATTESTERS_PQ
         or list(indices) != sorted(set(indices))
     ):
         return False
@@ -1388,8 +1298,8 @@ def is_valid_indexed_attestation(
     signing_root = compute_signing_root(indexed_attestation.data, domain)
     # [New in PQ:EIP8530]
     statement = XMSSAggregateStatement(pubkeys=pubkeys, message=signing_root)
-    # [Modified in PQ:EIP8530]
-    return stark_verify_aggregates([statement], indexed_attestation.proof)
+    # [Modified in PQ:RawSignatures]
+    return xmss_verify_statements([statement], indexed_attestation.signatures)
 ```
 
 ### Beacon state accessors
@@ -1544,60 +1454,36 @@ def get_committee_count_per_slot(state: BeaconState, epoch: Epoch) -> Uint64:
 
 #### Modified `get_indexed_attestation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:RawSignatures]*
 
 ```python
 def get_indexed_attestation(
     state: BeaconState,
     attestation: Attestation,
-    # [New in PQ:EIP8530]
-    proof: AttestationProof,
+    # [New in PQ:RawSignatures]
+    signatures: XMSSSignatures,
 ) -> IndexedAttestation:
     """
     Return the indexed attestation corresponding to ``attestation`` and the
-    ``proof`` of its attesters' signatures.
+    ``signatures`` of its attesters, in the order of their indices.
     """
     attesting_indices = get_attesting_indices(state, attestation)
 
     return IndexedAttestation(
         attesting_indices=AttestingIndices(data=sorted(attesting_indices)),
         data=attestation.data,
-        # [Modified in PQ:EIP8530]
-        proof=proof,
+        # [Modified in PQ:RawSignatures]
+        signatures=signatures,
     )
-```
-
-#### New `get_aggregation_committee`
-
-*[New in PQ:EIP8530]*
-
-```python
-def get_aggregation_committee(
-    state: BeaconState,
-    slot: Slot,
-    index: CommitteeIndex,
-) -> AggregationCommittee:
-    """
-    Return the aggregation committee of the beacon committee at ``slot`` for
-    ``index``.
-    """
-    epoch = compute_epoch_at_slot(slot)
-    state_epoch = get_current_epoch(state)
-    if epoch < state_epoch:
-        assert epoch + 1 == state_epoch
-        return state.aggregation_committee_window[slot % SLOTS_PER_EPOCH][index]
-    assert epoch <= state_epoch + MIN_SEED_LOOKAHEAD
-    offset = Uint64(epoch - state_epoch + 1) * SLOTS_PER_EPOCH
-    return state.aggregation_committee_window[offset + slot % SLOTS_PER_EPOCH][index]
 ```
 
 #### New `get_attestation_statements`
 
 *[New in PQ:EIP8530]*
 
-*Note*: A network aggregate covers one committee, so its `proof` proves one
-statement. Statements are per committee so that the proposer can merge those
-proofs into the block's `proof`.
+*Note*: The statements list the attesters of an attestation in the order of its
+aggregation bits, which is the order of their signatures in a block's
+`attestation_signatures`.
 
 ```python
 def get_attestation_statements(
@@ -1837,7 +1723,7 @@ def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) 
 
 #### Modified `process_epoch`
 
-*[Modified in PQ:EIP8205:EIP8530]*
+*[Modified in PQ:EIP8205:EIP8530:RawSignatures]*
 
 ```python
 def process_epoch(state: BeaconState) -> None:
@@ -1858,31 +1744,10 @@ def process_epoch(state: BeaconState) -> None:
     # Removed `process_sync_committee_updates`
     process_proposer_lookahead(state)
     process_ptc_window(state)
-    # [New in PQ:EIP8530]
-    process_aggregation_committee_window(state)
+    # [Modified in PQ:RawSignatures]
+    # Removed `process_aggregation_committee_window`
     # [New in PQ:EIP8205]
     process_preregistration_expiry(state)
-```
-
-#### New `process_aggregation_committee_window`
-
-*[New in PQ:EIP8530]*
-
-```python
-def process_aggregation_committee_window(state: BeaconState) -> None:
-    """
-    Update the cached aggregator window.
-    """
-    window_length = len(state.aggregation_committee_window)
-    state.aggregation_committee_window[: window_length - SLOTS_PER_EPOCH] = (
-        state.aggregation_committee_window[SLOTS_PER_EPOCH:]
-    )
-    next_epoch = get_current_epoch(state) + MIN_SEED_LOOKAHEAD + 1
-    start_slot = compute_start_slot_at_epoch(next_epoch)
-    state.aggregation_committee_window[window_length - SLOTS_PER_EPOCH :] = [
-        compute_aggregation_committees(state, Slot(slot))
-        for slot in range(start_slot, start_slot + SLOTS_PER_EPOCH)
-    ]
 ```
 
 #### New `process_preregistration_expiry`
@@ -2204,7 +2069,7 @@ def process_execution_payload_bid(
 
 ##### Modified `process_operations`
 
-*[Modified in PQ:EIP8530:EIPXXXX]*
+*[Modified in PQ:EIP8530:EIPXXXX:RawSignatures]*
 
 ```python
 def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: Slot) -> None:
@@ -2216,6 +2081,8 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
     assert len(body.attester_slashings) <= MAX_ATTESTER_SLASHINGS_ELECTRA
     # [Modified in PQ:EIP8530]
     assert len(body.attestations) <= MAX_ATTESTATIONS_PQ
+    # [New in PQ:RawSignatures]
+    assert len(body.attestation_signatures) <= MAX_ATTESTATION_SIGNATURES_PER_BLOCK
     # [Modified in PQ:EIPXXXX]
     # Removed the voluntary exit limit
     # [Modified in PQ:EIP8530]
@@ -2226,8 +2093,8 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)
     for_ops(body.attestations, process_attestation, parent_slot)
-    # [New in PQ:EIP8530]
-    process_stark(state, body)
+    # [New in PQ:RawSignatures]
+    process_attestation_signatures(state, body)
     # [Modified in PQ:EIPXXXX]
     # Removed `process_voluntary_exit`
     # [Modified in PQ:EIP8530]
@@ -2236,19 +2103,20 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
     # Removed `process_payload_attestation`
 ```
 
-##### New `process_stark`
+##### New `process_attestation_signatures`
 
-*[New in PQ:EIP8530]*
+*[New in PQ:RawSignatures]*
 
 ```python
-def process_stark(state: BeaconState, body: BeaconBlockBody) -> None:
+def process_attestation_signatures(state: BeaconState, body: BeaconBlockBody) -> None:
     """
-    Verify ``body.proof`` over the signatures of the block's attestations.
+    Verify ``body.attestation_signatures``, one signature for each attester of
+    each of the block's attestations, in order.
     """
     statements = []
     for attestation in body.attestations:
         statements.extend(get_attestation_statements(state, attestation))
-    assert stark_verify_aggregates(statements, body.proof)
+    assert xmss_verify_statements(statements, body.attestation_signatures)
 ```
 
 ##### Modified `process_proposer_slashing`
@@ -2282,8 +2150,9 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
 
 *[Modified in PQ:EIP8530]*
 
-*Note*: An attestation no longer carries a signature, so `process_stark`
-verifies the signatures of all attestations in the block instead.
+*Note*: An attestation no longer carries a signature, so
+`process_attestation_signatures` verifies the signatures of all attestations in
+the block instead.
 
 ```python
 def process_attestation(

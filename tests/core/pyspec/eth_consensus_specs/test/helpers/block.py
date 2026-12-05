@@ -83,31 +83,31 @@ def transition_unsigned_block(spec, state, block):
         state.latest_block_header.slot < block.slot
     )  # There may not already be a block in this slot or past it.
     assert state.slot == block.slot  # The block must be for this slot
-    # With real XMSS signatures, a block with attestations needs a real proof
-    if is_post_pq(spec) and xmss.xmss_active and len(block.body.proof) == 0:
-        block.body.proof = get_block_proof(spec, state, block.body.attestations)
+    # A block with attestations needs a signature for each of their attesters
+    if is_post_pq(spec) and len(block.body.attestation_signatures) == 0:
+        block.body.attestation_signatures = get_block_attestation_signatures(
+            spec, state, block.body.attestations
+        )
     spec.process_block(state, block)
     return block
 
 
-def get_block_proof(spec, state, attestations):
+def get_block_attestation_signatures(spec, state, attestations):
     """
-    The stark proof of the signatures of ``attestations``, for the ``proof`` of
-    the block that includes them.
+    The signatures of the attesters of ``attestations``, in the order that
+    ``process_attestation_signatures`` verifies them.
     """
-    statements = []
     signatures = []
     for attestation in attestations:
         leaf_index = spec.compute_xmss_attestation_leaf_index(attestation.data.target.epoch)
         for statement in spec.get_attestation_statements(state, attestation):
-            statements.append(statement)
-            signatures.append(
-                [
-                    spec.xmss_sign(pubkey_to_privkey[pubkey], leaf_index, statement.message)
-                    for pubkey in statement.pubkeys
-                ]
-            )
-    return spec.stark_prove_aggregates(statements, signatures)
+            for pubkey in statement.pubkeys:
+                if not xmss.xmss_active:
+                    signatures.append(spec.XMSSSignature(xmss.STUB_SIGNATURE))
+                    continue
+                privkey = pubkey_to_privkey[pubkey]
+                signatures.append(spec.xmss_sign(privkey, leaf_index, statement.message))
+    return spec.XMSSSignatures(data=signatures)
 
 
 def apply_empty_block(spec, state, slot=None):

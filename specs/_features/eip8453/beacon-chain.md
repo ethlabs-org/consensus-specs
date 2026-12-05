@@ -6,6 +6,10 @@
 
 - [Introduction](#introduction)
 - [Types](#types)
+  - [New `AttestationProof`](#new-attestationproof)
+  - [New `AggregationCommittee`](#new-aggregationcommittee)
+  - [New `AggregationCommittees`](#new-aggregationcommittees)
+  - [New `AggregationCommitteeWindow`](#new-aggregationcommitteewindow)
   - [New `AttestationCommittee`](#new-attestationcommittee)
   - [New `AttestationCommitteeBits`](#new-attestationcommitteebits)
   - [New `EffectiveBalanceIncrements`](#new-effectivebalanceincrements)
@@ -29,8 +33,10 @@
   - [Incentivization weights](#incentivization-weights)
   - [Domains](#domains)
   - [Misc](#misc)
+  - [Aggregation](#aggregation)
   - [XMSS leaf offsets](#xmss-leaf-offsets)
 - [Presets](#presets)
+  - [XMSS](#xmss)
   - [Finality gadget](#finality-gadget)
   - [Rounds](#rounds)
   - [Head votes](#head-votes)
@@ -56,6 +62,10 @@
     - [`HeadVote`](#headvote)
     - [`HeadVoteMessage`](#headvotemessage)
 - [Helpers](#helpers)
+  - [Crypto](#crypto)
+    - [New `stark_prove_aggregates`](#new-stark_prove_aggregates)
+    - [New `stark_merge_proofs`](#new-stark_merge_proofs)
+    - [New `stark_verify_aggregates`](#new-stark_verify_aggregates)
   - [Misc](#misc-1)
     - [Modified `compute_xmss_attestation_leaf_index`](#modified-compute_xmss_attestation_leaf_index)
     - [New `compute_round_at_slot`](#new-compute_round_at_slot)
@@ -118,6 +128,7 @@
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Modified `process_builder_pending_payments`](#modified-process_builder_pending_payments)
     - [New `get_ac_weights`](#new-get_ac_weights)
+    - [New `process_aggregation_committee_window`](#new-process_aggregation_committee_window)
     - [New `process_ac_snapshot_seed_update`](#new-process_ac_snapshot_seed_update)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
   - [Block processing](#block-processing)
@@ -233,6 +244,60 @@ share an XMSS leaf, and its statements are per attestation committee.
 *TODO*: Specify aggregator selection for head votes.
 
 ## Types
+
+*Note*: PQ:RawSignatures removes STARK aggregation and aggregation committees
+from PQ. EIP-8453 aggregates with a STARK, so it defines the types, constants,
+presets and helpers that EIP-8530 defined for them.
+
+### New `AttestationProof`
+
+*[New in EIP8453]*
+
+```python
+class AttestationProof(ByteList):
+    """
+    A STARK proof of the XMSS signatures of attestations.
+    """
+
+    LIMIT = MAX_STARK_PROOF_SIZE
+```
+
+### New `AggregationCommittee`
+
+*[New in EIP8453]*
+
+```python
+class AggregationCommittee(ProgressiveList[ValidatorIndex]):
+    """
+    The aggregators of a beacon committee.
+    """
+```
+
+### New `AggregationCommittees`
+
+*[New in EIP8453]*
+
+```python
+class AggregationCommittees(ProgressiveList[AggregationCommittee]):
+    """
+    The aggregation committee of each beacon committee of a slot, in committee
+    order.
+    """
+```
+
+### New `AggregationCommitteeWindow`
+
+*[New in EIP8453]*
+
+```python
+class AggregationCommitteeWindow(Vector[AggregationCommittees]):
+    """
+    A rolling window of the aggregation committees of the previous, current, and
+    lookahead epochs.
+    """
+
+    LENGTH = Uint64(MIN_SEED_LOOKAHEAD + 2) * Uint64(SLOTS_PER_EPOCH)
+```
 
 ### New `AttestationCommittee`
 
@@ -448,6 +513,14 @@ to `4 + 4 + 2 * (24 + 3) = 62`. PQ has no sync committee duties.
 | `TIMEOUT_DELAY_SLOTS` | `SLOTS_PER_ROUND` |
 | `FG_REWARD_WINDOW`    | `Slot(16)`        |
 
+### Aggregation
+
+*[New in EIP8453]*
+
+| Name                        | Value                |
+| --------------------------- | -------------------- |
+| `AGGREGATORS_PER_COMMITTEE` | `Uint64(2**2)` (= 4) |
+
 ### XMSS leaf offsets
 
 | Name                    | Value       |
@@ -455,6 +528,14 @@ to `4 + 4 + 2 * (24 + 3) = 62`. PQ has no sync committee duties.
 | `LEAF_OFFSET_HEAD_VOTE` | `Uint64(5)` |
 
 ## Presets
+
+### XMSS
+
+*[New in EIP8453]*
+
+| Name                   | Value                         |
+| ---------------------- | ----------------------------- |
+| `MAX_STARK_PROOF_SIZE` | `Uint64(2**20)` (= 1,048,576) |
 
 ### Finality gadget
 
@@ -847,6 +928,55 @@ class HeadVoteMessage(Container):
 ```
 
 ## Helpers
+
+### Crypto
+
+#### New `stark_prove_aggregates`
+
+*[New in EIP8453]*
+
+```python
+def stark_prove_aggregates(
+    statements: Sequence[XMSSAggregateStatement],
+    signatures: Sequence[Sequence[XMSSSignature]],
+) -> AttestationProof:
+    """
+    Return a proof of ``signatures``, which holds the signatures for each of
+    ``statements`` in order, and within a statement in the order of its public
+    keys.
+    """
+    return AttestationProof(data=stark.ProveAggregates(statements, signatures))
+```
+
+#### New `stark_merge_proofs`
+
+*[New in EIP8453]*
+
+```python
+def stark_merge_proofs(proofs: Sequence[AttestationProof]) -> AttestationProof:
+    """
+    Return one proof of the concatenation, in order, of the lists of statements
+    that ``proofs`` prove.
+    """
+    return AttestationProof(data=stark.MergeProofs(proofs))
+```
+
+#### New `stark_verify_aggregates`
+
+*[New in EIP8453]*
+
+```python
+def stark_verify_aggregates(
+    statements: Sequence[XMSSAggregateStatement],
+    proof: AttestationProof,
+) -> bool:
+    """
+    Return ``True`` only if ``proof`` proves, for each of ``statements`` and
+    each of its public keys, a signature that
+    ``xmss_verify(pubkey, statement.message, signature)`` accepts.
+    """
+    return stark.VerifyAggregates(statements, proof)
+```
 
 ### Misc
 
@@ -2137,6 +2267,27 @@ def get_ac_weights(state: BeaconState, epoch: Epoch) -> ACWeights:
             for v in state.validators
         ]
     )
+```
+
+#### New `process_aggregation_committee_window`
+
+*[New in EIP8453]*
+
+```python
+def process_aggregation_committee_window(state: BeaconState) -> None:
+    """
+    Update the cached aggregator window.
+    """
+    window_length = len(state.aggregation_committee_window)
+    state.aggregation_committee_window[: window_length - SLOTS_PER_EPOCH] = (
+        state.aggregation_committee_window[SLOTS_PER_EPOCH:]
+    )
+    next_epoch = get_current_epoch(state) + MIN_SEED_LOOKAHEAD + 1
+    start_slot = compute_start_slot_at_epoch(next_epoch)
+    state.aggregation_committee_window[window_length - SLOTS_PER_EPOCH :] = [
+        compute_aggregation_committees(state, Slot(slot))
+        for slot in range(start_slot, start_slot + SLOTS_PER_EPOCH)
+    ]
 ```
 
 #### New `process_ac_snapshot_seed_update`
