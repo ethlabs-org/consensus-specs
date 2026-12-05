@@ -10,6 +10,8 @@
   - [Modified `on_attestation`](#modified-on_attestation)
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
 - [Helpers](#helpers)
+  - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
+  - [Modified `is_head_weak`](#modified-is_head_weak)
   - [Modified `get_aggregate_due_ms`](#modified-get_aggregate_due_ms)
   - [New `get_aggregation_cutoff_ms`](#new-get_aggregation_cutoff_ms)
 
@@ -22,6 +24,10 @@ This is the modification of the fork-choice accompanying the PQ upgrade.
 Blocks no longer carry payload attestations, so the votes of the payload
 timeliness committee reach fork choice only from the wire. Attestations no
 longer carry a signature, so `on_attestation` no longer checks one.
+
+Only head voters vote in fork choice, so an attestation updates the latest
+messages of its attesters at a head vote position only, and committee fractions
+are measured against the head voters of a slot.
 
 ## Handlers
 
@@ -80,7 +86,7 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
 
 ### Modified `on_attestation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:FastPath]*
 
 *Note*: An attestation carries no signature, so `on_attestation` does not check
 one. Gossip validation checks the signature or `proof` of an attestation from
@@ -125,8 +131,10 @@ def on_attestation(
     attesting_indices = sorted(get_attesting_indices(target_state, attestation))
     assert len(attesting_indices) > 0
 
-    # [Modified in PQ:EIP8530]
-    update_latest_messages(store, attesting_indices, attestation)
+    # [New in PQ:FastPath]
+    head_attesting_indices = sorted(get_head_attesting_indices(target_state, attestation))
+    # [Modified in PQ:EIP8530:FastPath]
+    update_latest_messages(store, head_attesting_indices, attestation)
 ```
 
 ### Modified `on_payload_attestation_message`
@@ -181,6 +189,53 @@ def on_payload_attestation_message(
 ```
 
 ## Helpers
+
+### Modified `calculate_committee_fraction`
+
+*[Modified in PQ:FastPath]*
+
+```python
+def calculate_committee_fraction(state: BeaconState, committee_percent: Uint64) -> Gwei:
+    unslashed_and_active_indices: set[ValidatorIndex] = set()
+    for index in get_active_validator_indices(state, get_current_epoch(state)):
+        if not state.validators[index].slashed:
+            unslashed_and_active_indices.add(index)
+    total_balance = get_total_balance(state, unslashed_and_active_indices)
+    # [Modified in PQ:FastPath]
+    committee_weight = total_balance // (Uint64(SLOTS_PER_EPOCH) * HEAD_VOTE_SUBSET_DIVISOR)
+    return (committee_weight * committee_percent) // 100
+```
+
+### Modified `is_head_weak`
+
+*[Modified in PQ:FastPath]*
+
+```python
+def is_head_weak(store: Store, head_root: Root) -> bool:
+    # Calculate weight threshold for weak head
+    justified_state = store.checkpoint_states[store.justified_checkpoint]
+    reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
+
+    # Compute head weight including equivocations
+    head_state = store.block_states[head_root]
+    head_block = store.blocks[head_root]
+    epoch = compute_epoch_at_slot(head_block.slot)
+    head_node = ForkChoiceNode(root=head_root, payload_status=PAYLOAD_STATUS_PENDING)
+    head_weight = get_attestation_score(store, head_node, justified_state)
+    for index in range(get_committee_count_per_slot(head_state, epoch)):
+        committee = get_beacon_committee(head_state, head_block.slot, CommitteeIndex(index))
+        head_weight += Gwei(
+            sum(
+                justified_state.validators[validator_index].effective_balance
+                for position, validator_index in enumerate(committee)
+                # [Modified in PQ:FastPath]
+                if is_head_vote_position(Uint64(position))
+                and validator_index in store.equivocating_indices
+            )
+        )
+
+    return head_weight < reorg_threshold
+```
 
 ### Modified `get_aggregate_due_ms`
 

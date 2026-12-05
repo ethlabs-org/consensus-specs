@@ -640,6 +640,15 @@ def get_block_signature(
 
 ### Attesting
 
+*[New in PQ:FastPath]*
+
+A validator attests in its assigned slot only if it is in the voting committee
+of its committee, `get_voting_committee(state, slot, committee_index)`: if its
+position in the committee is a head vote position, or if it holds a seat of one
+of the last `DYNASTY_QUORUM_COUNT` dynasties at the epoch. A block that includes
+the attestation of any other member is invalid. The voting committees of the
+next epoch are known one epoch ahead, with the committees themselves.
+
 #### Construct attestation
 
 ##### Signature

@@ -35,6 +35,7 @@ def get_process_calls(spec):
             else ("process_participation_record_updates")
         ),
         "process_sync_committee_updates",  # altair
+        "process_dynasty_update",  # pq
         "process_proposer_lookahead",  # fulu
         "process_ptc_window",  # gloas
         "process_aggregation_committee_window",  # pq

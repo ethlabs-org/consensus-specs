@@ -172,6 +172,17 @@ MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS: 128000000000
 X_MAX_COMMITTEE_COUNT_PER_SLOT: 4
 # Ordered committee counts, eight epochs each from PQ genesis; [] disables rotation
 X_COMMITTEE_COUNTS: []
+# PQ fast path
+# [customized] Seats of a dynasty
+DYNASTY_SEAT_COUNT: 32
+# [customized] Seats replaced at each dynasty
+DYNASTY_ROTATION_SEAT_COUNT: 4
+# Dynasties a quorum needs two thirds of: 1 single, 2 dual
+DYNASTY_QUORUM_COUNT: 2
+# [customized] One head voter per this many committee positions
+HEAD_VOTE_SUBSET_DIVISOR: 4
+# [customized] Inactivity score at which a seat's weight reaches zero
+SEAT_INACTIVITY_SCORE_LIMIT: 64
 
 # Fork choice
 # ---------------------------------------------------------------

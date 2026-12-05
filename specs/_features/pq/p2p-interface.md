@@ -383,7 +383,7 @@ def validate_beacon_block_gossip(
 
 ##### Modified `beacon_aggregate_and_proof`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:FastPath]*
 
 ```python
 def validate_beacon_aggregate_and_proof_gossip(
@@ -473,6 +473,13 @@ def validate_beacon_aggregate_and_proof_gossip(
     attesting_indices = get_attesting_indices(state, aggregate)
     if len(attesting_indices) < 1:
         raise GossipReject("aggregate has no participants")
+
+    # [New in PQ:FastPath]
+    # [REJECT] Every participant is in the voting committee
+    voting_committee = get_voting_committee(state, aggregate.data.slot, index)
+    for attester_index in attesting_indices:
+        if attester_index not in voting_committee:
+            raise GossipReject("participant is not in the voting committee")
 
     # [Modified in PQ:EIP8530]
     # [REJECT] The validator is one of the committee's aggregators
@@ -872,7 +879,7 @@ def validate_proposer_preferences_gossip(
 
 ##### Modified `beacon_attestation_{subnet_id}`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:FastPath]*
 
 There are `ATTESTATION_SUBNET_COUNT_PQ` attestation subnets. `Attnets` keeps its
 length of `ATTESTATION_SUBNET_COUNT` bits, so `MetaData` and the `attnets` ENR
@@ -955,6 +962,11 @@ def validate_beacon_attestation_gossip(
     committee = get_beacon_committee(state, data.slot, committee_index)
     if attester_index not in committee:
         raise GossipReject("attester is not a member of the committee")
+
+    # [New in PQ:FastPath]
+    # [REJECT] The attester is in the voting committee
+    if attester_index not in get_voting_committee(state, data.slot, committee_index):
+        raise GossipReject("attester is not in the voting committee")
 
     # [Modified in PQ:EIP8530]
     # [REJECT] The attestation signature is valid

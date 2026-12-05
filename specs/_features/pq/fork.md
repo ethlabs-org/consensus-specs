@@ -15,6 +15,7 @@
   - [New `compute_builder_pending_withdrawals`](#new-compute_builder_pending_withdrawals)
   - [New `compute_builder_pending_payments`](#new-compute_builder_pending_payments)
   - [New `initialize_aggregation_committee_window`](#new-initialize_aggregation_committee_window)
+  - [New `initialize_dynasty_seats`](#new-initialize_dynasty_seats)
 - [Fork to PQ](#fork-to-pq)
   - [Fork trigger](#fork-trigger)
   - [Upgrading the state](#upgrading-the-state)
@@ -324,6 +325,21 @@ def initialize_aggregation_committee_window(state: BeaconState) -> AggregationCo
     return AggregationCommitteeWindow(data=empty_previous_epoch + aggregation_committees)
 ```
 
+### New `initialize_dynasty_seats`
+
+*[New in PQ:FastPath]*
+
+```python
+def initialize_dynasty_seats(state: BeaconState) -> DynastySeatsWindow:
+    """
+    Return the seats of the first dynasty, which starts at the current epoch,
+    in every entry of the window. Used to initialize the ``dynasty_seats``
+    field in the beacon state at genesis and after forks.
+    """
+    seats = compute_dynasty_seats(state, Uint64(0), get_current_epoch(state))
+    return DynastySeatsWindow(data=[seats] * DYNASTY_SEATS_WINDOW_LENGTH)
+```
+
 ## Fork to PQ
 
 ### Fork trigger
@@ -332,7 +348,7 @@ The fork is triggered at epoch `PQ_FORK_EPOCH`.
 
 ### Upgrading the state
 
-*[New in PQ:EIP8205:EIP8530]*
+*[New in PQ:EIP8205:EIP8530:FastPath]*
 
 If `state.slot % SLOTS_PER_EPOCH == 0` and
 `compute_epoch_at_slot(state.slot) == PQ_FORK_EPOCH`, an irregular state change
@@ -416,10 +432,18 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         builder_preregistrations=BuilderPreregistrations(),
         # [New in PQ:EIP8530]
         aggregation_committee_window=AggregationCommitteeWindow(),
+        # [New in PQ:FastPath]
+        dynasty=Uint64(0),
+        # [New in PQ:FastPath]
+        dynasty_start_epoch=epoch,
+        # [New in PQ:FastPath]
+        dynasty_seats=DynastySeatsWindow(),
     )
 
     # [New in PQ:EIP8530]
     post.aggregation_committee_window = initialize_aggregation_committee_window(post)
+    # [New in PQ:FastPath]
+    post.dynasty_seats = initialize_dynasty_seats(post)
 
     return post
 ```

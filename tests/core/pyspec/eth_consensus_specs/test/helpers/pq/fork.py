@@ -156,6 +156,28 @@ def run_fork_test(post_spec, pre_state):
                 post_state, slot
             )
 
+    # The first dynasty starts at the fork, with every entry of the window
+    # holding its seats, drawn from active validators that are not exiting
+    fork_epoch = post_spec.get_current_epoch(post_state)
+    assert post_state.dynasty == 0
+    assert post_state.dynasty_start_epoch == fork_epoch
+    first_seats = post_state.dynasty_seats[0]
+    has_candidates = any(
+        post_spec.is_active_validator(validator, fork_epoch)
+        and not validator.slashed
+        and validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
+        for validator in post_state.validators
+    )
+    # With no validator left to draw, the first dynasty has no seats
+    assert len(first_seats) == (post_spec.config.DYNASTY_SEAT_COUNT if has_candidates else 0)
+    for seats in post_state.dynasty_seats:
+        assert seats == first_seats
+    for holder in first_seats:
+        validator = post_state.validators[holder]
+        assert post_spec.is_active_validator(validator, fork_epoch)
+        assert not validator.slashed
+        assert validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
+
     # Sync committees are removed
     assert not hasattr(post_state, "current_sync_committee")
     assert not hasattr(post_state, "next_sync_committee")

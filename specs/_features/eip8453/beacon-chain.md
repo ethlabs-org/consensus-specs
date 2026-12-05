@@ -117,6 +117,7 @@
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Modified `process_builder_pending_payments`](#modified-process_builder_pending_payments)
+    - [Modified `process_slashings`](#modified-process_slashings)
     - [New `get_ac_weights`](#new-get_ac_weights)
     - [New `process_ac_snapshot_seed_update`](#new-process_ac_snapshot_seed_update)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
@@ -2123,6 +2124,36 @@ def process_builder_pending_payments(state: BeaconState) -> None:
     state.head_vote_participation[:SLOTS_PER_EPOCH] = old_participation
     new_participation = [HeadVotePaymentVoters() for _ in range(SLOTS_PER_EPOCH)]
     state.head_vote_participation[SLOTS_PER_EPOCH:] = new_participation
+```
+
+#### Modified `process_slashings`
+
+*Note*: The PQ fast path measures the correlation penalty against the stake of
+its finality voters, which this upgrade does not have, so the penalty is
+measured against the total active balance again, as before PQ.
+
+```python
+def process_slashings(state: BeaconState) -> None:
+    epoch = get_current_epoch(state)
+    # [Modified in EIP8453]
+    total_balance = get_total_active_balance(state)
+    adjusted_total_slashing_balance = min(
+        Gwei(sum(state.slashings)) * PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX, total_balance
+    )
+    increment = (
+        EFFECTIVE_BALANCE_INCREMENT  # Factored out from total balance to avoid Uint64 overflow
+    )
+    penalty_per_effective_balance_increment = adjusted_total_slashing_balance // (
+        total_balance // increment
+    )
+    for index, validator in enumerate(state.validators):
+        if (
+            validator.slashed
+            and epoch + EPOCHS_PER_SLASHINGS_VECTOR // 2 == validator.withdrawable_epoch
+        ):
+            effective_balance_increments = validator.effective_balance // increment
+            penalty = penalty_per_effective_balance_increment * effective_balance_increments
+            decrease_balance(state, ValidatorIndex(index), penalty)
 ```
 
 #### New `get_ac_weights`

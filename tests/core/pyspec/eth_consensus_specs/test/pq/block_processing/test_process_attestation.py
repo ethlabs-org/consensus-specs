@@ -82,3 +82,129 @@ def test_attested_block_older_than_block_roots(spec, state):
     assert attestation.data.beacon_block_root == state.latest_block_header.parent_root
 
     yield from run_attestation_processing(spec, state, attestation)
+
+
+def set_seats(spec, state, holders):
+    """
+    Make ``holders`` the only seat holders of every dynasty in the window.
+    """
+    seats = spec.DynastySeats(
+        data=[holders[i % len(holders)] for i in range(spec.config.DYNASTY_SEAT_COUNT)]
+    )
+    for i in range(spec.DYNASTY_SEATS_WINDOW_LENGTH):
+        state.dynasty_seats[i] = seats
+
+
+def get_flags(spec, state, index):
+    participation = state.current_epoch_participation[index]
+    return {
+        flag_index
+        for flag_index in range(len(spec.PARTICIPATION_FLAG_WEIGHTS))
+        if spec.has_flag(participation, flag_index)
+    }
+
+
+def committee_with_outsider(spec, state):
+    """
+    Return the committee at the current slot and index 0 with a validator
+    outside it.
+    """
+    committee = spec.get_beacon_committee(state, state.slot, 0)
+    assert len(committee) > spec.config.HEAD_VOTE_SUBSET_DIVISOR or len(committee) > 1
+    outsider = next(i for i in range(len(state.validators)) if i not in committee)
+    return committee, spec.ValidatorIndex(outsider)
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_invalid_bit_outside_voting_committee(spec, state):
+    committee, outsider = committee_with_outsider(spec, state)
+    set_seats(spec, state, [outsider])
+    attestation = get_valid_attestation(spec, state, signed=True)
+    # Position 1 is neither a head vote position nor held by a finality voter
+    assert not spec.is_head_vote_position(1)
+    assert committee[1] not in spec.get_voting_committee(state, state.slot, 0)
+    attestation.aggregation_bits[1] = True
+    next_slots(spec, state, spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ)
+
+    yield from run_attestation_processing(spec, state, attestation, valid=False)
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_flags_follow_duties(spec, state):
+    """
+    A finality voter at a position other than a head vote position gets the
+    source and target flags, and a head voter that holds no seat the head flag.
+    """
+    committee, _ = committee_with_outsider(spec, state)
+    head_voter, finality_voter = committee[0], committee[1]
+    set_seats(spec, state, [finality_voter])
+    attestation = get_valid_attestation(spec, state, signed=True)
+    assert spec.get_attesting_indices(state, attestation) == {head_voter, finality_voter}
+    next_slots(spec, state, spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ)
+
+    yield from run_attestation_processing(spec, state, attestation)
+
+    assert get_flags(spec, state, head_voter) == {spec.TIMELY_HEAD_FLAG_INDEX}
+    assert get_flags(spec, state, finality_voter) == {
+        spec.TIMELY_SOURCE_FLAG_INDEX,
+        spec.TIMELY_TARGET_FLAG_INDEX,
+    }
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_head_voter_holding_a_seat_gets_all_flags(spec, state):
+    committee, _ = committee_with_outsider(spec, state)
+    set_seats(spec, state, [committee[0]])
+    attestation = get_valid_attestation(spec, state, signed=True)
+    next_slots(spec, state, spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ)
+
+    yield from run_attestation_processing(spec, state, attestation)
+
+    assert get_flags(spec, state, committee[0]) == {
+        spec.TIMELY_SOURCE_FLAG_INDEX,
+        spec.TIMELY_TARGET_FLAG_INDEX,
+        spec.TIMELY_HEAD_FLAG_INDEX,
+    }
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_proposer_reward_scaled_by_duty_share(spec, state):
+    committee, outsider = committee_with_outsider(spec, state)
+    head_voter, finality_voter = committee[0], committee[1]
+    set_seats(spec, state, [finality_voter, outsider])
+    attestation = get_valid_attestation(spec, state, signed=True)
+    assert spec.get_attesting_indices(state, attestation) == {head_voter, finality_voter}
+    next_slots(spec, state, spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ)
+    proposer_index = spec.get_beacon_proposer_index(state)
+    pre_balance = state.balances[proposer_index]
+
+    yield from run_attestation_processing(spec, state, attestation)
+
+    increment = spec.EFFECTIVE_BALANCE_INCREMENT
+    active_increments = spec.get_total_active_balance(state) // increment
+    finality_increments = (
+        state.validators[finality_voter].effective_balance
+        + state.validators[outsider].effective_balance
+    ) // increment
+    numerator = (
+        spec.get_base_reward(state, head_voter)
+        * spec.TIMELY_HEAD_WEIGHT
+        * spec.config.HEAD_VOTE_SUBSET_DIVISOR
+    )
+    for weight in (spec.TIMELY_SOURCE_WEIGHT, spec.TIMELY_TARGET_WEIGHT):
+        numerator += (
+            spec.get_base_reward(state, finality_voter)
+            * weight
+            * active_increments
+            // finality_increments
+        )
+    denominator = (
+        (spec.WEIGHT_DENOMINATOR - spec.PROPOSER_WEIGHT)
+        * spec.WEIGHT_DENOMINATOR
+        // spec.PROPOSER_WEIGHT
+    )
+    assert state.balances[proposer_index] == pre_balance + numerator // denominator

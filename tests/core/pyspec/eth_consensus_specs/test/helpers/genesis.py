@@ -239,6 +239,7 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
 
     if is_post_pq(spec):
         state.aggregation_committee_window = spec.initialize_aggregation_committee_window(state)
+        state.dynasty_seats = spec.initialize_dynasty_seats(state)
 
     if is_post_fulu(spec):
         # Initialize proposer lookahead list

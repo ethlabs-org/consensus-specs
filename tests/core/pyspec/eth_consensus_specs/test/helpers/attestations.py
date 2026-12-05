@@ -344,6 +344,9 @@ def fill_aggregate_attestation(
     )
     # By default, have everyone participate
     participants = set(beacon_committee)
+    if is_post_pq(spec):
+        # Only the voting committee may attest
+        participants = set(spec.get_voting_committee(state, attestation.data.slot, committee_index))
     # But optionally filter the participants to a smaller amount
     if filter_participant_set is not None:
         participants = filter_participant_set(participants)
