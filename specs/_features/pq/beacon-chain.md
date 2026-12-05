@@ -2340,8 +2340,9 @@ def process_inactivity_updates(state: BeaconState) -> None:
 epoch's dynasty. Every unslashed validator, with or without a seat, earns the
 reward of a validator that has the flag, on its own balance. A seat holder that
 misses the flag gives that reward back and pays the penalty, at a fixed amount
-per unit of seat weight: each unit stands for an equal share of all active
-validators' base rewards, as in the proposer reward of `process_attestation`.
+per unit of seat weight: each unit stands for an equal share of the active
+increments, so the seat weight of a dynasty earns the base rewards of all active
+validators, as in the proposer reward of `process_attestation`.
 
 *Note*: Seats are drawn by effective balance, so a validator's expected seat
 weight is proportional to its balance. In expectation over seat draws, a
@@ -2371,7 +2372,6 @@ def get_flag_index_deltas(
     weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
     # [New in PQ]
     active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
-    total_base_reward = get_base_reward_per_increment(state) * active_increments
     seats = get_seat_lists(state, previous_epoch)[-1]
     seat_weights = get_seat_weights(state, seats, previous_epoch)
     total_seat_weight = get_total_seat_weight(state, previous_epoch)
@@ -2402,7 +2402,8 @@ def get_flag_index_deltas(
         # A seat holder that missed the flag gives back the reward and pays the
         # penalty, per unit of seat weight
         if seat_weights[index] > 0 and index not in unslashed_participating_indices:
-            seat_base_reward = total_base_reward * seat_weights[index] // total_seat_weight
+            seat_increments = active_increments * seat_weights[index] // total_seat_weight
+            seat_base_reward = seat_increments * get_base_reward_per_increment(state)
             seat_reward = Gwei(0)
             if not is_in_inactivity_leak(state):
                 seat_reward = (
