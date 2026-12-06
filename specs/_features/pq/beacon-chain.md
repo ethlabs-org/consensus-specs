@@ -2200,11 +2200,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
 
 #### Modified `process_pending_deposits`
 
-*[Modified in PQ:EIP8530:TopN]*
-
-*Note*: A deposit for a validator in the inactive set is applied with churn, as
-for an active one, rather than postponed until the validator is withdrawable,
-which it never becomes on its own.
+*[Modified in PQ:EIP8530]*
 
 *Note*: A legacy deposit consumes churn like any other deposit. This holds even
 when it creates a validator, which is exited at once and never becomes active,
@@ -2240,10 +2236,7 @@ def process_pending_deposits(state: BeaconState) -> None:
         if pubkey in validator_pubkeys:
             # [Modified in PQ:EIP8530]
             validator = state.validators[ValidatorIndex(validator_pubkeys.index(pubkey))]
-            # [Modified in PQ:TopN]
-            is_validator_exited = validator.exit_epoch < FAR_FUTURE_EPOCH and not (
-                is_in_inactive_set(validator, get_current_epoch(state))
-            )
+            is_validator_exited = validator.exit_epoch < FAR_FUTURE_EPOCH
             is_validator_withdrawn = validator.withdrawable_epoch < next_epoch
 
         if is_validator_withdrawn:

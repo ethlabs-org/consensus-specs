@@ -151,40 +151,19 @@ def test_inactive_set_effective_balance_frozen(spec, state):
     assert state.validators[1].effective_balance == pre_effective_balance
 
 
+def withdrawal_request(spec, state, index, amount, source_address=ADDRESS):
+    return spec.WithdrawalRequest(
+        source_address=source_address,
+        validator_pubkey=spec.XMSS_DEPOSIT_PREFIX + state.validators[index].pubkey,
+        amount=amount,
+    )
+
+
 @with_phases([PQ])
 @spec_state_test
-def test_inactive_set_deposit_applied_with_churn(spec, state):
+def test_inactive_set_deposit_waits_for_full_exit(spec, state):
     move_to_inactive_set(spec, state, 1)
-    exited_index = 2
-    spec.initiate_validator_exit(state, exited_index)
     amount = spec.EFFECTIVE_BALANCE_INCREMENT
-    for index in (1, exited_index):
-        state.pending_deposits.append(
-            spec.PendingDeposit(
-                pubkey=spec.Bytes48(spec.XMSS_DEPOSIT_PREFIX + state.validators[index].pubkey),
-                withdrawal_credentials=state.validators[index].withdrawal_credentials,
-                amount=amount,
-                signature=spec.Bytes96(),
-                slot=spec.GENESIS_SLOT,
-            )
-        )
-    pre_balances = [state.balances[1], state.balances[exited_index]]
-
-    spec.process_pending_deposits(state)
-
-    assert state.balances[1] == pre_balances[0] + amount
-    # A deposit to an exiting validator is still postponed
-    assert state.balances[exited_index] == pre_balances[1]
-    assert len(state.pending_deposits) == 1
-    assert state.pending_deposits[0].pubkey[16:] == state.validators[exited_index].pubkey
-
-
-@with_phases([PQ])
-@spec_state_test
-def test_inactive_set_deposit_waits_for_churn(spec, state):
-    move_to_inactive_set(spec, state, 1)
-    churn = spec.get_activation_churn_limit(state)
-    amount = churn + spec.EFFECTIVE_BALANCE_INCREMENT
     state.pending_deposits.append(
         spec.PendingDeposit(
             pubkey=spec.Bytes48(spec.XMSS_DEPOSIT_PREFIX + state.validators[1].pubkey),
@@ -194,23 +173,20 @@ def test_inactive_set_deposit_waits_for_churn(spec, state):
             slot=spec.GENESIS_SLOT,
         )
     )
-    state.deposit_balance_to_consume = 0
     pre_balance = state.balances[1]
 
+    # Postponed, as for any exited validator that is not withdrawable
     spec.process_pending_deposits(state)
-
-    # More than one epoch of churn: it waits and the churn carries over
     assert state.balances[1] == pre_balance
     assert len(state.pending_deposits) == 1
-    assert state.deposit_balance_to_consume == churn
 
-
-def withdrawal_request(spec, state, index, amount, source_address=ADDRESS):
-    return spec.WithdrawalRequest(
-        source_address=source_address,
-        validator_pubkey=spec.XMSS_DEPOSIT_PREFIX + state.validators[index].pubkey,
-        amount=amount,
+    # A full exit makes it withdrawable, and the deposit is then applied
+    spec.process_withdrawal_request(
+        state, withdrawal_request(spec, state, 1, spec.FULL_EXIT_REQUEST_AMOUNT)
     )
+    spec.process_pending_deposits(state)
+    assert state.balances[1] == pre_balance + amount
+    assert len(state.pending_deposits) == 0
 
 
 @with_phases([PQ])

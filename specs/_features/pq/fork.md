@@ -84,7 +84,9 @@ with the XMSS public key and VRF root that a validator that did not register
 takes, which is exited at once, so the validator sweep refunds its balance after
 the withdrawability delay. Only deposits in the last payload before the fork,
 which the first PQ block processes, still enter the queue, and they drain
-through `process_pending_deposits`.
+through `process_pending_deposits`. A top-up among them for a validator in the
+inactive set waits, as for any exited validator, until a full exit makes the
+validator withdrawable.
 
 The PTC window is kept, so the votes it assigns to validators that did not
 register or are no longer active are missed. The proposer lookahead is computed
