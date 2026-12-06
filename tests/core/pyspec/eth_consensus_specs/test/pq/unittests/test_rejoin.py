@@ -51,16 +51,17 @@ def test_rejoin_activates_once_eligibility_finalized(spec, state):
 @spec_state_test
 def test_rejoined_validator_earns_from_activation(spec, state):
     """
-    A validator exited at the fork earns nothing while exited. After it
+    A validator exited at the fork is parked and paid. After it
     registers it is activated once its eligibility is finalized, becomes a seat
     and proposer candidate from its activation epoch, holds no seat before
     then, and earns a validator's reward from the first epoch it was active.
     """
     index, bls_pubkey = prepare_rejoin(spec, state)
     next_epoch_with_full_participation(spec, state)
-    exited_balance = state.balances[index]
+    # Parked, so paid a share of an active validator's reward
+    parked_balance = state.balances[index]
     next_epoch_with_full_participation(spec, state)
-    assert state.balances[index] == exited_balance
+    assert state.balances[index] > parked_balance
 
     rejoin_epoch = spec.get_current_epoch(state)
     spec.process_validator_pq_registration_request(state, prepare_request(spec, bls_pubkey))
@@ -81,7 +82,7 @@ def test_rejoined_validator_earns_from_activation(spec, state):
     assert index not in candidates(spec, state, spec.Epoch(expected_activation_epoch - 1))
     assert index in candidates(spec, state, expected_activation_epoch)
 
-    # Not paid and holds no seat before it is active
+    # Not paid, as it is no longer parked, and holds no seat before it is active
     while spec.get_current_epoch(state) <= expected_activation_epoch:
         epoch = spec.get_current_epoch(state)
         if epoch < expected_activation_epoch:

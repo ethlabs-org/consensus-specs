@@ -38,6 +38,7 @@
   - [Experimental committee rotation](#experimental-committee-rotation)
   - [Time parameters](#time-parameters-1)
   - [Seats](#seats)
+  - [Parked validators](#parked-validators)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
     - [`Attestation`](#attestation)
@@ -88,12 +89,14 @@
     - [Modified `is_pending_validator`](#modified-is_pending_validator)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
     - [New `is_exited_by_fork`](#new-is_exited_by_fork)
+    - [New `is_parked_validator`](#new-is_parked_validator)
     - [New `has_seat_quorum`](#new-has_seat_quorum)
   - [Beacon state accessors](#beacon-state-accessors)
     - [Modified `get_attestation_participation_flag_indices`](#modified-get_attestation_participation_flag_indices)
     - [Modified `get_attesting_indices`](#modified-get_attesting_indices)
     - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
     - [Modified `get_committee_count_per_slot`](#modified-get_committee_count_per_slot)
+    - [New `get_parked_validator_indices`](#new-get_parked_validator_indices)
     - [New `get_seat_lists`](#new-get_seat_lists)
     - [New `get_signer_indices`](#new-get_signer_indices)
     - [New `get_seat_counts`](#new-get_seat_counts)
@@ -126,6 +129,8 @@
       - [Modified `get_inactivity_penalty_deltas`](#modified-get_inactivity_penalty_deltas)
     - [Slashings](#slashings)
       - [Modified `process_slashings`](#modified-process_slashings)
+    - [Effective balances updates](#effective-balances-updates)
+      - [Modified `process_effective_balance_updates`](#modified-process_effective_balance_updates)
     - [Dynasties](#dynasties)
       - [New `is_dynasty_ready_to_advance`](#new-is_dynasty_ready_to_advance)
       - [New `process_dynasty_rotation`](#new-process_dynasty_rotation)
@@ -215,6 +220,14 @@ epochs later, and builders that did not register are withdrawn at the fork. See
 [the fork document](./fork.md) for details. Until it becomes withdrawable, a
 validator the fork exited can rejoin with its index and balance by registering
 from its withdrawal address, as before the fork.
+
+A validator the fork exited that has an execution withdrawal address is parked
+until it rejoins, leaves or becomes withdrawable. A parked validator has no
+duties and is not active, but it is paid the share
+`PARKED_REWARD_WEIGHT / WEIGHT_DENOMINATOR` of what an active validator without
+a seat earns, so being active always pays more. Its effective balance stays at
+its value from the fork, so top-ups do not raise its pay, and its withdrawal
+address can make it withdrawable sooner with a full exit request.
 
 Execution layer requests keep their formats. A request's 48-byte public key
 field is 16 zero bytes followed by an XMSS public key. Deposits no longer carry
@@ -721,7 +734,7 @@ configuration hashes solely for rotation.
 
 | Name                                           | Value                     |
 | ---------------------------------------------- | ------------------------- |
-| `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**14)` (= 16,384) |
+| `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**16)` (= 65,536) |
 
 *[New in PQ]*
 
@@ -739,8 +752,10 @@ subjectivity period from below whatever leaves. It must differ from
 fork exited.
 
 *Note*: `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` is also how long a
-validator exited at the fork for not registering can still rejoin, about 73
-days.
+validator exited at the fork for not registering can still rejoin, and is
+parked, about 291 days. A later fork can extend it. It is finite so that the
+balance of a validator whose withdrawal address cannot send an exit request is
+withdrawn in the end.
 
 ### Seats
 
@@ -768,6 +783,20 @@ and reaches zero at `SEAT_INACTIVITY_SCORE_CAP`. 23,170 is about `2**14.5`, at
 which a seat loses half its weight after 4,096 epochs of absence in a leak, as
 an effective balance does from the inactivity penalty. A value of 0 turns the
 discount off.
+
+### Parked validators
+
+*[New in PQ]*
+
+| Name                   | Value                 |
+| ---------------------- | --------------------- |
+| `PARKED_REWARD_WEIGHT` | `Uint64(2**5)` (= 32) |
+
+*Note*: `PARKED_REWARD_WEIGHT` must be less than `WEIGHT_DENOMINATOR`, so a
+parked validator earns less than an active validator without a seat whenever the
+latter earns anything. At 32, total issuance stays within a few percent of the
+curve it would follow with every validator active, for active shares from about
+one half to all.
 
 ## Containers
 
@@ -1564,6 +1593,20 @@ def is_exited_by_fork(validator: Validator, epoch: Epoch) -> bool:
     )
 ```
 
+#### New `is_parked_validator`
+
+*[New in PQ]*
+
+```python
+def is_parked_validator(validator: Validator, epoch: Epoch) -> bool:
+    """
+    Check if ``validator`` is parked at ``epoch``: the fork exited it, it has
+    an execution withdrawal address, and it has not rejoined, asked for a full
+    exit or become withdrawable.
+    """
+    return is_exited_by_fork(validator, epoch) and has_execution_withdrawal_credential(validator)
+```
+
 #### New `has_seat_quorum`
 
 *[New in PQ]*
@@ -1755,6 +1798,22 @@ def get_committee_count_per_slot(state: BeaconState, epoch: Epoch) -> Uint64:
             // TARGET_COMMITTEE_SIZE,
         ),
     )
+```
+
+#### New `get_parked_validator_indices`
+
+*[New in PQ]*
+
+```python
+def get_parked_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+    """
+    Return the indices of the parked validators at ``epoch``.
+    """
+    return [
+        ValidatorIndex(index)
+        for index, validator in enumerate(state.validators)
+        if is_parked_validator(validator, epoch)
+    ]
 ```
 
 #### New `get_seat_lists`
@@ -2330,6 +2389,11 @@ about 1% of the time for 32 ETH on mainnet, so a validator that never votes
 would keep nearly all of its income. A holder whose seat weight the inactivity
 discount has removed is paid as one without a seat.
 
+*Note*: A parked validator earns the share
+`PARKED_REWARD_WEIGHT / WEIGHT_DENOMINATOR` of the reward a validator without a
+seat earns, on its effective balance from the fork. It is zero in a leak, as
+that reward is.
+
 ```python
 def get_flag_index_deltas(
     state: BeaconState, flag_index: int
@@ -2356,7 +2420,10 @@ def get_flag_index_deltas(
     participating_seat_weight = sum(
         seat_weights[index] for index in unslashed_participating_indices
     )
-    for index in get_eligible_validator_indices(state):
+    # [Modified in PQ]
+    indices = list(get_eligible_validator_indices(state))
+    indices += get_parked_validator_indices(state, previous_epoch)
+    for index in indices:
         base_reward = get_base_reward(state, index)
         # [Modified in PQ]
         reward = Gwei(0)
@@ -2375,6 +2442,9 @@ def get_flag_index_deltas(
         if state.validators[index].slashed:
             penalties[index] += penalty
             continue
+        # [New in PQ]
+        if is_parked_validator(state.validators[index], previous_epoch):
+            reward = reward * PARKED_REWARD_WEIGHT // WEIGHT_DENOMINATOR
         rewards[index] += reward
         # [New in PQ]
         # A seat holder that missed the flag gives back the reward and pays the
@@ -2466,6 +2536,37 @@ def process_slashings(state: BeaconState) -> None:
             effective_balance_increments = validator.effective_balance // increment
             penalty = penalty_per_effective_balance_increment * effective_balance_increments
             decrease_balance(state, ValidatorIndex(index), penalty)
+```
+
+#### Effective balances updates
+
+##### Modified `process_effective_balance_updates`
+
+*[Modified in PQ]*
+
+*Note*: A parked validator keeps its effective balance from the fork, so that
+neither top-ups nor its own rewards raise its pay.
+
+```python
+def process_effective_balance_updates(state: BeaconState) -> None:
+    # Update effective balances with hysteresis
+    for index, validator in enumerate(state.validators):
+        # [New in PQ]
+        if is_parked_validator(validator, get_current_epoch(state)):
+            continue
+        balance = state.balances[index]
+        HYSTERESIS_INCREMENT = Uint64(EFFECTIVE_BALANCE_INCREMENT // HYSTERESIS_QUOTIENT)
+        DOWNWARD_THRESHOLD = HYSTERESIS_INCREMENT * HYSTERESIS_DOWNWARD_MULTIPLIER
+        UPWARD_THRESHOLD = HYSTERESIS_INCREMENT * HYSTERESIS_UPWARD_MULTIPLIER
+        max_effective_balance = get_max_effective_balance(validator)
+
+        if (
+            balance + DOWNWARD_THRESHOLD < validator.effective_balance
+            or validator.effective_balance + UPWARD_THRESHOLD < balance
+        ):
+            validator.effective_balance = min(
+                balance - balance % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
+            )
 ```
 
 #### Dynasties
@@ -2599,6 +2700,11 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
 
 *[Modified in PQ:EIP8530]*
 
+*Note*: A deposit for a parked validator is applied as for an active one, rather
+than postponed until it is withdrawable, so that deposits to parked validators
+cannot hold up the queue for months. Its effective balance does not change while
+it is parked.
+
 *Note*: A legacy deposit consumes churn like any other deposit. This holds even
 when it creates a validator, which is exited at once and never becomes active,
 so that one rule covers all deposits. Such a deposit is refunded only after the
@@ -2633,7 +2739,10 @@ def process_pending_deposits(state: BeaconState) -> None:
         if pubkey in validator_pubkeys:
             # [Modified in PQ:EIP8530]
             validator = state.validators[ValidatorIndex(validator_pubkeys.index(pubkey))]
-            is_validator_exited = validator.exit_epoch < FAR_FUTURE_EPOCH
+            # [Modified in PQ]
+            is_validator_exited = validator.exit_epoch < FAR_FUTURE_EPOCH and not (
+                is_parked_validator(validator, get_current_epoch(state))
+            )
             is_validator_withdrawn = validator.withdrawable_epoch < next_epoch
 
         if is_validator_withdrawn:
@@ -3252,6 +3361,16 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
         validator.withdrawal_credentials[12:] == withdrawal_request.source_address
     )
     if not (has_correct_credential and is_correct_source_address):
+        return
+    # [New in PQ]
+    # A parked validator left the active set at the fork, so its full exit
+    # consumes no churn
+    if is_parked_validator(validator, get_current_epoch(state)):
+        if is_full_exit_request:
+            validator.withdrawable_epoch = min(
+                validator.withdrawable_epoch,
+                Epoch(get_current_epoch(state) + MIN_VALIDATOR_WITHDRAWABILITY_DELAY),
+            )
         return
     if not is_active_validator(validator, get_current_epoch(state)):
         return
