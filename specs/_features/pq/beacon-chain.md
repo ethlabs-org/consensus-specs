@@ -2232,12 +2232,13 @@ def process_inactivity_updates(state: BeaconState) -> None:
 
 *[Modified in PQ]*
 
-*Note*: Participation is measured as a share of the seat weight of the previous
-epoch's dynasty. Every unslashed validator, with or without a seat, earns the
-reward of a validator that has the flag, on its own balance. A seat holder that
-misses the flag gives that reward back and pays the penalty, at a fixed amount
-per unit of seat weight: each unit stands for an equal share of all active
-validators' base rewards, as in the proposer reward of `process_attestation`.
+*Note*: Participation is measured as a share of the seat weight, in the seat
+lists that count at the previous epoch, summed over the lists. Every unslashed
+validator, with or without a seat, earns the reward of a validator that has the
+flag, on its own balance. A seat holder that misses the flag gives that reward
+back and pays the penalty, at a fixed amount per unit of seat weight: each unit
+stands for an equal share of all active validators' base rewards, as in the
+proposer reward of `process_attestation`.
 
 *Note*: Seats are drawn by effective balance, so a validator's expected seat
 weight is proportional to its balance. In expectation over seat draws, a
@@ -2248,8 +2249,7 @@ absence only through `p`, as an attesting validator does today. Charged on its
 own balance instead, a miss would cost only while the validator holds a seat,
 about 1% of the time for 32 ETH on mainnet, so a validator that never votes
 would keep nearly all of its income. A holder whose seat weight the inactivity
-discount has removed, and one that holds seats only in the dynasty before with
-`SEAT_QUORUM_DYNASTIES` of 2, is paid as one without a seat.
+discount has removed is paid as one without a seat.
 
 ```python
 def get_flag_index_deltas(
@@ -2268,9 +2268,12 @@ def get_flag_index_deltas(
     # [New in PQ]
     active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
     total_base_reward = get_base_reward_per_increment(state) * active_increments
-    seats = get_seat_lists(state, previous_epoch)[-1]
-    seat_weights = get_seat_weights(state, seats, previous_epoch)
-    total_seat_weight = get_total_seat_weight(state, previous_epoch)
+    seat_weights = [Uint64(0)] * len(state.validators)
+    for seats in get_seat_lists(state, previous_epoch):
+        weights = get_seat_weights(state, seats, previous_epoch)
+        for index in range(len(state.validators)):
+            seat_weights[index] += weights[index]
+    total_seat_weight = max(Uint64(1), Uint64(sum(seat_weights)))
     participating_seat_weight = sum(
         seat_weights[index] for index in unslashed_participating_indices
     )

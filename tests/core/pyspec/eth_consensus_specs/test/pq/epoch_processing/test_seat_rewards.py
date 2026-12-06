@@ -1,7 +1,14 @@
-from eth_consensus_specs.test.context import spec_state_test, with_phases, with_presets
+from eth_consensus_specs.test.context import (
+    spec_configured_state_test,
+    spec_state_test,
+    with_phases,
+    with_presets,
+)
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
 from eth_consensus_specs.test.helpers.seats import (
+    advance_past_dynasty_start,
+    get_dynasty_seats,
     get_unseated_indices,
     seated_participants_for_share,
     set_participation,
@@ -42,16 +49,18 @@ def expected_flag_deltas(spec, state, participants):
     base rewards.
     """
     previous_epoch = spec.get_previous_epoch(state)
-    seats = spec.get_seat_lists(state, previous_epoch)[-1]
     cap = int(spec.config.SEAT_INACTIVITY_SCORE_CAP)
     weights = {}
-    for holder in seats:
-        if spec.is_active_validator(state.validators[holder], previous_epoch):
-            weights[holder] = weights.get(holder, 0) + 1
-    if cap > 0:
-        for holder, count in list(weights.items()):
-            score = min(int(state.inactivity_scores[holder]), cap)
-            weights[holder] = count * (cap * cap - score * score) // cap
+    for seats in spec.get_seat_lists(state, previous_epoch):
+        counts = {}
+        for holder in seats:
+            if spec.is_active_validator(state.validators[holder], previous_epoch):
+                counts[holder] = counts.get(holder, 0) + 1
+        for holder, count in counts.items():
+            if cap > 0:
+                score = min(int(state.inactivity_scores[holder]), cap)
+                count = count * (cap * cap - score * score) // cap
+            weights[holder] = weights.get(holder, 0) + count
     total = max(1, sum(weights.values()))
     leak = spec.is_in_inactivity_leak(state)
     denominator = int(spec.WEIGHT_DENOMINATOR)
@@ -96,10 +105,12 @@ def attester_rewards(spec, state, indices, participants):
     own balance, summed over the flags: what a validator without a seat earns.
     """
     previous_epoch = spec.get_previous_epoch(state)
-    seats = spec.get_seat_lists(state, previous_epoch)[-1]
-    weights = spec.get_seat_weights(state, seats, previous_epoch)
-    total = int(spec.get_total_seat_weight(state, previous_epoch))
-    participating = sum(int(weights[index]) for index in participants)
+    weights = [0] * len(state.validators)
+    for seats in spec.get_seat_lists(state, previous_epoch):
+        for index, weight in enumerate(spec.get_seat_weights(state, seats, previous_epoch)):
+            weights[index] += int(weight)
+    total = max(1, sum(weights))
+    participating = sum(weights[index] for index in participants)
     leak = spec.is_in_inactivity_leak(state)
     return {
         index: sum(
@@ -460,3 +471,38 @@ def test_inactivity_scores_recover_without_seat(spec, state):
 
     for index in unseated:
         assert state.inactivity_scores[index] == 20 - spec.config.INACTIVITY_SCORE_RECOVERY_RATE
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_configured_state_test({"SEAT_QUORUM_DYNASTIES": 2})
+def test_dual_quorum_charges_holder_of_older_list(spec, state):
+    """
+    With ``SEAT_QUORUM_DYNASTIES`` of 2, a validator that holds seats only in
+    the dynasty before the one in effect still votes in both quorums, so when
+    it misses it pays the per-seat charge for those seats, like any holder.
+    Seat weight is summed over both lists, so each seat is charged half of
+    what it is with one list.
+    """
+    next_epoch(spec, state)
+    advance_past_dynasty_start(spec, state)
+    previous_epoch = spec.get_previous_epoch(state)
+    assert previous_epoch >= state.dynasty_start_epoch
+    old_seats = get_dynasty_seats(spec, state, state.dynasty - 1)
+    new_seats = get_dynasty_seats(spec, state, state.dynasty)
+    leavers = [index for index in set(old_seats) if index not in new_seats]
+    assert len(leavers) > 0
+    leaver = leavers[0]
+    # Leave the leak that the empty epochs before started
+    state.finalized_checkpoint = spec.Checkpoint(
+        epoch=previous_epoch - 1, root=state.finalized_checkpoint.root
+    )
+    assert not spec.is_in_inactivity_leak(state)
+    participants = {
+        index for index in spec.get_signer_indices(state, previous_epoch) if index != leaver
+    }
+
+    actual = yield from check_deltas(spec, state, participants)
+
+    rewards = attester_rewards(spec, state, [leaver], participants)
+    assert actual[leaver] < rewards[leaver]
