@@ -79,7 +79,8 @@ the withdrawability delay. Only deposits in the last payload before the fork,
 which the first PQ block processes, still enter the queue, and they drain
 through `process_pending_deposits`.
 
-The proposer lookahead and the PTC window are kept, so the slots and votes they
+The proposer lookahead and the PTC window are kept, with each committee in the
+window cut to its first `PTC_SIZE_PQ` members, so the slots and votes they
 assign to validators that did not register are missed.
 
 *TODO*: Prevent registrations from stealing new deposits. A deposit for a new
