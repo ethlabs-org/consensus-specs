@@ -87,7 +87,7 @@ def seated_participants_for_share(spec, state, epoch, numerator, denominator):
     Return the smallest prefix of the epoch's seat holders, by index, that holds
     at least ``numerator / denominator`` of the in-effect seat weight.
     """
-    seats = spec.get_seat_lists(state, epoch)[-1]
+    seats = spec.get_seats(state, epoch)
     weights = spec.get_seat_weights(state, seats, epoch)
     total = sum(weights)
     chosen = set()

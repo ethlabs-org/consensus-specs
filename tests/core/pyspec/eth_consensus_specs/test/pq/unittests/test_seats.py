@@ -10,6 +10,7 @@ from eth_consensus_specs.test.helpers.seats import (
     advance_past_dynasty_start,
     get_dynasty_seats,
     get_unseated_indices,
+    make_dynasty_ready,
     seated_participants_for_share,
     set_participation,
 )
@@ -46,7 +47,7 @@ def test_seat_weights_discounted_by_inactivity(spec, state):
     active at the epoch weigh nothing.
     """
     epoch = spec.get_current_epoch(state)
-    seats = spec.get_seat_lists(state, epoch)[-1]
+    seats = spec.get_seats(state, epoch)
     holders = spec.get_signer_indices(state, epoch)
     cap = spec.config.SEAT_INACTIVITY_SCORE_CAP
     full, half, capped, beyond, exited = holders[:5]
@@ -76,7 +77,7 @@ def test_seat_weights_without_discount(spec, state):
     score, so quorums are counted in undiscounted seats.
     """
     epoch = spec.get_current_epoch(state)
-    seats = spec.get_seat_lists(state, epoch)[-1]
+    seats = spec.get_seats(state, epoch)
     for index in range(len(state.validators)):
         state.inactivity_scores[index] = 10**6
     weights = spec.get_seat_weights(state, seats, epoch)
@@ -98,7 +99,7 @@ def test_quorum_restored_by_discount(spec, state):
     epoch = spec.get_previous_epoch(state)
     participants = seated_participants_for_share(spec, state, epoch, 3, 5)
     set_participation(spec, state, epoch, participants)
-    seats = spec.get_seat_lists(state, epoch)[-1]
+    seats = spec.get_seats(state, epoch)
     absent = [index for index in spec.get_signer_indices(state, epoch) if index not in participants]
     cap = spec.config.SEAT_INACTIVITY_SCORE_CAP
     outcomes = []
@@ -142,30 +143,62 @@ def vote_with_new_seats(spec, state):
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
-@spec_configured_state_test({"SEAT_QUORUM_DYNASTIES": 2, "SEAT_INACTIVITY_SCORE_CAP": 0})
-def test_dual_quorum_needs_both_dynasties(spec, state):
+@spec_configured_state_test({"SEAT_INACTIVITY_SCORE_CAP": 0})
+def test_single_quorum_counts_dynasty_in_effect(spec, state):
     """
-    With ``SEAT_QUORUM_DYNASTIES`` of 2, the holders of both dynasties' seats
-    are in committees, and votes that hold two thirds of the new seats but not
-    of the old ones are no quorum.
+    Votes that hold two thirds of the new seats but not of the old ones are a
+    quorum in the first epoch of the new dynasty, which alone counts.
     """
-    epoch, old_seats, new_seats = vote_with_new_seats(spec, state)
-    assert [list(seats) for seats in spec.get_seat_lists(state, epoch)] == [old_seats, new_seats]
-    assert spec.get_signer_indices(state, epoch) == sorted(set(old_seats + new_seats))
-    assert not spec.has_seat_quorum(state, epoch)
+    epoch, _, new_seats = vote_with_new_seats(spec, state)
+    assert list(spec.get_seats(state, epoch)) == new_seats
+    assert spec.has_seat_quorum(state, epoch)
 
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_configured_state_test({"SEAT_INACTIVITY_SCORE_CAP": 0})
-def test_single_quorum_counts_dynasty_in_effect(spec, state):
+def test_quorum_before_dynasty_start_counts_dynasty_before(spec, state):
     """
-    Control for ``test_dual_quorum_needs_both_dynasties``: with
-    ``SEAT_QUORUM_DYNASTIES`` of 1, the same votes are a quorum.
+    In the epoch before a new dynasty starts, votes that hold two thirds of its
+    seats but not of the dynasty in effect are no quorum, also when that epoch
+    is measured from the dynasty's start epoch.
     """
-    epoch, _, new_seats = vote_with_new_seats(spec, state)
-    assert [list(seats) for seats in spec.get_seat_lists(state, epoch)] == [new_seats]
-    assert spec.has_seat_quorum(state, epoch)
+    next_epoch(spec, state)
+    assert state.dynasty == 1
+    while spec.get_current_epoch(state) < state.dynasty_start_epoch:
+        next_epoch(spec, state)
+    epoch = spec.get_previous_epoch(state)
+    assert epoch + 1 == state.dynasty_start_epoch
+    old_seats = get_dynasty_seats(spec, state, 0)
+    new_seats = get_dynasty_seats(spec, state, 1)
+    ordered = sorted(
+        set(new_seats), key=lambda index: (old_seats.count(index) - new_seats.count(index), index)
+    )
+    participants = set()
+    for index in ordered:
+        if 3 * sum(1 for holder in new_seats if holder in participants) >= 2 * len(new_seats):
+            break
+        participants.add(index)
+    assert 3 * sum(1 for holder in old_seats if holder in participants) < 2 * len(old_seats)
+    set_participation(spec, state, epoch, participants)
+    assert list(spec.get_seats(state, epoch)) == old_seats
+    assert not spec.has_seat_quorum(state, epoch)
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_no_quorum_without_seat_weight(spec, state):
+    """
+    When every seat weighs nothing and no one votes, there is no quorum,
+    although zero votes are two thirds of a zero total.
+    """
+    epoch = spec.get_current_epoch(state)
+    for index in spec.get_signer_indices(state, epoch):
+        state.inactivity_scores[index] = spec.config.SEAT_INACTIVITY_SCORE_CAP
+    set_participation(spec, state, epoch, set())
+    assert sum(spec.get_seat_weights(state, spec.get_seats(state, epoch), epoch)) == 0
+    assert not spec.has_seat_quorum(state, epoch)
 
 
 @with_phases([PQ])
@@ -180,9 +213,7 @@ def test_fork_choice_weights_in_seats(spec, state):
     store = get_genesis_forkchoice_store(spec, state)
     justified_state = store.checkpoint_states[store.justified_checkpoint]
     epoch = spec.get_current_epoch(justified_state)
-    weights = spec.get_seat_weights(
-        justified_state, spec.get_seat_lists(justified_state, epoch)[-1], epoch
-    )
+    weights = spec.get_seat_weights(justified_state, spec.get_seats(justified_state, epoch), epoch)
     seated = spec.get_signer_indices(justified_state, epoch)[:3]
     unseated = get_unseated_indices(spec, justified_state, epoch)[:3]
     root = store.justified_checkpoint.root
@@ -268,3 +299,35 @@ def test_slashing_penalty_measured_against_seat_holders(spec, state):
     )
     assert pre_balance - int(state.balances[slashed_index]) == expected
     assert expected >= int(validator.effective_balance) - increment
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_two_seat_lists_cover_two_epochs_back(spec, state):
+    """
+    From the epoch a dynasty is entered until it starts and after, a state
+    answers ``get_seats`` exactly for every epoch from two before its own, the
+    furthest back fast confirmation asks, to the end of the lookahead.
+    """
+    next_epoch(spec, state)
+    assert state.dynasty == 1
+    advance_past_dynasty_start(spec, state)
+    first_start = state.dynasty_start_epoch
+    make_dynasty_ready(spec, state)
+    next_epoch(spec, state)
+    assert state.dynasty == 2
+    second_start = state.dynasty_start_epoch
+    assert second_start - spec.get_current_epoch(state) == spec.MAX_SEED_LOOKAHEAD
+    assert second_start - first_start == 2 + spec.MAX_SEED_LOOKAHEAD
+    first_seats = get_dynasty_seats(spec, state, 1)
+    second_seats = get_dynasty_seats(spec, state, 2)
+    assert first_seats != second_seats
+
+    while spec.get_current_epoch(state) <= second_start + 2:
+        own_epoch = spec.get_current_epoch(state)
+        for epoch in range(own_epoch - 2, own_epoch + spec.MAX_SEED_LOOKAHEAD + 1):
+            assert epoch >= first_start
+            expected = second_seats if epoch >= second_start else first_seats
+            assert list(spec.get_seats(state, spec.Epoch(epoch))) == expected
+        next_epoch(spec, state)

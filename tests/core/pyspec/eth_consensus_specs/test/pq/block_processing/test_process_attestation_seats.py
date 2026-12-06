@@ -147,7 +147,7 @@ def test_proposer_reward_per_seat(spec, state):
     transition_to_slot_via_block(spec, state, spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ + 1)
     attestation = get_valid_attestation(spec, state, slot=1, signed=True)
     epoch = spec.get_current_epoch(state)
-    seats = list(spec.get_seat_lists(state, epoch)[-1])
+    seats = list(spec.get_seats(state, epoch))
     total_base_reward = int(spec.get_base_reward_per_increment(state)) * int(
         spec.get_total_active_balance(state) // spec.EFFECTIVE_BALANCE_INCREMENT
     )
@@ -202,7 +202,7 @@ def test_builder_payment_weight_in_seats(spec, state):
     assert spec.is_attestation_same_slot(state, attestation.data)
     payment_index = set_pending_payment(spec, state, 0)
     epoch = spec.get_current_epoch(state)
-    seat_weights = spec.get_seat_weights(state, spec.get_seat_lists(state, epoch)[-1], epoch)
+    seat_weights = spec.get_seat_weights(state, spec.get_seats(state, epoch), epoch)
     attesters = spec.get_attesting_indices(state, attestation)
 
     yield from run_attestation_processing(spec, state, attestation)

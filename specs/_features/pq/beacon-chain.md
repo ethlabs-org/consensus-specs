@@ -99,7 +99,7 @@
     - [Modified `get_attesting_indices`](#modified-get_attesting_indices)
     - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
     - [Modified `get_committee_count_per_slot`](#modified-get_committee_count_per_slot)
-    - [New `get_seat_lists`](#new-get_seat_lists)
+    - [New `get_seats`](#new-get_seats)
     - [New `get_signer_indices`](#new-get_signer_indices)
     - [New `get_seat_counts`](#new-get_seat_counts)
     - [New `get_seat_weights`](#new-get_seat_weights)
@@ -460,7 +460,8 @@ class Seats(ProgressiveList[ValidatorIndex]):
 class DynastySeats(Vector[Seats]):
     """
     The seats of the last ``DYNASTY_SEATS_LENGTH`` dynasties, the seats of
-    dynasty ``d`` at index ``d % DYNASTY_SEATS_LENGTH``.
+    dynasty ``d`` at index ``d % DYNASTY_SEATS_LENGTH``: the current dynasty
+    and the one before, which is in effect until the current one starts.
     """
 
     LENGTH = DYNASTY_SEATS_LENGTH
@@ -480,7 +481,7 @@ class DynastySeats(Vector[Seats]):
 
 | Name                   | Value       |
 | ---------------------- | ----------- |
-| `DYNASTY_SEATS_LENGTH` | `Uint64(3)` |
+| `DYNASTY_SEATS_LENGTH` | `Uint64(2)` |
 
 ### Domain types
 
@@ -737,7 +738,6 @@ configuration hashes solely for rotation.
 | --------------------------- | ---------------------- |
 | `SEAT_COUNT`                | `Uint64(10000)`        |
 | `SEAT_ROTATION_QUOTIENT`    | `Uint64(2**7)` (= 128) |
-| `SEAT_QUORUM_DYNASTIES`     | `Uint64(1)`            |
 | `SEAT_INACTIVITY_SCORE_CAP` | `Uint64(23170)`        |
 
 *Note*: `SEAT_COUNT` sets how many signatures a slot carries, about
@@ -745,10 +745,8 @@ configuration hashes solely for rotation.
 validator can hold several seats. Each dynasty replaces
 `SEAT_COUNT // SEAT_ROTATION_QUOTIENT` seats, at least one.
 
-*Note*: With `SEAT_QUORUM_DYNASTIES` of 1, justification needs two thirds of the
-seat weight of the dynasty in effect. With 2, it also needs two thirds of the
-seat weight of the dynasty before, and the holders of both dynasties' seats are
-in committees. No other value is valid.
+*Note*: Justification needs two thirds of the seat weight of the dynasty in
+effect, a single quorum.
 
 *Note*: A seat's weight falls with the square of its holder's inactivity score
 and reaches zero at `SEAT_INACTIVITY_SCORE_CAP`. 23,170 is about `2**14.5`, at
@@ -1604,18 +1602,16 @@ current one, which is later than any checkpoint two forked branches share. So
 before either branch finalizes a checkpoint of its own, each enters at most one
 dynasty after the fork, replacing the same seats, and the seat lists that judge
 the two branches' votes differ in at most
-`max(1, SEAT_COUNT // SEAT_ROTATION_QUOTIENT)` positions. With
-`SEAT_QUORUM_DYNASTIES` of 1, two conflicting finalized checkpoints then make
-validators holding at least `1/3 - 1/SEAT_ROTATION_QUOTIENT` of the seats
-slashable (for `SEAT_COUNT` at least `SEAT_ROTATION_QUOTIENT`), less the seats
-whose holders exited in between. The bound counts seats, not stake. With 2, the
-lists of both branches share a whole list and the bound is a third. These bounds
-are exact for weights without the inactivity discount. With the discount, scores
-can differ between branches, so a quorum on one branch can count fewer seats
-than two thirds, which is the safety cost the inactivity leak already has. Even
-with equal scores, after a leak that lowered the seat weight of a dynasty to a
-share `w` of its full weight, the entrants of the next dynasty weigh
-`1/SEAT_ROTATION_QUOTIENT` against `w`, and with `SEAT_QUORUM_DYNASTIES` of 1
+`max(1, SEAT_COUNT // SEAT_ROTATION_QUOTIENT)` positions. Two conflicting
+finalized checkpoints then make validators holding at least
+`1/3 - 1/SEAT_ROTATION_QUOTIENT` of the seats slashable (for `SEAT_COUNT` at
+least `SEAT_ROTATION_QUOTIENT`), less the seats whose holders exited in between.
+The bound counts seats, not stake. It is exact for weights without the
+inactivity discount. With the discount, scores can differ between branches, so a
+quorum on one branch can count fewer seats than two thirds, which is the safety
+cost the inactivity leak already has. Even with equal scores, after a leak that
+lowered the seat weight of a dynasty to a share `w` of its full weight, the
+entrants of the next dynasty weigh `1/SEAT_ROTATION_QUOTIENT` against `w`, and
 two quorums in consecutive dynasties need not overlap once `w` is at most
 `2/SEAT_ROTATION_QUOTIENT`.
 
@@ -1623,19 +1619,15 @@ two quorums in consecutive dynasties need not overlap once `w` is at most
 def has_seat_quorum(state: BeaconState, epoch: Epoch) -> bool:
     """
     Check if the unslashed validators with a timely target vote for ``epoch``
-    hold two thirds of the seat weight of each seat list that counts at
-    ``epoch``.
+    hold two thirds of the seat weight of the dynasty in effect at ``epoch``.
     """
     participating_indices = get_unslashed_participating_indices(
         state, TIMELY_TARGET_FLAG_INDEX, epoch
     )
-    for seats in get_seat_lists(state, epoch):
-        seat_weights = get_seat_weights(state, seats, epoch)
-        total_weight = sum(seat_weights)
-        participating_weight = sum(seat_weights[index] for index in participating_indices)
-        if participating_weight == 0 or participating_weight * 3 < total_weight * 2:
-            return False
-    return True
+    seat_weights = get_seat_weights(state, get_seats(state, epoch), epoch)
+    total_weight = sum(seat_weights)
+    participating_weight = sum(seat_weights[index] for index in participating_indices)
+    return participating_weight > 0 and participating_weight * 3 >= total_weight * 2
 ```
 
 ### Beacon state accessors
@@ -1789,33 +1781,28 @@ def get_committee_count_per_slot(state: BeaconState, epoch: Epoch) -> Uint64:
     )
 ```
 
-#### New `get_seat_lists`
+#### New `get_seats`
 
 *[New in PQ]*
 
 *Note*: A dynasty takes effect at `state.dynasty_start_epoch`, so before it the
 dynasty before is in effect. A new dynasty is entered only once a checkpoint at
 or after `state.dynasty_start_epoch` is finalized, so the previous epoch is
-never older than the dynasty before, and with `SEAT_QUORUM_DYNASTIES` of 2 the
-list before that is still stored. The state does not keep the start of the
-dynasty before, so for an epoch before it the result is that dynasty rather than
-an older one. Consensus never asks for such an epoch.
+never older than the dynasty before, and the two stored lists suffice. The state
+does not keep the start of the dynasty before, so for an epoch before it the
+result is that dynasty rather than an older one. Consensus never asks for such
+an epoch.
 
 ```python
-def get_seat_lists(state: BeaconState, epoch: Epoch) -> Sequence[Seats]:
+def get_seats(state: BeaconState, epoch: Epoch) -> Seats:
     """
-    Return the seat lists that count at ``epoch``, oldest first. The last is
-    the list of the dynasty in effect at ``epoch``. With
-    ``SEAT_QUORUM_DYNASTIES`` of 2, the list of the dynasty before it comes
-    first.
+    Return the seats of the dynasty in effect at ``epoch``.
     """
-    newest = state.dynasty % DYNASTY_SEATS_LENGTH
+    index = state.dynasty % DYNASTY_SEATS_LENGTH
     if epoch < state.dynasty_start_epoch:
-        newest = (newest + DYNASTY_SEATS_LENGTH - 1) % DYNASTY_SEATS_LENGTH
-    return [
-        state.dynasty_seats[(newest + DYNASTY_SEATS_LENGTH - offset) % DYNASTY_SEATS_LENGTH]
-        for offset in reversed(range(SEAT_QUORUM_DYNASTIES))
-    ]
+        # The dynasty before, which at the fork is the fork's own dynasty
+        index = (index + DYNASTY_SEATS_LENGTH - 1) % DYNASTY_SEATS_LENGTH
+    return state.dynasty_seats[index]
 ```
 
 #### New `get_signer_indices`
@@ -1826,13 +1813,12 @@ def get_seat_lists(state: BeaconState, epoch: Epoch) -> Sequence[Seats]:
 def get_signer_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
     """
     Return the sorted indices of the validators active at ``epoch`` that hold
-    a seat in a seat list that counts at ``epoch``.
+    a seat of the dynasty in effect at ``epoch``.
     """
     holders: set[ValidatorIndex] = set()
-    for seats in get_seat_lists(state, epoch):
-        for index in seats:
-            if is_active_validator(state.validators[index], epoch):
-                holders.add(index)
+    for index in get_seats(state, epoch):
+        if is_active_validator(state.validators[index], epoch):
+            holders.add(index)
     return sorted(holders)
 ```
 
@@ -1893,7 +1879,7 @@ def get_total_seat_weight(state: BeaconState, epoch: Epoch) -> Uint64:
     Return the total seat weight of the dynasty in effect at ``epoch``, at
     least 1 to avoid divisions by zero.
     """
-    seats = get_seat_lists(state, epoch)[-1]
+    seats = get_seats(state, epoch)
     return max(Uint64(1), Uint64(sum(get_seat_weights(state, seats, epoch))))
 ```
 
@@ -2386,7 +2372,7 @@ def get_flag_index_deltas(
     weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
     # [New in PQ]
     signer_indices = get_signer_indices(state, previous_epoch)
-    seats = get_seat_lists(state, previous_epoch)[-1]
+    seats = get_seats(state, previous_epoch)
     seat_weights = get_seat_weights(state, seats, previous_epoch)
     total_seat_weight = get_total_seat_weight(state, previous_epoch)
     participating_seat_weight = sum(
@@ -2961,9 +2947,9 @@ verifies the signatures of all attestations in the block instead.
 
 *Note*: Each seat stands for an equal share of the whole active balance, so the
 proposer is rewarded for an attester in proportion to the seats it holds in the
-seat lists that count, and the proposer rewards of an epoch with full
-participation match those of every active validator attesting. A same-slot
-attester adds its seat weight in the dynasty in effect to the builder's payment.
+dynasty in effect, and the proposer rewards of an epoch with full participation
+match those of every active validator attesting. A same-slot attester adds its
+seat weight in the dynasty in effect to the builder's payment.
 
 ```python
 def process_attestation(
@@ -3007,13 +2993,9 @@ def process_attestation(
         payment = state.builder_pending_payments[data.slot % SLOTS_PER_EPOCH]
 
     # [New in PQ]
-    seat_lists = get_seat_lists(state, data.target.epoch)
-    seat_counts = [Uint64(0)] * len(state.validators)
-    for seats in seat_lists:
-        counts = get_seat_counts(state, seats, data.target.epoch)
-        for index in range(len(state.validators)):
-            seat_counts[index] += counts[index]
-    seat_weights = get_seat_weights(state, seat_lists[-1], data.target.epoch)
+    seats = get_seats(state, data.target.epoch)
+    seat_counts = get_seat_counts(state, seats, data.target.epoch)
+    seat_weights = get_seat_weights(state, seats, data.target.epoch)
     total_seats = max(Uint64(1), Uint64(sum(seat_counts)))
     active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
     total_base_reward = get_base_reward_per_increment(state) * active_increments

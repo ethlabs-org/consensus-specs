@@ -29,14 +29,22 @@ fork choice, and the weight of a span of committees is the seat weight of their
 members. Each seat holder is in one committee per epoch, so the committees of a
 whole epoch hold the total seat weight.
 
-*Note*: The rule measures FFG support in the seats of the dynasty in effect
-only, so with `SEAT_QUORUM_DYNASTIES` of 2 it can expect a target to be
-justified that misses two thirds of the dynasty before.
-
 *Note*: The balance source weighs votes by the seats of the dynasty in effect at
-its own epoch. When a dynasty takes effect between that epoch and the slots it
-is used for, at most `SEAT_COUNT // SEAT_ROTATION_QUOTIENT` seats are weighed by
-the wrong list, as activations and exits are today.
+its own epoch, as fork choice weighs latest messages by the justified state's.
+When a dynasty takes effect between that epoch and the slots of a span, the
+span's committees hold the new dynasty's holders, of which entrants weigh
+nothing in the balance source and leavers are absent. The weight of a span is
+therefore the sum over its members, never the balance source's total seat
+weight, so that it matches the support those committees can give. The two differ
+by at most `max(1, SEAT_COUNT // SEAT_ROTATION_QUOTIENT)` seats, as activations
+and exits make them differ today.
+
+*Note*: Committees come from the head state, which can be asked about slots up
+to two epochs before its own, for empty slots during reconfirmation. A state
+holds a dynasty from at most four epochs before it starts, and a dynasty starts
+at least six epochs after the one before it, except the first after a PQ
+genesis. So those epochs are never before the start of the dynasty before, and
+the two stored seat lists answer them exactly.
 
 ## Fast Confirmation Rule
 
@@ -64,9 +72,7 @@ def get_node_support_between_slots(
 
     # [New in PQ]
     epoch = get_current_epoch(balance_source)
-    seat_weights = get_seat_weights(
-        balance_source, get_seat_lists(balance_source, epoch)[-1], epoch
-    )
+    seat_weights = get_seat_weights(balance_source, get_seats(balance_source, epoch), epoch)
     unslashed_indices = [
         index for index in participants if not balance_source.validators[index].slashed
     ]
@@ -104,11 +110,9 @@ def compute_committee_weight_between_slots(
     if start_slot > end_slot:
         return Gwei(0)
 
-    epoch = get_current_epoch(balance_source)
-    # If an entire epoch is covered by the range, return the total seat weight
-    if is_full_validator_set_covered(start_slot, end_slot):
-        # [Modified in PQ]
-        return Gwei(get_total_seat_weight(balance_source, epoch))
+    # [Modified in PQ]
+    # Removed the shortcut to the total weight when an entire epoch is covered,
+    # since a dynasty that takes effect within the range changes its members
 
     # Get indices of validators assigned to committees between the slots
     participants: set[ValidatorIndex] = set()
@@ -116,9 +120,8 @@ def compute_committee_weight_between_slots(
         participants.update(get_slot_committee(store, Slot(slot)))
 
     # [Modified in PQ]
-    seat_weights = get_seat_weights(
-        balance_source, get_seat_lists(balance_source, epoch)[-1], epoch
-    )
+    epoch = get_current_epoch(balance_source)
+    seat_weights = get_seat_weights(balance_source, get_seats(balance_source, epoch), epoch)
     return Gwei(sum(seat_weights[index] for index in participants))
 ```
 
@@ -143,9 +146,7 @@ def get_equivocation_score(
 
     # [Modified in PQ]
     epoch = get_current_epoch(balance_source)
-    seat_weights = get_seat_weights(
-        balance_source, get_seat_lists(balance_source, epoch)[-1], epoch
-    )
+    seat_weights = get_seat_weights(balance_source, get_seats(balance_source, epoch), epoch)
     return Gwei(
         sum(
             seat_weights[index]
@@ -201,7 +202,7 @@ def get_current_target_score(store: Store) -> Gwei:
     state = get_pulled_up_head_state(store)
     # [New in PQ]
     epoch = get_current_epoch(state)
-    seat_weights = get_seat_weights(state, get_seat_lists(state, epoch)[-1], epoch)
+    seat_weights = get_seat_weights(state, get_seats(state, epoch), epoch)
     unslashed_and_active_indices = [
         index
         for index in get_active_validator_indices(state, epoch)
