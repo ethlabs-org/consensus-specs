@@ -167,7 +167,7 @@ def verify_block_body_operation_limits(body: BeaconBlockBody) -> None:
 
 ### Modified `verify_execution_requests_limits`
 
-*[Modified in PQ:EIP8205]*
+*[Modified in PQ:EIP8205:EIPXXXX]*
 
 *Note*: These checks MAY be performed when deserializing `ExecutionRequests`.
 
@@ -218,6 +218,11 @@ def verify_execution_requests_limits(execution_requests: ExecutionRequests) -> N
         > MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD
     ):
         raise GossipReject("too many builder preregistration requests")
+
+    # [New in PQ:EIPXXXX]
+    # [REJECT] The voluntary exit request count is within the limit
+    if len(execution_requests.voluntary_exits) > MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD:
+        raise GossipReject("too many voluntary exit requests")
 ```
 
 ### Modified `compute_attestation_subnet_prefix_bits`

@@ -12,6 +12,7 @@ from eth_consensus_specs.test.helpers.execution_requests import (
     get_max_builder_exit_requests,
     get_max_builder_preregistration_requests,
     get_max_validator_preregistration_requests,
+    get_max_voluntary_exit_requests,
     get_max_withdrawal_requests,
 )
 from eth_consensus_specs.test.helpers.forks import (
@@ -56,4 +57,5 @@ def get_soft_list_length_limits(spec):
             spec
         )
         limits[spec.BuilderPreregistrationRequests] = get_max_builder_preregistration_requests(spec)
+        limits[spec.VoluntaryExitRequests] = get_max_voluntary_exit_requests(spec)
     return limits

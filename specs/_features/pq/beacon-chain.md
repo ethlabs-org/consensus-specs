@@ -15,6 +15,7 @@
   - [New `BuilderPreregistrationRequests`](#new-builderpreregistrationrequests)
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
   - [New `BuilderPreregistrations`](#new-builderpreregistrations)
+  - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
   - [New `Seats`](#new-seats)
   - [New `DynastySeats`](#new-dynastyseats)
 - [Constants](#constants)
@@ -63,6 +64,7 @@
     - [`ValidatorPreregistration`](#validatorpreregistration)
     - [`BuilderPreregistrationRequest`](#builderpreregistrationrequest)
     - [`BuilderPreregistration`](#builderpreregistration)
+    - [`VoluntaryExitRequest`](#voluntaryexitrequest)
 - [Dataclasses](#dataclasses)
   - [New dataclasses](#new-dataclasses)
     - [`XMSSAggregateStatement`](#xmssaggregatestatement)
@@ -164,6 +166,8 @@
         - [New `process_validator_preregistration_request`](#new-process_validator_preregistration_request)
       - [Builder preregistration requests](#builder-preregistration-requests)
         - [New `process_builder_preregistration_request`](#new-process_builder_preregistration_request)
+      - [Voluntary exit requests](#voluntary-exit-requests)
+        - [New `process_voluntary_exit_request`](#new-process_voluntary_exit_request)
     - [Parent execution payload](#parent-execution-payload)
       - [Modified `apply_parent_execution_payload`](#modified-apply_parent_execution_payload)
       - [Modified `process_parent_execution_payload`](#modified-process_parent_execution_payload)
@@ -230,8 +234,10 @@ verifies the signature, so the preregistration request it emits carries none.
 While the binding is active, a deposit of the same kind for the key is discarded
 unless it matches the binding.
 
-The block body no longer has `voluntary_exits`. A validator exits through a
-withdrawal request from its withdrawal address, as with EIP-7002.
+Voluntary exits are execution layer requests. A validator signs its exit, and
+the system contract verifies the signature, so the voluntary exit request it
+emits carries none. Anyone can submit a signed exit, not only the validator's
+withdrawal address. The block body no longer has `voluntary_exits`.
 
 `BLSToExecutionChange` is disabled, because its BLS signature could be forged.
 
@@ -390,6 +396,17 @@ class BuilderPreregistrations(ProgressiveList[BuilderPreregistration]):
     """
 ```
 
+### New `VoluntaryExitRequests`
+
+*[New in PQ:EIPXXXX]*
+
+```python
+class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
+    """
+    The voluntary exit requests pertaining to a single execution payload.
+    """
+```
+
 ### New `Seats`
 
 *[New in PQ]*
@@ -476,6 +493,12 @@ class DynastySeats(Vector[Seats]):
 | `VALIDATOR_PREREGISTRATION_REQUEST_TYPE` | `Bytes1("0x07")` |
 | `BUILDER_PREREGISTRATION_REQUEST_TYPE`   | `Bytes1("0x08")` |
 
+*[New in PQ:EIPXXXX]*
+
+| Name                          | Value            |
+| ----------------------------- | ---------------- |
+| `VOLUNTARY_EXIT_REQUEST_TYPE` | `Bytes1("0x09")` |
+
 ## Presets
 
 ### Misc
@@ -529,6 +552,12 @@ attestations that it slashes, and splits a larger set over several slashings.
 | `MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD`   | `Uint64(2**2)` (= 4)        |
 | `PREREGISTRATIONS_LIMIT`                             | `Uint64(2**19)` (= 524,288) |
 | `PREREGISTRATION_EXPIRY_EPOCHS`                      | `Epoch(2**13)` (= 8,192)    |
+
+*[New in PQ:EIPXXXX]*
+
+| Name                                      | Value                 |
+| ----------------------------------------- | --------------------- |
+| `MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD` | `Uint64(2**4)` (= 16) |
 
 ## Configs
 
@@ -920,7 +949,7 @@ class DepositRequest(Container):
 
 #### `ExecutionRequests`
 
-*[Modified in PQ:EIP8205]*
+*[Modified in PQ:EIP8205:EIPXXXX]*
 
 *Note*: The PQ registration request lists are kept but no longer processed. They
 let the first PQ block carry the requests of a full parent from before the fork,
@@ -929,7 +958,7 @@ produces them.
 
 ```python
 class ExecutionRequests(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=9)
+    ACTIVE_FIELDS = active_fields(width=10)
 
     deposits: DepositRequests
     withdrawals: WithdrawalRequests
@@ -942,6 +971,8 @@ class ExecutionRequests(ProgressiveContainer):
     validator_preregistrations: ValidatorPreregistrationRequests
     # [New in PQ:EIP8205]
     builder_preregistrations: BuilderPreregistrationRequests
+    # [New in PQ:EIPXXXX]
+    voluntary_exits: VoluntaryExitRequests
 ```
 
 #### `IndexedAttestation`
@@ -1129,6 +1160,18 @@ class BuilderPreregistration(Container):
     pubkey: XMSSPubkey
     withdrawal_credentials: Bytes32
     expiry_epoch: Epoch
+```
+
+#### `VoluntaryExitRequest`
+
+*[New in PQ:EIPXXXX]*
+
+*Note*: Before it emits a request, the system contract verifies that the exit is
+signed by `pubkey`. The request therefore carries no signature.
+
+```python
+class VoluntaryExitRequest(Container):
+    pubkey: XMSSPubkey
 ```
 
 ## Dataclasses
@@ -2651,7 +2694,7 @@ def process_randao(state: BeaconState, body: BeaconBlockBody) -> None:
 
 ##### Modified `get_execution_requests_list`
 
-*[Modified in PQ:EIP8205]*
+*[Modified in PQ:EIP8205:EIPXXXX]*
 
 *Note*: Encodes execution requests as defined by
 [EIP-7685](https://eips.ethereum.org/EIPS/eip-7685).
@@ -2670,6 +2713,8 @@ def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequen
         (VALIDATOR_PREREGISTRATION_REQUEST_TYPE, execution_requests.validator_preregistrations),
         # [New in PQ:EIP8205]
         (BUILDER_PREREGISTRATION_REQUEST_TYPE, execution_requests.builder_preregistrations),
+        # [New in PQ:EIPXXXX]
+        (VOLUNTARY_EXIT_REQUEST_TYPE, execution_requests.voluntary_exits),
     ]
 
     return [
@@ -3405,11 +3450,40 @@ def process_builder_preregistration_request(
     )
 ```
 
+##### Voluntary exit requests
+
+###### New `process_voluntary_exit_request`
+
+*[New in PQ:EIPXXXX]*
+
+```python
+def process_voluntary_exit_request(state: BeaconState, request: VoluntaryExitRequest) -> None:
+    """
+    Initiate the exit of the validator with ``request.pubkey`` if it can exit.
+    """
+    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    if request.pubkey not in validator_pubkeys:
+        return
+    index = ValidatorIndex(validator_pubkeys.index(request.pubkey))
+    validator = state.validators[index]
+
+    if not is_active_validator(validator, get_current_epoch(state)):
+        return
+    if validator.exit_epoch != FAR_FUTURE_EPOCH:
+        return
+    if get_current_epoch(state) < validator.activation_epoch + SHARD_COMMITTEE_PERIOD:
+        return
+    if get_pending_balance_to_withdraw(state, index) != 0:
+        return
+
+    initiate_validator_exit(state, index)
+```
+
 #### Parent execution payload
 
 ##### Modified `apply_parent_execution_payload`
 
-*[Modified in PQ:EIP8205:EIP8530]*
+*[Modified in PQ:EIP8205:EIP8530:EIPXXXX]*
 
 *Note*: This function queues the builder payment, processes the parent's
 execution requests, updates payload availability, and updates the latest block
@@ -3445,6 +3519,8 @@ def apply_parent_execution_payload(
     assert (
         len(requests.builder_preregistrations) <= MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD
     )
+    # [New in PQ:EIPXXXX]
+    assert len(requests.voluntary_exits) <= MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD
 
     if parent_epoch == get_current_epoch(state):
         payment_index = SLOTS_PER_EPOCH + parent_slot % SLOTS_PER_EPOCH
@@ -3478,6 +3554,8 @@ def apply_parent_execution_payload(
     for_ops(requests.validator_preregistrations, process_validator_preregistration_request)
     # [New in PQ:EIP8205]
     for_ops(requests.builder_preregistrations, process_builder_preregistration_request)
+    # [New in PQ:EIPXXXX]
+    for_ops(requests.voluntary_exits, process_voluntary_exit_request)
 
     state.execution_payload_availability[parent_slot % SLOTS_PER_HISTORICAL_ROOT] = Boolean(True)
     state.latest_block_hash = parent_bid.block_hash
@@ -3485,7 +3563,7 @@ def apply_parent_execution_payload(
 
 ##### Modified `process_parent_execution_payload`
 
-*[Modified in PQ:EIP8205:EIP8530]*
+*[Modified in PQ:EIP8205:EIP8530:EIPXXXX]*
 
 *Note*: The bid of a full parent from before the fork commits to the pre-fork
 `ExecutionRequests`, so the parent's execution requests are checked against that
@@ -3506,6 +3584,8 @@ def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> 
         # [New in PQ:EIP8205]
         assert len(requests.validator_preregistrations) == 0
         assert len(requests.builder_preregistrations) == 0
+        # [New in PQ:EIPXXXX]
+        assert len(requests.voluntary_exits) == 0
         # [Modified in PQ:EIP8530]
         requests_root = compute_pre_fork_execution_requests_root(requests)
     else:

@@ -64,7 +64,7 @@ Validators sign with leanXMSS instead of BLS. Every message is signed at the
 leaf that `compute_xmss_leaf_index` assigns to its slot and type, except an
 attestation, which is signed at the leaf that
 `compute_xmss_attestation_leaf_index` assigns to its target epoch, and a message
-without a leaf of its own, such as a preregistration, which is signed at a
+without a leaf of its own, such as a voluntary exit, which is signed at a
 reserved leaf, see [Protection best practices](#protection-best-practices).
 
 ## Constants
@@ -442,10 +442,13 @@ attestations.
 
 ##### Voluntary exits
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIPXXXX]*
 
-The block body no longer has `voluntary_exits`. A validator exits through a
-withdrawal request from its withdrawal address, as with EIP-7002.
+The block body no longer has `voluntary_exits`. To exit, a validator signs its
+exit at a reserved leaf and submits it with the signature to the system
+contract, which verifies the signature and emits a `VoluntaryExitRequest`
+without it. Anyone can submit a signed exit, not only the validator's withdrawal
+address.
 
 ##### Sync committee
 
@@ -483,16 +486,16 @@ zero bytes, and the `bid.value` MUST be zero. All other conditions on
 When building on a full parent from before the fork,
 `store.payloads[head.root].execution_requests` has the Heze `ExecutionRequests`
 type. The proposer converts it to the PQ type by copying its request lists and
-leaving the preregistration request lists empty, both for
+leaving the preregistration and voluntary exit request lists empty, both for
 `parent_execution_requests` and for the call to `apply_parent_execution_payload`
 in `prepare_execution_payload`.
 
 ##### Execution requests
 
-*[Modified in PQ:EIP8205]*
+*[Modified in PQ:EIP8205:EIPXXXX]*
 
 *Note*: The function `get_execution_requests` is modified to parse validator
-preregistration and builder preregistration requests.
+preregistration, builder preregistration, and voluntary exit requests.
 
 ```python
 def get_execution_requests(execution_requests_list: Sequence[bytes]) -> ExecutionRequests:
@@ -507,6 +510,8 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
     validator_preregistrations = ValidatorPreregistrationRequests()
     # [New in PQ:EIP8205]
     builder_preregistrations = BuilderPreregistrationRequests()
+    # [New in PQ:EIPXXXX]
+    voluntary_exits = VoluntaryExitRequests()
 
     request_types = [
         DEPOSIT_REQUEST_TYPE,
@@ -520,6 +525,8 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         VALIDATOR_PREREGISTRATION_REQUEST_TYPE,
         # [New in PQ:EIP8205]
         BUILDER_PREREGISTRATION_REQUEST_TYPE,
+        # [New in PQ:EIPXXXX]
+        VOLUNTARY_EXIT_REQUEST_TYPE,
     ]
 
     prev_request_type = None
@@ -555,6 +562,9 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         # [New in PQ:EIP8205]
         elif request_type == BUILDER_PREREGISTRATION_REQUEST_TYPE:
             builder_preregistrations = ssz_deserialize(BuilderPreregistrationRequests, request_data)
+        # [New in PQ:EIPXXXX]
+        elif request_type == VOLUNTARY_EXIT_REQUEST_TYPE:
+            voluntary_exits = ssz_deserialize(VoluntaryExitRequests, request_data)
 
     return ExecutionRequests(
         deposits=deposits,
@@ -568,6 +578,8 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         validator_preregistrations=validator_preregistrations,
         # [New in PQ:EIP8205]
         builder_preregistrations=builder_preregistrations,
+        # [New in PQ:EIPXXXX]
+        voluntary_exits=voluntary_exits,
     )
 ```
 
@@ -726,7 +738,7 @@ different signing root at a recorded leaf, and records each new signing root
 before signing it. Like the slashing protection database, this record must
 survive restarts and move with the key.
 
-A message without a leaf of its own, such as a preregistration, is signed at a
+A message without a leaf of its own, such as a voluntary exit, is signed at a
 reserved leaf, one of the first `XMSS_RESERVED_LEAVES` leaves. The signer MUST
 use each reserved leaf at most once, for example by allocating them in
 increasing order. The record must include the leaf of the key's preregistration,

@@ -1,4 +1,5 @@
 from eth_consensus_specs.test.context import (
+    expect_assertion_error,
     ForkMeta,
     get_copy_of_spec,
     spec_with_config_overrides,
@@ -145,3 +146,35 @@ def test_transition_full_last_pre_fork_payload_with_pq_registration(
 
     yield "blocks", blocks
     yield "post", state
+
+
+@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=2)])
+def test_transition_full_last_pre_fork_payload_with_voluntary_exit(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
+    """
+    Test that the first PQ block cannot add voluntary exit requests to the
+    requests of a full pre-fork parent, since its bid does not commit to them.
+    """
+    post_spec, _ = spec_with_config_overrides(
+        get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
+    )
+    yield "pre", state
+
+    deposits = _prepare_pre_fork_deposit_requests(spec, state)
+    blocks, state = _transition_to_pq_after_full_payload(
+        spec, post_spec, state, fork_epoch, pre_tag, spec.ExecutionRequests(deposits=deposits)
+    )
+    requests = post_spec.ExecutionRequests(
+        deposits=_to_post_fork_deposit_requests(post_spec, deposits),
+        voluntary_exits=post_spec.VoluntaryExitRequests.of(
+            post_spec.VoluntaryExitRequest(pubkey=state.validators[0].pubkey)
+        ),
+    )
+
+    block = _build_block_on_full_parent(post_spec, state, requests)
+    expect_assertion_error(lambda: post_spec.process_block(state, block))
+    blocks.append(post_tag(sign_block(post_spec, state, block)))
+
+    yield "blocks", blocks
+    yield "post", None
