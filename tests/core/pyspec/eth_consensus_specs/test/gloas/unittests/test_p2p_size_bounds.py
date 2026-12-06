@@ -1,8 +1,10 @@
 from eth_consensus_specs.test.context import (
     single_phase,
     spec_test,
+    with_all_phases_from_except,
     with_gloas_and_later,
 )
+from eth_consensus_specs.test.helpers.constants import GLOAS, PQ
 from eth_consensus_specs.test.helpers.p2p_size_bounds import (
     build_max_size_attester_slashing,
     build_max_size_signed_aggregate_and_proof,
@@ -13,7 +15,7 @@ from eth_consensus_specs.test.helpers.p2p_size_bounds import (
 )
 
 
-@with_gloas_and_later
+@with_all_phases_from_except(GLOAS, [PQ])
 @spec_test
 @single_phase
 def test_max_signed_aggregate_and_proof_size(spec):

@@ -2,6 +2,7 @@ from eth_consensus_specs.test.context import (
     always_bls,
     spec_state_test,
     with_all_phases,
+    with_all_phases_except,
     with_all_phases_from_to,
 )
 from eth_consensus_specs.test.helpers.attestations import (
@@ -16,14 +17,16 @@ from eth_consensus_specs.test.helpers.constants import (
     DENEB,
     ELECTRA,
     PHASE0,
+    PQ,
 )
 from eth_consensus_specs.test.helpers.fork_choice import (
     get_genesis_forkchoice_store_and_block,
 )
-from eth_consensus_specs.test.helpers.forks import is_post_electra, is_post_gloas
+from eth_consensus_specs.test.helpers.forks import is_post_electra, is_post_gloas, is_post_pq
 from eth_consensus_specs.test.helpers.gossip import (
     get_filename,
     get_seen,
+    get_subnet_meta,
     run_validate_gossip,
     wrap_genesis_block,
 )
@@ -37,6 +40,8 @@ from eth_consensus_specs.test.helpers.state import (
 
 def get_correct_subnet_for_attestation(spec, state, attestation):
     """Get the correct subnet for an attestation."""
+    if is_post_pq(spec):
+        return None
     committees_per_slot = spec.get_committee_count_per_slot(state, attestation.data.target.epoch)
     committee_index = (
         attestation.committee_index if is_post_electra(spec) else attestation.data.index
@@ -109,7 +114,7 @@ def test_gossip_beacon_attestation__valid(spec, state):
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "valid",
@@ -152,7 +157,7 @@ def test_gossip_beacon_attestation__reject_committee_index_out_of_range(spec, st
 
     current_time_ms = spec.compute_time_at_slot_ms(store.genesis_time_ms, attestation.data.slot)
 
-    subnet_id = spec.Uint64(0)
+    subnet_id = None if is_post_pq(spec) else spec.Uint64(0)
     kwargs = {}
     if is_post_gloas(spec):
         kwargs["block_payload_statuses"] = {}
@@ -174,7 +179,7 @@ def test_gossip_beacon_attestation__reject_committee_index_out_of_range(spec, st
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "reject",
@@ -184,7 +189,7 @@ def test_gossip_beacon_attestation__reject_committee_index_out_of_range(spec, st
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_attestation__reject_wrong_subnet(spec, state):
     """
@@ -305,7 +310,7 @@ def test_gossip_beacon_attestation__ignore_slot_not_in_range(spec, state):
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "ignore",
@@ -377,7 +382,7 @@ def test_gossip_beacon_attestation__valid_within_clock_disparity(spec, state):
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "valid",
@@ -448,7 +453,7 @@ def test_gossip_beacon_attestation__valid_within_clock_disparity_old(spec, state
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "valid",
@@ -519,7 +524,7 @@ def test_gossip_beacon_attestation__ignore_slot_too_old(spec, state):
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "ignore",
@@ -583,7 +588,7 @@ def test_gossip_beacon_attestation__reject_epoch_mismatch(spec, state):
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "reject",
@@ -650,7 +655,7 @@ def test_gossip_beacon_attestation__reject_not_unaggregated(spec, state):
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "reject",
@@ -715,7 +720,7 @@ def test_gossip_beacon_attestation__reject_aggregation_bits_size_mismatch(spec, 
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "reject",
@@ -784,7 +789,7 @@ def test_gossip_beacon_attestation__ignore_already_seen(spec, state):
     assert reason is None
     messages.append(
         {
-            "subnet_id": int(subnet_id),
+            **get_subnet_meta(subnet_id),
             "current_time_ms": int(current_time_ms),
             "message": get_filename(attestation),
             "expected": "valid",
@@ -809,7 +814,7 @@ def test_gossip_beacon_attestation__ignore_already_seen(spec, state):
     assert reason == "already seen attestation for this epoch and validator"
     messages.append(
         {
-            "subnet_id": int(subnet_id),
+            **get_subnet_meta(subnet_id),
             "current_time_ms": int(current_time_ms),
             "message": get_filename(attestation),
             "expected": "ignore",
@@ -884,7 +889,7 @@ def test_gossip_beacon_attestation__ignore_block_not_seen(spec, state):
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "ignore",
@@ -971,7 +976,7 @@ def test_gossip_beacon_attestation__reject_block_failed_validation(spec, state):
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "reject",
@@ -1042,7 +1047,7 @@ def test_gossip_beacon_attestation__reject_invalid_signature(spec, state):
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "reject",
@@ -1116,7 +1121,7 @@ def test_gossip_beacon_attestation__reject_target_not_ancestor(spec, state):
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "reject",
@@ -1212,7 +1217,7 @@ def test_gossip_beacon_attestation__ignore_finalized_not_ancestor(spec, state):
         "meta",
         [
             {
-                "subnet_id": int(subnet_id),
+                **get_subnet_meta(subnet_id),
                 "current_time_ms": int(current_time_ms),
                 "message": get_filename(attestation),
                 "expected": "ignore",

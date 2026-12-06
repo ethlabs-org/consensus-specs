@@ -1,12 +1,13 @@
 from eth_consensus_specs.test.context import (
     spec_state_test,
-    with_deneb_and_later,
+    with_all_phases_from_except,
 )
 from eth_consensus_specs.test.helpers.attestations import (
     get_aggregate_and_proof,
     get_aggregator_index,
     get_valid_attestation,
 )
+from eth_consensus_specs.test.helpers.constants import DENEB, PQ
 from eth_consensus_specs.test.helpers.fork_choice import (
     get_genesis_forkchoice_store_and_block,
 )
@@ -82,7 +83,7 @@ def build_message(signed_agg, current_time_ms, expected, reason=None):
     return message
 
 
-@with_deneb_and_later
+@with_all_phases_from_except(DENEB, [PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__accepts_one_millisecond_before_slot_start(spec, state):
     """Test that an aggregate is accepted one millisecond before its slot starts."""
@@ -118,7 +119,7 @@ def test_gossip_beacon_aggregate_and_proof__accepts_one_millisecond_before_slot_
     yield "messages", "meta", [build_message(signed_agg, current_time_ms, "valid")]
 
 
-@with_deneb_and_later
+@with_all_phases_from_except(DENEB, [PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__accepts_at_slot_start(spec, state):
     """Test that an aggregate is accepted exactly at its slot start."""
@@ -153,7 +154,7 @@ def test_gossip_beacon_aggregate_and_proof__accepts_at_slot_start(spec, state):
     yield "messages", "meta", [build_message(signed_agg, current_time_ms, "valid")]
 
 
-@with_deneb_and_later
+@with_all_phases_from_except(DENEB, [PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__ignores_first_slot_before_epoch_window_opens(
     spec, state
@@ -194,7 +195,7 @@ def test_gossip_beacon_aggregate_and_proof__ignores_first_slot_before_epoch_wind
     yield "messages", "meta", [build_message(signed_agg, current_time_ms, "ignore", reason)]
 
 
-@with_deneb_and_later
+@with_all_phases_from_except(DENEB, [PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__accepts_first_slot_when_epoch_window_opens(spec, state):
     """Test that a first-slot aggregate is accepted when the Deneb epoch window opens."""
@@ -230,7 +231,7 @@ def test_gossip_beacon_aggregate_and_proof__accepts_first_slot_when_epoch_window
     yield "messages", "meta", [build_message(signed_agg, current_time_ms, "valid")]
 
 
-@with_deneb_and_later
+@with_all_phases_from_except(DENEB, [PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__accepts_first_slot_when_epoch_window_closes(
     spec, state
@@ -268,7 +269,7 @@ def test_gossip_beacon_aggregate_and_proof__accepts_first_slot_when_epoch_window
     yield "messages", "meta", [build_message(signed_agg, current_time_ms, "valid")]
 
 
-@with_deneb_and_later
+@with_all_phases_from_except(DENEB, [PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__ignores_first_slot_after_epoch_window_closes(
     spec, state
@@ -306,7 +307,7 @@ def test_gossip_beacon_aggregate_and_proof__ignores_first_slot_after_epoch_windo
     yield "messages", "meta", [build_message(signed_agg, current_time_ms, "ignore", reason)]
 
 
-@with_deneb_and_later
+@with_all_phases_from_except(DENEB, [PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__accepts_last_slot_one_millisecond_before_slot_start(
     spec, state
@@ -353,7 +354,7 @@ def test_gossip_beacon_aggregate_and_proof__accepts_last_slot_one_millisecond_be
     yield "messages", "meta", [build_message(signed_agg, current_time_ms, "valid")]
 
 
-@with_deneb_and_later
+@with_all_phases_from_except(DENEB, [PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__accepts_last_slot_at_slot_start(spec, state):
     """Test that a last-slot aggregate is accepted exactly at its slot start."""
@@ -394,7 +395,7 @@ def test_gossip_beacon_aggregate_and_proof__accepts_last_slot_at_slot_start(spec
     yield "messages", "meta", [build_message(signed_agg, current_time_ms, "valid")]
 
 
-@with_deneb_and_later
+@with_all_phases_from_except(DENEB, [PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__accepts_last_slot_when_epoch_window_closes(spec, state):
     """Test that a last-slot aggregate is accepted at the last valid Deneb epoch time."""
@@ -433,7 +434,7 @@ def test_gossip_beacon_aggregate_and_proof__accepts_last_slot_when_epoch_window_
     yield "messages", "meta", [build_message(signed_agg, current_time_ms, "valid")]
 
 
-@with_deneb_and_later
+@with_all_phases_from_except(DENEB, [PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__ignores_last_slot_after_epoch_window_closes(
     spec, state

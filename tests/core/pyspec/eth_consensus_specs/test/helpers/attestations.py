@@ -19,8 +19,6 @@ from eth_consensus_specs.test.helpers.state import (
 
 
 def get_attestation_subnet_count(spec):
-    if is_post_pq(spec):
-        return spec.config.ATTESTATION_SUBNET_COUNT_PQ
     return spec.config.ATTESTATION_SUBNET_COUNT
 
 
@@ -36,11 +34,8 @@ def get_min_attestation_inclusion_delay(spec):
 
 def is_aggregator(spec, state, slot, committee_index, validator_index):
     """
-    Whether the validator at ``validator_index`` is selected to aggregate, which
-    from PQ onwards is read from the state's aggregator window.
+    Whether the validator at ``validator_index`` is selected to aggregate.
     """
-    if is_post_pq(spec):
-        return spec.is_aggregator(state, slot, committee_index, validator_index)
     selection_proof = spec.get_slot_signature(state, slot, privkeys[validator_index])
     return spec.is_aggregator(state, slot, committee_index, selection_proof)
 
@@ -59,33 +54,9 @@ def get_aggregator_index(spec, state, slot, committee_index):
 
 def get_aggregate_and_proof(spec, state, aggregator_index, aggregate, privkey):
     """
-    The ``AggregateAndProof`` of ``aggregate``, which from PQ onwards carries a
-    stark proof of the aggregate instead of a selection proof.
+    The ``AggregateAndProof`` of ``aggregate``.
     """
-    if is_post_pq(spec):
-        signatures = [
-            get_attestation_signature(spec, state, aggregate.data, privkeys[index])
-            for index in get_committee_attesters(spec, state, aggregate)
-        ]
-        proof = spec.get_aggregate_stark(state, aggregate, signatures)
-        return spec.get_aggregate_and_proof(aggregator_index, aggregate, proof)
     return spec.get_aggregate_and_proof(state, aggregator_index, aggregate, privkey)
-
-
-def get_committee_attesters(spec, state, attestation):
-    """
-    The attesters of ``attestation``, committee by committee and within each in
-    the order of the committee.
-    """
-    attesters = []
-    committee_offset = 0
-    for committee_index in spec.get_committee_indices(attestation.committee_bits):
-        committee = spec.get_beacon_committee(state, attestation.data.slot, committee_index)
-        for i, validator_index in enumerate(committee):
-            if attestation.aggregation_bits[committee_offset + i]:
-                attesters.append(validator_index)
-        committee_offset += len(committee)
-    return attesters
 
 
 def prove_attestation_signatures(spec, state, attestation_data, participants, signatures):
@@ -434,7 +405,30 @@ def get_valid_attestation_at_slot(
     if not attestations:
         raise Exception("No valid attestations found")
 
+    if is_post_pq(spec):
+        return merge_committee_attestations(spec, attestations)
     return spec.compute_on_chain_aggregate(attestations)
+
+
+def merge_committee_attestations(spec, attestations):
+    """
+    One attestation of the attesters of ``attestations``, which share their data
+    and each cover one committee. Attestations carry no signature from PQ
+    onwards, so only their bits are merged.
+    """
+    attestations = sorted(
+        attestations, key=lambda a: spec.get_committee_indices(a.committee_bits)[0]
+    )
+    aggregation_bits = []
+    committee_flags = [False] * get_max_committees_per_slot(spec)
+    for attestation in attestations:
+        aggregation_bits.extend(attestation.aggregation_bits)
+        committee_flags[spec.get_committee_indices(attestation.committee_bits)[0]] = True
+    return spec.Attestation(
+        aggregation_bits=spec.AggregationBits(data=aggregation_bits),
+        data=attestations[0].data,
+        committee_bits=spec.CommitteeBits(data=committee_flags),
+    )
 
 
 def next_slots_with_attestations(

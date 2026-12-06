@@ -402,7 +402,7 @@ def test_get_attestation_signature_phase0(spec, state):
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_compute_subnet_for_attestation(spec, state):
     for committee_idx in range(get_max_committees_per_slot(spec)):
@@ -564,7 +564,7 @@ def run_compute_subscribed_subnets_arguments(spec, rng=None):
     assert len(subnets) == spec.config.SUBNETS_PER_NODE
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_test
 @single_phase
 def test_compute_subscribed_subnets_random_1(spec):
@@ -572,7 +572,7 @@ def test_compute_subscribed_subnets_random_1(spec):
     run_compute_subscribed_subnets_arguments(spec, rng)
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_test
 @single_phase
 def test_compute_subscribed_subnets_random_2(spec):
@@ -580,7 +580,7 @@ def test_compute_subscribed_subnets_random_2(spec):
     run_compute_subscribed_subnets_arguments(spec, rng)
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_test
 @single_phase
 def test_compute_subscribed_subnets_random_3(spec):
