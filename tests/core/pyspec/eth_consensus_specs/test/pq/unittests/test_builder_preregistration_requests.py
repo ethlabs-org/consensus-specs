@@ -13,7 +13,6 @@ def test_builder_preregistration_requests_serialization_round_trip(spec):
         builder_preregistrations=spec.BuilderPreregistrationRequests(
             data=[spec.BuilderPreregistrationRequest()]
         ),
-        voluntary_exits=spec.VoluntaryExitRequests(data=[spec.VoluntaryExitRequest()]),
     )
 
     serialized = spec.get_execution_requests_list(requests)
@@ -21,6 +20,5 @@ def test_builder_preregistration_requests_serialization_round_trip(spec):
     assert [request[0:1] for request in serialized] == [
         spec.VALIDATOR_PREREGISTRATION_REQUEST_TYPE,
         spec.BUILDER_PREREGISTRATION_REQUEST_TYPE,
-        spec.VOLUNTARY_EXIT_REQUEST_TYPE,
     ]
     assert spec.get_execution_requests(serialized) == requests

@@ -179,11 +179,6 @@ def build_max_size_execution_requests_pq(spec):
             spec.BuilderPreregistrationRequest,
             spec.MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD,
         ),
-        voluntary_exits=full(
-            spec.VoluntaryExitRequests,
-            spec.VoluntaryExitRequest,
-            spec.MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD,
-        ),
     )
 
 
