@@ -2209,7 +2209,8 @@ keeps its holder for at least `SEAT_ROTATION_QUOTIENT` dynasties. It takes
 effect at the epoch at which an activation made now would, after every epoch
 whose committees are already fixed. It runs after
 `process_justification_and_finalization`, so the epoch that finalizes is counted
-under the seats it had.
+under the seats it had. A chain without seats, because no validator was a
+candidate at the fork, never justifies a checkpoint and so never gets here.
 
 ```python
 def process_dynasty_rotation(state: BeaconState) -> None:
@@ -2217,17 +2218,12 @@ def process_dynasty_rotation(state: BeaconState) -> None:
         return
     seats = list(state.current_dynasty_seats)
     start_epoch = compute_activation_exit_epoch(get_current_epoch(state))
-    if len(seats) == 0:
-        # No validator was a candidate when the seats were last drawn
-        state.dynasty += 1
-        seats = list(compute_seat_holders(state, start_epoch, SEAT_COUNT))
-    else:
-        seats_per_step = max(Uint64(1), Uint64(len(seats)) // SEAT_ROTATION_QUOTIENT)
-        first_seat = state.dynasty * seats_per_step % len(seats)
-        state.dynasty += 1
-        entrants = compute_seat_holders(state, start_epoch, seats_per_step)
-        for offset, holder in enumerate(entrants):
-            seats[(first_seat + offset) % len(seats)] = holder
+    seats_per_step = max(Uint64(1), Uint64(len(seats)) // SEAT_ROTATION_QUOTIENT)
+    first_seat = state.dynasty * seats_per_step % len(seats)
+    state.dynasty += 1
+    entrants = compute_seat_holders(state, start_epoch, seats_per_step)
+    for offset, holder in enumerate(entrants):
+        seats[(first_seat + offset) % len(seats)] = holder
     state.previous_dynasty_seats = state.current_dynasty_seats
     state.current_dynasty_seats = Seats(data=seats)
     state.dynasty_start_epoch = start_epoch
