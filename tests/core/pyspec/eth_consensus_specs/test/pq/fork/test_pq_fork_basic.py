@@ -162,7 +162,9 @@ def test_fork_exiting_validator_not_registered(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_parks_unregistered_validators_with_execution_address(spec, phases, state):
+def test_fork_moves_unregistered_validators_with_execution_address_to_inactive_set(
+    spec, phases, state
+):
     address = b"\x22" * 20
     eth1, compounding, exiting, bls = 0, 1, 2, 3
     for index, prefix in (
@@ -179,12 +181,12 @@ def test_fork_parks_unregistered_validators_with_execution_address(spec, phases,
     epoch = post_state.fork.epoch
     for index in (eth1, compounding):
         validator = post_state.validators[index]
-        assert post_spec.is_parked_validator(validator, epoch)
+        assert post_spec.is_in_inactive_set(validator, epoch)
         assert validator.withdrawable_epoch == post_spec.FAR_FUTURE_EPOCH
     # Exiting, or without an execution address: exited as before
     for index in (exiting, bls):
         validator = post_state.validators[index]
-        assert not post_spec.is_parked_validator(validator, epoch)
+        assert not post_spec.is_in_inactive_set(validator, epoch)
         assert validator.withdrawable_epoch < post_spec.FAR_FUTURE_EPOCH
 
 

@@ -45,13 +45,13 @@ quantum-safe way to set one.
 
 The registered validators that are active and not exiting at the fork are ranked
 by effective balance, ties broken by the lower index. The first
-`MAX_ACTIVE_VALIDATORS` stay active and the rest are parked. A validator that
-did not register but was active, unslashed and not exiting at the fork, and has
-an execution withdrawal address, is parked too. A parked validator is exited at
-the fork without a withdrawable epoch, so it keeps its balance, and it is paid a
-share of an active validator's reward until its withdrawal address asks for a
-full exit, see
-[`is_parked_validator`](./beacon-chain.md#new-is_parked_validator).
+`MAX_ACTIVE_VALIDATORS` stay active and the rest join the inactive set. A
+validator that did not register but was active, unslashed and not exiting at the
+fork, and has an execution withdrawal address, joins it too. A validator in the
+inactive set is exited at the fork without a withdrawable epoch, so it keeps its
+balance, and it is paid a share of an active validator's reward until its
+withdrawal address asks for a full exit, see
+[`is_in_inactive_set`](./beacon-chain.md#new-is_in_inactive_set).
 
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its
@@ -154,7 +154,8 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
     Return the validators with their XMSS public keys and VRF roots. An
     unregistered validator gets keys derived from its BLS public key and is
     exited. Registered validators beyond the cap, and unregistered ones with an
-    execution withdrawal address that were active and not exiting, are parked.
+    execution withdrawal address that were active and not exiting, join the
+    inactive set.
     """
     epoch = heze.get_current_epoch(pre)
     registered = {
@@ -175,7 +176,7 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             index,
         ),
     )
-    parked_registered = ranked[MAX_ACTIVE_VALIDATORS:]
+    beyond_cap = ranked[MAX_ACTIVE_VALIDATORS:]
     validators = Validators()
     for index, validator in enumerate(pre.validators):
         if ValidatorIndex(index) in registered:
@@ -185,7 +186,7 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             exit_epoch = validator.exit_epoch
             withdrawable_epoch = validator.withdrawable_epoch
             # [New in PQ:TopN]
-            if ValidatorIndex(index) in parked_registered:
+            if ValidatorIndex(index) in beyond_cap:
                 exit_epoch = epoch
                 withdrawable_epoch = FAR_FUTURE_EPOCH
         else:
@@ -195,7 +196,7 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             if validator.slashed:
                 withdrawable_epoch = validator.withdrawable_epoch
             # [New in PQ:TopN]
-            # Parked: exited, but withdrawable only once it asks for a full exit
+            # Inactive set: exited, but withdrawable only once it asks for a full exit
             elif (
                 heze.is_active_validator(validator, epoch)
                 and validator.exit_epoch == FAR_FUTURE_EPOCH

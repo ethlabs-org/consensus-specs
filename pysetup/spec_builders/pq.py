@@ -17,10 +17,10 @@ from eth_consensus_specs.utils.ssz.bytes import Bytes16
     @classmethod
     def sundry_functions(cls) -> str:
         return """
-_get_total_parked_balance = get_total_parked_balance
-get_total_parked_balance = cache_this(
+_get_total_inactive_set_balance = get_total_inactive_set_balance
+get_total_inactive_set_balance = cache_this(
     lambda state: (state.validators.hash_tree_root(), compute_epoch_at_slot(state.slot)),
-    _get_total_parked_balance, lru_size=10)"""
+    _get_total_inactive_set_balance, lru_size=10)"""
 
     @classmethod
     def deprecate_constants(cls) -> set[str]:

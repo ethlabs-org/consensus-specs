@@ -100,7 +100,7 @@ def run_fork_test(post_spec, pre_state):
     assert len(post_state.validators) == len(pre_state.validators)
     # The registered validators that are active and not exiting stay active up
     # to the cap, largest effective balance first and then lowest index; the
-    # rest are parked
+    # rest join the inactive set
     fork_epoch = post_state.fork.epoch
     candidates = [
         index
@@ -123,14 +123,14 @@ def run_fork_test(post_spec, pre_state):
             pq_data = registered[index]
             assert post_validator.pubkey == pq_data[:32]
             assert post_validator.vrf_root == pq_data[32:]
-            is_parked = index in candidates and index not in kept
-            if is_parked:
+            is_inactive = index in candidates and index not in kept
+            if is_inactive:
                 assert post_validator.exit_epoch == fork_epoch
                 assert post_validator.withdrawable_epoch == post_spec.FAR_FUTURE_EPOCH
             else:
                 assert post_validator.exit_epoch == pre_validator.exit_epoch
                 assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
-            assert post_spec.is_parked_validator(post_validator, fork_epoch) == is_parked
+            assert post_spec.is_in_inactive_set(post_validator, fork_epoch) == is_inactive
         else:
             assert post_validator.pubkey == post_spec.compute_legacy_xmss_pubkey(
                 pre_validator.pubkey
@@ -139,8 +139,8 @@ def run_fork_test(post_spec, pre_state):
                 pre_validator.pubkey
             )
             assert post_validator.exit_epoch == min(pre_validator.exit_epoch, post_state.fork.epoch)
-            # Parked if it was active and not exiting, with an execution address
-            is_parked = (
+            # In the inactive set if it was active and not exiting, with an execution address
+            is_inactive = (
                 not pre_validator.slashed
                 and pre_validator.activation_epoch <= fork_epoch
                 and pre_validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
@@ -152,7 +152,7 @@ def run_fork_test(post_spec, pre_state):
             )
             if pre_validator.slashed:
                 assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
-            elif is_parked:
+            elif is_inactive:
                 assert post_validator.withdrawable_epoch == post_spec.FAR_FUTURE_EPOCH
             else:
                 assert post_validator.withdrawable_epoch == min(
@@ -160,7 +160,7 @@ def run_fork_test(post_spec, pre_state):
                     post_state.fork.epoch
                     + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY,
                 )
-            assert post_spec.is_parked_validator(post_validator, fork_epoch) == is_parked
+            assert post_spec.is_in_inactive_set(post_validator, fork_epoch) == is_inactive
 
     # Each pending deposit for an existing validator names its XMSS public key
     pre_pubkeys = [validator.pubkey for validator in pre_state.validators]
