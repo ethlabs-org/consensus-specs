@@ -32,7 +32,7 @@ balance that is withdrawn, stays slashable until it is withdrawable, so the
 period is `MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ`, whatever leaves.
 
 ```python
-def compute_weak_subjectivity_period(state: BeaconState) -> Epoch:
+def compute_weak_subjectivity_period(state: BeaconState) -> Epoch:  # noqa: ARG001
     """
     Returns the weak subjectivity period for the current ``state``.
     """

@@ -74,8 +74,8 @@ def run_withdrawal_request_processing(spec, state, withdrawal_request, valid=Tru
                 spec, pre_state, validator_index, withdrawal_request.amount
             )
             assert get_validators(spec, state)[validator_index].exit_epoch == spec.FAR_FUTURE_EPOCH
-            expected_withdrawable_epoch = (
-                state.earliest_exit_epoch + get_withdrawability_delay(spec)
+            expected_withdrawable_epoch = state.earliest_exit_epoch + get_withdrawability_delay(
+                spec
             )
             expected_partial_withdrawal = spec.PendingPartialWithdrawal(
                 validator_index=validator_index,
