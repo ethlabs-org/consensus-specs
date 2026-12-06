@@ -371,3 +371,64 @@ def test_parked_eth1_excess_skimmed(spec, state):
     assert state.validators[index].effective_balance == spec.MIN_ACTIVATION_BALANCE
     assert spec.is_partially_withdrawable_validator(state.validators[index], balance)
     yield "post", state
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_parked_full_exit_by_bls_pubkey(spec, state):
+    # Withdrawal contracts store the BLS public key, so a legacy request for a
+    # parked validator exits it
+    (index,) = park_unseated(spec, state)
+    current_epoch = spec.get_current_epoch(state)
+    request = spec.WithdrawalRequest(
+        source_address=ADDRESS,
+        validator_pubkey=pubkeys[index],
+        amount=spec.FULL_EXIT_REQUEST_AMOUNT,
+    )
+    assert spec.is_legacy_pubkey(request.validator_pubkey)
+
+    spec.process_withdrawal_request(state, request)
+
+    assert state.validators[index].withdrawable_epoch == (
+        current_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_parked_partial_withdrawal_by_bls_pubkey_ignored(spec, state):
+    (index,) = park_unseated(spec, state)
+    pre = state.copy()
+    request = spec.WithdrawalRequest(
+        source_address=ADDRESS,
+        validator_pubkey=pubkeys[index],
+        amount=spec.Gwei(10**9),
+    )
+
+    spec.process_withdrawal_request(state, request)
+
+    assert state == pre
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_legacy_full_exit_of_unparked_exited_validator_ignored(spec, state):
+    # A validator the fork exited without parking it, here one that was
+    # already exiting, is not reached by a legacy request
+    advance_past_fork_lookahead(spec, state)
+    index = get_unseated_indices(spec, state, spec.get_current_epoch(state))[0]
+    exit_as_unregistered(spec, state, index)
+    state.validators[index].withdrawable_epoch -= 1
+    pre = state.copy()
+    request = spec.WithdrawalRequest(
+        source_address=ADDRESS,
+        validator_pubkey=pubkeys[index],
+        amount=spec.FULL_EXIT_REQUEST_AMOUNT,
+    )
+
+    spec.process_withdrawal_request(state, request)
+
+    assert state == pre
+    yield "post", state
