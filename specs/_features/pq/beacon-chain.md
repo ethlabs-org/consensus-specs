@@ -213,6 +213,12 @@ the curve over the active and inactive sets together. A validator stays in the
 inactive set until its withdrawal address asks for a full exit, which makes it
 withdrawable at once, or a later upgrade changes it.
 
+Validator deposits stop at the fork. Deposit requests from execution payloads
+after the fork are accepted but not processed, so ETH sent to the deposit
+contract after the fork is not credited. Deposits already pending at the fork
+are applied as before. Validator preregistrations, which only deposits read, are
+kept but have no effect.
+
 Execution layer requests keep their formats. A request's 48-byte public key
 field is 16 zero bytes followed by an XMSS public key. Deposits no longer carry
 a signature. Instead, the first 32 bytes of a deposit's 96-byte signature field
@@ -2943,12 +2949,18 @@ def process_voluntary_exit_request(state: BeaconState, request: VoluntaryExitReq
 
 ##### Modified `apply_parent_execution_payload`
 
-*[Modified in PQ:EIP8205:EIP8530:EIPXXXX]*
+*[Modified in PQ:EIP8205:EIP8530:EIPXXXX:TopN]*
 
 *Note*: This function queues the builder payment, processes the parent's
 execution requests, updates payload availability, and updates the latest block
 hash. It is called by `process_parent_execution_payload` during block processing
 and by the validator during block production before computing withdrawals.
+
+*Note*: Deposit requests from a payload after the fork are not processed, so no
+validator joins the inactive set by depositing after the fork. They are still
+part of the payload's execution requests, whose root the bid commits to. The
+first PQ block still processes the deposits of a full parent from before the
+fork.
 
 ```python
 def apply_parent_execution_payload(
@@ -3001,7 +3013,10 @@ def apply_parent_execution_payload(
         for operation in operations:
             fn(state, operation)
 
-    for_ops(requests.deposits, process_deposit_request)
+    # [Modified in PQ:TopN]
+    # Only deposits made before the fork are processed
+    if parent_epoch < PQ_FORK_EPOCH:
+        for_ops(requests.deposits, process_deposit_request)
     for_ops(requests.withdrawals, process_withdrawal_request)
     for_ops(requests.consolidations, process_consolidation_request)
     for_ops(requests.builder_deposits, process_builder_deposit_request)
