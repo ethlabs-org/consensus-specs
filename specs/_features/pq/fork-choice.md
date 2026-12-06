@@ -5,11 +5,13 @@
 <!-- mdformat-toc start --slug=github --no-anchors --maxlevel=6 --minlevel=2 -->
 
 - [Introduction](#introduction)
+- [Constants](#constants)
 - [Handlers](#handlers)
   - [Modified `on_block`](#modified-on_block)
   - [Modified `on_attestation`](#modified-on_attestation)
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
 - [Helpers](#helpers)
+  - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
   - [Modified `get_attestation_score`](#modified-get_attestation_score)
   - [Modified `is_head_weak`](#modified-is_head_weak)
@@ -50,6 +52,20 @@ subscribe to every attestation subnet, see the
 [honest validator guide](./validator.md#attestation-subnet-subscription), which
 restores `q` close to 1. The votes in the next block are processed as before, so
 a node that misses some on the wire still counts them once the block arrives.
+
+## Constants
+
+*[Modified in PQ]*
+
+| Name                                 | Value                             |
+| ------------------------------------ | --------------------------------- |
+| `PAYLOAD_TIMELY_THRESHOLD`           | `Uint64(PTC_SIZE_PQ // 2)` (= 64) |
+| `DATA_AVAILABILITY_TIMELY_THRESHOLD` | `Uint64(PTC_SIZE_PQ // 2)` (= 64) |
+
+*Note*: The thresholds are half of the PQ committee. The votes on a block from
+before the fork come from a committee of `PTC_SIZE` members, so they are counted
+against the Gloas thresholds of `PTC_SIZE // 2`. This matters only in the first
+slot after the fork, for the payload of the last block before it.
 
 ## Handlers
 
@@ -92,8 +108,10 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
     head = get_head(store)
     store.blocks[block_root] = block
     store.block_states[block_root] = state
-    store.payload_timeliness_vote[block_root] = [None] * PTC_SIZE
-    store.payload_data_availability_vote[block_root] = [None] * PTC_SIZE
+    # [Modified in PQ]
+    store.payload_timeliness_vote[block_root] = [None] * PTC_SIZE_PQ
+    # [Modified in PQ]
+    store.payload_data_availability_vote[block_root] = [None] * PTC_SIZE_PQ
 
     # [Modified in PQ:EIP8530]
     # Removed `notify_ptc_messages`
@@ -209,6 +227,43 @@ def on_payload_attestation_message(
 ```
 
 ## Helpers
+
+### Modified `get_forkchoice_store`
+
+*[Modified in PQ]*
+
+```python
+def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -> Store:
+    assert anchor_block.state_root == hash_tree_root(anchor_state)
+    anchor_root = hash_tree_root(anchor_block)
+    anchor_epoch = get_current_epoch(anchor_state)
+    justified_checkpoint = Checkpoint(epoch=anchor_epoch, root=anchor_root)
+    finalized_checkpoint = Checkpoint(epoch=anchor_epoch, root=anchor_root)
+    genesis_time_ms = seconds_to_milliseconds(anchor_state.genesis_time)
+    return Store(
+        time_ms=compute_time_at_slot_ms(genesis_time_ms, anchor_state.slot),
+        genesis_time_ms=genesis_time_ms,
+        justified_checkpoint=justified_checkpoint,
+        finalized_checkpoint=finalized_checkpoint,
+        unrealized_justified_checkpoint=justified_checkpoint,
+        unrealized_finalized_checkpoint=finalized_checkpoint,
+        proposer_boost_root=Root(),
+        equivocating_indices=set(),
+        blocks={anchor_root: anchor_block.copy()},
+        block_states={anchor_root: anchor_state.copy()},
+        # [New in Gloas:EIP7732]
+        block_timeliness={anchor_root: [True, True]},
+        checkpoint_states={justified_checkpoint: anchor_state.copy()},
+        latest_messages={},
+        unrealized_justifications={anchor_root: justified_checkpoint},
+        # [New in Gloas:EIP7732]
+        payloads={},
+        # [Modified in PQ]
+        payload_timeliness_vote={anchor_root: [None] * PTC_SIZE_PQ},
+        # [Modified in PQ]
+        payload_data_availability_vote={anchor_root: [None] * PTC_SIZE_PQ},
+    )
+```
 
 ### Modified `calculate_committee_fraction`
 

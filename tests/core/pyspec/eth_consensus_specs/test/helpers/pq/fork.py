@@ -80,10 +80,14 @@ def run_fork_test(post_spec, pre_state):
         "execution_payload_availability",
         "latest_execution_payload_bid",
         "payload_expected_withdrawals",
-        "ptc_window",
     ]
     for field in stable_fields:
         assert getattr(pre_state, field) == getattr(post_state, field)
+
+    # Each committee in the PTC window keeps its first PTC_SIZE_PQ members
+    assert len(post_state.ptc_window) == len(pre_state.ptc_window)
+    for pre_ptc, post_ptc in zip(pre_state.ptc_window, post_state.ptc_window, strict=True):
+        assert list(post_ptc) == list(pre_ptc)[: post_spec.PTC_SIZE_PQ]
     assert len(post_state.validator_preregistrations) == 0
 
     # Every validator moves to the PQ registry at the same index. A registration
