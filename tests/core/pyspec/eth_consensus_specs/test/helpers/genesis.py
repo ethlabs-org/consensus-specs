@@ -235,10 +235,10 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
             data=[spec.BuilderPendingPayment() for _ in range(2 * spec.SLOTS_PER_EPOCH)]
         )
         state.builder_pending_withdrawals = spec.BuilderPendingWithdrawals()
+        # The PTC is drawn from the seats, so they come first
+        if hasattr(spec, "initialize_dynasty_seats"):
+            state.dynasty_seats = spec.initialize_dynasty_seats(state)
         state.ptc_window = initialize_ptc_window(spec, state)
-
-    if is_post_pq(spec) and hasattr(spec, "initialize_dynasty_seats"):
-        state.dynasty_seats = spec.initialize_dynasty_seats(state)
 
     if is_post_fulu(spec):
         # Initialize proposer lookahead list

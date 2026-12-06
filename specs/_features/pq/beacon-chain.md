@@ -1363,9 +1363,14 @@ def compute_seat_holders(
 
 *[Modified in PQ]*
 
-*Note*: The payload timeliness committee is drawn from all active validators,
-not from the slot's beacon committees, so a validator without a seat still
-serves on it.
+*Note*: The payload timeliness committee is drawn uniformly from the seats of
+the dynasty in effect whose holders are active, without repeating a seat, so a
+validator serves in proportion to the seats it holds. Seats are drawn by
+effective balance, so this keeps the committee in proportion to stake, as in
+Gloas, where it is drawn by balance from committees that hold every active
+validator. Drawing by balance again from the seat holders would count balance
+twice. A seat needs no rejection sampling, so the draw stays cheap however many
+small validators are active.
 
 ```python
 def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
@@ -1375,16 +1380,17 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
     epoch = compute_epoch_at_slot(slot)
     seed = sha256(get_seed(state, epoch, DOMAIN_PTC_ATTESTER) + uint_to_bytes(slot))
     # [Modified in PQ]
-    indices = get_active_validator_indices(state, epoch)
+    seats = [
+        index
+        for index in get_seat_lists(state, epoch)[-1]
+        if is_active_validator(state.validators[index], epoch)
+    ]
+    count = Uint64(len(seats))
     return PayloadTimelinessCommittee(
-        data=compute_balance_weighted_selection(
-            state,
-            indices,
-            seed,
-            size=PTC_SIZE,
-            # [Modified in PQ]
-            shuffle_indices=True,
-        )
+        data=[
+            seats[compute_shuffled_index(Uint64(i) % count, count, seed)]
+            for i in range(PTC_SIZE)
+        ]
     )
 ```
 
