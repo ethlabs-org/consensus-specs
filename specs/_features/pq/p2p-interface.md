@@ -11,6 +11,7 @@
 - [Containers](#containers)
   - [Modified `SignedProposerPreferences`](#modified-signedproposerpreferences)
 - [Helpers](#helpers)
+  - [Modified `Seen`](#modified-seen)
   - [Modified `compute_fork_version`](#modified-compute_fork_version)
   - [Modified `verify_block_body_operation_limits`](#modified-verify_block_body_operation_limits)
   - [Modified `verify_execution_requests_limits`](#modified-verify_execution_requests_limits)
@@ -94,6 +95,34 @@ class SignedProposerPreferences(Container):
 ```
 
 ## Helpers
+
+### Modified `Seen`
+
+*[Modified in PQ]*
+
+```python
+@dataclass
+class Seen:
+    proposer_slots: set[tuple[Slot, ValidatorIndex]]
+    aggregator_epochs: set[tuple[Epoch, ValidatorIndex]]
+    aggregate_data_roots: dict[tuple[Root, CommitteeIndex], set[tuple[bool, ...]]]
+    voluntary_exit_indices: set[ValidatorIndex]
+    proposer_slashing_indices: set[ValidatorIndex]
+    attester_slashing_indices: set[ValidatorIndex]
+    attestation_validator_epochs: set[tuple[Epoch, ValidatorIndex]]
+    sync_contribution_aggregator_slots: set[tuple[Slot, ValidatorIndex, Uint64]]
+    sync_contribution_data: dict[tuple[Slot, Root, Uint64], set[tuple[bool, ...]]]
+    sync_message_validator_slots: set[tuple[Slot, ValidatorIndex, Uint64]]
+    bls_to_execution_change_indices: set[ValidatorIndex]
+    data_column_sidecar_tuples: set[tuple[Root, ColumnIndex]]
+    execution_payloads: dict[Hash32, ExecutionPayload]
+    execution_payload_envelopes: set[tuple[Root, BuilderIndex]]
+    # [Modified in PQ]
+    payload_attestation_validators: dict[tuple[Slot, ValidatorIndex, Root], set[Root]]
+    execution_payload_bid_counts: Counter[tuple[Slot, Hash32, Root, BuilderIndex]]
+    best_execution_payload_bid: dict[tuple[Slot, Hash32, Root], Gwei]
+    proposer_preferences: dict[tuple[Slot, Root], ProposerPreferences]
+```
 
 ### Modified `compute_fork_version`
 
@@ -498,6 +527,11 @@ Sync committees are removed in PQ, so this topic is no longer used.
 
 *[Modified in PQ:EIP8530]*
 
+*Note*: A second vote from the same validator on the same block, with different
+data, is forwarded once, so that every node sees the equivocation and fork
+choice counts the validator as absent. Without it, nodes that saw different
+first votes keep different tallies, since blocks no longer carry the votes.
+
 ```python
 def validate_payload_attestation_message_gossip(
     seen: Seen,
@@ -516,9 +550,12 @@ def validate_payload_attestation_message_gossip(
     if compute_epoch_at_slot(data.slot) < GLOAS_FORK_EPOCH:
         raise GossipReject("payload attestation's slot is pre-gloas")
 
-    # [IGNORE] This is the first valid payload attestation from this validator index
-    payload_attestation_key = (data.slot, validator_index)
-    if payload_attestation_key in seen.payload_attestation_validators:
+    # [Modified in PQ]
+    # [IGNORE] This is the first valid payload attestation from this validator
+    # index for this block, or the first one with different data
+    payload_attestation_key = (data.slot, validator_index, data.beacon_block_root)
+    seen_data_roots = seen.payload_attestation_validators.get(payload_attestation_key, set())
+    if hash_tree_root(data) in seen_data_roots or len(seen_data_roots) > 1:
         raise GossipIgnore("already seen payload attestation from this validator")
 
     # [IGNORE] The payload attestation's slot is for the current slot
@@ -556,7 +593,10 @@ def validate_payload_attestation_message_gossip(
     if not xmss_verify(validator.pubkey, signing_root, payload_attestation_message.signature):
         raise GossipReject("invalid payload attestation signature")
 
-    seen.payload_attestation_validators.add(payload_attestation_key)
+    # [Modified in PQ]
+    seen.payload_attestation_validators[payload_attestation_key] = seen_data_roots | {
+        hash_tree_root(data)
+    }
 ```
 
 ##### Modified `execution_payload_bid`
