@@ -16,10 +16,10 @@ SLOW_MAINNET = "seat draws are slow with the mainnet seat count"
 ADDRESS = b"\x22" * 20
 
 
-def park(spec, state, index, prefix=None):
+def move_to_inactive_set(spec, state, index, prefix=None):
     """
     Make the validator at ``index`` look as the fork leaves a validator it
-    parks: keys derived from its BLS public key, an execution withdrawal
+    moves to the inactive set: keys derived from its BLS public key, an execution withdrawal
     address, exited at the current epoch and with no withdrawable epoch.
     """
     if prefix is None:
@@ -33,13 +33,13 @@ def park(spec, state, index, prefix=None):
     validator.withdrawable_epoch = spec.FAR_FUTURE_EPOCH
 
 
-def park_unseated(spec, state, count=1):
+def move_unseated_to_inactive_set(spec, state, count=1):
     """
-    Park ``count`` validators without a seat. Return their indices.
+    Move ``count`` validators without a seat to the inactive set. Return their indices.
     """
     indices = get_unseated_indices(spec, state, spec.get_current_epoch(state))[:count]
     for index in indices:
-        park(spec, state, index)
+        move_to_inactive_set(spec, state, index)
     return indices
 
 
@@ -90,16 +90,16 @@ def process_rewards(spec, state, participants):
     return deltas, participating, total
 
 
-def assert_parked_share(spec, parked_delta, unseated_delta):
+def assert_inactive_set_share(spec, inactive_delta, unseated_delta):
     """
-    A parked validator earns each of the three flag credits of an active
+    A validator in the inactive set earns each of the three flag credits of an active
     validator without a seat of the same balance, less ``1 /
-    PARKED_REWARD_QUOTIENT`` of it rounded down, so strictly less overall.
+    INACTIVE_SET_REWARD_QUOTIENT`` of it rounded down, so strictly less overall.
     """
-    quotient = int(spec.config.PARKED_REWARD_QUOTIENT)
-    assert parked_delta < unseated_delta
+    quotient = int(spec.config.INACTIVE_SET_REWARD_QUOTIENT)
+    assert inactive_delta < unseated_delta
     # Each flag gives up its credit // quotient, so 3 flags lose under 3 more
-    assert -3 * quotient < quotient * (unseated_delta - parked_delta) - unseated_delta <= 0
+    assert -3 * quotient < quotient * (unseated_delta - inactive_delta) - unseated_delta <= 0
 
 
 def unseated_active_like(spec, state, epoch, index):
@@ -110,13 +110,13 @@ def unseated_active_like(spec, state, epoch, index):
     ]
 
 
-def check_parked_pay(spec, state, numerator, denominator):
-    parked = park_unseated(spec, state, 2)
+def check_inactive_set_pay(spec, state, numerator, denominator):
+    inactive = move_unseated_to_inactive_set(spec, state, 2)
     next_epoch(spec, state)
     previous_epoch = spec.get_previous_epoch(state)
-    for index in parked:
-        assert spec.is_parked_validator(state.validators[index], previous_epoch)
-    unseated_active = unseated_active_like(spec, state, previous_epoch, parked[0])
+    for index in inactive:
+        assert spec.is_in_inactive_set(state.validators[index], previous_epoch)
+    unseated_active = unseated_active_like(spec, state, previous_epoch, inactive[0])
     assert len(unseated_active) > 0
     participants = seated_participants_for_share(
         spec, state, previous_epoch, numerator, denominator
@@ -124,54 +124,54 @@ def check_parked_pay(spec, state, numerator, denominator):
 
     deltas, participating, total = process_rewards(spec, state, participants)
 
-    for index in parked:
+    for index in inactive:
         expected = sum(
-            amount - amount // int(spec.config.PARKED_REWARD_QUOTIENT)
+            amount - amount // int(spec.config.INACTIVE_SET_REWARD_QUOTIENT)
             for amount in credit(spec, state, index, participating, total)
         )
         assert deltas[index] == expected > 0
-        assert_parked_share(spec, deltas[index], deltas[unseated_active[0]])
+        assert_inactive_set_share(spec, deltas[index], deltas[unseated_active[0]])
 
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_parked_paid_credit_full_participation(spec, state):
-    check_parked_pay(spec, state, 1, 1)
+def test_inactive_set_paid_credit_full_participation(spec, state):
+    check_inactive_set_pay(spec, state, 1, 1)
     yield "post", state
 
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_parked_paid_credit_partial_participation(spec, state):
-    check_parked_pay(spec, state, 3, 4)
+def test_inactive_set_paid_credit_partial_participation(spec, state):
+    check_inactive_set_pay(spec, state, 3, 4)
     yield "post", state
 
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_parked_paid_credit_low_participation(spec, state):
-    check_parked_pay(spec, state, 1, 2)
+def test_inactive_set_paid_credit_low_participation(spec, state):
+    check_inactive_set_pay(spec, state, 1, 2)
     yield "post", state
 
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_parked_unpaid_and_unscored_in_leak(spec, state):
-    parked = park_unseated(spec, state, 2)
+def test_inactive_set_unpaid_and_unscored_in_leak(spec, state):
+    inactive = move_unseated_to_inactive_set(spec, state, 2)
     for _ in range(int(spec.MIN_EPOCHS_TO_INACTIVITY_PENALTY) + 3):
         next_epoch(spec, state)
     assert spec.is_in_inactivity_leak(state)
-    scores = [int(state.inactivity_scores[index]) for index in parked]
+    scores = [int(state.inactivity_scores[index]) for index in inactive]
     previous_epoch = spec.get_previous_epoch(state)
     participants = seated_participants_for_share(spec, state, previous_epoch, 1, 2)
 
     deltas, _, _ = process_rewards(spec, state, participants)
 
-    for index, score in zip(parked, scores, strict=True):
+    for index, score in zip(inactive, scores, strict=True):
         assert deltas[index] == 0
         assert int(state.inactivity_scores[index]) == score
     yield "post", state
@@ -179,38 +179,38 @@ def test_parked_unpaid_and_unscored_in_leak(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_parked_marker(spec, state):
+def test_inactive_set_marker(spec, state):
     """
-    Parked means exited, unslashed and with no withdrawable epoch, from the
+    In the inactive set means exited, unslashed and with no withdrawable epoch, from the
     exit epoch on and with no end.
     """
-    (index,) = park_unseated(spec, state)
+    (index,) = move_unseated_to_inactive_set(spec, state)
     validator = state.validators[index]
     exit_epoch = validator.exit_epoch
     for epoch in (exit_epoch, exit_epoch + 1, spec.Epoch(2**40)):
-        assert spec.is_parked_validator(validator, epoch)
+        assert spec.is_in_inactive_set(validator, epoch)
         assert not spec.is_active_validator(validator, epoch)
         assert not spec.is_fully_withdrawable_validator(validator, state.balances[index], epoch)
     assert index not in spec.get_active_validator_indices(state, spec.get_current_epoch(state))
     if exit_epoch > 0:
-        assert not spec.is_parked_validator(validator, exit_epoch - 1)
+        assert not spec.is_in_inactive_set(validator, exit_epoch - 1)
     # Not before its exit epoch, where it is still active
     later = validator.copy()
     later.exit_epoch = exit_epoch + 3
-    assert not spec.is_parked_validator(later, exit_epoch + 2)
+    assert not spec.is_in_inactive_set(later, exit_epoch + 2)
     assert spec.is_active_validator(later, exit_epoch + 2)
     # Not once slashed
     slashed = validator.copy()
     slashed.slashed = True
-    assert not spec.is_parked_validator(slashed, exit_epoch)
+    assert not spec.is_in_inactive_set(slashed, exit_epoch)
     yield "post", state
 
 
 @with_phases([PQ])
 @spec_state_test
-def test_only_fork_parks(spec, state):
+def test_only_fork_moves_to_inactive_set(spec, state):
     """
-    No exit after the fork leaves a validator parked: an exit, a slashing and
+    No exit after the fork moves a validator to the inactive set: an exit, a slashing and
     a validator created by a legacy deposit all get a withdrawable epoch, and
     a validator created by a registered deposit is not exited.
     """
@@ -241,17 +241,17 @@ def test_only_fork_parks(spec, state):
     for index in (exited, slashed, count, count + 1):
         validator = state.validators[index]
         for epoch in (current_epoch, spec.Epoch(current_epoch + 10)):
-            assert not spec.is_parked_validator(validator, epoch)
-    assert spec.get_parked_validator_indices(state, spec.Epoch(current_epoch + 10)) == []
+            assert not spec.is_in_inactive_set(validator, epoch)
+    assert spec.get_inactive_set_indices(state, spec.Epoch(current_epoch + 10)) == []
     yield "post", state
 
 
 @with_phases([PQ])
 @spec_state_test
-def test_parked_effective_balance_frozen(spec, state):
+def test_inactive_set_effective_balance_frozen(spec, state):
     next_epoch(spec, state)
-    # Parked from the current epoch, still active in the previous one
-    (index,) = park_unseated(spec, state)
+    # In the inactive set from the current epoch, still active in the previous one
+    (index,) = move_unseated_to_inactive_set(spec, state)
     effective_balance = state.validators[index].effective_balance
     state.balances[index] += 5 * spec.EFFECTIVE_BALANCE_INCREMENT
 
@@ -263,10 +263,10 @@ def test_parked_effective_balance_frozen(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_parked_eth1_excess_skimmed(spec, state):
-    # A parked 0x01 validator stays at the minimum effective balance, so its
+def test_inactive_set_eth1_excess_skimmed(spec, state):
+    # A 0x01 validator in the inactive set stays at the minimum effective balance, so its
     # rewards and top-ups above it are still withdrawn
-    (index,) = park_unseated(spec, state)
+    (index,) = move_unseated_to_inactive_set(spec, state)
     validator = state.validators[index]
     validator.withdrawal_credentials = spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
     validator.effective_balance = spec.MIN_ACTIVATION_BALANCE
@@ -294,8 +294,8 @@ def append_deposit(spec, state, index, amount):
 
 @with_phases([PQ])
 @spec_state_test
-def test_deposit_to_parked_applied_not_postponed(spec, state):
-    (index,) = park_unseated(spec, state)
+def test_deposit_to_inactive_set_applied_not_postponed(spec, state):
+    (index,) = move_unseated_to_inactive_set(spec, state)
     amount = spec.Gwei(2 * 10**9)
     append_deposit(spec, state, index, amount)
     balance = state.balances[index]
@@ -312,9 +312,9 @@ def test_deposit_to_parked_applied_not_postponed(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_deposit_to_parked_consumes_churn(spec, state):
+def test_deposit_to_inactive_set_consumes_churn(spec, state):
     # It waits for activation churn as one for an active validator does
-    (index,) = park_unseated(spec, state)
+    (index,) = move_unseated_to_inactive_set(spec, state)
     churn = spec.get_activation_churn_limit(state)
     append_deposit(spec, state, index, churn + spec.EFFECTIVE_BALANCE_INCREMENT)
     balance = state.balances[index]
@@ -329,9 +329,9 @@ def test_deposit_to_parked_consumes_churn(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_deposit_to_parked_applied_after_any_time(spec, state):
-    # With no end to parking, a postponed deposit would wait for ever
-    (index,) = park_unseated(spec, state)
+def test_deposit_to_inactive_set_applied_after_any_time(spec, state):
+    # With no end to the inactive set, a postponed deposit would wait for ever
+    (index,) = move_unseated_to_inactive_set(spec, state)
     state.slot = spec.compute_start_slot_at_epoch(spec.Epoch(10**6))
     state.finalized_checkpoint = spec.Checkpoint(epoch=spec.Epoch(10**6 - 2))
     append_deposit(spec, state, index, spec.Gwei(10**9))
@@ -346,8 +346,8 @@ def test_deposit_to_parked_applied_after_any_time(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_parked_full_exit(spec, state):
-    (index,) = park_unseated(spec, state)
+def test_inactive_set_full_exit(spec, state):
+    (index,) = move_unseated_to_inactive_set(spec, state)
     state.slot = spec.compute_start_slot_at_epoch(spec.Epoch(1000))
     current_epoch = spec.get_current_epoch(state)
     earliest_exit_epoch = state.earliest_exit_epoch
@@ -363,15 +363,15 @@ def test_parked_full_exit(spec, state):
     assert validator.withdrawable_epoch == (
         current_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ
     )
-    assert not spec.is_parked_validator(validator, current_epoch)
-    assert index not in spec.get_parked_validator_indices(state, current_epoch)
+    assert not spec.is_in_inactive_set(validator, current_epoch)
+    assert index not in spec.get_inactive_set_indices(state, current_epoch)
     yield "post", state
 
 
 @with_phases([PQ])
 @spec_state_test
-def test_parked_full_exit_twice_ignored(spec, state):
-    (index,) = park_unseated(spec, state)
+def test_inactive_set_full_exit_twice_ignored(spec, state):
+    (index,) = move_unseated_to_inactive_set(spec, state)
     spec.process_withdrawal_request(state, full_exit_request(spec, state, index))
     next_epoch(spec, state)
     pre = state.copy()
@@ -384,8 +384,8 @@ def test_parked_full_exit_twice_ignored(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_parked_partial_withdrawal_ignored(spec, state):
-    (index,) = park_unseated(spec, state)
+def test_inactive_set_partial_withdrawal_ignored(spec, state):
+    (index,) = move_unseated_to_inactive_set(spec, state)
     pre = state.copy()
 
     spec.process_withdrawal_request(
@@ -398,8 +398,8 @@ def test_parked_partial_withdrawal_ignored(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_parked_full_exit_wrong_source_ignored(spec, state):
-    (index,) = park_unseated(spec, state)
+def test_inactive_set_full_exit_wrong_source_ignored(spec, state):
+    (index,) = move_unseated_to_inactive_set(spec, state)
     pre = state.copy()
 
     spec.process_withdrawal_request(
@@ -412,9 +412,9 @@ def test_parked_full_exit_wrong_source_ignored(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_parked_full_exit_by_bls_pubkey_ignored(spec, state):
+def test_inactive_set_full_exit_by_bls_pubkey_ignored(spec, state):
     # A request must name the XMSS key derived from the BLS key, not the BLS key
-    (index,) = park_unseated(spec, state)
+    (index,) = move_unseated_to_inactive_set(spec, state)
     pre = state.copy()
     request = spec.WithdrawalRequest(
         source_address=ADDRESS,
@@ -431,8 +431,8 @@ def test_parked_full_exit_by_bls_pubkey_ignored(spec, state):
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_exited_parked_validator_unpaid(spec, state):
-    (index,) = park_unseated(spec, state)
+def test_validator_leaving_inactive_set_unpaid(spec, state):
+    (index,) = move_unseated_to_inactive_set(spec, state)
     next_epoch(spec, state)
     spec.process_withdrawal_request(state, full_exit_request(spec, state, index))
     next_epoch(spec, state)
@@ -446,26 +446,27 @@ def test_exited_parked_validator_unpaid(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_base_reward_counts_parked_stake(spec, state):
+def test_base_reward_counts_inactive_set_stake(spec, state):
     """
-    Base rewards follow the curve over active and parked stake together, so
-    parking validators leaves every other validator's base reward unchanged.
+    Base rewards follow the curve over the active and inactive sets together,
+    so moving validators to the inactive set leaves every other validator's
+    base reward unchanged.
     """
     before = int(spec.get_base_reward_per_increment(state))
     unseated = get_unseated_indices(spec, state, spec.get_current_epoch(state))
     active_index = unseated[-1]
     base_reward = int(spec.get_base_reward(state, active_index))
-    parked = unseated[:4]
-    for index in parked:
-        park(spec, state, index)
-    parked_balance = sum(int(state.validators[index].effective_balance) for index in parked)
+    inactive = unseated[:4]
+    for index in inactive:
+        move_to_inactive_set(spec, state, index)
+    inactive_balance = sum(int(state.validators[index].effective_balance) for index in inactive)
     active_balance = int(spec.get_total_active_balance(state))
 
-    assert int(spec.get_total_parked_balance(state)) == parked_balance
+    assert int(spec.get_total_inactive_set_balance(state)) == inactive_balance
     assert int(spec.get_base_reward_per_increment(state)) == (
         int(spec.EFFECTIVE_BALANCE_INCREMENT)
         * int(spec.BASE_REWARD_FACTOR)
-        // int(spec.integer_squareroot(active_balance + parked_balance))
+        // int(spec.integer_squareroot(active_balance + inactive_balance))
     )
     assert int(spec.get_base_reward_per_increment(state)) == before
     assert int(spec.get_base_reward(state, active_index)) == base_reward
@@ -474,16 +475,16 @@ def test_base_reward_counts_parked_stake(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_base_reward_drops_parked_stake_after_exit(spec, state):
-    (index,) = park_unseated(spec, state)
-    parked_balance = int(spec.get_total_parked_balance(state))
+def test_base_reward_drops_inactive_set_stake_after_exit(spec, state):
+    (index,) = move_unseated_to_inactive_set(spec, state)
+    inactive_balance = int(spec.get_total_inactive_set_balance(state))
     active_index = get_unseated_indices(spec, state, spec.get_current_epoch(state))[-1]
     base_reward = int(spec.get_base_reward(state, active_index))
 
     spec.process_withdrawal_request(state, full_exit_request(spec, state, index))
 
-    assert int(spec.get_total_parked_balance(state)) == (
-        parked_balance - int(state.validators[index].effective_balance)
+    assert int(spec.get_total_inactive_set_balance(state)) == (
+        inactive_balance - int(state.validators[index].effective_balance)
     )
     # Less stake under the curve, so every active validator's base reward rises
     assert int(spec.get_base_reward(state, active_index)) > base_reward
@@ -492,11 +493,11 @@ def test_base_reward_drops_parked_stake_after_exit(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_parked_total_counts_frozen_effective_balance(spec, state):
-    (index,) = park_unseated(spec, state)
+def test_inactive_set_total_counts_frozen_effective_balance(spec, state):
+    (index,) = move_unseated_to_inactive_set(spec, state)
     state.balances[index] += 100 * spec.EFFECTIVE_BALANCE_INCREMENT
 
-    assert int(spec.get_total_parked_balance(state)) == int(
+    assert int(spec.get_total_inactive_set_balance(state)) == int(
         state.validators[index].effective_balance
     )
     yield "post", state
@@ -504,14 +505,14 @@ def test_parked_total_counts_frozen_effective_balance(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_parked_total_counts_from_exit_epoch(spec, state):
-    # A validator due to exit later is still active, not parked, until then
-    (index,) = park_unseated(spec, state)
+def test_inactive_set_total_counts_from_exit_epoch(spec, state):
+    # A validator due to exit later is still active, not in the inactive set, until then
+    (index,) = move_unseated_to_inactive_set(spec, state)
     state.validators[index].exit_epoch = spec.get_current_epoch(state) + 2
 
-    assert int(spec.get_total_parked_balance(state)) == 0
+    assert int(spec.get_total_inactive_set_balance(state)) == 0
     state.slot = spec.compute_start_slot_at_epoch(spec.get_current_epoch(state) + 2)
-    assert int(spec.get_total_parked_balance(state)) == int(
+    assert int(spec.get_total_inactive_set_balance(state)) == int(
         state.validators[index].effective_balance
     )
     yield "post", state
@@ -519,10 +520,10 @@ def test_parked_total_counts_from_exit_epoch(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_voluntary_exit_request_cannot_reach_parked(spec, state):
-    # A parked validator is not active, so an XMSS-signed exit request for its
+def test_voluntary_exit_request_cannot_reach_inactive_set(spec, state):
+    # A validator in the inactive set is not active, so an XMSS-signed exit request for its
     # key changes nothing; its only way out is a full exit from its address
-    (index,) = park_unseated(spec, state)
+    (index,) = move_unseated_to_inactive_set(spec, state)
     state.slot = spec.compute_start_slot_at_epoch(spec.Epoch(1000))
     pre = state.copy()
 
@@ -537,17 +538,17 @@ def test_voluntary_exit_request_cannot_reach_parked(spec, state):
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_newly_parked_paid_as_active_for_epoch_before(spec, state):
+def test_new_inactive_set_member_paid_as_active_for_epoch_before(spec, state):
     """
-    In the first epoch transition after the fork, a validator parked at it was
-    still active in the previous epoch, so it is paid once, as an active
-    validator without a seat, not as parked.
+    In the first epoch transition after the fork, a validator that joined the
+    inactive set at it was still active in the previous epoch, so it is paid
+    once, as an active validator without a seat, not as inactive.
     """
     next_epoch(spec, state)
-    (index,) = park_unseated(spec, state)
+    (index,) = move_unseated_to_inactive_set(spec, state)
     previous_epoch = spec.get_previous_epoch(state)
     assert spec.is_active_validator(state.validators[index], previous_epoch)
-    assert not spec.is_parked_validator(state.validators[index], previous_epoch)
+    assert not spec.is_in_inactive_set(state.validators[index], previous_epoch)
     unseated_active = [
         other
         for other in unseated_active_like(spec, state, previous_epoch, index)

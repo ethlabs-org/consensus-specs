@@ -335,7 +335,9 @@ def test_fork_ptc_window_matches_smaller_selection(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_parks_unregistered_validators_with_execution_address(spec, phases, state):
+def test_fork_moves_unregistered_validators_with_execution_address_to_inactive_set(
+    spec, phases, state
+):
     epoch = spec.get_current_epoch(state)
     eth1, compounding, bls, slashed, exiting, pending = range(6)
     address = b"\x22" * 20
@@ -360,9 +362,9 @@ def test_fork_parks_unregistered_validators_with_execution_address(spec, phases,
         validator = post_state.validators[index]
         assert validator.exit_epoch == epoch
         assert validator.withdrawable_epoch == post_spec.FAR_FUTURE_EPOCH
-        assert post_spec.is_parked_validator(validator, epoch)
+        assert post_spec.is_in_inactive_set(validator, epoch)
         assert not post_spec.is_active_validator(validator, epoch)
     for index in (bls, slashed, exiting, pending):
         validator = post_state.validators[index]
         assert validator.withdrawable_epoch != post_spec.FAR_FUTURE_EPOCH
-        assert not post_spec.is_parked_validator(validator, epoch + 1)
+        assert not post_spec.is_in_inactive_set(validator, epoch + 1)

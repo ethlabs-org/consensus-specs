@@ -44,10 +44,10 @@ get_beacon_committee = cache_this(
     ),
     _get_beacon_committee.__wrapped__, lru_size=SLOTS_PER_EPOCH * MAX_COMMITTEES_PER_SLOT_PQ * 3)
 
-_get_total_parked_balance = get_total_parked_balance
-get_total_parked_balance = cache_this(
+_get_total_inactive_set_balance = get_total_inactive_set_balance
+get_total_inactive_set_balance = cache_this(
     lambda state: (state.validators.hash_tree_root(), compute_epoch_at_slot(state.slot)),
-    _get_total_parked_balance, lru_size=10)
+    _get_total_inactive_set_balance, lru_size=10)
 
 _get_attesting_indices = get_attesting_indices
 get_attesting_indices = cache_this(
