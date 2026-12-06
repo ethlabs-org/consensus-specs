@@ -145,6 +145,11 @@ def test_inactive_set_effective_balance_frozen(spec, state):
         pre_effective_balance + 10 * spec.EFFECTIVE_BALANCE_INCREMENT
     )
 
+    # Nor does a lower balance change it
+    state.balances[1] = pre_effective_balance - 5 * spec.EFFECTIVE_BALANCE_INCREMENT
+    spec.process_effective_balance_updates(state)
+    assert state.validators[1].effective_balance == pre_effective_balance
+
 
 @with_phases([PQ])
 @spec_state_test
@@ -172,6 +177,32 @@ def test_inactive_set_deposit_applied_with_churn(spec, state):
     assert state.balances[exited_index] == pre_balances[1]
     assert len(state.pending_deposits) == 1
     assert state.pending_deposits[0].pubkey[16:] == state.validators[exited_index].pubkey
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_inactive_set_deposit_waits_for_churn(spec, state):
+    move_to_inactive_set(spec, state, 1)
+    churn = spec.get_activation_churn_limit(state)
+    amount = churn + spec.EFFECTIVE_BALANCE_INCREMENT
+    state.pending_deposits.append(
+        spec.PendingDeposit(
+            pubkey=spec.Bytes48(spec.XMSS_DEPOSIT_PREFIX + state.validators[1].pubkey),
+            withdrawal_credentials=state.validators[1].withdrawal_credentials,
+            amount=amount,
+            signature=spec.Bytes96(),
+            slot=spec.GENESIS_SLOT,
+        )
+    )
+    state.deposit_balance_to_consume = 0
+    pre_balance = state.balances[1]
+
+    spec.process_pending_deposits(state)
+
+    # More than one epoch of churn: it waits and the churn carries over
+    assert state.balances[1] == pre_balance
+    assert len(state.pending_deposits) == 1
+    assert state.deposit_balance_to_consume == churn
 
 
 def withdrawal_request(spec, state, index, amount, source_address=ADDRESS):
@@ -206,15 +237,27 @@ def test_inactive_set_full_exit(spec, state):
 
     validator = state.validators[1]
     assert validator.exit_epoch == exit_epoch
-    assert (
-        validator.withdrawable_epoch
-        == current_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-    )
+    # It casts no votes, so it is withdrawable at once
+    assert validator.withdrawable_epoch == current_epoch
+    assert spec.is_fully_withdrawable_validator(validator, state.balances[1], current_epoch)
     assert not spec.is_in_inactive_set(validator, current_epoch)
     assert spec.get_total_inactive_set_balance(state) == 0
     # No exit churn was consumed
     assert state.earliest_exit_epoch == pre_earliest_exit_epoch
     assert state.exit_balance_to_consume == pre_exit_balance_to_consume
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_inactive_set_full_exit_eth1_credentials(spec, state):
+    move_to_inactive_set(spec, state, 1)
+    state.validators[1].withdrawal_credentials = (
+        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+    )
+    spec.process_withdrawal_request(
+        state, withdrawal_request(spec, state, 1, spec.FULL_EXIT_REQUEST_AMOUNT)
+    )
+    assert state.validators[1].withdrawable_epoch == spec.get_current_epoch(state)
 
 
 @with_phases([PQ])
@@ -225,12 +268,26 @@ def test_inactive_set_not_slashable(spec, state):
     move_to_inactive_set(spec, state, 1)
     assert not spec.is_slashable_validator(state.validators[1], epoch)
     assert not spec.is_slashable_validator(state.validators[1], epoch + 1000)
-    # Once its full exit is requested it has a withdrawable epoch again, so it
-    # is slashable until then, as any exited validator
+    # Its full exit makes it withdrawable at once, so it never becomes
+    # slashable again
     spec.process_withdrawal_request(
         state, withdrawal_request(spec, state, 1, spec.FULL_EXIT_REQUEST_AMOUNT)
     )
-    assert spec.is_slashable_validator(state.validators[1], epoch)
+    assert not spec.is_slashable_validator(state.validators[1], epoch)
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_inactive_set_excludes_slashed_and_withdrawable(spec, state):
+    move_to_inactive_set(spec, state, 1)
+    epoch = spec.get_current_epoch(state)
+    validator = state.validators[1].copy()
+    assert spec.is_in_inactive_set(validator, epoch)
+    validator.slashed = True
+    assert not spec.is_in_inactive_set(validator, epoch)
+    validator.slashed = False
+    validator.withdrawable_epoch = epoch + 1
+    assert not spec.is_in_inactive_set(validator, epoch)
 
 
 def make_eligible(spec, state, indices):
@@ -298,20 +355,136 @@ def test_fork_moves_registered_validators_beyond_cap_to_inactive_set(spec, phase
     state.validators[7].effective_balance = 48 * increment
     state.validators[3].effective_balance = 48 * increment
     state.validators[5].effective_balance = 40 * increment
-    # An exiting and a pending registered validator are not ranked
+    # An exiting registered validator keeps its place and takes one of the six;
+    # one scheduled to activate after the fork is not ranked
     spec.initiate_validator_exit(state, 10)
-    state.validators[11].activation_epoch = spec.FAR_FUTURE_EPOCH
+    state.validators[11].activation_epoch = spec.get_current_epoch(state) + 2
     register_xmss_pubkeys(spec, state, registered)
 
     post_state = yield from run_fork_test(phases[PQ], state)
 
     post_spec = phases[PQ]
     epoch = post_state.fork.epoch
-    kept = [9, 3, 7, 5, 0, 1]
+    kept = [9, 3, 7, 5, 0]
     for index in registered:
         validator = post_state.validators[index]
-        assert post_spec.is_in_inactive_set(validator, epoch) == (index in (2, 4, 6, 8))
+        assert post_spec.is_in_inactive_set(validator, epoch) == (index in (1, 2, 4, 6, 8))
         assert post_spec.is_active_validator(validator, epoch) == (index in kept + [10])
     assert post_state.validators[10].exit_epoch == state.validators[10].exit_epoch
+    # The scheduled validator is activated again under the cap, so it never
+    # takes the set above it
     assert post_state.validators[11].activation_epoch == post_spec.FAR_FUTURE_EPOCH
     assert not post_spec.is_in_inactive_set(post_state.validators[11], epoch)
+    for later in range(1, 5):
+        assert len(post_spec.get_active_validator_indices(post_state, epoch + later)) <= 6
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_inactive_set_paid_as_active_in_epoch_it_joined(spec, state):
+    """
+    A validator that joins the inactive set in the current epoch was active in
+    the previous one, so it is paid for that epoch as an active validator, not
+    also as a member of the inactive set.
+    """
+    next_epoch(spec, state)
+    move_to_inactive_set(spec, state, 1)
+    previous_epoch = spec.get_previous_epoch(state)
+    participants = set(spec.get_active_validator_indices(state, previous_epoch))
+    assert 1 in participants
+    assert 3 in participants
+    set_previous_participation(spec, state, participants)
+
+    deltas = process_rewards(spec, state)
+
+    assert deltas[1] == deltas[3] > 0
+
+
+def exit_at_fork(spec, state, indices):
+    """
+    Leave the state as at the end of the fork epoch: ``state.fork.epoch`` is
+    the current epoch, and ``indices`` left the active set at it.
+    """
+    for _ in range(3):
+        next_epoch(spec, state)
+    epoch = spec.get_current_epoch(state)
+    state.fork.epoch = epoch
+    for index in indices:
+        state.validators[index].exit_epoch = epoch
+        state.validators[index].withdrawable_epoch = spec.FAR_FUTURE_EPOCH
+    return epoch
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_fork_epoch_ignores_previous_epoch_target_votes(spec, state):
+    # Half the set leaves at the fork; the other half alone voted for the
+    # target of the epoch before
+    leaving = list(range(len(state.validators) // 2))
+    staying = list(range(len(state.validators) // 2, len(state.validators)))
+    epoch = exit_at_fork(spec, state, leaving)
+    set_previous_participation(spec, state, set(staying))
+    for index in range(len(state.validators)):
+        state.current_epoch_participation[index] = spec.ParticipationFlags(0)
+    # The staying half is all of the set after the fork
+    assert spec.get_total_active_balance(state) == sum(
+        state.validators[index].effective_balance for index in staying
+    )
+    pre_justified = state.current_justified_checkpoint.copy()
+
+    spec.process_justification_and_finalization(state)
+
+    assert state.current_justified_checkpoint == pre_justified
+    assert not state.justification_bits[1]
+
+    # One epoch later the same votes would justify it
+    state.fork.epoch = epoch - 1
+    spec.process_justification_and_finalization(state)
+    assert state.current_justified_checkpoint.epoch == epoch - 1
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_fork_epoch_rewards_over_the_set_before_the_fork(spec, state):
+    leaving = list(range(len(state.validators) // 2))
+    exit_at_fork(spec, state, leaving)
+    previous_epoch = spec.get_previous_epoch(state)
+    voters = set(spec.get_active_validator_indices(state, previous_epoch))
+    assert len(voters) == len(state.validators)
+    set_previous_participation(spec, state, voters)
+    index = len(state.validators) - 1
+    base_reward = int(spec.get_base_reward(state, index))
+    # Everyone active before the fork voted, so each flag pays its full weight
+    expected = sum(
+        base_reward * int(weight) // int(spec.WEIGHT_DENOMINATOR)
+        for weight in spec.PARTICIPATION_FLAG_WEIGHTS
+    )
+
+    deltas = process_rewards(spec, state)
+
+    assert deltas[index] == expected
+    assert deltas[0] == expected
+
+
+@with_phases([PQ])
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60})
+def test_activations_skip_count_for_validators_exited_before_activation(spec, state):
+    pending = list(range(58, len(state.validators)))
+    make_eligible(spec, state, pending)
+    # The first eligible validator was exited before it was ever activated, as
+    # a legacy deposit's validator is, so it never takes a place
+    current_epoch = spec.get_current_epoch(state)
+    state.validators[58].exit_epoch = current_epoch
+    state.validators[58].withdrawable_epoch = current_epoch + 1
+    activation_epoch = spec.compute_activation_exit_epoch(current_epoch)
+
+    spec.process_registry_updates(state)
+
+    activated = [
+        index
+        for index in pending[1:]
+        if state.validators[index].activation_epoch == activation_epoch
+    ]
+    assert activated == pending[1:3]
+    assert len(spec.get_active_validator_indices(state, activation_epoch)) == 60
+    yield "post", state

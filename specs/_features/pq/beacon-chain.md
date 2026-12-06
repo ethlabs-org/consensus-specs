@@ -114,6 +114,7 @@
     - [Modified `process_epoch`](#modified-process_epoch)
     - [New `process_aggregation_committee_window`](#new-process_aggregation_committee_window)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
+    - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
     - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
     - [Modified `process_registry_updates`](#modified-process_registry_updates)
     - [Modified `process_effective_balance_updates`](#modified-process_effective_balance_updates)
@@ -1989,6 +1990,39 @@ def process_preregistration_expiry(state: BeaconState) -> None:
     )
 ```
 
+#### Modified `process_justification_and_finalization`
+
+*[Modified in PQ:TopN]*
+
+*Note*: The fork moves validators out of the active set, so in the fork epoch
+the target votes of the epoch before come from a larger set than the total
+active balance counts. That epoch was weighed against its own set at its end,
+before the fork, so in the fork epoch only the current epoch's target votes
+count.
+
+```python
+def process_justification_and_finalization(state: BeaconState) -> None:
+    # Initial FFG checkpoint values have a `0x00` stub for `root`.
+    # Skip FFG updates in the first two epochs to avoid corner cases that might result in modifying this stub.
+    if get_current_epoch(state) <= GENESIS_EPOCH + 1:
+        return
+    previous_indices = get_unslashed_participating_indices(
+        state, TIMELY_TARGET_FLAG_INDEX, get_previous_epoch(state)
+    )
+    current_indices = get_unslashed_participating_indices(
+        state, TIMELY_TARGET_FLAG_INDEX, get_current_epoch(state)
+    )
+    total_active_balance = get_total_active_balance(state)
+    previous_target_balance = get_total_balance(state, previous_indices)
+    current_target_balance = get_total_balance(state, current_indices)
+    # [New in PQ:TopN]
+    if get_current_epoch(state) == state.fork.epoch:
+        previous_target_balance = Gwei(0)
+    weigh_justification_and_finalization(
+        state, total_active_balance, previous_target_balance, current_target_balance
+    )
+```
+
 #### Modified `get_flag_index_deltas`
 
 *[Modified in PQ:TopN]*
@@ -1996,6 +2030,10 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 *Note*: A validator in the inactive set is credited with each flag, as if it
 attested, and paid that reward less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it, so
 nothing in a leak. It is never penalized.
+
+*Note*: In the fork epoch, the votes of the epoch before come from the
+validators active before the fork, so they are paid as a share of that set's
+balance rather than of the smaller set active after the fork.
 
 ```python
 def get_flag_index_deltas(
@@ -2016,6 +2054,13 @@ def get_flag_index_deltas(
         unslashed_participating_balance // EFFECTIVE_BALANCE_INCREMENT
     )
     active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
+    # [New in PQ:TopN]
+    # At the fork, the epoch before is paid as a share of the set that voted in it
+    if get_current_epoch(state) == state.fork.epoch:
+        previous_active_balance = get_total_balance(
+            state, set(get_active_validator_indices(state, previous_epoch))
+        )
+        active_increments = previous_active_balance // EFFECTIVE_BALANCE_INCREMENT
     # [New in PQ:TopN]
     inactive_set_indices = get_inactive_set_indices(state, previous_epoch)
     # [Modified in PQ:TopN]
@@ -2065,7 +2110,9 @@ def process_registry_updates(state: BeaconState) -> None:
         elif is_eligible_for_activation(state, validator) and active_count < MAX_ACTIVE_VALIDATORS:
             validator.activation_epoch = activation_epoch
             # [New in PQ:TopN]
-            active_count += 1
+            # A validator that exited before its activation never becomes active
+            if validator.exit_epoch == FAR_FUTURE_EPOCH:
+                active_count += 1
 ```
 
 #### Modified `process_effective_balance_updates`
@@ -2782,13 +2829,11 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
     if not (has_correct_credential and is_correct_source_address):
         return
     # [New in PQ:TopN]
-    # A validator in the inactive set left the active set at the fork, so its
-    # full exit consumes no churn
+    # A validator in the inactive set left the active set at the fork and casts
+    # no votes, so its full exit consumes no churn and it is withdrawable at once
     if is_in_inactive_set(validator, get_current_epoch(state)):
         if is_full_exit_request:
-            validator.withdrawable_epoch = Epoch(
-                get_current_epoch(state) + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-            )
+            validator.withdrawable_epoch = get_current_epoch(state)
         return
     if not is_active_validator(validator, get_current_epoch(state)):
         return

@@ -81,8 +81,11 @@ so it is a legacy deposit. Its validator takes the XMSS public key and VRF root
 that a validator that did not register takes, and it is exited at once, so the
 validator sweep refunds its balance after the withdrawability delay.
 
-The proposer lookahead and the PTC window are kept, so the slots and votes they
-assign to validators that did not register are missed.
+The PTC window is kept, so the votes it assigns to validators that did not
+register or are no longer active are missed. The proposer lookahead is computed
+again from the validators that stay active, since a registered validator moved
+to the inactive set still has a key it could sign blocks with but can no longer
+be slashed.
 
 *TODO*: Prevent registrations from stealing new deposits. A deposit for a new
 validator or builder that is applied after the fork looks for the XMSS public
@@ -163,22 +166,26 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
         for registration in get_validator_pq_registrations(pre)
     }
     # [New in PQ:TopN]
-    # Largest effective balance first, ties by lowest index
+    # Registered validators that are already exiting keep their places until
+    # they exit. The others are ranked, largest effective balance first and ties
+    # by lowest index, for the places left.
+    active = [
+        index for index in registered if heze.is_active_validator(pre.validators[index], epoch)
+    ]
+    exiting = {index for index in active if pre.validators[index].exit_epoch != FAR_FUTURE_EPOCH}
     ranked = sorted(
-        [
-            index
-            for index in registered
-            if heze.is_active_validator(pre.validators[index], epoch)
-            and pre.validators[index].exit_epoch == FAR_FUTURE_EPOCH
-        ],
+        [index for index in active if index not in exiting],
         key=lambda index: (
             MAX_EFFECTIVE_BALANCE_ELECTRA - pre.validators[index].effective_balance,
             index,
         ),
     )
-    beyond_cap = ranked[MAX_ACTIVE_VALIDATORS:]
+    room = MAX_ACTIVE_VALIDATORS - min(len(exiting), MAX_ACTIVE_VALIDATORS)
+    beyond_cap = set(ranked[room:])
     validators = Validators()
     for index, validator in enumerate(pre.validators):
+        # [New in PQ:TopN]
+        activation_epoch = validator.activation_epoch
         if ValidatorIndex(index) in registered:
             pq_data = registered[ValidatorIndex(index)]
             pubkey = XMSSPubkey(pq_data[:32])
@@ -189,6 +196,10 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             if ValidatorIndex(index) in beyond_cap:
                 exit_epoch = epoch
                 withdrawable_epoch = FAR_FUTURE_EPOCH
+            # [New in PQ:TopN]
+            # Scheduled to activate after the fork: activated again under the cap
+            if epoch < activation_epoch < FAR_FUTURE_EPOCH:
+                activation_epoch = FAR_FUTURE_EPOCH
         else:
             pubkey = compute_legacy_xmss_pubkey(validator.pubkey)
             vrf_root = compute_legacy_vrf_root(validator.pubkey)
@@ -216,7 +227,8 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
                 effective_balance=validator.effective_balance,
                 slashed=validator.slashed,
                 activation_eligibility_epoch=validator.activation_eligibility_epoch,
-                activation_epoch=validator.activation_epoch,
+                # [Modified in PQ:TopN]
+                activation_epoch=activation_epoch,
                 exit_epoch=exit_epoch,
                 withdrawable_epoch=withdrawable_epoch,
             )
@@ -459,6 +471,14 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
 
     # [New in PQ:EIP8530]
     post.aggregation_committee_window = initialize_aggregation_committee_window(post)
+    # [New in PQ:TopN]
+    # Only validators that stay active propose. A fork that leaves none active
+    # keeps the lookahead.
+    if len(get_active_validator_indices(post, epoch)) > 0:
+        proposers: list[ValidatorIndex] = []
+        for offset in range(MIN_SEED_LOOKAHEAD + 1):
+            proposers.extend(get_beacon_proposer_indices(post, Epoch(epoch + offset)))
+        post.proposer_lookahead = ProposerLookahead(data=proposers)
 
     return post
 ```

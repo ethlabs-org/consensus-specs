@@ -76,7 +76,6 @@ def run_fork_test(post_spec, pre_state):
         "earliest_consolidation_epoch",
         "pending_partial_withdrawals",
         "pending_consolidations",
-        "proposer_lookahead",
         "next_withdrawal_builder_index",
         "execution_payload_availability",
         "latest_execution_payload_bid",
@@ -98,27 +97,43 @@ def run_fork_test(post_spec, pre_state):
         if registration.pq_data[:32] not in validator_legacy_pubkeys
     }
     assert len(post_state.validators) == len(pre_state.validators)
-    # The registered validators that are active and not exiting stay active up
-    # to the cap, largest effective balance first and then lowest index; the
-    # rest join the inactive set
+    # Registered validators that are active and already exiting keep their
+    # places. The others that are active stay active in the places left, largest
+    # effective balance first and then lowest index; the rest join the inactive
+    # set
     fork_epoch = post_state.fork.epoch
-    candidates = [
+    active = [
         index
         for index in sorted(registered)
-        if pre_state.validators[index].activation_epoch <= fork_epoch
-        and pre_state.validators[index].exit_epoch == post_spec.FAR_FUTURE_EPOCH
+        if pre_state.validators[index].activation_epoch
+        <= fork_epoch
+        < pre_state.validators[index].exit_epoch
     ]
+    exiting = [
+        index
+        for index in active
+        if pre_state.validators[index].exit_epoch != post_spec.FAR_FUTURE_EPOCH
+    ]
+    candidates = [index for index in active if index not in exiting]
     candidates.sort(
         key=lambda index: int(pre_state.validators[index].effective_balance), reverse=True
     )
-    kept = set(candidates[: post_spec.config.MAX_ACTIVE_VALIDATORS])
+    room = max(0, int(post_spec.config.MAX_ACTIVE_VALIDATORS) - len(exiting))
+    kept = set(candidates[:room])
     for index, (pre_validator, post_validator) in enumerate(
         zip(pre_state.validators, post_state.validators, strict=True)
     ):
         assert post_validator.withdrawal_credentials == pre_validator.withdrawal_credentials
         assert post_validator.effective_balance == pre_validator.effective_balance
         assert post_validator.slashed == pre_validator.slashed
-        assert post_validator.activation_epoch == pre_validator.activation_epoch
+        # A registered validator scheduled to activate after the fork is
+        # activated again under the cap
+        if index in registered and (
+            fork_epoch < pre_validator.activation_epoch < post_spec.FAR_FUTURE_EPOCH
+        ):
+            assert post_validator.activation_epoch == post_spec.FAR_FUTURE_EPOCH
+        else:
+            assert post_validator.activation_epoch == pre_validator.activation_epoch
         if index in registered:
             pq_data = registered[index]
             assert post_validator.pubkey == pq_data[:32]
@@ -161,6 +176,19 @@ def run_fork_test(post_spec, pre_state):
                     + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY,
                 )
             assert post_spec.is_in_inactive_set(post_validator, fork_epoch) == is_inactive
+
+    # The proposer lookahead is computed again from the validators that stay
+    # active
+    active_indices = post_spec.get_active_validator_indices(post_state, fork_epoch)
+    if len(active_indices) == 0:
+        assert post_state.proposer_lookahead == pre_state.proposer_lookahead
+    else:
+        proposers = []
+        for offset in range(post_spec.MIN_SEED_LOOKAHEAD + 1):
+            proposers.extend(post_spec.get_beacon_proposer_indices(post_state, fork_epoch + offset))
+        assert list(post_state.proposer_lookahead) == proposers
+        for index in post_state.proposer_lookahead[: post_spec.SLOTS_PER_EPOCH]:
+            assert index in active_indices
 
     # Each pending deposit for an existing validator names its XMSS public key
     pre_pubkeys = [validator.pubkey for validator in pre_state.validators]
