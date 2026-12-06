@@ -218,9 +218,9 @@ before the fork in place of its BLS public key, and a builder's record the XMSS
 public key it registered. Validators that did not register are exited at the
 fork and become withdrawable `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`
 epochs later, and builders that did not register are withdrawn at the fork. See
-[the fork document](./fork.md) for details. Until it becomes withdrawable, such
-a validator can rejoin with its index and balance by registering from its
-withdrawal address, as before the fork.
+[the fork document](./fork.md) for details. Until it becomes withdrawable, a
+validator the fork exited can rejoin with its index and balance by registering
+from its withdrawal address, as before the fork.
 
 Execution layer requests keep their formats. A request's 48-byte public key
 field is 16 zero bytes followed by an XMSS public key. Deposits no longer carry
@@ -3456,18 +3456,27 @@ def process_consolidation_request(
 [the fork document](./fork.md). Until it becomes withdrawable it can still
 rejoin with the same index and balance: its withdrawal address sends a PQ
 registration, as before the fork, and the validator takes the registered XMSS
-public key and VRF root and becomes active at `compute_activation_exit_epoch`,
-the epoch at which an activation would. It earns nothing while it is exited.
+public key and VRF root and is activated as a new validator would be once its
+eligibility is finalized. It earns nothing until it is active.
 
 *Note*: The rejoin consumes no activation churn. A validator gets seat weight
 only when a dynasty draws it into a seat, so a validator that becomes active
 does not change the weight of any quorum, and the dynasty rotation alone bounds
-how fast the seats change.
+how fast the seats change. Waiting for finality fixes the set of validators a
+dynasty can draw before the RANDAO it draws with is known.
+
+*Note*: Only validators that the fork exited become withdrawable exactly
+`UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs after it, since the fork
+makes validators that were already exiting withdrawable earlier. A rejoin is
+refused while the proposer lookahead and PTC window computed before the fork
+still assign duties, which the validator's new key could otherwise perform
+before it is active.
 
 *Note*: The request names the BLS public key the validator had before the fork,
 from which its current XMSS public key was derived. The registration system
 contract verifies a proof of possession of the registered XMSS public key, so
-the request carries none.
+the request carries none. Pending deposits for the validator are renamed to its
+new XMSS public key, so they still top it up.
 
 ```python
 def process_validator_pq_registration_request(
@@ -3486,18 +3495,17 @@ def process_validator_pq_registration_request(
     validator = state.validators[index]
     current_epoch = get_current_epoch(state)
 
-    # Verify the validator was active at the fork and exited by it
+    # Verify the fork exited the validator, which was active at it
     if validator.slashed:
         return
     if validator.activation_epoch > PQ_FORK_EPOCH:
         return
-    if validator.exit_epoch != PQ_FORK_EPOCH:
+    if validator.withdrawable_epoch != PQ_FORK_EPOCH + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY:
         return
     if current_epoch >= validator.withdrawable_epoch:
         return
-    # Verify it is not the source of a pending consolidation, which waits for
-    # its withdrawable epoch
-    if any(consolidation.source_index == index for consolidation in state.pending_consolidations):
+    # Verify the duties assigned before the fork have passed
+    if current_epoch <= PQ_FORK_EPOCH + MIN_SEED_LOOKAHEAD:
         return
 
     # Verify the request comes from the validator's withdrawal address
@@ -3517,9 +3525,14 @@ def process_validator_pq_registration_request(
 
     validator.pubkey = pubkey
     validator.vrf_root = Root(request.pq_data[32:])
-    validator.activation_epoch = compute_activation_exit_epoch(current_epoch)
+    validator.activation_eligibility_epoch = current_epoch + 1
+    validator.activation_epoch = FAR_FUTURE_EPOCH
     validator.exit_epoch = FAR_FUTURE_EPOCH
     validator.withdrawable_epoch = FAR_FUTURE_EPOCH
+    for deposit_index, deposit in enumerate(state.pending_deposits):
+        if compute_deposit_pubkey(deposit.pubkey) == legacy_pubkey:
+            deposit.pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + pubkey)
+            state.pending_deposits[deposit_index] = deposit
 ```
 
 ##### Validator preregistration requests
