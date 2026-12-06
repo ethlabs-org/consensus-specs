@@ -273,7 +273,7 @@ def test_builder_payment_weight_in_seats(spec, state):
     assert spec.is_attestation_same_slot(state, attestation.data)
     payment_index = set_pending_payment(spec, state, 0)
     epoch = spec.get_current_epoch(state)
-    seat_weights = spec.get_seat_weights(state, spec.get_seats(state, epoch), epoch)
+    seat_weights = spec.get_seat_weights(state, epoch)
     attesters = spec.get_attesting_indices(state, attestation)
 
     yield from run_attestation_processing(spec, state, attestation)

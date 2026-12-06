@@ -72,7 +72,7 @@ def get_node_support_between_slots(
 
     # [New in PQ]
     epoch = get_current_epoch(balance_source)
-    seat_weights = get_seat_weights(balance_source, get_seats(balance_source, epoch), epoch)
+    seat_weights = get_seat_weights(balance_source, epoch)
     unslashed_indices = [
         index for index in participants if not balance_source.validators[index].slashed
     ]
@@ -121,7 +121,7 @@ def compute_committee_weight_between_slots(
 
     # [Modified in PQ]
     epoch = get_current_epoch(balance_source)
-    seat_weights = get_seat_weights(balance_source, get_seats(balance_source, epoch), epoch)
+    seat_weights = get_seat_weights(balance_source, epoch)
     return Gwei(sum(seat_weights[index] for index in participants))
 ```
 
@@ -146,7 +146,7 @@ def get_equivocation_score(
 
     # [Modified in PQ]
     epoch = get_current_epoch(balance_source)
-    seat_weights = get_seat_weights(balance_source, get_seats(balance_source, epoch), epoch)
+    seat_weights = get_seat_weights(balance_source, epoch)
     return Gwei(
         sum(
             seat_weights[index]
@@ -202,7 +202,7 @@ def get_current_target_score(store: Store) -> Gwei:
     state = get_pulled_up_head_state(store)
     # [New in PQ]
     epoch = get_current_epoch(state)
-    seat_weights = get_seat_weights(state, get_seats(state, epoch), epoch)
+    seat_weights = get_seat_weights(state, epoch)
     unslashed_and_active_indices = [
         index
         for index in get_active_validator_indices(state, epoch)

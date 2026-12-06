@@ -204,7 +204,7 @@ def on_payload_attestation_message(
 def calculate_committee_fraction(state: BeaconState, committee_percent: Uint64) -> Gwei:
     # [Modified in PQ]
     epoch = get_current_epoch(state)
-    seat_weights = get_seat_weights(state, get_seats(state, epoch), epoch)
+    seat_weights = get_seat_weights(state, epoch)
     total_weight = sum(
         seat_weights[index]
         for index in get_active_validator_indices(state, epoch)
@@ -222,7 +222,7 @@ def calculate_committee_fraction(state: BeaconState, committee_percent: Uint64) 
 def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState) -> Gwei:
     # [New in PQ]
     epoch = get_current_epoch(state)
-    seat_weights = get_seat_weights(state, get_seats(state, epoch), epoch)
+    seat_weights = get_seat_weights(state, epoch)
     unslashed_and_active_indices = [
         index
         for index in get_active_validator_indices(state, epoch)
@@ -262,9 +262,7 @@ def is_head_weak(store: Store, head_root: Root) -> bool:
     head_weight = get_attestation_score(store, head_node, justified_state)
     # [New in PQ]
     justified_epoch = get_current_epoch(justified_state)
-    seat_weights = get_seat_weights(
-        justified_state, get_seats(justified_state, justified_epoch), justified_epoch
-    )
+    seat_weights = get_seat_weights(justified_state, justified_epoch)
     for index in range(get_committee_count_per_slot(head_state, epoch)):
         committee = get_beacon_committee(head_state, head_block.slot, CommitteeIndex(index))
         head_weight += Gwei(

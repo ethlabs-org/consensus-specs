@@ -399,8 +399,8 @@ def test_exits_on_one_branch_keep_seat_total(spec, state):
     epoch = spec.get_current_epoch(branch_b)
     for branch in (branch_a, branch_b):
         assert list(spec.get_seats(branch, epoch)) == seats
-    counts_a = spec.get_seat_counts(branch_a, spec.get_seats(branch_a, epoch), epoch)
-    counts_b = spec.get_seat_counts(branch_b, spec.get_seats(branch_b, epoch), epoch)
+    counts_a = spec.get_seat_counts(branch_a, epoch)
+    counts_b = spec.get_seat_counts(branch_b, epoch)
     assert list(counts_a) == list(counts_b)
     assert sum(counts_b) == len(seats)
     assert spec.get_signer_indices(branch_a, epoch) == spec.get_signer_indices(branch_b, epoch)

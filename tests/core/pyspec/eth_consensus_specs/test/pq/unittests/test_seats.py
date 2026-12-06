@@ -58,7 +58,7 @@ def test_seat_weights_discounted_by_inactivity(spec, state):
     state.inactivity_scores[beyond] = 3 * cap
     state.validators[exited].exit_epoch = epoch
 
-    weights = spec.get_seat_weights(state, seats, epoch)
+    weights = spec.get_seat_weights(state, epoch)
 
     assert list(weights) == independent_weights(spec, state, seats, epoch)
     count = list(seats).count
@@ -82,7 +82,7 @@ def test_seat_weights_without_discount(spec, state):
     seats = spec.get_seats(state, epoch)
     for index in range(len(state.validators)):
         state.inactivity_scores[index] = 10**6
-    weights = spec.get_seat_weights(state, seats, epoch)
+    weights = spec.get_seat_weights(state, epoch)
     assert list(weights) == [list(seats).count(index) for index in range(len(state.validators))]
     assert spec.get_total_seat_weight(state, epoch) == len(seats)
 
@@ -217,7 +217,7 @@ def test_no_quorum_without_seat_weight(spec, state):
     for index in spec.get_signer_indices(state, epoch):
         state.inactivity_scores[index] = spec.config.SEAT_INACTIVITY_SCORE_CAP
     set_participation(spec, state, epoch, set())
-    assert sum(spec.get_seat_weights(state, spec.get_seats(state, epoch), epoch)) == 0
+    assert sum(spec.get_seat_weights(state, epoch)) == 0
     assert not spec.has_seat_quorum(state, epoch)
 
 
@@ -233,7 +233,7 @@ def test_fork_choice_weights_in_seats(spec, state):
     store = get_genesis_forkchoice_store(spec, state)
     justified_state = store.checkpoint_states[store.justified_checkpoint]
     epoch = spec.get_current_epoch(justified_state)
-    weights = spec.get_seat_weights(justified_state, spec.get_seats(justified_state, epoch), epoch)
+    weights = spec.get_seat_weights(justified_state, epoch)
     seated = spec.get_signer_indices(justified_state, epoch)[:3]
     unseated = get_unseated_indices(spec, justified_state, epoch)[:3]
     root = store.justified_checkpoint.root

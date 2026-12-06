@@ -1508,7 +1508,7 @@ def has_seat_quorum(state: BeaconState, epoch: Epoch) -> bool:
     participating_indices = get_unslashed_participating_indices(
         state, TIMELY_TARGET_FLAG_INDEX, epoch
     )
-    seat_weights = get_seat_weights(state, get_seats(state, epoch), epoch)
+    seat_weights = get_seat_weights(state, epoch)
     total_weight = sum(seat_weights)
     participating_weight = sum(seat_weights[index] for index in participating_indices)
     return participating_weight > 0 and participating_weight * 3 >= total_weight * 2
@@ -1641,11 +1641,8 @@ def get_signer_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIn
     Return the sorted indices of the validators active at ``epoch`` that hold
     a seat of the dynasty in effect at ``epoch``.
     """
-    holders: set[ValidatorIndex] = set()
-    for index in get_seats(state, epoch):
-        if is_active_validator(state.validators[index], epoch):
-            holders.add(index)
-    return sorted(holders)
+    seat_counts = get_seat_counts(state, epoch)
+    return [ValidatorIndex(index) for index, count in enumerate(seat_counts) if count > 0]
 ```
 
 #### New `get_seat_counts`
@@ -1653,13 +1650,13 @@ def get_signer_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIn
 *[New in PQ]*
 
 ```python
-def get_seat_counts(state: BeaconState, seats: Seats, epoch: Epoch) -> Sequence[Uint64]:
+def get_seat_counts(state: BeaconState, epoch: Epoch) -> Sequence[Uint64]:
     """
-    Return the number of seats in ``seats`` that each validator holds, counting
-    only holders active at ``epoch``.
+    Return the number of seats of the dynasty in effect at ``epoch`` that each
+    validator holds, counting only holders active at ``epoch``.
     """
     seat_counts = [Uint64(0)] * len(state.validators)
-    for index in seats:
+    for index in get_seats(state, epoch):
         if is_active_validator(state.validators[index], epoch):
             seat_counts[index] += 1
     return seat_counts
@@ -1678,12 +1675,12 @@ then lose weight, so the others reach two thirds and finality resumes, as the
 inactivity leak brings it back today by lowering balances.
 
 ```python
-def get_seat_weights(state: BeaconState, seats: Seats, epoch: Epoch) -> Sequence[Uint64]:
+def get_seat_weights(state: BeaconState, epoch: Epoch) -> Sequence[Uint64]:
     """
-    Return the weight of each validator in ``seats`` at ``epoch``: the number
-    of seats it holds, discounted by its inactivity score.
+    Return the weight of each validator at ``epoch``: the number of seats it
+    holds in the dynasty in effect, discounted by its inactivity score.
     """
-    seat_counts = get_seat_counts(state, seats, epoch)
+    seat_counts = get_seat_counts(state, epoch)
     if SEAT_INACTIVITY_SCORE_CAP == 0:
         return seat_counts
     seat_weights = [Uint64(0)] * len(state.validators)
@@ -1705,8 +1702,7 @@ def get_total_seat_weight(state: BeaconState, epoch: Epoch) -> Uint64:
     Return the total seat weight of the dynasty in effect at ``epoch``, at
     least 1 to avoid divisions by zero.
     """
-    seats = get_seats(state, epoch)
-    return max(Uint64(1), Uint64(sum(get_seat_weights(state, seats, epoch))))
+    return max(Uint64(1), Uint64(sum(get_seat_weights(state, epoch))))
 ```
 
 #### Modified `get_builder_payment_quorum_threshold`
@@ -2154,8 +2150,7 @@ def get_flag_index_deltas(
     weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
     # [New in PQ]
     signer_indices = get_signer_indices(state, previous_epoch)
-    seats = get_seats(state, previous_epoch)
-    seat_weights = get_seat_weights(state, seats, previous_epoch)
+    seat_weights = get_seat_weights(state, previous_epoch)
     total_seat_weight = get_total_seat_weight(state, previous_epoch)
     participating_seat_weight = sum(
         seat_weights[index] for index in unslashed_participating_indices
@@ -2830,9 +2825,8 @@ def process_attestation(
         payment = state.builder_pending_payments[data.slot % SLOTS_PER_EPOCH]
 
     # [New in PQ]
-    seats = get_seats(state, data.target.epoch)
-    seat_counts = get_seat_counts(state, seats, data.target.epoch)
-    seat_weights = get_seat_weights(state, seats, data.target.epoch)
+    seat_counts = get_seat_counts(state, data.target.epoch)
+    seat_weights = get_seat_weights(state, data.target.epoch)
     total_seats = max(Uint64(1), Uint64(sum(seat_counts)))
     active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
     total_base_reward = get_base_reward_per_increment(state) * active_increments
