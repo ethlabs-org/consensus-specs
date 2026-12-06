@@ -15,6 +15,10 @@ SLASHINGS_IN_BALANCE = (
 )
 PAYMENT_IN_BALANCE = "expects builder payment weight in effective balance, but it is seat weight"
 FCR_IN_BALANCE = "measures fast confirmation weights in balances, but they are seat weights"
+EXITS_AS_SET = (
+    "expects a validator's exit to take effect at the epoch set, "
+    "but a seat holder's exit waits until rotation replaces its seats"
+)
 COMMITTEES_OF_ALL = (
     "expects every active validator in a committee or several committees per slot, "
     "but committees hold only seat holders"

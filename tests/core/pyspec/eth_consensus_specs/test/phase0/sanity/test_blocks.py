@@ -864,6 +864,11 @@ def test_high_proposer_index(spec, state):
     for i in range(len(state.validators) // 3):
         if is_post_fulu(spec) and i in state.proposer_lookahead:
             continue
+        # Seat holders stay active until rotation replaces their seats
+        if hasattr(spec, "get_signer_indices") and i in spec.get_signer_indices(
+            state, current_epoch + spec.MAX_SEED_LOOKAHEAD + 2
+        ):
+            continue
         get_validators(spec, state)[i].exit_epoch = current_epoch
 
     # skip forward, get brand new proposers

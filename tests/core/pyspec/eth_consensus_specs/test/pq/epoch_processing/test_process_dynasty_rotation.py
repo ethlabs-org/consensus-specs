@@ -184,8 +184,8 @@ def test_committees_fixed_before_start_unchanged(spec, state):
 @spec_state_test
 def test_entrants_are_active_and_unslashed_at_start(spec, state):
     """
-    Entrants are drawn only from validators that are unslashed and still active
-    at the dynasty's start.
+    Entrants are drawn only from validators that are unslashed, still active at
+    the dynasty's start, and not exiting.
     """
     current_epoch = spec.get_current_epoch(state)
     start_epoch = spec.compute_activation_exit_epoch(current_epoch)
@@ -193,6 +193,9 @@ def test_entrants_are_active_and_unslashed_at_start(spec, state):
         state.validators[index].slashed = True
     for index in range(4, 8):
         state.validators[index].exit_epoch = start_epoch
+        state.validators[index].withdrawable_epoch = (
+            start_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        )
     old_seats = get_dynasty_seats(spec, state, state.dynasty)
 
     yield from run_epoch_processing_with(spec, state, "process_dynasty_rotation")
