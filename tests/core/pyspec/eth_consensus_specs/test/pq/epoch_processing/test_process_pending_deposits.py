@@ -41,7 +41,14 @@ def test_new_validator_deposit(spec, state):
     assert validator.pubkey == pubkey
     assert validator.vrf_root == vrf_root
     assert validator.withdrawal_credentials == deposit.withdrawal_credentials
-    assert validator.exit_epoch == spec.FAR_FUTURE_EPOCH
+    # No validator is activated after the fork, so it is exited at once and the
+    # validator sweep refunds it
+    current_epoch = spec.get_current_epoch(state)
+    assert validator.exit_epoch == current_epoch
+    assert validator.withdrawable_epoch == (
+        current_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
+    assert not spec.is_in_inactive_set(validator, current_epoch)
     assert state.balances[index] == amount
     assert len(state.pending_deposits) == 0
 

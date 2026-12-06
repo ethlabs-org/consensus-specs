@@ -218,8 +218,9 @@ withdrawable at once, or a later upgrade changes it.
 Validator deposits stop at the fork. Deposit requests from execution payloads
 after the fork are accepted but not processed, so ETH sent to the deposit
 contract after the fork is not credited. Deposits already pending at the fork
-are applied as before. Validator preregistrations, which only deposits read, are
-kept but have no effect.
+are applied as before, except that a deposit that creates a validator creates
+one that is exited at once, so the validator sweep refunds it. Validator
+preregistrations, which only deposits read, are kept but have no effect.
 
 Execution layer requests keep their formats. A request's 48-byte public key
 field is 16 zero bytes followed by an XMSS public key. Deposits no longer carry
@@ -1502,8 +1503,8 @@ def is_valid_indexed_attestation(
 
 *Note*: The fork moves a validator to the inactive set by making it not yet
 active, and no validator is activated after the fork, so every validator that is
-not yet active and not exiting is in the inactive set. That includes a validator
-created after the fork from a deposit made before it.
+not yet active and not exiting is in the inactive set. A validator created after
+the fork is exited at once, so it never joins.
 
 ```python
 def is_in_inactive_set(validator: Validator, epoch: Epoch) -> bool:
@@ -2068,12 +2069,14 @@ def process_registry_updates(state: BeaconState) -> None:
 
 #### Modified `apply_pending_deposit`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:TopN]*
 
 *Note*: Deposits carry no signature, so a deposit for a new validator is not
-verified. The validator of a legacy deposit is exited at once without consuming
-exit churn, since it was never active, and becomes withdrawable after
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs, as after any exit.
+verified. No validator is activated after the fork, so every new validator is
+exited at once, without consuming exit churn since it was never active, and
+becomes withdrawable after `MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs, as
+after any exit, so the validator sweep refunds its deposit. Otherwise it would
+join the inactive set and be paid without having been active.
 
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
@@ -2099,12 +2102,12 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
             deposit.withdrawal_credentials,
             deposit.amount,
         )
-        # [New in PQ:EIP8530]
-        if is_legacy_pubkey(deposit.pubkey):
-            epoch = get_current_epoch(state)
-            validator = state.validators[index]
-            validator.exit_epoch = epoch
-            validator.withdrawable_epoch = epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        # [Modified in PQ:EIP8530:TopN]
+        # Every new validator is exited at once, not only a legacy deposit's
+        epoch = get_current_epoch(state)
+        validator = state.validators[index]
+        validator.exit_epoch = epoch
+        validator.withdrawable_epoch = epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
     else:
         # [Modified in PQ:EIP8530]
         validator_index = ValidatorIndex(validator_pubkeys.index(pubkey))
