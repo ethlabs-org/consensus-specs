@@ -15,6 +15,7 @@ from eth_consensus_specs.test.helpers.sync_committee import (
     compute_committee_indices,
     compute_sync_committee_participant_reward_and_penalty,
 )
+from eth_consensus_specs.test.helpers.withdrawals import get_withdrawability_delay
 
 
 def get_min_slashing_penalty_quotient(spec):
@@ -79,7 +80,7 @@ def check_proposer_slashing_effect(
 
     # Verify withdrawable_epoch
     expected_withdrawable_from_exit = (
-        post_validator.exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        post_validator.exit_epoch + get_withdrawability_delay(spec)
     )
     expected_withdrawable_from_slashing = current_epoch + spec.EPOCHS_PER_SLASHINGS_VECTOR
     expected_withdrawable = max(
