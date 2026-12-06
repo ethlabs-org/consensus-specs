@@ -35,6 +35,7 @@ from eth_consensus_specs.test.helpers.keys import (
     pubkeys,
     xmss_pubkeys,
 )
+from eth_consensus_specs.test.helpers.pq.fork import skip_waiting_validator_in_inactive_set
 from eth_consensus_specs.test.helpers.registry import append_validator, get_balances, get_validators
 from eth_consensus_specs.test.helpers.state import (
     next_epoch_via_block,
@@ -617,6 +618,7 @@ def _run_activate_and_partial_withdrawal(spec, state, initial_balance):
 @with_presets([MINIMAL], reason="too many validators with mainnet config")
 @spec_state_test
 def test_activate_and_partial_withdrawal_max_effective_balance(spec, state):
+    skip_waiting_validator_in_inactive_set(spec)
     yield from _run_activate_and_partial_withdrawal(
         spec, state, initial_balance=spec.MAX_EFFECTIVE_BALANCE
     )

@@ -19,6 +19,16 @@ def skip_deposits_ignored(spec):
         dump_skipping_message("pq: deposit requests after the fork are ignored")
 
 
+def skip_waiting_validator_in_inactive_set(spec):
+    """
+    Skip a test inherited from an earlier fork that expects a validator waiting
+    for activation after the PQ fork to be idle. It is in the inactive set: it
+    is paid, and a full exit request from its withdrawal address exits it.
+    """
+    if is_post_pq(spec):
+        dump_skipping_message("pq: a validator waiting for activation is in the inactive set")
+
+
 def skip_no_activations(spec):
     """
     Skip a test inherited from an earlier fork that expects validators to be
