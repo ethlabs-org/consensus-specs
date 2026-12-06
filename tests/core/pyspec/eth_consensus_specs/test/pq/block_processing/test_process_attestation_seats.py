@@ -5,7 +5,7 @@ from eth_consensus_specs.test.helpers.attestations import (
     sign_attestation,
 )
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
-from eth_consensus_specs.test.helpers.seats import get_dynasty_seats
+from eth_consensus_specs.test.helpers.seats import get_dynasty_seats, seat_leaver
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     transition_to,
@@ -45,18 +45,7 @@ def test_attestations_across_switch(spec, state):
     epoch against the new seats. A validator that entered a seat is in a
     committee only from the start epoch, and one that left only before it.
     """
-    # A validator without a seat takes the seats the first rotation replaces,
-    # so that it leaves
-    leaver = next(
-        index
-        for index in range(len(state.validators))
-        if index not in get_dynasty_seats(spec, state, 0)
-    )
-    seats = get_dynasty_seats(spec, state, 0)
-    step = max(1, len(seats) // spec.config.SEAT_ROTATION_QUOTIENT)
-    seats[:step] = [leaver] * step
-    for dynasty in range(spec.DYNASTY_SEATS_LENGTH):
-        state.dynasty_seats[dynasty] = spec.Seats(data=seats)
+    leaver = seat_leaver(spec, state)
     start_epoch = enter_first_dynasty(spec, state)
     old_seats = set(get_dynasty_seats(spec, state, 0))
     new_seats = set(get_dynasty_seats(spec, state, 1))
@@ -95,6 +84,88 @@ def test_attestations_across_switch(spec, state):
         assert spec.has_flag(
             state.current_epoch_participation[index], spec.TIMELY_TARGET_FLAG_INDEX
         )
+
+
+def get_expected_proposer_reward_and_payment_weight(spec, state, attestation, seats):
+    """
+    The proposer reward and builder payment weight of including ``attestation``
+    for the first time, written out from the rule with the seats ``seats``:
+    each attester adds the total base reward times its share of the seats per
+    flag it earns, and its seat weight to the payment of a same-slot vote.
+    """
+    epoch = attestation.data.target.epoch
+    cap = int(spec.config.SEAT_INACTIVITY_SCORE_CAP)
+    counts = [0] * len(state.validators)
+    for holder in seats:
+        if spec.is_active_validator(state.validators[holder], epoch):
+            counts[holder] += 1
+    total_seats = max(1, sum(counts))
+    increments = int(spec.get_total_active_balance(state)) // int(spec.EFFECTIVE_BALANCE_INCREMENT)
+    total_base_reward = int(spec.get_base_reward_per_increment(state)) * increments
+    flags = spec.get_attestation_participation_flag_indices(
+        state, attestation.data, state.slot - attestation.data.slot, state.latest_block_header.slot
+    )
+    numerator = 0
+    payment_weight = 0
+    for index in spec.get_attesting_indices(state, attestation):
+        for flag_index in flags:
+            numerator += (
+                total_base_reward
+                * counts[index]
+                // total_seats
+                * int(spec.PARTICIPATION_FLAG_WEIGHTS[flag_index])
+            )
+        score = min(int(state.inactivity_scores[index]), cap)
+        payment_weight += counts[index] * (cap * cap - score * score) // cap
+    weight_denominator = int(spec.WEIGHT_DENOMINATOR)
+    proposer_weight = int(spec.PROPOSER_WEIGHT)
+    denominator = (weight_denominator - proposer_weight) * weight_denominator // proposer_weight
+    return numerator // denominator, payment_weight
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_inclusion_after_switch_pays_in_old_seats(spec, state):
+    """
+    A same-slot vote from the last epoch of a dynasty, included in the first
+    epoch of the next, pays the proposer and adds to the builder's payment in
+    the seats of the dynasty it was cast in, where a validator that has since
+    left still holds seats.
+    """
+    leaver = seat_leaver(spec, state)
+    start_epoch = enter_first_dynasty(spec, state)
+    old_epoch = start_epoch - 1
+    transition_to(spec, state, max(state.slot, spec.compute_start_slot_at_epoch(old_epoch) - 1))
+    _, committee_index, slot = spec.get_committee_assignment(state, old_epoch, leaver)
+    assert slot > state.slot
+    transition_to(spec, state, slot - 1)
+    transition_to_slot_via_block(spec, state, slot)
+    attestation = get_valid_attestation(spec, state, slot=slot, index=committee_index, signed=True)
+    assert leaver in spec.get_attesting_indices(state, attestation)
+
+    # Include it in the first slot of the new dynasty, with a builder payment due
+    transition_to(spec, state, spec.compute_start_slot_at_epoch(start_epoch))
+    assert spec.is_attestation_same_slot(state, attestation.data)
+    payment_index = slot % spec.SLOTS_PER_EPOCH
+    payment = state.builder_pending_payments[payment_index].copy()
+    payment.withdrawal.amount = spec.Gwei(1)
+    state.builder_pending_payments[payment_index] = payment
+    old_seats = spec.get_seats(state, old_epoch)
+    new_seats = spec.get_seats(state, start_epoch)
+    assert leaver in old_seats
+    assert leaver not in new_seats
+    expected = get_expected_proposer_reward_and_payment_weight(spec, state, attestation, old_seats)
+    assert expected != get_expected_proposer_reward_and_payment_weight(
+        spec, state, attestation, new_seats
+    )
+    proposer_index = spec.get_beacon_proposer_index(state)
+    proposer_balance = state.balances[proposer_index]
+
+    spec.process_attestation(state, attestation, state.latest_block_header.slot)
+
+    assert state.balances[proposer_index] - proposer_balance == expected[0]
+    assert state.builder_pending_payments[payment_index].weight == expected[1]
 
 
 @with_phases([PQ])

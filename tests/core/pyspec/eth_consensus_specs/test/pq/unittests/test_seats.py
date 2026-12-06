@@ -4,6 +4,7 @@ from eth_consensus_specs.test.context import (
     with_phases,
     with_presets,
 )
+from eth_consensus_specs.test.helpers.block import build_empty_block
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
 from eth_consensus_specs.test.helpers.fork_choice import get_genesis_forkchoice_store
 from eth_consensus_specs.test.helpers.seats import (
@@ -11,10 +12,11 @@ from eth_consensus_specs.test.helpers.seats import (
     get_dynasty_seats,
     get_unseated_indices,
     make_dynasty_ready,
+    seat_leaver,
     seated_participants_for_share,
     set_participation,
 )
-from eth_consensus_specs.test.helpers.state import next_epoch
+from eth_consensus_specs.test.helpers.state import next_epoch, state_transition_and_sign_block
 
 SLOW_MAINNET = "seat draws are slow with the mainnet seat count"
 
@@ -187,6 +189,24 @@ def test_quorum_before_dynasty_start_counts_dynasty_before(spec, state):
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_configured_state_test({"SEAT_INACTIVITY_SCORE_CAP": 0})
+def test_quorum_at_exactly_two_thirds(spec, state):
+    """
+    Votes holding exactly two thirds of the seat weight are a quorum, and one
+    seat fewer is not.
+    """
+    epoch = spec.get_current_epoch(state)
+    seats = [spec.ValidatorIndex(index) for index in range(60)]
+    for dynasty in range(spec.DYNASTY_SEATS_LENGTH):
+        state.dynasty_seats[dynasty] = spec.Seats(data=seats)
+    set_participation(spec, state, epoch, set(range(40)))
+    assert spec.has_seat_quorum(state, epoch)
+    set_participation(spec, state, epoch, set(range(39)))
+    assert not spec.has_seat_quorum(state, epoch)
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
 def test_no_quorum_without_seat_weight(spec, state):
     """
@@ -331,3 +351,87 @@ def test_two_seat_lists_cover_two_epochs_back(spec, state):
             expected = second_seats if epoch >= second_start else first_seats
             assert list(spec.get_seats(state, spec.Epoch(epoch))) == expected
         next_epoch(spec, state)
+
+
+def advance_to_first_dynasty(spec, state):
+    """
+    Advance to the start of the first epoch of dynasty 1, recording a copy of
+    the state at the start of the epoch before. Return the start epoch and that
+    copy.
+    """
+    next_epoch(spec, state)
+    start_epoch = state.dynasty_start_epoch
+    previous_state = None
+    while spec.get_current_epoch(state) < start_epoch:
+        if spec.get_current_epoch(state) == start_epoch - 1:
+            previous_state = state.copy()
+        next_epoch(spec, state)
+    assert previous_state is not None
+    return start_epoch, previous_state
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_builder_payment_quorum_in_previous_epoch_seats(spec, state):
+    """
+    In the first epoch of a dynasty, the builder payment quorum, which the
+    epoch transition applies to the epoch before, is measured in that epoch's
+    seat weight, not in the new dynasty's: here the validator that left has
+    seats discounted by its inactivity score.
+    """
+    leaver = seat_leaver(spec, state)
+    start_epoch, _ = advance_to_first_dynasty(spec, state)
+    state.inactivity_scores[leaver] = spec.config.SEAT_INACTIVITY_SCORE_CAP // 2
+
+    def quorum(epoch):
+        weights = independent_weights(spec, state, spec.get_seats(state, epoch), epoch)
+        per_slot = max(1, sum(weights)) // int(spec.SLOTS_PER_EPOCH)
+        threshold = per_slot * int(spec.BUILDER_PAYMENT_THRESHOLD_NUMERATOR)
+        return max(1, threshold // int(spec.BUILDER_PAYMENT_THRESHOLD_DENOMINATOR))
+
+    assert quorum(start_epoch - 1) != quorum(start_epoch)
+    assert spec.get_builder_payment_quorum_threshold(state) == quorum(start_epoch - 1)
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_fast_confirmation_span_weight_across_switch(spec, state):
+    """
+    The committee weight of the whole first epoch of a dynasty, measured in a
+    balance source from the epoch before, is the old seat weight of the new
+    dynasty's holders. The validator that left weighs nothing there, so the
+    span weighs less than the balance source's total, though it covers a whole
+    epoch.
+    """
+    leaver = seat_leaver(spec, state)
+    store = get_genesis_forkchoice_store(spec, state)
+    start_epoch, balance_source = advance_to_first_dynasty(spec, state)
+    old_epoch = start_epoch - 1
+    assert spec.get_current_epoch(balance_source) == old_epoch
+
+    # A block in the new dynasty's first epoch makes the head state hold its
+    # committees
+    start_slot = spec.compute_start_slot_at_epoch(start_epoch)
+    block = build_empty_block(spec, state, slot=start_slot + 1)
+    signed_block = state_transition_and_sign_block(spec, state, block)
+    spec.on_tick(store, spec.compute_time_at_slot_ms(store.genesis_time_ms, start_slot + 1))
+    spec.on_block(store, signed_block)
+
+    members = set()
+    for slot in range(start_slot, start_slot + spec.SLOTS_PER_EPOCH):
+        for index in range(spec.get_committee_count_per_slot(state, start_epoch)):
+            members |= set(spec.get_beacon_committee(state, slot, spec.CommitteeIndex(index)))
+    assert leaver not in members
+    weights = independent_weights(
+        spec, balance_source, spec.get_seats(balance_source, old_epoch), old_epoch
+    )
+    assert weights[leaver] > 0
+
+    weight = spec.compute_committee_weight_between_slots(
+        store, balance_source, start_slot, spec.Slot(start_slot + spec.SLOTS_PER_EPOCH - 1)
+    )
+
+    assert int(weight) == sum(weights[index] for index in members)
+    assert int(weight) < sum(weights)

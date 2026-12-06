@@ -3,6 +3,7 @@ from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
 from eth_consensus_specs.test.helpers.seats import (
     get_unseated_indices,
+    seat_leaver,
     seated_participants_for_share,
     set_participation,
 )
@@ -139,6 +140,40 @@ def test_partial_participation_pays_unseated_the_average(spec, state):
                 == state.validators[index].effective_balance
             ):
                 assert actual[index] > actual[other]
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_first_epoch_of_dynasty_pays_previous_epoch_in_old_seats(spec, state):
+    """
+    At the end of the first epoch of a dynasty, the epoch before is paid in
+    the seats of the dynasty before: a validator that has since left its seats
+    and missed its vote is penalized as a seat holder, not paid as a validator
+    without a seat, and an entrant is paid as a validator without a seat.
+    """
+    leaver = seat_leaver(spec, state)
+    next_epoch(spec, state)
+    start_epoch = state.dynasty_start_epoch
+    while spec.get_current_epoch(state) < start_epoch:
+        next_epoch(spec, state)
+    previous_epoch = spec.get_previous_epoch(state)
+    # Outside a leak, so that seat holders' flag rewards are paid
+    state.finalized_checkpoint = spec.Checkpoint(
+        epoch=previous_epoch - 1, root=state.finalized_checkpoint.root
+    )
+    assert not spec.is_in_inactivity_leak(state)
+    old_signers = set(spec.get_signer_indices(state, previous_epoch))
+    new_signers = set(spec.get_signer_indices(state, start_epoch))
+    assert leaver in old_signers - new_signers
+    entrants = new_signers - old_signers
+    assert len(entrants) > 0
+
+    actual = yield from check_deltas(spec, state, old_signers - {leaver})
+
+    assert actual[leaver] < 0
+    for index in entrants:
+        assert actual[index] > 0
 
 
 @with_phases([PQ])

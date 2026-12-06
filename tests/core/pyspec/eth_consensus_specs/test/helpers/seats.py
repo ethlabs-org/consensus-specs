@@ -38,6 +38,21 @@ def get_seats_per_step(spec, state):
     return max(1, len(state.dynasty_seats[0]) // spec.config.SEAT_ROTATION_QUOTIENT)
 
 
+def seat_leaver(spec, state):
+    """
+    Give the seats that the first rotation replaces, in both stored seat lists,
+    to a validator without a seat, so that it holds seats only until the first
+    dynasty switch. Return it.
+    """
+    seats = get_dynasty_seats(spec, state, 0)
+    leaver = next(index for index in range(len(state.validators)) if index not in seats)
+    step = get_seats_per_step(spec, state)
+    seats[:step] = [leaver] * step
+    for dynasty in range(spec.DYNASTY_SEATS_LENGTH):
+        state.dynasty_seats[dynasty] = spec.Seats(data=seats)
+    return leaver
+
+
 def get_unseated_indices(spec, state, epoch):
     signers = set(spec.get_signer_indices(state, epoch))
     return [
