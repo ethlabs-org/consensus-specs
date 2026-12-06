@@ -95,6 +95,7 @@
     - [New `get_seat_counts`](#new-get_seat_counts)
     - [New `get_seat_weights`](#new-get_seat_weights)
     - [New `get_total_seat_weight`](#new-get_total_seat_weight)
+    - [Modified `get_unslashed_participating_indices`](#modified-get_unslashed_participating_indices)
     - [New `get_participating_seat_weight`](#new-get_participating_seat_weight)
     - [Modified `get_builder_payment_quorum_threshold`](#modified-get_builder_payment_quorum_threshold)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
@@ -114,11 +115,8 @@
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Justification and finalization](#justification-and-finalization)
       - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
-    - [Inactivity scores](#inactivity-scores)
-      - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
     - [Rewards and penalties](#rewards-and-penalties)
       - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
-      - [Modified `get_inactivity_penalty_deltas`](#modified-get_inactivity_penalty_deltas)
     - [Slashings](#slashings)
       - [Modified `process_slashings`](#modified-process_slashings)
     - [Dynasties](#dynasties)
@@ -1682,6 +1680,43 @@ def get_total_seat_weight(state: BeaconState, epoch: Epoch) -> Uint64:
     return max(Uint64(1), Uint64(sum(get_seat_weights(state, epoch))))
 ```
 
+#### Modified `get_unslashed_participating_indices`
+
+*[Modified in PQ]*
+
+*Note*: A validator without a seat at `epoch` has no attestation duty, so it
+counts as having every flag. It holds no seat weight, so justification and the
+flag rewards' participation share are unchanged, while the inherited inactivity
+updates and penalties treat it as a validator that met its duty: its score
+falls, and it pays no inactivity penalty.
+
+```python
+def get_unslashed_participating_indices(
+    state: BeaconState, flag_index: int, epoch: Epoch
+) -> set[ValidatorIndex]:
+    """
+    Return the set of validator indices that are both active and unslashed for
+    the given ``flag_index`` and ``epoch``, counting those without a seat as
+    having the flag.
+    """
+    assert epoch in (get_previous_epoch(state), get_current_epoch(state))
+    if epoch == get_current_epoch(state):
+        epoch_participation = state.current_epoch_participation
+    else:
+        epoch_participation = state.previous_epoch_participation
+    active_validator_indices = get_active_validator_indices(state, epoch)
+    # [New in PQ]
+    signer_indices = get_signer_indices(state, epoch)
+    participating_indices = [
+        index
+        for index in active_validator_indices
+        if has_flag(epoch_participation[index], flag_index)
+        # [New in PQ]
+        or index not in signer_indices
+    ]
+    return set(filter(lambda index: not state.validators[index].slashed, participating_indices))
+```
+
 #### New `get_participating_seat_weight`
 
 *[New in PQ]*
@@ -2062,43 +2097,6 @@ def process_justification_and_finalization(state: BeaconState) -> None:
     )
 ```
 
-#### Inactivity scores
-
-##### Modified `process_inactivity_updates`
-
-*[Modified in PQ]*
-
-*Note*: A validator without a seat in the previous epoch had no attestation
-duty, so its score neither grows nor falls for participation, unless it is
-slashed, which counts as missing its duty as before. Every score still recovers
-outside a leak.
-
-```python
-def process_inactivity_updates(state: BeaconState) -> None:
-    # Skip the genesis epoch as score updates are based on the previous epoch participation
-    if get_current_epoch(state) == GENESIS_EPOCH:
-        return
-
-    previous_epoch = get_previous_epoch(state)
-    # [New in PQ]
-    signer_indices = get_signer_indices(state, previous_epoch)
-    for index in get_eligible_validator_indices(state):
-        # [Modified in PQ]
-        if index in signer_indices or state.validators[index].slashed:
-            # Increase the inactivity score of inactive validators
-            if index in get_unslashed_participating_indices(
-                state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
-            ):
-                state.inactivity_scores[index] = saturating_sub(state.inactivity_scores[index], 1)
-            else:
-                state.inactivity_scores[index] += INACTIVITY_SCORE_BIAS
-        # Decrease the inactivity score of all eligible validators during a leak-free epoch
-        if not is_in_inactivity_leak(state):
-            state.inactivity_scores[index] = saturating_sub(
-                state.inactivity_scores[index], INACTIVITY_SCORE_RECOVERY_RATE
-            )
-```
-
 #### Rewards and penalties
 
 ##### Modified `get_flag_index_deltas`
@@ -2186,36 +2184,6 @@ def get_flag_index_deltas(
             if flag_index != TIMELY_HEAD_FLAG_INDEX:
                 seat_penalty = seat_base_reward * weight // WEIGHT_DENOMINATOR
             penalties[index] += seat_reward + seat_penalty
-    return rewards, penalties
-```
-
-##### Modified `get_inactivity_penalty_deltas`
-
-*[Modified in PQ]*
-
-```python
-def get_inactivity_penalty_deltas(state: BeaconState) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
-    """
-    Return the inactivity penalty deltas by considering timely target participation flags and inactivity scores.
-    """
-    rewards = [Gwei(0)] * len(state.validators)
-    penalties = [Gwei(0)] * len(state.validators)
-    previous_epoch = get_previous_epoch(state)
-    matching_target_indices = get_unslashed_participating_indices(
-        state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
-    )
-    # [New in PQ]
-    signer_indices = get_signer_indices(state, previous_epoch)
-    for index in get_eligible_validator_indices(state):
-        # [Modified in PQ]
-        if (
-            index in signer_indices or state.validators[index].slashed
-        ) and index not in matching_target_indices:
-            penalty_numerator = (
-                state.validators[index].effective_balance * state.inactivity_scores[index]
-            )
-            penalty_denominator = INACTIVITY_SCORE_BIAS * INACTIVITY_PENALTY_QUOTIENT_BELLATRIX
-            penalties[index] += penalty_numerator // penalty_denominator
     return rewards, penalties
 ```
 
