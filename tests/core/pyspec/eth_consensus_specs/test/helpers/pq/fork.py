@@ -42,11 +42,11 @@ def skip_new_validator_exited(spec):
 def skip_no_activations(spec):
     """
     Skip a test inherited from an earlier fork that expects validators to be
-    activated after the PQ fork. None is: a validator that is not yet active
-    stays in the inactive set.
+    activated after the PQ fork. Only validators in the inactive set that asked
+    for a place are, into places that exits free.
     """
     if is_post_pq(spec):
-        dump_skipping_message("pq: no validator is activated after the fork")
+        dump_skipping_message("pq: only inactive validators that asked fill free places")
 
 
 def get_registration_pq_data(xmss_pubkey, vrf_root):
@@ -177,6 +177,8 @@ def run_fork_test(post_spec, pre_state):
             assert post_validator.activation_epoch == far
             assert post_validator.exit_epoch == far
             assert post_validator.withdrawable_epoch == far
+            # It has not asked for a place in the active set yet
+            assert post_validator.activation_eligibility_epoch == fork_epoch
         else:
             assert post_validator.activation_epoch == pre_validator.activation_epoch
         if index in registered:
