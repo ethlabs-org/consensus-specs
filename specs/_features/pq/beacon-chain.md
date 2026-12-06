@@ -99,6 +99,8 @@
     - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
     - [Modified `get_committee_count_per_slot`](#modified-get_committee_count_per_slot)
     - [New `get_parked_validator_indices`](#new-get_parked_validator_indices)
+    - [New `get_total_parked_balance`](#new-get_total_parked_balance)
+    - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
     - [New `get_seat_lists`](#new-get_seat_lists)
     - [New `get_signer_indices`](#new-get_signer_indices)
     - [New `get_seat_counts`](#new-get_seat_counts)
@@ -227,8 +229,11 @@ A validator the fork exited that has an execution withdrawal address is parked
 until it rejoins, leaves or becomes withdrawable. A parked validator has no
 duties and is not active, but it is paid the share
 `PARKED_REWARD_WEIGHT / WEIGHT_DENOMINATOR` of what an active validator without
-a seat earns, so being active always pays more. Its effective balance stays at
-its value from the fork, so top-ups do not raise its pay, and its withdrawal
+a seat earns, so being active always pays more. Base rewards are computed over
+the effective balance of active and parked validators together, so issuance
+follows today's curve over all of that stake, and parking changes no active
+validator's rate. Its effective balance stays at its value from the fork, so
+top-ups raise neither its pay nor the stake the curve counts, and its withdrawal
 address can make it withdrawable sooner with a full exit request.
 
 Execution layer requests keep their formats. A request's 48-byte public key
@@ -796,9 +801,10 @@ discount off.
 
 *Note*: `PARKED_REWARD_WEIGHT` must be less than `WEIGHT_DENOMINATOR`, so a
 parked validator earns less than an active validator without a seat whenever the
-latter earns anything. At 32, total issuance stays within a few percent of the
-curve it would follow with every validator active, for active shares from about
-one half to all.
+latter earns anything. Since base rewards count parked stake, total issuance is
+at most the curve over all of it for any such value. At 32 a parked validator
+earns about 40% of what an active one does per ETH, which leaves most of the
+income as the reason to register.
 
 ## Containers
 
@@ -1864,6 +1870,46 @@ def get_parked_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[V
         for index, validator in enumerate(state.validators)
         if is_parked_validator(validator, epoch)
     ]
+```
+
+#### New `get_total_parked_balance`
+
+*[New in PQ]*
+
+*Note*: Parked validators' effective balances do not change, so this total
+changes only when one rejoins, leaves or becomes withdrawable. Clients can keep
+it rather than recompute it.
+
+```python
+def get_total_parked_balance(state: BeaconState) -> Gwei:
+    """
+    Return the combined effective balance of the parked validators at the
+    current epoch.
+    """
+    return Gwei(
+        sum(
+            state.validators[index].effective_balance
+            for index in get_parked_validator_indices(state, get_current_epoch(state))
+        )
+    )
+```
+
+#### Modified `get_base_reward_per_increment`
+
+*[Modified in PQ]*
+
+*Note*: The base reward follows today's curve over the stake of active and
+parked validators together. Parking a validator therefore leaves every other
+validator's base reward unchanged.
+
+```python
+def get_base_reward_per_increment(state: BeaconState) -> Gwei:
+    return Gwei(
+        EFFECTIVE_BALANCE_INCREMENT
+        * BASE_REWARD_FACTOR
+        # [Modified in PQ]
+        // integer_squareroot(get_total_active_balance(state) + get_total_parked_balance(state))
+    )
 ```
 
 #### New `get_seat_lists`

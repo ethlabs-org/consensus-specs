@@ -71,6 +71,18 @@ def process_rewards(spec, state, participants):
     return deltas, participating, total
 
 
+def assert_parked_share(spec, parked_delta, unseated_delta):
+    """
+    A parked validator earns ``PARKED_REWARD_WEIGHT / WEIGHT_DENOMINATOR`` of
+    each of the three flag credits of an active validator without a seat of
+    the same balance, rounded down per flag.
+    """
+    weight = int(spec.config.PARKED_REWARD_WEIGHT)
+    denominator = int(spec.WEIGHT_DENOMINATOR)
+    assert denominator * parked_delta <= weight * unseated_delta
+    assert weight * unseated_delta - denominator * parked_delta < 3 * denominator
+
+
 def check_parked_pay(spec, state, numerator, denominator):
     parked = park_unseated(spec, state, 2)
     next_epoch(spec, state)
@@ -522,10 +534,8 @@ def test_parked_paid_for_last_parked_epoch(spec, state):
 
     deltas, _, _ = process_rewards(spec, state, participants)
 
-    # Half of each of the three flag credits of an active validator without a
-    # seat, rounded down
     assert deltas[index] > 0
-    assert 0 <= deltas[unseated_active[0]] - 2 * deltas[index] <= 3
+    assert_parked_share(spec, deltas[index], deltas[unseated_active[0]])
     yield "post", state
 
 
@@ -643,10 +653,9 @@ def test_parked_paid_half_with_dual_quorum(spec, state):
 
     deltas, _, _ = process_rewards(spec, state, participants)
 
-    # Half of each of the three flag credits, rounded down
     for index in parked:
-        assert 0 <= deltas[unseated_active[0]] - 2 * deltas[index] <= 3
         assert deltas[index] > 0
+        assert_parked_share(spec, deltas[index], deltas[unseated_active[0]])
     yield "post", state
 
 
@@ -687,4 +696,52 @@ def test_validator_created_after_fork_never_parked(spec, state):
     pre = state.copy()
     spec.process_validator_pq_registration_request(state, prepare_request(spec, pubkeys[fresh - 1]))
     assert state == pre
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_base_reward_counts_parked_stake(spec, state):
+    """
+    Base rewards follow the curve over active and parked stake together, so
+    parking validators leaves every other validator's base reward unchanged.
+    """
+    advance_past_fork_lookahead(spec, state)
+    before = int(spec.get_base_reward_per_increment(state))
+    active_index = get_unseated_indices(spec, state, spec.get_current_epoch(state))[-1]
+    base_reward = int(spec.get_base_reward(state, active_index))
+    parked = get_unseated_indices(spec, state, spec.get_current_epoch(state))[:4]
+    for index in parked:
+        exit_as_unregistered(spec, state, index)
+    parked_balance = sum(int(state.validators[index].effective_balance) for index in parked)
+    active_balance = int(spec.get_total_active_balance(state))
+
+    assert int(spec.get_total_parked_balance(state)) == parked_balance
+    assert int(spec.get_base_reward_per_increment(state)) == (
+        int(spec.EFFECTIVE_BALANCE_INCREMENT)
+        * int(spec.BASE_REWARD_FACTOR)
+        // int(spec.integer_squareroot(active_balance + parked_balance))
+    )
+    assert int(spec.get_base_reward_per_increment(state)) == before
+    assert int(spec.get_base_reward(state, active_index)) == base_reward
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_base_reward_drops_parked_stake_after_exit(spec, state):
+    # A parked validator that leaves no longer counts towards the curve
+    (index,) = park_unseated(spec, state)
+    parked_balance = int(spec.get_total_parked_balance(state))
+    request = spec.WithdrawalRequest(
+        source_address=ADDRESS,
+        validator_pubkey=pubkeys[index],
+        amount=spec.FULL_EXIT_REQUEST_AMOUNT,
+    )
+
+    spec.process_withdrawal_request(state, request)
+
+    assert int(spec.get_total_parked_balance(state)) == (
+        parked_balance - int(state.validators[index].effective_balance)
+    )
     yield "post", state
