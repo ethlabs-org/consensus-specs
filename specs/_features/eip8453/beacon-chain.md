@@ -1119,7 +1119,7 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
             state,
             indices,
             seed,
-            size=PTC_SIZE,
+            size=PTC_SIZE_PQ,
             shuffle_indices=True,
         )
     )
