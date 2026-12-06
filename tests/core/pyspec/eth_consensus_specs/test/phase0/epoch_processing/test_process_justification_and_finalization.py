@@ -9,6 +9,7 @@ from eth_consensus_specs.test.helpers.registry import get_validators
 from eth_consensus_specs.test.helpers.seats import FFG_IN_BALANCE, skip_with_seats
 from eth_consensus_specs.test.helpers.state import next_epoch_via_block, next_slot, transition_to
 from eth_consensus_specs.test.helpers.voluntary_exits import get_unslashed_exited_validators
+from eth_consensus_specs.test.helpers.withdrawals import get_withdrawability_delay
 
 
 def run_process_just_and_fin(spec, state):
@@ -349,7 +350,7 @@ def test_balance_threshold_with_exited_validators(spec, state):
         validator.exit_epoch = epoch
         validator.withdrawable_epoch = epoch + 1
         validator.withdrawable_epoch = (
-            validator.exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+            validator.exit_epoch + get_withdrawability_delay(spec)
         )
 
     exited_validators = get_unslashed_exited_validators(spec, state)

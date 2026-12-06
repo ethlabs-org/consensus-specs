@@ -15,6 +15,10 @@ SLASHINGS_IN_BALANCE = (
 )
 PAYMENT_IN_BALANCE = "expects builder payment weight in effective balance, but it is seat weight"
 FCR_IN_BALANCE = "measures fast confirmation weights in balances, but they are seat weights"
+WSP_IN_SEATS = (
+    "expects the weak subjectivity period from churn in stake, "
+    "but with seats it is the withdrawability delay"
+)
 NEW_VALIDATORS_EXITED = (
     "expects a deposit for a new public key to create an active validator, "
     "but every validator created after the fork is exited at once"
