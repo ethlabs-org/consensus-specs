@@ -495,13 +495,14 @@ class AggregationCommitteeWindow(Vector[AggregationCommittees]):
 
 | Name                   | Value                               |
 | ---------------------- | ----------------------------------- |
-| `MAX_STARK_PROOF_SIZE` | `Uint64(2048 * 2404)` (= 4,923,392) |
+| `MAX_STARK_PROOF_SIZE` | `Uint64(1024 * 2404)` (= 2,461,696) |
 
 *Note*: A proof is a concatenation of signatures, so `MAX_STARK_PROOF_SIZE`
 bounds the signatures in a proof at
-`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE`, 2,048. A block can then carry
-every attestation of a slot of a full active set,
-`MAX_ACTIVE_VALIDATORS // SLOTS_PER_EPOCH` on mainnet.
+`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE`, 1,024. That is two slots of a
+full active set, `2 * MAX_ACTIVE_VALIDATORS // SLOTS_PER_EPOCH` on mainnet, so a
+block after a missed slot carries both slots' attestations. A block with a full
+proof and a full attester slashing stays under `MAX_PAYLOAD_SIZE`.
 
 ### Max operations per block
 

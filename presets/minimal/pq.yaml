@@ -7,8 +7,8 @@ MAX_COMMITTEES_PER_SLOT_PQ: 4
 
 # XMSS
 # ---------------------------------------------------------------
-# 2048 * 2404 (= 4,923,392), 2,048 signatures
-MAX_STARK_PROOF_SIZE: 4923392
+# 1024 * 2404 (= 2,461,696), 1,024 signatures
+MAX_STARK_PROOF_SIZE: 2461696
 
 # Max operations per block
 # ---------------------------------------------------------------
@@ -30,9 +30,9 @@ MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD: 16
 
 # Type-specific SSZ bounds
 # ---------------------------------------------------------------
-# [customized] 4,926,974 bytes, ~4.7 MiB
-MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ: 4926974
-# [customized] 9,978,136 bytes, ~9.5 MiB
-MAX_ATTESTER_SLASHING_SIZE_PQ: 9978136
+# [customized] 2,465,278 bytes, ~2.4 MiB
+MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ: 2465278
+# [customized] 5,054,744 bytes, ~4.8 MiB
+MAX_ATTESTER_SLASHING_SIZE_PQ: 5054744
 # 199,240 bytes, ~195 KiB
 MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_PQ: 199240

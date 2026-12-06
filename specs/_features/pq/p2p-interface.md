@@ -68,11 +68,11 @@ These constants supersede the
 [Gloas type-specific SSZ bounds](../../gloas/p2p-interface.md#type-specific-ssz-bounds),
 which were sized for BLS signatures.
 
-| Name                                       | Value                           |
-| ------------------------------------------ | ------------------------------- |
-| `MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ`   | `Uint64(4930047)` (= ~4.7 MiB)  |
-| `MAX_ATTESTER_SLASHING_SIZE_PQ`            | `Uint64(10371352)` (= ~9.9 MiB) |
-| `MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_PQ` | `Uint64(199240)` (= ~195 KiB)   |
+| Name                                       | Value                          |
+| ------------------------------------------ | ------------------------------ |
+| `MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ`   | `Uint64(2468351)` (= ~2.4 MiB) |
+| `MAX_ATTESTER_SLASHING_SIZE_PQ`            | `Uint64(5447960)` (= ~5.2 MiB) |
+| `MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_PQ` | `Uint64(199240)` (= ~195 KiB)  |
 
 ## Containers
 
