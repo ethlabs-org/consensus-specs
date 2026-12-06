@@ -380,7 +380,8 @@ bit for each attester in the order of its committee, as an on chain aggregate
 was built from network aggregates before. It passes the single attestations that
 are valid for inclusion in the block, in order of priority, to
 `compute_block_attestations`, which keeps the first single attestation of each
-attester for each data and stops at the per-block limits.
+attester for each data, skips one whose attester is not in its committee in the
+block's pre-state, and stops at the per-block limits.
 
 ```python
 def compute_block_attestations(
@@ -398,7 +399,17 @@ def compute_block_attestations(
     for single_attestation in single_attestations:
         if signature_count == max_signatures:
             break
-        data_root = hash_tree_root(single_attestation.data)
+        data = single_attestation.data
+        committee_index = single_attestation.committee_index
+        # Skip an attester that is not in its committee in ``state``, as when
+        # its attestation was checked against another branch's shuffling
+        if committee_index >= get_committee_count_per_slot(state, compute_epoch_at_slot(data.slot)):
+            continue
+        if single_attestation.attester_index not in get_beacon_committee(
+            state, data.slot, committee_index
+        ):
+            continue
+        data_root = hash_tree_root(data)
         if data_root not in groups:
             if len(groups) == MAX_ATTESTATIONS_PQ:
                 continue
@@ -420,9 +431,8 @@ def compute_block_attestations(
             committee_signatures = []
             for validator_index in committee:
                 single = group.get(validator_index)
-                included = single is not None and single.committee_index == committee_index
-                aggregation_bits.append(included)
-                if included:
+                aggregation_bits.append(single is not None)
+                if single is not None:
                     committee_signatures.append(single.signature)
             signatures.append(committee_signatures)
         attestation = Attestation(
@@ -453,8 +463,9 @@ proposer orders the single attestations by the reward they bring:
    epoch with the flags the attestation would earn come first. Others earn
    nothing, and the proposer leaves them out.
 2. Among those, the previous slot's come first, since only they earn the head
-   flag, then those still timely for the source flag, then the rest, oldest
-   first, since they leave the range of includable slots first.
+   flag, then those still timely for the source flag, then the rest, those with
+   a target in the previous epoch first, since they all leave the includable
+   range at the next epoch boundary.
 3. Within a slot, data with more attesters comes first, so the attestation limit
    leaves out the fewest signatures.
 

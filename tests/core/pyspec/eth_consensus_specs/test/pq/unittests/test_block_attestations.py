@@ -35,6 +35,15 @@ def bits(bitlist):
     return [bool(bit) for bit in bitlist]
 
 
+def seat_every_validator(spec, state):
+    """
+    Give every validator one seat, so that a slot has two committees.
+    """
+    seats = spec.Seats(data=range(len(state.validators)))
+    for dynasty in range(spec.DYNASTY_SEATS_LENGTH):
+        state.dynasty_seats[dynasty] = seats
+
+
 def get_single_attestations(spec, state, data, committee_index):
     """
     The ``SingleAttestation`` of each member of a committee for ``data``, in
@@ -59,31 +68,32 @@ def get_single_attestations(spec, state, data, committee_index):
 def test_block_attestations_from_single_attestations(spec, state):
     """
     Single attestations received out of order, from two committees, with two
-    head votes and a repeat, make one attestation per data, in the order each
-    data was first seen, whose bits follow committee order. Its proof is valid
-    in a block, which credits every attester.
+    votes that differ only in their index and a later repeat with another
+    signature, make one attestation per data, in the order each data was first
+    seen, whose bits follow committee order and whose proof holds the first
+    signature of each attester. The proof is valid in a block, which credits
+    every attester.
     """
-    # Seat every validator once, so that a slot has two committees
-    seats = spec.Seats(data=range(len(state.validators)))
-    for dynasty in range(spec.DYNASTY_SEATS_LENGTH):
-        state.dynasty_seats[dynasty] = seats
+    seat_every_validator(spec, state)
     next_slot(spec, state)
     slot = state.slot
     assert spec.get_committee_count_per_slot(state, spec.get_current_epoch(state)) >= 2
     head = build_attestation_data(spec, state, slot, 0)
-    other_head = head.copy()
-    other_head.beacon_block_root = spec.Root(b"\x01" * 32)
+    other_index = head.copy()
+    other_index.index = 1
     committee_0 = get_single_attestations(spec, state, head, spec.CommitteeIndex(0))
     committee_1 = get_single_attestations(spec, state, head, spec.CommitteeIndex(1))
-    other = get_single_attestations(spec, state, other_head, spec.CommitteeIndex(1))[:1]
-    # The later committee first, then the other head, then the earlier
-    # committee in reverse, then a repeat
-    singles = committee_1[1:] + other + committee_0[::-1] + committee_1[1:2]
+    other = get_single_attestations(spec, state, other_index, spec.CommitteeIndex(1))[:1]
+    repeat = committee_1[1].copy()
+    repeat.signature = committee_1[2].signature
+    # The later committee first, then the other vote, then the earlier
+    # committee in reverse, then a repeat that would not verify
+    singles = committee_1[1:] + other + committee_0[::-1] + [repeat]
 
     block = build_empty_block_for_next_slot(spec, state)
     attestations, proof = spec.compute_block_attestations(state, singles)
 
-    assert [attestation.data for attestation in attestations] == [head, other_head]
+    assert [attestation.data for attestation in attestations] == [head, other_index]
     first, second = attestations
     assert spec.get_committee_indices(first.committee_bits) == [0, 1]
     assert bits(first.aggregation_bits) == [True] * len(committee_0) + [False] + [True] * (
@@ -96,23 +106,22 @@ def test_block_attestations_from_single_attestations(spec, state):
 
     block.body.attestations = spec.Attestations(data=attestations)
     block.body.proof = proof
-    yield "pre", state
-    signed_block = state_transition_and_sign_block(spec, state, block)
-    yield "blocks", [signed_block]
-    yield "post", state
+    state_transition_and_sign_block(spec, state, block)
 
     for single in committee_0 + committee_1[1:] + other:
         assert state.current_epoch_participation[single.attester_index] != 0
 
 
 @with_phases([PQ])
-@with_presets([MINIMAL], reason="needs two committees per slot")
+@with_presets([MINIMAL], reason="needs committees of at least four")
 @spec_state_test
 def test_block_attestations_stop_at_limits(spec, state):
     """
     Single attestations beyond the signature limit are left out, as are those
     whose data would need an attestation beyond the attestation limit, while
-    later ones with data already included still fit.
+    later ones with data already included still fit. A repeat takes no room,
+    reaching the signature limit leaves no empty attestation, and no single
+    attestations make no attestations.
     """
     next_slot(spec, state)
     slot = state.slot
@@ -125,10 +134,48 @@ def test_block_attestations_stop_at_limits(spec, state):
 
     with limits(spec, max_signatures=3, max_attestations=1):
         attestations, proof = spec.compute_block_attestations(
-            state, committee[:1] + other[:1] + committee[1:]
+            state, committee[:1] + other[:1] + committee[:1] + committee[1:]
         )
-
     assert len(attestations) == 1
     assert attestations[0].data == head
     assert bits(attestations[0].aggregation_bits) == [True] * 3 + [False] * (len(committee) - 3)
     assert len(proof) == 3 * spec.XMSS_SIGNATURE_SIZE
+
+    with limits(spec, max_signatures=2, max_attestations=2):
+        attestations, proof = spec.compute_block_attestations(state, committee[:2] + other[:1])
+    assert [attestation.data for attestation in attestations] == [head]
+    assert len(proof) == 2 * spec.XMSS_SIGNATURE_SIZE
+
+    assert spec.compute_block_attestations(state, []) == ([], spec.AttestationProof())
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason="needs two committees per slot")
+@spec_state_test
+def test_block_attestations_skip_attester_outside_committee(spec, state):
+    """
+    A single attestation whose attester is not in its committee, or whose
+    committee index is out of range, is skipped: it takes no room and does not
+    keep out the attester's valid single attestation that follows.
+    """
+    seat_every_validator(spec, state)
+    next_slot(spec, state)
+    slot = state.slot
+    committees_per_slot = spec.get_committee_count_per_slot(state, spec.get_current_epoch(state))
+    assert committees_per_slot >= 2
+    head = build_attestation_data(spec, state, slot, 0)
+    committee = get_single_attestations(spec, state, head, spec.CommitteeIndex(0))
+    wrong_committee = committee[0].copy()
+    wrong_committee.committee_index = spec.CommitteeIndex(1)
+    out_of_range = committee[0].copy()
+    out_of_range.committee_index = spec.CommitteeIndex(committees_per_slot)
+
+    with limits(spec, max_signatures=2, max_attestations=1):
+        attestations, proof = spec.compute_block_attestations(
+            state, [wrong_committee, out_of_range] + committee
+        )
+
+    assert len(attestations) == 1
+    assert spec.get_committee_indices(attestations[0].committee_bits) == [0]
+    assert bits(attestations[0].aggregation_bits) == [True] * 2 + [False] * (len(committee) - 2)
+    assert bytes(proof) == bytes(committee[0].signature) + bytes(committee[1].signature)
