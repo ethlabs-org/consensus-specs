@@ -299,3 +299,40 @@ def test_fork_next_epoch_with_block(spec, phases, state):
     register_xmss_pubkeys(spec, state)
     next_epoch_via_block(spec, state)
     yield from run_fork_test(phases[PQ], state)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_parks_unregistered_validators_with_execution_address(spec, phases, state):
+    epoch = spec.get_current_epoch(state)
+    eth1, compounding, bls, slashed, exiting, pending = range(6)
+    address = b"\x22" * 20
+    for index, prefix in (
+        (eth1, spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX),
+        (compounding, spec.COMPOUNDING_WITHDRAWAL_PREFIX),
+        (slashed, spec.COMPOUNDING_WITHDRAWAL_PREFIX),
+        (exiting, spec.COMPOUNDING_WITHDRAWAL_PREFIX),
+        (pending, spec.COMPOUNDING_WITHDRAWAL_PREFIX),
+    ):
+        state.validators[index].withdrawal_credentials = prefix + b"\x00" * 11 + address
+    state.validators[bls].withdrawal_credentials = spec.BLS_WITHDRAWAL_PREFIX + b"\x00" * 31
+    spec.slash_validator(state, slashed)
+    spec.initiate_validator_exit(state, exiting)
+    state.validators[pending].activation_epoch = epoch + 1
+    register_xmss_pubkeys(spec, state, range(6, len(state.validators)))
+
+    post_state = yield from run_fork_test(phases[PQ], state)
+
+    post_spec = phases[PQ]
+    for index in (eth1, compounding):
+        validator = post_state.validators[index]
+        assert validator.exit_epoch == epoch
+        assert validator.withdrawable_epoch == post_spec.FAR_FUTURE_EPOCH
+        assert post_spec.is_parked_validator(validator, epoch)
+        assert not post_spec.is_active_validator(validator, epoch)
+    for index in (bls, slashed, exiting, pending):
+        validator = post_state.validators[index]
+        assert validator.withdrawable_epoch != post_spec.FAR_FUTURE_EPOCH
+        assert not post_spec.is_parked_validator(validator, epoch + 1)

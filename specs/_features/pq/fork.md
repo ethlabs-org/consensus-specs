@@ -44,6 +44,13 @@ penalty before the sweep. A validator with `0x00` withdrawal credentials has no
 withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
+A validator that did not register but was active, unslashed and not exiting at
+the fork, and has an execution withdrawal address, is parked instead: it is
+exited at the fork without a withdrawable epoch, so it keeps its balance, and it
+is paid a share of an active validator's reward until its withdrawal address
+asks for a full exit, see
+[`is_parked_validator`](./beacon-chain.md#new-is_parked_validator).
+
 No validator is activated after the fork other than one that registered and was
 already funded for activation at the fork, see
 [`apply_pending_deposit`](./beacon-chain.md#modified-apply_pending_deposit). A
@@ -183,6 +190,14 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             exit_epoch = min(validator.exit_epoch, epoch)
             if validator.slashed:
                 withdrawable_epoch = validator.withdrawable_epoch
+            # [New in PQ]
+            # Parked: exited, but withdrawable only once it asks for a full exit
+            elif (
+                heze.is_active_validator(validator, epoch)
+                and validator.exit_epoch == FAR_FUTURE_EPOCH
+                and heze.has_execution_withdrawal_credential(validator)
+            ):
+                withdrawable_epoch = FAR_FUTURE_EPOCH
             else:
                 withdrawable_epoch = min(
                     validator.withdrawable_epoch,
