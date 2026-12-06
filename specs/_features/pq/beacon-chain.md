@@ -569,8 +569,8 @@ to apply.
 All count consumers MUST use the queried vote/duty epoch, including duty APIs
 and validation of older attestations. The same slot's shuffled validator range
 is partitioned into more or fewer committees; each validator still receives one
-attestation duty per epoch. Existing previous-epoch inclusion rules and proof
-merging apply across geometry boundaries. No new gossip topics, stagger rules or
+attestation duty per epoch. Existing previous-epoch inclusion rules and block
+proving apply across geometry boundaries. No new gossip topics, stagger rules or
 inclusion delays are introduced. Use a distinct agreed network/fork identity and
 never reuse a database under different rotation configuration.
 

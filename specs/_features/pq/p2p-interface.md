@@ -259,8 +259,9 @@ does not wait for the attestation signatures. Importing the block verifies its
 `proof`, at most `MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE` signatures. Every
 node receives every `SingleAttestation` on the global `beacon_attestation`
 topic, so a node MAY skip verifying a signature in the `proof` that equals one
-it has already verified there for the same attester and data, and MAY verify the
-others in parallel.
+it has already verified there for the same public key and signing root, and MAY
+verify the others in parallel. The attester index and data alone do not suffice,
+since branches can give one validator index different public keys.
 
 ```python
 def validate_beacon_block_gossip(
@@ -373,7 +374,9 @@ before PQ, without the subnet check.
 Each attester publishes at most one attestation per target epoch, so the topic
 carries about the members of one slot's committees per slot. Every node verifies
 each attestation once, with one XMSS verification. A block includes at most
-`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE` of them.
+`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE` of them. A node receives every
+vote, so the topic assumes the small set of attesters of the fast path until
+attestations are aggregated again.
 
 ```python
 def validate_beacon_attestation_gossip(
