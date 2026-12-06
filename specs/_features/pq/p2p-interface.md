@@ -13,6 +13,7 @@
   - [Modified `compute_fork_version`](#modified-compute_fork_version)
   - [Modified `verify_block_body_operation_limits`](#modified-verify_block_body_operation_limits)
   - [Modified `verify_execution_requests_limits`](#modified-verify_execution_requests_limits)
+  - [Modified `compute_min_epochs_for_block_requests`](#modified-compute_min_epochs_for_block_requests)
 - [MetaData](#metadata)
 - [The gossip domain: gossipsub](#the-gossip-domain-gossipsub)
   - [Topics and messages](#topics-and-messages)
@@ -209,6 +210,27 @@ def verify_execution_requests_limits(execution_requests: ExecutionRequests) -> N
     # [REJECT] The voluntary exit request count is within the limit
     if len(execution_requests.voluntary_exits) > MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD:
         raise GossipReject("too many voluntary exit requests")
+```
+
+### Modified `compute_min_epochs_for_block_requests`
+
+*[Modified in PQ]*
+
+*Note*: The weak subjectivity period is
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ`, see the
+[weak subjectivity guide](./weak-subjectivity.md), so nodes serve blocks for at
+least that long, and for the Gloas churn term on top so that the range is no
+shorter than before.
+
+```python
+def compute_min_epochs_for_block_requests() -> Epoch:
+    """
+    Return the minimum epoch range over which a node must serve blocks.
+    """
+    numerator = 3 * CHURN_LIMIT_QUOTIENT_GLOAS * CONSOLIDATION_CHURN_LIMIT_QUOTIENT
+    denominator = 2 * CONSOLIDATION_CHURN_LIMIT_QUOTIENT + 3 * CHURN_LIMIT_QUOTIENT_GLOAS
+    # [Modified in PQ]
+    return MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ + (numerator // denominator) // 2
 ```
 
 ## MetaData
