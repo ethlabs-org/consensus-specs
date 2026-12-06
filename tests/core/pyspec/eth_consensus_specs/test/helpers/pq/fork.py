@@ -122,7 +122,8 @@ def run_fork_test(post_spec, pre_state):
             # A validator the fork exits becomes withdrawable at the end of the
             # delay, one already exiting at least an epoch earlier
             delay_end = (
-                post_state.fork.epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+                post_state.fork.epoch
+                + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
             )
             if pre_validator.slashed:
                 assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch

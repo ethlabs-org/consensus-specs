@@ -39,9 +39,9 @@ root. No signature verifies against that key. The validator is exited at the
 fork and becomes withdrawable `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`
 epochs later, and the validator sweep then withdraws its balance. A validator
 that was already exiting becomes withdrawable at its own withdrawable epoch, but
-no later than one epoch before that. A slashed validator instead keeps
-its withdrawable epoch, so `process_slashings` still applies its slashing
-penalty before the sweep. A validator with `0x00` withdrawal credentials has no
+no later than one epoch before that. A slashed validator instead keeps its
+withdrawable epoch, so `process_slashings` still applies its slashing penalty
+before the sweep. A validator with `0x00` withdrawal credentials has no
 withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
