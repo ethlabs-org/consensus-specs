@@ -11,7 +11,7 @@ from eth_consensus_specs.test.helpers.deposits import (
 )
 from eth_consensus_specs.test.helpers.forks import is_post_gloas
 from eth_consensus_specs.test.helpers.registry import get_balances, get_validators
-from eth_consensus_specs.test.helpers.seats import EXITS_AS_SET, skip_with_seats
+from eth_consensus_specs.test.helpers.seats import get_unseated_index
 from eth_consensus_specs.test.helpers.state import next_epoch_via_block
 from eth_consensus_specs.test.helpers.withdrawals import (
     set_parent_block_full,
@@ -561,8 +561,10 @@ def test_apply_pending_deposit_effective_deposit_with_genesis_fork_version(spec,
 @with_electra_and_later
 @spec_state_test
 def test_apply_pending_deposit_success_top_up_to_withdrawn_validator(spec, state):
-    skip_with_seats(spec, EXITS_AS_SET)
-    validator_index = 0
+    # A seat holder's exit waits for rotation, so the validator holds no seat
+    validator_index = get_unseated_index(
+        spec, state, spec.get_active_validator_indices(state, spec.get_current_epoch(state))
+    )
 
     # Fully withdraw validator
     set_validator_fully_withdrawable(spec, state, validator_index)

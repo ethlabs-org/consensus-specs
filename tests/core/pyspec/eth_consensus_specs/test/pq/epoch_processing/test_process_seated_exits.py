@@ -266,6 +266,66 @@ def test_release_after_rotation(spec, state):
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
+def test_holder_keeping_a_seat_stays_postponed(spec, state):
+    """
+    A holder of two seats, only one of which the next dynasty replaces, still
+    holds a seat of the newest dynasty, so its exit stays postponed.
+    """
+    prepare(spec, state)
+    index = state.dynasty % spec.DYNASTY_SEATS_LENGTH
+    seats = list(state.dynasty_seats[index])
+    step = get_seats_per_step(spec, state)
+    first = state.dynasty * step % len(seats)
+    holder = next(
+        validator_index
+        for validator_index in spec.get_active_validator_indices(
+            state, spec.get_current_epoch(state)
+        )
+        if validator_index not in seats
+    )
+    replaced = {(first + offset) % len(seats) for offset in range(step)}
+    kept = next(position for position in range(len(seats)) if position not in replaced)
+    seats[first] = holder
+    seats[kept] = holder
+    state.dynasty_seats[index] = spec.Seats(data=seats)
+    spec.initiate_validator_exit(state, holder)
+    next_epoch(spec, state)
+    make_dynasty_ready(spec, state)
+
+    yield "pre", state
+    next_epoch(spec, state)
+    yield "post", state
+
+    assert holder in get_newest_seats(spec, state)
+    assert_held(spec, state, holder)
+    for _ in range(3):
+        next_epoch(spec, state)
+        assert_held(spec, state, holder)
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_exited_holder_not_revived(spec, state):
+    """
+    A seat holder whose exit epoch has already passed, which happens only when
+    the state is set up so, stays exited.
+    """
+    prepare(spec, state)
+    seated, _ = pick_seated_and_unseated(spec, state)
+    current_epoch = spec.get_current_epoch(state)
+    state.validators[seated].exit_epoch = current_epoch
+    state.validators[seated].withdrawable_epoch = spec.FAR_FUTURE_EPOCH
+
+    yield from run_epoch_processing_with(spec, state, "process_seated_exits")
+
+    assert state.validators[seated].exit_epoch == current_epoch
+    assert state.validators[seated].withdrawable_epoch == spec.FAR_FUTURE_EPOCH
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
 def test_slashed_holder_not_postponed(spec, state):
     """
     A slashed holder exits at the epoch its slashing set.

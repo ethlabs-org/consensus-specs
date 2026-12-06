@@ -34,6 +34,19 @@ def skip_with_seats(spec, reason):
         dump_skipping_message(f"seats: {reason}")
 
 
+def get_unseated_index(spec, state, indices):
+    """
+    Return the first of ``indices`` that holds no stored seat, or the first of
+    ``indices`` before seats exist.
+    """
+    if not hasattr(spec, "get_signer_indices"):
+        return indices[0]
+    seated = set()
+    for seats in state.dynasty_seats:
+        seated |= set(seats)
+    return next(index for index in indices if index not in seated)
+
+
 def get_dynasty_seats(spec, state, dynasty):
     return list(state.dynasty_seats[dynasty % spec.DYNASTY_SEATS_LENGTH])
 
