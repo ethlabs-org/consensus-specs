@@ -485,7 +485,7 @@ class AggregationCommitteeWindow(Vector[AggregationCommittees]):
 | `MAX_STARK_PROOF_SIZE` | `Uint64(640 * 2404)` (= 1,538,560) |
 
 *Note*: A proof is a concatenation of signatures, so `MAX_STARK_PROOF_SIZE`
-bounds the signatures in a block's proof at
+bounds the signatures in a proof at
 `MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE`, 640.
 
 ### Max operations per block

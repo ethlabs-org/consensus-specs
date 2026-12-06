@@ -103,7 +103,7 @@ def get_block_proof(spec, state, attestations):
             statements.append(statement)
             signatures.append(
                 [
-                    spec.xmss_sign(pubkey_to_privkey[pubkey], leaf_index, statement.message)
+                    spec.xmss_sign(pubkey_to_privkey.get(pubkey, 0), leaf_index, statement.message)
                     for pubkey in statement.pubkeys
                 ]
             )
