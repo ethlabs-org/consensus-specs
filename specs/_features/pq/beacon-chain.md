@@ -132,10 +132,12 @@
     - [Dynasties](#dynasties)
       - [New `is_dynasty_ready_to_advance`](#new-is_dynasty_ready_to_advance)
       - [New `process_dynasty_rotation`](#new-process_dynasty_rotation)
+      - [New `process_seated_exits`](#new-process_seated_exits)
     - [New `process_aggregation_committee_window`](#new-process_aggregation_committee_window)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
+    - [Modified `process_pending_consolidations`](#modified-process_pending_consolidations)
   - [Block processing](#block-processing)
     - [Modified `process_block`](#modified-process_block)
     - [Modified `process_randao`](#modified-process_randao)
@@ -1413,6 +1415,9 @@ def compute_seat_holders(
         index
         for index in get_active_validator_indices(state, start_epoch)
         if not state.validators[index].slashed
+        # Holders stay until their seats rotate out, so an exiting validator is
+        # not drawn into a new seat
+        and state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
     ]
     if len(candidates) == 0:
         return []
@@ -1593,15 +1598,16 @@ the two branches' votes differ in at most
 `max(1, SEAT_COUNT // SEAT_ROTATION_QUOTIENT)` positions. Two conflicting
 finalized checkpoints then make validators holding at least
 `1/3 - 1/SEAT_ROTATION_QUOTIENT` of the seats slashable (for `SEAT_COUNT` at
-least `SEAT_ROTATION_QUOTIENT`), less the seats whose holders exited in between.
-The bound counts seats, not stake. It is exact for weights without the
-inactivity discount. With the discount, scores can differ between branches, so a
-quorum on one branch can count fewer seats than two thirds, which is the safety
-cost the inactivity leak already has. Even with equal scores, after a leak that
-lowered the seat weight of a dynasty to a share `w` of its full weight, the
-entrants of the next dynasty weigh `1/SEAT_ROTATION_QUOTIENT` against `w`, and
-two quorums in consecutive dynasties need not overlap once `w` is at most
-`2/SEAT_ROTATION_QUOTIENT`.
+least `SEAT_ROTATION_QUOTIENT`). Exits do not lower the bound, since
+`process_seated_exits` keeps every unslashed holder active while a seat list
+that holds it counts, and a slashed holder is slashable anyway. The bound counts
+seats, not stake. It is exact for weights without the inactivity discount. With
+the discount, scores can differ between branches, so a quorum on one branch can
+count fewer seats than two thirds, which is the safety cost the inactivity leak
+already has. Even with equal scores, after a leak that lowered the seat weight
+of a dynasty to a share `w` of its full weight, the entrants of the next dynasty
+weigh `1/SEAT_ROTATION_QUOTIENT` against `w`, and two quorums in consecutive
+dynasties need not overlap once `w` is at most `2/SEAT_ROTATION_QUOTIENT`.
 
 ```python
 def has_seat_quorum(state: BeaconState, epoch: Epoch) -> bool:
@@ -2127,6 +2133,8 @@ def process_epoch(state: BeaconState) -> None:
     # Removed `process_sync_committee_updates`
     # [New in PQ]
     process_dynasty_rotation(state)
+    # [New in PQ]
+    process_seated_exits(state)
     process_proposer_lookahead(state)
     process_ptc_window(state)
     # [New in PQ:EIP8530]
@@ -2429,6 +2437,43 @@ def process_dynasty_rotation(state: BeaconState) -> None:
     state.dynasty_start_epoch = start_epoch
 ```
 
+##### New `process_seated_exits`
+
+*[New in PQ]*
+
+*Note*: A seat holder that leaves would shrink the quorum of its dynasty, so a
+quorum on another branch could overlap it in fewer seats than the one rotation
+step that the quorum intersection allows for. Each epoch, the exit of every
+unslashed holder of a seat of the newest dynasty is therefore pushed to just
+past the epoch at which a dynasty entered next epoch would start, with its
+withdrawable epoch moved by as much. A holder is still active while any seat
+list that holds it counts, on every branch, however its exit was initiated, and
+it exits once rotation takes its seats. A slashed holder exits as before, since
+its offense counts against it on every branch.
+
+*Note*: The exit churn was charged when the exit was initiated, and
+`earliest_exit_epoch` and `exit_balance_to_consume` are not touched here. A
+postponed exit takes effect later without being charged again, so more balance
+can exit in an epoch than the churn allows, by at most the holders of the
+`SEAT_COUNT // SEAT_ROTATION_QUOTIENT` seats that a dynasty replaces. Those
+holders are in no seat list that counts.
+
+```python
+def process_seated_exits(state: BeaconState) -> None:
+    """
+    Postpone the exits of the unslashed holders of seats of the newest dynasty.
+    """
+    exit_epoch = compute_activation_exit_epoch(get_current_epoch(state)) + 1
+    for index in set(get_seats(state, exit_epoch)):
+        validator = state.validators[index]
+        if validator.slashed or validator.exit_epoch >= exit_epoch:
+            continue
+        # Keep the withdrawability delay set when the exit was initiated
+        shift = exit_epoch - validator.exit_epoch
+        validator.exit_epoch += shift
+        validator.withdrawable_epoch += shift
+```
+
 #### New `process_aggregation_committee_window`
 
 *[New in PQ:EIP8530]*
@@ -2587,6 +2632,42 @@ def process_pending_deposits(state: BeaconState) -> None:
         state.deposit_balance_to_consume = available_for_processing - processed_amount
     else:
         state.deposit_balance_to_consume = Gwei(0)
+```
+
+#### Modified `process_pending_consolidations`
+
+*[Modified in PQ]*
+
+*Note*: `process_seated_exits` can push a source's withdrawable epoch past those
+of sources queued after it. A source that is not yet withdrawable is therefore
+kept in the queue, as `process_pending_deposits` keeps deposits to exited
+validators, so the consolidations after it go on.
+
+```python
+def process_pending_consolidations(state: BeaconState) -> None:
+    next_epoch = get_current_epoch(state) + 1
+    # [New in PQ]
+    consolidations_to_postpone = []
+    for pending_consolidation in state.pending_consolidations:
+        source_validator = state.validators[pending_consolidation.source_index]
+        if source_validator.slashed:
+            continue
+        if source_validator.withdrawable_epoch > next_epoch:
+            # [Modified in PQ]
+            consolidations_to_postpone.append(pending_consolidation)
+            continue
+
+        # Calculate the consolidated balance
+        source_effective_balance = min(
+            state.balances[pending_consolidation.source_index], source_validator.effective_balance
+        )
+
+        # Move active balance to target. Excess balance is withdrawable.
+        decrease_balance(state, pending_consolidation.source_index, source_effective_balance)
+        increase_balance(state, pending_consolidation.target_index, source_effective_balance)
+
+    # [Modified in PQ]
+    state.pending_consolidations = PendingConsolidations(data=consolidations_to_postpone)
 ```
 
 ### Block processing
