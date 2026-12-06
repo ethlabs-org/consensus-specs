@@ -54,7 +54,11 @@ The fork sets its activation, exit and withdrawable epochs to
 validator's reward until its withdrawal address asks for a full exit, see
 [`is_in_inactive_set`](./beacon-chain.md#new-is_in_inactive_set). It is not
 active in the epoch before the fork either, so that epoch's votes are weighed,
-in justification and rewards, against the validators that stay active.
+in justification and rewards, against the validators that stay active. A
+registered validator in the inactive set keeps its activation eligibility epoch,
+so it fills a place that exits free after the fork. A validator that did not
+register has no key to sign with, so the fork resets its eligibility and it is
+never activated.
 
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its
@@ -182,6 +186,7 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
     validators = Validators()
     for index, validator in enumerate(pre.validators):
         # [New in PQ:TopN]
+        activation_eligibility_epoch = validator.activation_eligibility_epoch
         activation_epoch = validator.activation_epoch
         if ValidatorIndex(index) in registered:
             pq_data = registered[ValidatorIndex(index)]
@@ -212,6 +217,9 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             activation_epoch = FAR_FUTURE_EPOCH
             exit_epoch = FAR_FUTURE_EPOCH
             withdrawable_epoch = FAR_FUTURE_EPOCH
+            # Only registered validators fill places freed after the fork
+            if ValidatorIndex(index) not in registered:
+                activation_eligibility_epoch = FAR_FUTURE_EPOCH
         validators.append(
             Validator(
                 pubkey=pubkey,
@@ -219,8 +227,8 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
                 withdrawal_credentials=validator.withdrawal_credentials,
                 effective_balance=validator.effective_balance,
                 slashed=validator.slashed,
-                activation_eligibility_epoch=validator.activation_eligibility_epoch,
                 # [Modified in PQ:TopN]
+                activation_eligibility_epoch=activation_eligibility_epoch,
                 activation_epoch=activation_epoch,
                 exit_epoch=exit_epoch,
                 withdrawable_epoch=withdrawable_epoch,

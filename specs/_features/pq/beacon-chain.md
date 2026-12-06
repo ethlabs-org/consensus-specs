@@ -205,13 +205,15 @@ effective balances stay active, up to the cap. Every other validator that stays
 joins the inactive set: a registered validator beyond the cap or not yet active,
 and a validator that did not register but was active and not exiting, with an
 execution withdrawal address. The fork makes it not yet active, as a validator
-waiting for activation is, and no validator is activated after the fork. So it
-keeps its balance, has no duties, cannot be slashed and counts in no total of
-active stake. It is paid the attestation reward of an active validator that
-attested, less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it, and base rewards follow
-the curve over the active and inactive sets together. A validator stays in the
-inactive set until its withdrawal address asks for a full exit, which makes it
-withdrawable at once, or a later upgrade changes it.
+waiting for activation is. So it keeps its balance, has no duties, cannot be
+slashed and counts in no total of active stake. When exits free places in the
+active set, the registered validators that were in the inactive set at the fork
+fill them, lowest index first, at the pace of consolidation churn. No other
+validator is activated after the fork. It is paid the attestation reward of an
+active validator that attested, less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it,
+and base rewards follow the curve over the active and inactive sets together. A
+validator stays in the inactive set until its withdrawal address asks for a full
+exit, which makes it withdrawable at once, or a later upgrade changes it.
 
 Validator deposits stop at the fork. Deposit requests from execution payloads
 after the fork are accepted but not processed, so ETH sent to the deposit
@@ -1455,9 +1457,9 @@ def is_valid_indexed_attestation(
 *[New in PQ:TopN]*
 
 *Note*: The fork moves a validator to the inactive set by making it not yet
-active, and no validator is activated after the fork, so every validator that is
-not yet active and not exiting is in the inactive set. That includes a validator
-created after the fork from a deposit made before it.
+active, so every validator that is not yet active and not exiting is in the
+inactive set, until it exits or is activated into a free place. That includes a
+validator created after the fork from a deposit made before it.
 
 ```python
 def is_in_inactive_set(validator: Validator, epoch: Epoch) -> bool:
@@ -1999,15 +2001,27 @@ def process_inactive_set_rewards(state: BeaconState) -> None:
 
 *[Modified in PQ:TopN]*
 
-*Note*: No validator is activated after the fork, so the active set only shrinks
-as validators exit, and a validator that is not yet active stays in the inactive
-set.
+*Note*: A place in the active set is taken by a validator that is active or due
+to be, until its exit epoch. When places are free, the validators that were
+eligible for activation before the fork, which are the registered validators in
+the inactive set at the fork, fill them in index order. Each is charged to
+consolidation churn, which `compute_weak_subjectivity_period` counts in full, so
+the weak subjectivity period still holds, and its activation epoch is the
+consolidation epoch. Activations stop while consolidations do, when the churn is
+too small for a single validator. No other validator is activated after the
+fork.
 
 ```python
 def process_registry_updates(state: BeaconState) -> None:
     current_epoch = get_current_epoch(state)
+    # [New in PQ:TopN]
+    places_taken = len([
+        validator
+        for validator in state.validators
+        if validator.activation_epoch < FAR_FUTURE_EPOCH and current_epoch < validator.exit_epoch
+    ])
 
-    # Process activation eligibility and ejections
+    # Process activation eligibility, ejections, and activations
     for index, validator in enumerate(state.validators):
         if is_eligible_for_activation_queue(validator):
             validator.activation_eligibility_epoch = current_epoch + 1
@@ -2017,7 +2031,17 @@ def process_registry_updates(state: BeaconState) -> None:
         ):
             initiate_validator_exit(state, ValidatorIndex(index))
         # [Modified in PQ:TopN]
-        # Removed activations
+        elif (
+            is_eligible_for_activation(state, validator)
+            and validator.activation_eligibility_epoch < state.fork.epoch
+            and validator.exit_epoch == FAR_FUTURE_EPOCH
+            and places_taken < MAX_ACTIVE_VALIDATORS
+            and get_consolidation_churn_limit(state) > MIN_ACTIVATION_BALANCE
+        ):
+            validator.activation_epoch = compute_consolidation_epoch_and_update_churn(
+                state, validator.effective_balance
+            )
+            places_taken += 1
 ```
 
 #### Modified `apply_pending_deposit`
