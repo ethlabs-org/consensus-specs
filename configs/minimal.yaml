@@ -120,8 +120,8 @@ INCLUSION_LIST_DUE_BPS: 7500
 SLOT_DURATION_MS_EIP8198: 5000
 
 # PQ
-# 2**14 (= 16,384) epochs
-UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: 16384
+# 2**16 (= 65,536) epochs
+UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: 65536
 # 2**11 (= 2,048) epochs
 MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ: 2048
 # EIP8453
@@ -178,6 +178,8 @@ SEAT_QUORUM_DYNASTIES: 1
 SEAT_INACTIVITY_SCORE_CAP: 23170
 # 640 signatures, twice the most seat holders in a slot (ceil(10000 / 32) = 313), rounded up
 MAX_ATTESTATION_SIGNATURES_PER_BLOCK: 640
+# 50%; a parked validator's share of an active validator's reward, out of 64
+PARKED_REWARD_WEIGHT: 32
 
 # Fork choice
 # ---------------------------------------------------------------

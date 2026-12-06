@@ -59,9 +59,12 @@ validator then rejoins with the same index and balance, see
 [`process_validator_pq_registration_request`](./beacon-chain.md#modified-process_validator_pq_registration_request).
 This lets owners whose withdrawal address could not register before the fork,
 such as a contract that needs an upgrade first, come back without exiting and
-depositing again. A validator that was already exiting before the fork becomes
-withdrawable at least one epoch before those the fork exits, which tells them
-apart, so it cannot cancel its exit this way.
+depositing again. Until then, if it has an execution withdrawal address, it is
+parked: it is paid a share of an active validator's reward, see
+[`is_parked_validator`](./beacon-chain.md#new-is_parked_validator). A validator
+that was already exiting before the fork becomes withdrawable at least one epoch
+before those the fork exits, which tells them apart, so it cannot cancel its
+exit this way.
 
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its
