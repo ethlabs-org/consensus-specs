@@ -29,6 +29,16 @@ def skip_waiting_validator_in_inactive_set(spec):
         dump_skipping_message("pq: a validator waiting for activation is in the inactive set")
 
 
+def skip_new_validator_exited(spec):
+    """
+    Skip a test inherited from an earlier fork that expects a deposit applied
+    after the PQ fork to create a validator that stays. No validator is
+    activated after the fork, so it is exited at once and the sweep refunds it.
+    """
+    if is_post_pq(spec):
+        dump_skipping_message("pq: a new validator after the fork is exited and refunded")
+
+
 def skip_no_activations(spec):
     """
     Skip a test inherited from an earlier fork that expects validators to be
