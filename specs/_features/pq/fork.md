@@ -43,6 +43,19 @@ penalty before the sweep. A validator with `0x00` withdrawal credentials has no
 withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
+The registered validators that are active at the fork stay active up to
+`MAX_ACTIVE_VALIDATORS`: first those already exiting, which keep their places
+until they exit, then the others by effective balance, ties broken by the lower
+index. Every other validator that stays joins the inactive set: a registered
+validator beyond the cap or not yet active, and a validator that did not
+register but was active and not exiting, with an execution withdrawal address.
+The fork sets its activation, exit and withdrawable epochs to
+`FAR_FUTURE_EPOCH`, so it keeps its balance and is paid a share of an active
+validator's reward until its withdrawal address asks for a full exit, see
+[`is_in_inactive_set`](./beacon-chain.md#new-is_in_inactive_set). It is not
+active in the epoch before the fork either, so that epoch's votes are weighed,
+in justification and rewards, against the validators that stay active.
+
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its
 XMSS public key, as a validator does, so a legacy deposit for it still tops it
@@ -62,9 +75,10 @@ builder, so that two would share the same XMSS public key.
 Pending deposits name their validator by BLS public key. The fork renames a
 pending deposit for an existing validator to 16 zero bytes followed by that
 validator's XMSS public key, so it still tops up that validator. A top-up for a
-validator that did not register is postponed until the validator is
-withdrawable, as for any exiting validator, and is then applied without
-consuming churn, so the validator sweep withdraws it.
+validator that did not register and is exited is postponed until the validator
+is withdrawable, as for any exiting validator, and is then applied without
+consuming churn, so the validator sweep withdraws it. A top-up for a validator
+in the inactive set is applied with churn, as for an active one.
 
 A pending deposit for a new validator is kept as is. It names a BLS public key,
 so it is a legacy deposit. Its validator takes the XMSS public key and VRF root
@@ -74,7 +88,9 @@ validator sweep refunds its balance after the withdrawability delay.
 The proposer lookahead and the PTC window are kept, so the slots and votes they
 assign to validators that did not register are missed. Each committee in the PTC
 window keeps only its first `PTC_SIZE_PQ` members, which are the members that
-`compute_ptc` selects for the smaller committee.
+`compute_ptc` selects for the smaller committee. A registered validator in the
+inactive set still has its key, so it may propose in the slots the lookahead
+gives it in the fork epoch and the next.
 
 *TODO*: Prevent registrations from stealing new deposits. A deposit for a new
 validator or builder that is applied after the fork looks for the XMSS public
@@ -145,15 +161,30 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
     """
     Return the validators with their XMSS public keys and VRF roots. An
     unregistered validator gets keys derived from its BLS public key and is
-    exited.
+    exited. Validators that stay but do not sign join the inactive set.
     """
     epoch = heze.get_current_epoch(pre)
     registered = {
         registration.validator_index: registration.pq_data
         for registration in get_validator_pq_registrations(pre)
     }
+    # [New in PQ:TopN]
+    # Registered validators that are already exiting keep their places until
+    # they exit. The others that are active are ranked for the places left,
+    # largest effective balance first and ties by lowest index.
+    ranked = sorted(
+        [index for index in registered if heze.is_active_validator(pre.validators[index], epoch)],
+        key=lambda index: (
+            pre.validators[index].exit_epoch == FAR_FUTURE_EPOCH,
+            MAX_EFFECTIVE_BALANCE_ELECTRA - pre.validators[index].effective_balance,
+            index,
+        ),
+    )
+    signers = set(ranked[:MAX_ACTIVE_VALIDATORS])
     validators = Validators()
     for index, validator in enumerate(pre.validators):
+        # [New in PQ:TopN]
+        activation_epoch = validator.activation_epoch
         if ValidatorIndex(index) in registered:
             pq_data = registered[ValidatorIndex(index)]
             pubkey = XMSSPubkey(pq_data[:32])
@@ -171,6 +202,18 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
                     validator.withdrawable_epoch,
                     Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY),
                 )
+        # [New in PQ:TopN]
+        # Inactive set: not yet active, from the epoch before the fork, and not
+        # exiting
+        if (
+            validator.exit_epoch == FAR_FUTURE_EPOCH
+            and heze.has_execution_withdrawal_credential(validator)
+            and (ValidatorIndex(index) in registered or heze.is_active_validator(validator, epoch))
+            and ValidatorIndex(index) not in signers
+        ):
+            activation_epoch = FAR_FUTURE_EPOCH
+            exit_epoch = FAR_FUTURE_EPOCH
+            withdrawable_epoch = FAR_FUTURE_EPOCH
         validators.append(
             Validator(
                 pubkey=pubkey,
@@ -179,7 +222,8 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
                 effective_balance=validator.effective_balance,
                 slashed=validator.slashed,
                 activation_eligibility_epoch=validator.activation_eligibility_epoch,
-                activation_epoch=validator.activation_epoch,
+                # [Modified in PQ:TopN]
+                activation_epoch=activation_epoch,
                 exit_epoch=exit_epoch,
                 withdrawable_epoch=withdrawable_epoch,
             )

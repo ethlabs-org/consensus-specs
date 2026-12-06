@@ -19,6 +19,7 @@ from eth_consensus_specs.test.helpers.keys import (
     pubkeys,
     xmss_pubkeys,
 )
+from eth_consensus_specs.test.helpers.pq.fork import skip_no_activations
 from eth_consensus_specs.test.helpers.registry import append_validator, get_validators
 from tests.core.pyspec.eth_consensus_specs.test.helpers.churn import get_activation_churn_limit
 
@@ -28,6 +29,7 @@ def run_process_registry_updates(spec, state):
 
 
 def run_test_activation_churn_limit(spec, state):
+    skip_no_activations(spec)
     if is_post_electra(spec):
         mock_activations = (
             get_activation_churn_limit(spec, state) // spec.MIN_ACTIVATION_BALANCE
