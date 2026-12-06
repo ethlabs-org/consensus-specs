@@ -42,6 +42,7 @@ from eth_consensus_specs.test.helpers.forks import (
     is_post_bellatrix,
     is_post_gloas,
 )
+from eth_consensus_specs.test.helpers.seats import FFG_IN_BALANCE, skip_with_seats
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     next_slots,
@@ -669,6 +670,7 @@ def test_proposer_boost_is_first_block(spec, state):
 @spec_state_test
 @with_presets([MINIMAL], reason="too slow")
 def test_justification_withholding(spec, state):
+    skip_with_seats(spec, FFG_IN_BALANCE)
     test_steps = []
     # Initialization
     store, anchor_block = get_genesis_forkchoice_store_and_block(spec, state)
@@ -753,6 +755,7 @@ def test_justification_withholding(spec, state):
 @spec_state_test
 @with_presets([MINIMAL], reason="too slow")
 def test_justification_withholding_reverse_order(spec, state):
+    skip_with_seats(spec, FFG_IN_BALANCE)
     test_steps = []
     # Initialization
     store, anchor_block = get_genesis_forkchoice_store_and_block(spec, state)

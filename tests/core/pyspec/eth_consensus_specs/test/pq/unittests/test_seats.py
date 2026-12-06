@@ -1,0 +1,270 @@
+from eth_consensus_specs.test.context import (
+    spec_configured_state_test,
+    spec_state_test,
+    with_phases,
+    with_presets,
+)
+from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
+from eth_consensus_specs.test.helpers.fork_choice import get_genesis_forkchoice_store
+from eth_consensus_specs.test.helpers.seats import (
+    advance_past_dynasty_start,
+    get_dynasty_seats,
+    get_unseated_indices,
+    seated_participants_for_share,
+    set_participation,
+)
+from eth_consensus_specs.test.helpers.state import next_epoch
+
+SLOW_MAINNET = "seat draws are slow with the mainnet seat count"
+
+
+def independent_weights(spec, state, seats, epoch):
+    """
+    Seat weights written out from the rule: seats held, times
+    ``(cap**2 - score**2) / cap`` with the score capped at ``cap``.
+    """
+    cap = int(spec.config.SEAT_INACTIVITY_SCORE_CAP)
+    weights = [0] * len(state.validators)
+    for holder in seats:
+        if spec.is_active_validator(state.validators[holder], epoch):
+            weights[holder] += 1
+    if cap == 0:
+        return weights
+    for index, count in enumerate(weights):
+        score = min(int(state.inactivity_scores[index]), cap)
+        weights[index] = count * (cap * cap - score * score) // cap
+    return weights
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_seat_weights_discounted_by_inactivity(spec, state):
+    """
+    A seat weighs ``SEAT_INACTIVITY_SCORE_CAP`` at score 0, three quarters of
+    that at half the cap, and nothing at or above the cap. Holders that are not
+    active at the epoch weigh nothing.
+    """
+    epoch = spec.get_current_epoch(state)
+    seats = spec.get_seat_lists(state, epoch)[-1]
+    holders = spec.get_signer_indices(state, epoch)
+    cap = spec.config.SEAT_INACTIVITY_SCORE_CAP
+    full, half, capped, beyond, exited = holders[:5]
+    state.inactivity_scores[half] = cap // 2
+    state.inactivity_scores[capped] = cap
+    state.inactivity_scores[beyond] = 3 * cap
+    state.validators[exited].exit_epoch = epoch
+
+    weights = spec.get_seat_weights(state, seats, epoch)
+
+    assert list(weights) == independent_weights(spec, state, seats, epoch)
+    count = list(seats).count
+    assert weights[full] == count(full) * cap
+    assert weights[half] == count(half) * (cap * cap - (cap // 2) ** 2) // cap
+    assert weights[capped] == 0
+    assert weights[beyond] == 0
+    assert weights[exited] == 0
+    assert exited not in spec.get_signer_indices(state, epoch)
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_configured_state_test({"SEAT_INACTIVITY_SCORE_CAP": 0})
+def test_seat_weights_without_discount(spec, state):
+    """
+    With ``SEAT_INACTIVITY_SCORE_CAP`` of 0 a seat weighs one whatever the
+    score, so quorums are counted in undiscounted seats.
+    """
+    epoch = spec.get_current_epoch(state)
+    seats = spec.get_seat_lists(state, epoch)[-1]
+    for index in range(len(state.validators)):
+        state.inactivity_scores[index] = 10**6
+    weights = spec.get_seat_weights(state, seats, epoch)
+    assert list(weights) == [list(seats).count(index) for index in range(len(state.validators))]
+    assert spec.get_total_seat_weight(state, epoch) == len(seats)
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_quorum_restored_by_discount(spec, state):
+    """
+    With 60% of the seat weight voting there is no quorum. Once the absent
+    holders' scores pass half the cap their seats weigh at most three quarters,
+    and the same votes are a quorum. The result matches the rule computed
+    independently at every score tried.
+    """
+    next_epoch(spec, state)
+    epoch = spec.get_previous_epoch(state)
+    participants = seated_participants_for_share(spec, state, epoch, 3, 5)
+    set_participation(spec, state, epoch, participants)
+    seats = spec.get_seat_lists(state, epoch)[-1]
+    absent = [index for index in spec.get_signer_indices(state, epoch) if index not in participants]
+    cap = spec.config.SEAT_INACTIVITY_SCORE_CAP
+    outcomes = []
+    for score in (0, cap // 4, cap // 2 - 1, cap // 2 + 1, 3 * cap // 4, cap):
+        for index in absent:
+            state.inactivity_scores[index] = score
+        weights = independent_weights(spec, state, seats, epoch)
+        voted = sum(weights[index] for index in participants)
+        expected = voted > 0 and 3 * voted >= 2 * sum(weights)
+        assert spec.has_seat_quorum(state, epoch) == expected
+        outcomes.append(expected)
+    assert outcomes[0] is False
+    assert outcomes[-1] is True
+
+
+def vote_with_new_seats(spec, state):
+    """
+    Enter a dynasty, let it take effect, and give votes in its first full epoch
+    to holders of its seats, those that gained seats first, until they hold
+    just two thirds of the new seats but less than two thirds of the old ones.
+    """
+    next_epoch(spec, state)
+    advance_past_dynasty_start(spec, state)
+    epoch = spec.get_previous_epoch(state)
+    assert epoch >= state.dynasty_start_epoch
+    old_seats = get_dynasty_seats(spec, state, state.dynasty - 1)
+    new_seats = get_dynasty_seats(spec, state, state.dynasty)
+    # Prefer validators that gained seats, then those that kept them
+    ordered = sorted(
+        set(new_seats), key=lambda index: (old_seats.count(index) - new_seats.count(index), index)
+    )
+    participants = set()
+    for index in ordered:
+        if 3 * sum(1 for holder in new_seats if holder in participants) >= 2 * len(new_seats):
+            break
+        participants.add(index)
+    assert 3 * sum(1 for holder in old_seats if holder in participants) < 2 * len(old_seats)
+    set_participation(spec, state, epoch, participants)
+    return epoch, old_seats, new_seats
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_configured_state_test({"SEAT_QUORUM_DYNASTIES": 2, "SEAT_INACTIVITY_SCORE_CAP": 0})
+def test_dual_quorum_needs_both_dynasties(spec, state):
+    """
+    With ``SEAT_QUORUM_DYNASTIES`` of 2, the holders of both dynasties' seats
+    are in committees, and votes that hold two thirds of the new seats but not
+    of the old ones are no quorum.
+    """
+    epoch, old_seats, new_seats = vote_with_new_seats(spec, state)
+    assert [list(seats) for seats in spec.get_seat_lists(state, epoch)] == [old_seats, new_seats]
+    assert spec.get_signer_indices(state, epoch) == sorted(set(old_seats + new_seats))
+    assert not spec.has_seat_quorum(state, epoch)
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_configured_state_test({"SEAT_INACTIVITY_SCORE_CAP": 0})
+def test_single_quorum_counts_dynasty_in_effect(spec, state):
+    """
+    Control for ``test_dual_quorum_needs_both_dynasties``: with
+    ``SEAT_QUORUM_DYNASTIES`` of 1, the same votes are a quorum.
+    """
+    epoch, _, new_seats = vote_with_new_seats(spec, state)
+    assert [list(seats) for seats in spec.get_seat_lists(state, epoch)] == [new_seats]
+    assert spec.has_seat_quorum(state, epoch)
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_fork_choice_weights_in_seats(spec, state):
+    """
+    A latest message weighs its validator's seat weight in the justified
+    state, so a validator without a seat adds nothing, and proposer boost is a
+    fraction of the total seat weight.
+    """
+    store = get_genesis_forkchoice_store(spec, state)
+    justified_state = store.checkpoint_states[store.justified_checkpoint]
+    epoch = spec.get_current_epoch(justified_state)
+    weights = spec.get_seat_weights(
+        justified_state, spec.get_seat_lists(justified_state, epoch)[-1], epoch
+    )
+    seated = spec.get_signer_indices(justified_state, epoch)[:3]
+    unseated = get_unseated_indices(spec, justified_state, epoch)[:3]
+    root = store.justified_checkpoint.root
+    for index in seated + unseated:
+        store.latest_messages[index] = spec.LatestMessage(slot=0, root=root, payload_present=False)
+    node = spec.ForkChoiceNode(root=root, payload_status=spec.PAYLOAD_STATUS_PENDING)
+
+    score = spec.get_attestation_score(store, node, justified_state)
+
+    total = sum(int(weight) for weight in weights)
+    per_slot = total // int(spec.SLOTS_PER_EPOCH)
+    assert int(score) == sum(int(weights[index]) for index in seated)
+    assert int(spec.calculate_committee_fraction(justified_state, 100)) == per_slot
+    assert int(spec.compute_proposer_score(justified_state)) == (
+        per_slot * int(spec.config.PROPOSER_SCORE_BOOST) // 100
+    )
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_ptc_drawn_from_all_active(spec, state):
+    """
+    The payload timeliness committee is drawn from all active validators, so
+    validators without a seat serve on it.
+    """
+    epoch = spec.get_current_epoch(state)
+    unseated = set(get_unseated_indices(spec, state, epoch))
+    members = set()
+    for slot in range(spec.compute_start_slot_at_epoch(epoch + 1)):
+        members |= set(spec.compute_ptc(state, spec.Slot(slot)))
+    assert members & unseated
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_proposers_include_unseated(spec, state):
+    """
+    Proposers are still drawn from all active validators.
+    """
+    epoch = spec.get_current_epoch(state)
+    unseated = set(get_unseated_indices(spec, state, epoch))
+    proposers = set()
+    for _ in range(4):
+        proposers |= set(state.proposer_lookahead)
+        next_epoch(spec, state)
+    assert proposers & unseated
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_slashing_penalty_measured_against_seat_holders(spec, state):
+    """
+    The correlation penalty is measured against the effective balance of the
+    seat holders. Slashing a third of their balance burns the whole balance of a
+    slashed validator, where measured against all active validators it would
+    burn less.
+    """
+    epoch = spec.get_current_epoch(state)
+    holders = spec.get_signer_indices(state, epoch)
+    holder_balance = sum(int(state.validators[index].effective_balance) for index in holders)
+    active_balance = int(spec.get_total_active_balance(state))
+    assert holder_balance < active_balance
+    slashed_index = holders[0]
+    validator = state.validators[slashed_index]
+    validator.slashed = True
+    validator.withdrawable_epoch = epoch + spec.EPOCHS_PER_SLASHINGS_VECTOR // 2
+    state.slashings[0] = holder_balance // spec.PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX
+    pre_balance = int(state.balances[slashed_index])
+
+    yield "pre", state
+    spec.process_slashings(state)
+    yield "post", state
+
+    increment = spec.EFFECTIVE_BALANCE_INCREMENT
+    adjusted = min(
+        int(state.slashings[0]) * spec.PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX, holder_balance
+    )
+    expected = (
+        adjusted // (holder_balance // increment) * (int(validator.effective_balance) // increment)
+    )
+    assert pre_balance - int(state.balances[slashed_index]) == expected
+    assert expected >= int(validator.effective_balance) - increment

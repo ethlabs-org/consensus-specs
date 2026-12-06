@@ -6,6 +6,7 @@ from eth_consensus_specs.test.helpers.epoch_processing import (
 )
 from eth_consensus_specs.test.helpers.forks import is_post_altair
 from eth_consensus_specs.test.helpers.registry import get_validators
+from eth_consensus_specs.test.helpers.seats import FFG_IN_BALANCE, skip_with_seats
 from eth_consensus_specs.test.helpers.state import next_epoch_via_block, next_slot, transition_to
 from eth_consensus_specs.test.helpers.voluntary_exits import get_unslashed_exited_validators
 
@@ -275,6 +276,7 @@ def test_234_ok_support(spec, state):
 @with_all_phases
 @spec_state_test
 def test_234_poor_support(spec, state):
+    skip_with_seats(spec, FFG_IN_BALANCE)
     yield from finalize_on_234(spec, state, 5, sufficient_support=False)
 
 

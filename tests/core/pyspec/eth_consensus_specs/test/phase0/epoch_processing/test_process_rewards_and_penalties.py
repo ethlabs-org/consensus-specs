@@ -27,6 +27,7 @@ from eth_consensus_specs.test.helpers.forks import (
 )
 from eth_consensus_specs.test.helpers.registry import get_balances, get_validators
 from eth_consensus_specs.test.helpers.rewards import leaking
+from eth_consensus_specs.test.helpers.seats import REWARDS_PER_VALIDATOR, skip_with_seats
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     next_slot,
@@ -155,6 +156,7 @@ def test_full_attestations_random_incorrect_fields(spec, state):
 )
 @single_phase
 def test_full_attestations_misc_balances(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     attestations = prepare_state_with_attestations(spec, state)
 
     pre_state = state.copy()
@@ -180,6 +182,7 @@ def test_full_attestations_misc_balances(spec, state):
 )
 @single_phase
 def test_full_attestations_default_balances_except_a_validator_with_one_gwei(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     attestations = prepare_state_with_attestations(spec, state)
 
     yield from run_process_rewards_and_penalties(spec, state)
@@ -192,6 +195,7 @@ def test_full_attestations_default_balances_except_a_validator_with_one_gwei(spe
 @with_all_phases
 @spec_state_test
 def test_no_attestations_all_penalties(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     # Move to next epoch to ensure rewards/penalties are processed
     next_epoch(spec, state)
     pre_state = state.copy()
@@ -227,6 +231,7 @@ def run_with_participation(spec, state, participation_fn):
 @with_all_phases
 @spec_state_test
 def test_almost_empty_attestations(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     rng = Random(1234)
 
     def participation_fn(slot, comm_index, comm):
@@ -239,6 +244,7 @@ def test_almost_empty_attestations(spec, state):
 @spec_state_test
 @leaking()
 def test_almost_empty_attestations_with_leak(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     rng = Random(1234)
 
     def participation_fn(slot, comm_index, comm):
@@ -250,6 +256,7 @@ def test_almost_empty_attestations_with_leak(spec, state):
 @with_all_phases
 @spec_state_test
 def test_random_fill_attestations(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     rng = Random(4567)
 
     def participation_fn(slot, comm_index, comm):
@@ -262,6 +269,7 @@ def test_random_fill_attestations(spec, state):
 @spec_state_test
 @leaking()
 def test_random_fill_attestations_with_leak(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     rng = Random(4567)
 
     def participation_fn(slot, comm_index, comm):
@@ -273,6 +281,7 @@ def test_random_fill_attestations_with_leak(spec, state):
 @with_all_phases
 @spec_state_test
 def test_almost_full_attestations(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     rng = Random(8901)
 
     def participation_fn(slot, comm_index, comm):
@@ -285,6 +294,7 @@ def test_almost_full_attestations(spec, state):
 @spec_state_test
 @leaking()
 def test_almost_full_attestations_with_leak(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     rng = Random(8901)
 
     def participation_fn(slot, comm_index, comm):
@@ -296,6 +306,7 @@ def test_almost_full_attestations_with_leak(spec, state):
 @with_all_phases
 @spec_state_test
 def test_full_attestation_participation(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     yield from run_with_participation(spec, state, lambda slot, comm_index, comm: comm)
 
 
@@ -303,6 +314,7 @@ def test_full_attestation_participation(spec, state):
 @spec_state_test
 @leaking()
 def test_full_attestation_participation_with_leak(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     yield from run_with_participation(spec, state, lambda slot, comm_index, comm: comm)
 
 
@@ -481,6 +493,7 @@ def test_duplicate_participants_different_attestation_3(spec, state):
 @spec_state_test
 # Case when some eligible attestations are slashed. Modifies attesting_balance and consequently rewards/penalties.
 def test_attestations_some_slashed(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     attestations = prepare_state_with_attestations(spec, state)
     attesting_indices_before_slashings = list(
         _get_unslashed_attesting_indices(spec, state, attestations)

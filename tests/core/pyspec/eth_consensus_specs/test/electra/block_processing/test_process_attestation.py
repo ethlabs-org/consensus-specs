@@ -16,6 +16,7 @@ from eth_consensus_specs.test.helpers.attestations import (
 )
 from eth_consensus_specs.test.helpers.constants import ELECTRA, MINIMAL, PQ
 from eth_consensus_specs.test.helpers.forks import is_post_pq
+from eth_consensus_specs.test.helpers.seats import COMMITTEES_OF_ALL, skip_with_seats
 from eth_consensus_specs.test.helpers.state import (
     next_slots,
 )
@@ -147,6 +148,7 @@ def test_one_committee_with_gap(spec, state):
     """
     EIP-7549 test
     """
+    skip_with_seats(spec, COMMITTEES_OF_ALL)
     attestation = get_valid_attestation(spec, state, index=1, signed=True)
     next_slots(spec, state, get_min_attestation_inclusion_delay(spec))
 

@@ -12,6 +12,7 @@ from eth_consensus_specs.test.helpers.forks import (
 )
 from eth_consensus_specs.test.helpers.random import randomize_state
 from eth_consensus_specs.test.helpers.registry import get_balances, get_validators
+from eth_consensus_specs.test.helpers.seats import skip_with_seats, SLASHINGS_IN_BALANCE
 from eth_consensus_specs.test.helpers.state import has_active_balance_differential, next_epoch
 from eth_consensus_specs.test.helpers.voluntary_exits import get_unslashed_exited_validators
 
@@ -120,6 +121,7 @@ def test_low_penalty(spec, state):
 @with_all_phases
 @spec_state_test
 def test_minimal_penalty(spec, state):
+    skip_with_seats(spec, SLASHINGS_IN_BALANCE)
     #
     # When very few slashings, the resulting slashing penalty gets rounded down
     # to zero so the result of `process_slashings` is null
@@ -160,6 +162,7 @@ def test_minimal_penalty(spec, state):
 @with_all_phases
 @spec_state_test
 def test_scaled_penalties(spec, state):
+    skip_with_seats(spec, SLASHINGS_IN_BALANCE)
     # skip to next epoch
     next_epoch(spec, state)
 

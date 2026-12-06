@@ -113,6 +113,7 @@
   - [Slot incentive processing](#slot-incentive-processing)
     - [New `settle_fg_slot`](#new-settle_fg_slot)
     - [New `open_fg_duties`](#new-open_fg_duties)
+    - [Modified `process_slashings`](#modified-process_slashings)
     - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
@@ -2010,6 +2011,34 @@ def open_fg_duties(state: BeaconState) -> None:
             flags &= ~add_flag(ParticipationFlags(0), FINALITY_FLAG_INDEX)
         row.flags.append(flags)
     state.reward_history[state.slot % len(state.reward_history)] = row
+```
+
+#### Modified `process_slashings`
+
+*Note*: This restores the Electra correlation penalty, measured against the
+whole active balance, which PQ measures against the seat holders.
+
+```python
+def process_slashings(state: BeaconState) -> None:
+    epoch = get_current_epoch(state)
+    total_balance = get_total_active_balance(state)
+    adjusted_total_slashing_balance = min(
+        Gwei(sum(state.slashings)) * PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX, total_balance
+    )
+    increment = (
+        EFFECTIVE_BALANCE_INCREMENT  # Factored out from total balance to avoid Uint64 overflow
+    )
+    penalty_per_effective_balance_increment = adjusted_total_slashing_balance // (
+        total_balance // increment
+    )
+    for index, validator in enumerate(state.validators):
+        if (
+            validator.slashed
+            and epoch + EPOCHS_PER_SLASHINGS_VECTOR // 2 == validator.withdrawable_epoch
+        ):
+            effective_balance_increments = validator.effective_balance // increment
+            penalty = penalty_per_effective_balance_increment * effective_balance_increments
+            decrease_balance(state, ValidatorIndex(index), penalty)
 ```
 
 #### Modified `process_inactivity_updates`

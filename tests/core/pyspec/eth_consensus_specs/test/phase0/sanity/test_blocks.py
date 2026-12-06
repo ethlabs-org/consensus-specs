@@ -60,6 +60,7 @@ from eth_consensus_specs.test.helpers.proposer_slashings import (
     get_valid_proposer_slashings,
 )
 from eth_consensus_specs.test.helpers.registry import get_balances, get_validators
+from eth_consensus_specs.test.helpers.seats import REWARDS_PER_VALIDATOR, skip_with_seats
 from eth_consensus_specs.test.helpers.signatures import sign
 from eth_consensus_specs.test.helpers.state import (
     get_balance,
@@ -436,6 +437,7 @@ def test_empty_epoch_transition_large_validator_set(spec, state):
 @with_all_phases
 @spec_state_test
 def test_empty_epoch_transition_not_finalizing(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     if spec.SLOTS_PER_EPOCH > 8:
         return dump_skipping_message(
             "Skip mainnet config for saving time."

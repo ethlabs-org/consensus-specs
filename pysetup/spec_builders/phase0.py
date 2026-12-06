@@ -73,6 +73,7 @@ def cache_this(key_fn, value_fn, lru_size):
         if key not in cache_dict:
             cache_dict[key] = value_fn(*args, **kw)
         return cache_dict[key]
+    wrapper.__dict__["__wrapped__"] = value_fn
     return wrapper
 
 
