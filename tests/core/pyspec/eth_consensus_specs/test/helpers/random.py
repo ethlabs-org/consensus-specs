@@ -101,8 +101,8 @@ def exit_random_validators(
         else:
             validator.exit_epoch = exit_epoch
             if withdrawable_epoch is None:
-                validator.withdrawable_epoch = (
-                    validator.exit_epoch + get_withdrawability_delay(spec)
+                validator.withdrawable_epoch = validator.exit_epoch + get_withdrawability_delay(
+                    spec
                 )
             else:
                 validator.withdrawable_epoch = withdrawable_epoch

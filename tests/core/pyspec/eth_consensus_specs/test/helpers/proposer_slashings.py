@@ -79,9 +79,7 @@ def check_proposer_slashing_effect(
         assert post_validator.exit_epoch == pre_validator.exit_epoch
 
     # Verify withdrawable_epoch
-    expected_withdrawable_from_exit = (
-        post_validator.exit_epoch + get_withdrawability_delay(spec)
-    )
+    expected_withdrawable_from_exit = post_validator.exit_epoch + get_withdrawability_delay(spec)
     expected_withdrawable_from_slashing = current_epoch + spec.EPOCHS_PER_SLASHINGS_VECTOR
     expected_withdrawable = max(
         expected_withdrawable_from_exit, expected_withdrawable_from_slashing
