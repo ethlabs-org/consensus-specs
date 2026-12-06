@@ -1705,7 +1705,7 @@ def get_unslashed_participating_indices(
         epoch_participation = state.previous_epoch_participation
     active_validator_indices = get_active_validator_indices(state, epoch)
     # [New in PQ]
-    signer_indices = get_signer_indices(state, epoch)
+    signer_indices = set(get_signer_indices(state, epoch))
     participating_indices = [
         index
         for index in active_validator_indices
