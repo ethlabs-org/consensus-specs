@@ -7,7 +7,7 @@ from eth_consensus_specs.test.context import (
     with_presets,
 )
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
-from eth_consensus_specs.test.helpers.keys import pubkeys
+from eth_consensus_specs.test.helpers.keys import get_vrf_root, pubkeys, xmss_pubkeys
 from eth_consensus_specs.test.helpers.seats import (
     get_unseated_indices,
     seated_participants_for_share,
@@ -456,9 +456,7 @@ def test_parked_marker_boundaries(spec, state):
     the delay later, and parked only from the fork to that epoch.
     """
     fork_epoch = 5
-    fork_spec, _ = spec_with_config_overrides(
-        get_copy_of_spec(spec), {"PQ_FORK_EPOCH": fork_epoch}
-    )
+    fork_spec, _ = spec_with_config_overrides(get_copy_of_spec(spec), {"PQ_FORK_EPOCH": fork_epoch})
     delay = int(fork_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY)
     credentials = fork_spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
 
@@ -641,4 +639,44 @@ def test_parked_paid_half_with_dual_quorum(spec, state):
     for index in parked:
         assert 0 <= deltas[unseated_active[0]] - 2 * deltas[index] <= 3
         assert deltas[index] > 0
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_validator_created_after_fork_never_parked(spec, state):
+    """
+    A deposit for a new key after the fork creates a validator that is exited
+    at once. It was never active, so it is never parked or paid and cannot
+    rejoin, whether the deposit names an XMSS or a BLS public key.
+    """
+    advance_past_fork_lookahead(spec, state)
+    fresh = len(pubkeys) - 1
+    credentials = spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+    count = len(state.validators)
+    for deposit_pubkey in (spec.XMSS_DEPOSIT_PREFIX + xmss_pubkeys[fresh], pubkeys[fresh - 1]):
+        spec.apply_pending_deposit(
+            state,
+            spec.PendingDeposit(
+                pubkey=deposit_pubkey,
+                withdrawal_credentials=credentials,
+                amount=spec.MIN_ACTIVATION_BALANCE,
+                signature=get_vrf_root(fresh) + b"\x00" * 64,
+                slot=state.slot,
+            ),
+        )
+    assert len(state.validators) == count + 2
+    current_epoch = spec.get_current_epoch(state)
+    for index in (count, count + 1):
+        validator = state.validators[index]
+        assert validator.activation_epoch == spec.FAR_FUTURE_EPOCH
+        for epoch in (current_epoch, validator.withdrawable_epoch - 1):
+            assert not spec.is_parked_validator(validator, epoch)
+            assert not spec.is_exited_by_fork(validator, epoch)
+    assert count not in spec.get_parked_validator_indices(state, current_epoch)
+    assert count + 1 not in spec.get_parked_validator_indices(state, current_epoch)
+    # The legacy deposit's validator cannot rejoin through a registration
+    pre = state.copy()
+    spec.process_validator_pq_registration_request(state, prepare_request(spec, pubkeys[fresh - 1]))
+    assert state == pre
     yield "post", state
