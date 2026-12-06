@@ -40,9 +40,9 @@ root. No signature verifies against that key. The validator is exited at the
 fork and becomes withdrawable `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`
 epochs later, and the validator sweep then withdraws its balance. A validator
 that was already exiting becomes withdrawable at its own withdrawable epoch, but
-no later than one epoch before that. A slashed validator instead keeps
-its withdrawable epoch, so `process_slashings` still applies its slashing
-penalty before the sweep. A validator with `0x00` withdrawal credentials has no
+no later than one epoch before that. A slashed validator instead keeps its
+withdrawable epoch, so `process_slashings` still applies its slashing penalty
+before the sweep. A validator with `0x00` withdrawal credentials has no
 withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
@@ -52,9 +52,12 @@ validator then rejoins with the same index and balance, see
 [`process_validator_pq_registration_request`](./beacon-chain.md#modified-process_validator_pq_registration_request).
 This lets owners whose withdrawal address could not register before the fork,
 such as a contract that needs an upgrade first, come back without exiting and
-depositing again. A validator that was already exiting before the fork becomes
-withdrawable at least one epoch before those the fork exits, which tells them
-apart, so it cannot cancel its exit this way.
+depositing again. Until then, if it has an execution withdrawal address, it is
+parked: it is paid a share of an active validator's reward, see
+[`is_parked_validator`](./beacon-chain.md#new-is_parked_validator). A validator
+that was already exiting before the fork becomes withdrawable at least one epoch
+before those the fork exits, which tells them apart, so it cannot cancel its
+exit this way.
 
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its

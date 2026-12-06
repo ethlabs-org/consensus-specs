@@ -122,7 +122,8 @@ def run_fork_test(post_spec, pre_state):
             # A validator the fork exits becomes withdrawable at the end of the
             # delay, one already exiting at least an epoch earlier
             delay_end = (
-                post_state.fork.epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+                post_state.fork.epoch
+                + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
             )
             if pre_validator.slashed:
                 assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
@@ -132,6 +133,17 @@ def run_fork_test(post_spec, pre_state):
                 assert post_validator.withdrawable_epoch == min(
                     pre_validator.withdrawable_epoch, delay_end - 1
                 )
+        # A validator the fork exits is parked if it was active, unslashed and
+        # not exiting, and has an execution withdrawal address
+        is_parked = (
+            index not in registered
+            and pre_validator.activation_epoch <= post_state.fork.epoch < pre_validator.exit_epoch
+            and pre_validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
+            and not pre_validator.slashed
+            and post_spec.has_execution_withdrawal_credential(pre_validator)
+        )
+        if post_state.fork.epoch == post_spec.config.PQ_FORK_EPOCH:
+            assert post_spec.is_parked_validator(post_validator, post_state.fork.epoch) == is_parked
 
     # Each pending deposit for an existing validator names its XMSS public key
     pre_pubkeys = [validator.pubkey for validator in pre_state.validators]
