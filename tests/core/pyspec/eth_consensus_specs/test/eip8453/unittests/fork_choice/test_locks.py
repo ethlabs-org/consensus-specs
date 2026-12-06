@@ -663,17 +663,16 @@ def test_ac_vote_head_viable_tree_fallback(spec, tree, receipt_offset, with_payl
     # The restricted tree is nonempty even when none of its nodes is viable.
     assert restricted
     assert bool(spec.get_viable_subtree(store, frame, restricted)) == (receipt_offset < 0)
-    # Both leaves follow a parent block that is not a viable head, so without votes
-    # a held payload wins the tie with the empty node
+    # Both leaves are viable heads, so their empty nodes are viable too and,
+    # without votes, a held payload is not taken
     expected = nodes["A1"] if receipt_offset < 0 else nodes["B1"]
-    if with_payload:
-        expected = replace(expected, payload_status=spec.PAYLOAD_STATUS_FULL)
     assert spec.get_ac_vote_head(store) == expected
 
 
-def test_full_node_after_non_viable_parent_needs_no_majority(spec, tree):
+def test_full_node_needs_majority_when_empty_is_viable(spec, tree):
     store, nodes = tree
-    # A1 is a viable head whose parent block A is not
+    # A1 is a viable head whose parent block A is not, so A1's empty node is
+    # viable too
     store.max_height = spec.Height(2)
     store.block_states[nodes["A1"].root].target_checkpoint.height = spec.Height(2)
     store.payloads[nodes["A1"].root] = spec.ExecutionPayloadEnvelope()
@@ -682,19 +681,53 @@ def test_full_node_after_non_viable_parent_needs_no_majority(spec, tree):
     full = replace(nodes["A1"], payload_status=spec.PAYLOAD_STATUS_FULL)
     store.locks = {lock(spec, pending)}
     frame = spec.get_fg_frame(store)
-    assert replace(nodes["A"], payload_status=spec.PAYLOAD_STATUS_PENDING) not in frame.viable_heads
-    assert full in frame.viable_heads
-    # The block is two or more slots old and nobody voted, yet full is eligible
-    slot = spec.Slot(10)
-    assert spec.is_eligible_for_head_walk(store, frame, set(), set(), slot, full)
-    # Full and empty tie at zero, and the payload-status tiebreak takes full
     viable_tree = spec.get_viable_subtree(store, frame, frame.tree)
+    assert replace(nodes["A"], payload_status=spec.PAYLOAD_STATUS_PENDING) not in frame.viable_heads
+    assert full in viable_tree
+    assert nodes["A1"] in viable_tree
+    # The block is two or more slots old and nobody voted, so full is not eligible
+    slot = spec.Slot(10)
+    assert not spec.is_eligible_for_head_walk(store, frame, viable_tree, set(), set(), slot, full)
     assert (
         spec.get_head_in_tree(
             store, frame, viable_tree, set(), set(), slot, None, spec.INFINITE_TIME_MS
         )
-        == full
+        == nodes["A1"]
     )
+
+
+def test_full_node_needs_no_majority_when_empty_is_not_viable(spec, tree):
+    store, nodes = tree
+    # A is a viable head, A1 is not, and only a child C built on A1's payload is
+    # viable, so A1's full node is in the viable tree and its empty node is not
+    store.max_height = spec.Height(2)
+    store.block_states[nodes["A"].root].target_checkpoint.height = spec.Height(2)
+    a1_root = nodes["A1"].root
+    store.payloads[a1_root] = spec.ExecutionPayloadEnvelope()
+    store.payload_receipt_times[a1_root] = spec.Uint64(0)
+    c_root = spec.Root(b"\xcc" * 32)
+    child = spec.BeaconBlock(slot=6, parent_root=a1_root)
+    child.body.signed_execution_payload_bid.message.block_hash = c_root
+    child.body.signed_execution_payload_bid.message.parent_block_hash = a1_root
+    store.blocks[c_root] = child
+    store.block_states[c_root] = spec.BeaconState(slot=11)
+    store.block_states[c_root].target_checkpoint.height = spec.Height(2)
+    store.block_receipt_times[c_root] = spec.Uint64(0)
+    pending = replace(nodes["A1"], payload_status=spec.PAYLOAD_STATUS_PENDING)
+    full = replace(nodes["A1"], payload_status=spec.PAYLOAD_STATUS_FULL)
+    store.locks = {lock(spec, pending)}
+    frame = spec.get_fg_frame(store)
+    viable_tree = spec.get_viable_subtree(store, frame, frame.tree)
+    assert replace(nodes["A"], payload_status=spec.PAYLOAD_STATUS_PENDING) in frame.viable_heads
+    assert full in viable_tree
+    assert nodes["A1"] not in viable_tree
+    # Nobody voted, yet full is the only viable status, so the walk takes it
+    slot = spec.Slot(10)
+    assert spec.is_eligible_for_head_walk(store, frame, viable_tree, set(), set(), slot, full)
+    head = spec.get_head_in_tree(
+        store, frame, viable_tree, set(), set(), slot, None, spec.INFINITE_TIME_MS
+    )
+    assert spec.is_ancestor(store, head, full)
 
 
 @pytest.mark.parametrize("full_voters", [2, 3])
@@ -713,11 +746,14 @@ def test_older_split_votes_for_proposal_on_empty(spec, tree, full_voters):
     votes, support = spec.get_head_votes_by_cutoff(
         store, spec.Slot(2), spec.INFINITE_TIME_MS, spec.INFINITE_TIME_MS
     )
+    viable_tree = spec.get_viable_subtree(store, frame, frame.tree)
     full_eligible = spec.is_eligible_for_head_walk(
-        store, frame, votes, support, spec.Slot(2), p_full
+        store, frame, viable_tree, votes, support, spec.Slot(2), p_full
     )
     assert full_eligible == (full_voters == 3)
-    assert spec.is_eligible_for_head_walk(store, frame, votes, support, spec.Slot(2), p_empty)
+    assert spec.is_eligible_for_head_walk(
+        store, frame, viable_tree, votes, support, spec.Slot(2), p_empty
+    )
     if full_voters == 3:
         # A majority for full wins over the empty node and its proposal
         assert spec.get_ac_vote_head(store) == p_full

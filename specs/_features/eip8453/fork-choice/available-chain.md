@@ -783,18 +783,22 @@ def get_payload_status_tiebreaker(
 ### New `is_eligible_for_head_walk`
 
 *Note*: A node is eligible for the head walk if it is a full or empty node from
-the previous slot, an empty node, a node whose parent block is not yet a viable
-head, a node whose block is from the current slot, or a node whose head-walk
-score exceeds half the participating seats. So from two slots after its block
-on, a full node with a viable parent block needs that majority, and the walk
-otherwise takes the empty node. A proposal built on that empty node can then
-receive votes in its own slot. This matches
-[the Lean status split](https://github.com/ethlabs-org/verified-consensus/blob/e6338fd9a3071326378b9467932a37579537ceeb/ConsensusLean/Instances/EpbsGoldilocks/Spec/ForkChoice.lean#L49-L61).
+the previous slot, an empty node, a full node whose empty sibling is not in
+`viable_tree`, a pending node whose parent block is not yet a viable head, a
+node whose block is from the current slot, or a node whose head-walk score
+exceeds half the participating seats. So from two slots after its block on, a
+full node needs that majority when its empty sibling is also viable, and the
+walk otherwise takes the empty node. A proposal built on that empty node can
+then receive votes in its own slot. When only the full node is viable, the walk
+takes it even without votes. This matches
+[the Lean status split](https://github.com/ethlabs-org/verified-consensus/blob/34b894c1f5c4a1eace10ace43c605890db250407/ConsensusLean/Instances/EpbsGoldilocks/Spec/ForkChoice.lean#L49-L60)
+and, for pending nodes, Lean's beacon-child gate.
 
 ```python
 def is_eligible_for_head_walk(
     store: Store,
     fg_frame: FGFrame,
+    viable_tree: Sequence[ForkChoiceNode],
     votes: set[ACVote],
     support_votes: set[ACVote],
     slot: Slot,
@@ -814,11 +818,17 @@ def is_eligible_for_head_walk(
     if node.payload_status == PAYLOAD_STATUS_EMPTY:
         return True
 
-    parent = ForkChoiceNode(root=block.parent_root, payload_status=PAYLOAD_STATUS_PENDING)
     # [Modified in EIP8453]
-    # Any node whose parent block is not yet a viable head is eligible
-    if parent not in fg_frame.viable_heads:
-        return True
+    if node.payload_status == PAYLOAD_STATUS_FULL:
+        # A full node whose empty sibling is not viable is the only choice
+        empty = ForkChoiceNode(root=node.root, payload_status=PAYLOAD_STATUS_EMPTY)
+        if empty not in viable_tree:
+            return True
+    else:
+        # A pending node whose parent block is not yet a viable head is eligible
+        parent = ForkChoiceNode(root=block.parent_root, payload_status=PAYLOAD_STATUS_PENDING)
+        if parent not in fg_frame.viable_heads:
+            return True
 
     if block.slot == get_current_slot(store):
         return True
@@ -857,7 +867,9 @@ def get_head_in_tree(
             child
             for child in get_node_children(store, head)
             if child in viable_tree
-            and is_eligible_for_head_walk(store, fg_frame, votes, support_votes, slot, child)
+            and is_eligible_for_head_walk(
+                store, fg_frame, viable_tree, votes, support_votes, slot, child
+            )
         ]
         if len(eligible_children) == 0:
             return head
