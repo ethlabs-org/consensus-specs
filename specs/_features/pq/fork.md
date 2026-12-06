@@ -43,6 +43,16 @@ penalty before the sweep. A validator with `0x00` withdrawal credentials has no
 withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
+The registered validators that are active and not exiting at the fork are ranked
+by effective balance, ties broken by the lower index. The first
+`MAX_ACTIVE_VALIDATORS` stay active and the rest are parked. A validator that
+did not register but was active, unslashed and not exiting at the fork, and has
+an execution withdrawal address, is parked too. A parked validator is exited at
+the fork without a withdrawable epoch, so it keeps its balance, and it is paid a
+share of an active validator's reward until its withdrawal address asks for a
+full exit, see
+[`is_parked_validator`](./beacon-chain.md#new-is_parked_validator).
+
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its
 XMSS public key, as a validator does, so a legacy deposit for it still tops it
@@ -143,13 +153,29 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
     """
     Return the validators with their XMSS public keys and VRF roots. An
     unregistered validator gets keys derived from its BLS public key and is
-    exited.
+    exited. Registered validators beyond the cap, and unregistered ones with an
+    execution withdrawal address that were active and not exiting, are parked.
     """
     epoch = heze.get_current_epoch(pre)
     registered = {
         registration.validator_index: registration.pq_data
         for registration in get_validator_pq_registrations(pre)
     }
+    # [New in PQ:TopN]
+    # Largest effective balance first, ties by lowest index
+    ranked = sorted(
+        [
+            index
+            for index in registered
+            if heze.is_active_validator(pre.validators[index], epoch)
+            and pre.validators[index].exit_epoch == FAR_FUTURE_EPOCH
+        ],
+        key=lambda index: (
+            MAX_EFFECTIVE_BALANCE_ELECTRA - pre.validators[index].effective_balance,
+            index,
+        ),
+    )
+    parked_registered = ranked[MAX_ACTIVE_VALIDATORS:]
     validators = Validators()
     for index, validator in enumerate(pre.validators):
         if ValidatorIndex(index) in registered:
@@ -158,12 +184,24 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             vrf_root = Root(pq_data[32:])
             exit_epoch = validator.exit_epoch
             withdrawable_epoch = validator.withdrawable_epoch
+            # [New in PQ:TopN]
+            if ValidatorIndex(index) in parked_registered:
+                exit_epoch = epoch
+                withdrawable_epoch = FAR_FUTURE_EPOCH
         else:
             pubkey = compute_legacy_xmss_pubkey(validator.pubkey)
             vrf_root = compute_legacy_vrf_root(validator.pubkey)
             exit_epoch = min(validator.exit_epoch, epoch)
             if validator.slashed:
                 withdrawable_epoch = validator.withdrawable_epoch
+            # [New in PQ:TopN]
+            # Parked: exited, but withdrawable only once it asks for a full exit
+            elif (
+                heze.is_active_validator(validator, epoch)
+                and validator.exit_epoch == FAR_FUTURE_EPOCH
+                and heze.has_execution_withdrawal_credential(validator)
+            ):
+                withdrawable_epoch = FAR_FUTURE_EPOCH
             else:
                 withdrawable_epoch = min(
                     validator.withdrawable_epoch,

@@ -35,6 +35,7 @@
   - [Misc](#misc-2)
   - [Experimental committee rotation](#experimental-committee-rotation)
   - [Time parameters](#time-parameters)
+  - [Active set](#active-set)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
     - [`Attestation`](#attestation)
@@ -86,6 +87,8 @@
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
     - [Modified `is_pending_validator`](#modified-is_pending_validator)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
+    - [New `is_parked_validator`](#new-is_parked_validator)
+    - [Modified `is_slashable_validator`](#modified-is_slashable_validator)
   - [Beacon state accessors](#beacon-state-accessors)
     - [Modified `get_attesting_indices`](#modified-get_attesting_indices)
     - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
@@ -95,6 +98,9 @@
     - [New `get_attestation_statements`](#new-get_attestation_statements)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
     - [New `get_builder_preregistration`](#new-get_builder_preregistration)
+    - [New `get_parked_validator_indices`](#new-get_parked_validator_indices)
+    - [New `get_total_parked_balance`](#new-get_total_parked_balance)
+    - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
   - [Beacon state mutators](#beacon-state-mutators)
     - [Modified `queue_excess_active_balance`](#modified-queue_excess_active_balance)
     - [Modified `initiate_validator_exit`](#modified-initiate_validator_exit)
@@ -108,6 +114,9 @@
     - [Modified `process_epoch`](#modified-process_epoch)
     - [New `process_aggregation_committee_window`](#new-process_aggregation_committee_window)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
+    - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
+    - [Modified `process_registry_updates`](#modified-process_registry_updates)
+    - [Modified `process_effective_balance_updates`](#modified-process_effective_balance_updates)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
   - [Block processing](#block-processing)
@@ -191,6 +200,20 @@ public key it registered. Validators that did not register are exited at the
 fork and become withdrawable `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`
 epochs later, and builders that did not register are withdrawn at the fork. See
 [the fork document](./fork.md) for details.
+
+The active set is capped at `MAX_ACTIVE_VALIDATORS`, which bounds the signatures
+a block carries. At the fork, the registered validators with the largest
+effective balances stay active, up to the cap, and the rest are parked. A
+validator that did not register is also parked if it was active, unslashed and
+not exiting, and has an execution withdrawal address. A parked validator is
+exited at the fork but never becomes withdrawable on its own, so it keeps its
+balance, has no duties and counts in no total of active stake. It is paid the
+attestation reward of an active validator that attested, less
+`1 / PARKED_REWARD_QUOTIENT` of it, on its effective balance from the fork,
+which no longer changes. Base rewards follow the curve over active and parked
+stake together. A parked validator stays parked until its withdrawal address
+asks for a full exit, or a later upgrade changes it. After the fork, validators
+are activated as before, but only while the active set is below the cap.
 
 Execution layer requests keep their formats. A request's 48-byte public key
 field is 16 zero bytes followed by an XMSS public key. Deposits no longer carry
@@ -468,13 +491,15 @@ class AggregationCommitteeWindow(Vector[AggregationCommittees]):
 
 *[New in PQ:EIP8530]*
 
-| Name                   | Value                              |
-| ---------------------- | ---------------------------------- |
-| `MAX_STARK_PROOF_SIZE` | `Uint64(640 * 2404)` (= 1,538,560) |
+| Name                   | Value                               |
+| ---------------------- | ----------------------------------- |
+| `MAX_STARK_PROOF_SIZE` | `Uint64(2048 * 2404)` (= 4,923,392) |
 
 *Note*: A proof is a concatenation of signatures, so `MAX_STARK_PROOF_SIZE`
 bounds the signatures in a proof at
-`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE`, 640.
+`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE`, 2,048. A block can then carry
+every attestation of a slot of a full active set,
+`MAX_ACTIVE_VALIDATORS // SLOTS_PER_EPOCH` on mainnet.
 
 ### Max operations per block
 
@@ -635,6 +660,19 @@ configuration hashes solely for rotation.
 | Name                                           | Value                     |
 | ---------------------------------------------- | ------------------------- |
 | `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**14)` (= 16,384) |
+
+### Active set
+
+*[New in PQ:TopN]*
+
+| Name                     | Value                      |
+| ------------------------ | -------------------------- |
+| `MAX_ACTIVE_VALIDATORS`  | `Uint64(2**16)` (= 65,536) |
+| `PARKED_REWARD_QUOTIENT` | `Uint64(10)`               |
+
+*Note*: A parked validator earns the attestation reward of an active validator
+that attested, less `1 / PARKED_REWARD_QUOTIENT` of it, 9/10 of it with 10.
+Being active adds the rest, proposer rewards and execution layer fees.
 
 ## Containers
 
@@ -1406,6 +1444,48 @@ def is_valid_indexed_attestation(
     return stark_verify_aggregates([statement], indexed_attestation.proof)
 ```
 
+#### New `is_parked_validator`
+
+*[New in PQ:TopN]*
+
+*Note*: The fork parks a validator by exiting it without setting a withdrawable
+epoch. `initiate_validator_exit`, `slash_validator`, the fork's exit of other
+unregistered validators and the exit of a validator created by a legacy deposit
+all set one, so no other validator is in this state.
+
+```python
+def is_parked_validator(validator: Validator, epoch: Epoch) -> bool:
+    """
+    Check if ``validator`` is parked at ``epoch``.
+    """
+    return (
+        not validator.slashed
+        and validator.exit_epoch <= epoch
+        and validator.withdrawable_epoch == FAR_FUTURE_EPOCH
+    )
+```
+
+#### Modified `is_slashable_validator`
+
+*[Modified in PQ:TopN]*
+
+*Note*: A registered validator parked at the fork keeps its XMSS key but has no
+duties. If it could be slashed, it would stay slashed with a withdrawable epoch
+of `FAR_FUTURE_EPOCH`, so its balance could never be withdrawn.
+
+```python
+def is_slashable_validator(validator: Validator, epoch: Epoch) -> bool:
+    """
+    Check if ``validator`` is slashable.
+    """
+    return (
+        (not validator.slashed)
+        and (validator.activation_epoch <= epoch < validator.withdrawable_epoch)
+        # [New in PQ:TopN]
+        and not is_parked_validator(validator, epoch)
+    )
+```
+
 ### Beacon state accessors
 
 #### Modified `get_attesting_indices`
@@ -1614,6 +1694,63 @@ def get_builder_preregistration(
         if preregistration.pubkey == pubkey:
             return preregistration
     return None
+```
+
+#### New `get_parked_validator_indices`
+
+*[New in PQ:TopN]*
+
+```python
+def get_parked_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+    """
+    Return the indices of the parked validators at ``epoch``.
+    """
+    return [
+        ValidatorIndex(index)
+        for index, validator in enumerate(state.validators)
+        if is_parked_validator(validator, epoch)
+    ]
+```
+
+#### New `get_total_parked_balance`
+
+*[New in PQ:TopN]*
+
+*Note*: Parked validators' effective balances do not change, so this total
+changes only when a full exit request unparks one. It counts the parked
+validators at the current epoch, as the total active balance counts the active
+ones.
+
+```python
+def get_total_parked_balance(state: BeaconState) -> Gwei:
+    """
+    Return the combined effective balance of the parked validators at the
+    current epoch.
+    """
+    return Gwei(
+        sum(
+            state.validators[index].effective_balance
+            for index in get_parked_validator_indices(state, get_current_epoch(state))
+        )
+    )
+```
+
+#### Modified `get_base_reward_per_increment`
+
+*[Modified in PQ:TopN]*
+
+*Note*: The base reward follows the curve over the stake of active and parked
+validators together, so parking a validator changes no other validator's base
+reward.
+
+```python
+def get_base_reward_per_increment(state: BeaconState) -> Gwei:
+    return Gwei(
+        EFFECTIVE_BALANCE_INCREMENT
+        * BASE_REWARD_FACTOR
+        # [Modified in PQ:TopN]
+        // integer_squareroot(get_total_active_balance(state) + get_total_parked_balance(state))
+    )
 ```
 
 ### Beacon state mutators
@@ -1847,6 +1984,115 @@ def process_preregistration_expiry(state: BeaconState) -> None:
     )
 ```
 
+#### Modified `get_flag_index_deltas`
+
+*[Modified in PQ:TopN]*
+
+*Note*: A parked validator is credited with each flag, as if it attested, and
+paid that reward less `1 / PARKED_REWARD_QUOTIENT` of it, so nothing in a leak.
+It is never penalized.
+
+```python
+def get_flag_index_deltas(
+    state: BeaconState, flag_index: int
+) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
+    """
+    Return the deltas for a given ``flag_index`` by scanning through the participation flags.
+    """
+    rewards = [Gwei(0)] * len(state.validators)
+    penalties = [Gwei(0)] * len(state.validators)
+    previous_epoch = get_previous_epoch(state)
+    unslashed_participating_indices = get_unslashed_participating_indices(
+        state, flag_index, previous_epoch
+    )
+    weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
+    unslashed_participating_balance = get_total_balance(state, unslashed_participating_indices)
+    unslashed_participating_increments = (
+        unslashed_participating_balance // EFFECTIVE_BALANCE_INCREMENT
+    )
+    active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
+    # [New in PQ:TopN]
+    parked_indices = get_parked_validator_indices(state, previous_epoch)
+    # [Modified in PQ:TopN]
+    for index in list(get_eligible_validator_indices(state)) + list(parked_indices):
+        base_reward = get_base_reward(state, index)
+        # [Modified in PQ:TopN]
+        if index in unslashed_participating_indices or index in parked_indices:
+            if not is_in_inactivity_leak(state):
+                reward_numerator = base_reward * weight * unslashed_participating_increments
+                reward = Gwei(reward_numerator // (active_increments * WEIGHT_DENOMINATOR))
+                # [New in PQ:TopN]
+                if index in parked_indices:
+                    reward -= reward // PARKED_REWARD_QUOTIENT
+                rewards[index] += reward
+        elif flag_index != TIMELY_HEAD_FLAG_INDEX:
+            penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
+    return rewards, penalties
+```
+
+#### Modified `process_registry_updates`
+
+*[Modified in PQ:TopN]*
+
+*Note*: A validator is activated only while fewer than `MAX_ACTIVE_VALIDATORS`
+validators are active at its activation epoch. Otherwise it stays eligible and
+waits until exits make room. Activation epochs never decrease, so a validator
+active at any epoch was counted when the last validator activated by then was
+admitted, and activations never take the active set above the cap.
+
+```python
+def process_registry_updates(state: BeaconState) -> None:
+    current_epoch = get_current_epoch(state)
+    activation_epoch = compute_activation_exit_epoch(current_epoch)
+    # [New in PQ:TopN]
+    active_count = len(get_active_validator_indices(state, activation_epoch))
+
+    # Process activation eligibility, ejections, and activations
+    for index, validator in enumerate(state.validators):
+        if is_eligible_for_activation_queue(validator):
+            validator.activation_eligibility_epoch = current_epoch + 1
+        elif (
+            is_active_validator(validator, current_epoch)
+            and validator.effective_balance <= EJECTION_BALANCE
+        ):
+            initiate_validator_exit(state, ValidatorIndex(index))
+        # [Modified in PQ:TopN]
+        elif is_eligible_for_activation(state, validator) and active_count < MAX_ACTIVE_VALIDATORS:
+            validator.activation_epoch = activation_epoch
+            # [New in PQ:TopN]
+            active_count += 1
+```
+
+#### Modified `process_effective_balance_updates`
+
+*[Modified in PQ:TopN]*
+
+*Note*: A parked validator keeps its effective balance from the fork, so that
+neither top-ups nor its own rewards raise its pay or the stake the base reward
+counts.
+
+```python
+def process_effective_balance_updates(state: BeaconState) -> None:
+    # Update effective balances with hysteresis
+    for index, validator in enumerate(state.validators):
+        # [New in PQ:TopN]
+        if is_parked_validator(validator, get_current_epoch(state)):
+            continue
+        balance = state.balances[index]
+        HYSTERESIS_INCREMENT = Uint64(EFFECTIVE_BALANCE_INCREMENT // HYSTERESIS_QUOTIENT)
+        DOWNWARD_THRESHOLD = HYSTERESIS_INCREMENT * HYSTERESIS_DOWNWARD_MULTIPLIER
+        UPWARD_THRESHOLD = HYSTERESIS_INCREMENT * HYSTERESIS_UPWARD_MULTIPLIER
+        max_effective_balance = get_max_effective_balance(validator)
+
+        if (
+            balance + DOWNWARD_THRESHOLD < validator.effective_balance
+            or validator.effective_balance + UPWARD_THRESHOLD < balance
+        ):
+            validator.effective_balance = min(
+                balance - balance % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
+            )
+```
+
 #### Modified `apply_pending_deposit`
 
 *[Modified in PQ:EIP8530]*
@@ -1894,7 +2140,11 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
 
 #### Modified `process_pending_deposits`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:TopN]*
+
+*Note*: A deposit for a parked validator is applied with churn, as for an active
+one, rather than postponed until the validator is withdrawable, which it never
+becomes on its own.
 
 *Note*: A legacy deposit consumes churn like any other deposit. This holds even
 when it creates a validator, which is exited at once and never becomes active,
@@ -1930,7 +2180,10 @@ def process_pending_deposits(state: BeaconState) -> None:
         if pubkey in validator_pubkeys:
             # [Modified in PQ:EIP8530]
             validator = state.validators[ValidatorIndex(validator_pubkeys.index(pubkey))]
-            is_validator_exited = validator.exit_epoch < FAR_FUTURE_EPOCH
+            # [Modified in PQ:TopN]
+            is_validator_exited = validator.exit_epoch < FAR_FUTURE_EPOCH and not (
+                is_parked_validator(validator, get_current_epoch(state))
+            )
             is_validator_withdrawn = validator.withdrawable_epoch < next_epoch
 
         if is_validator_withdrawn:
@@ -2492,7 +2745,7 @@ def process_builder_exit_request(state: BeaconState, request: BuilderExitRequest
 
 ###### Modified `process_withdrawal_request`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:TopN]*
 
 ```python
 def process_withdrawal_request(state: BeaconState, withdrawal_request: WithdrawalRequest) -> None:
@@ -2522,6 +2775,15 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
         validator.withdrawal_credentials[12:] == withdrawal_request.source_address
     )
     if not (has_correct_credential and is_correct_source_address):
+        return
+    # [New in PQ:TopN]
+    # A parked validator left the active set at the fork, so its full exit
+    # consumes no churn
+    if is_parked_validator(validator, get_current_epoch(state)):
+        if is_full_exit_request:
+            validator.withdrawable_epoch = Epoch(
+                get_current_epoch(state) + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+            )
         return
     if not is_active_validator(validator, get_current_epoch(state)):
         return
