@@ -71,18 +71,6 @@ def process_rewards(spec, state, participants):
     return deltas, participating, total
 
 
-def assert_parked_share(spec, parked_delta, unseated_delta):
-    """
-    A parked validator earns ``PARKED_REWARD_WEIGHT / WEIGHT_DENOMINATOR`` of
-    each of the three flag credits of an active validator without a seat of
-    the same balance, rounded down per flag.
-    """
-    weight = int(spec.config.PARKED_REWARD_WEIGHT)
-    denominator = int(spec.WEIGHT_DENOMINATOR)
-    assert denominator * parked_delta <= weight * unseated_delta
-    assert weight * unseated_delta - denominator * parked_delta < 3 * denominator
-
-
 def check_parked_pay(spec, state, numerator, denominator):
     parked = park_unseated(spec, state, 2)
     next_epoch(spec, state)
@@ -102,22 +90,18 @@ def check_parked_pay(spec, state, numerator, denominator):
 
     deltas, participating, total = process_rewards(spec, state, participants)
 
-    weight = int(spec.config.PARKED_REWARD_WEIGHT)
     for index in parked:
-        expected = sum(
-            amount * weight // int(spec.WEIGHT_DENOMINATOR)
-            for amount in credit(spec, state, index, participating, total)
-        )
-        assert deltas[index] == expected
-        # Strictly less than an active validator without a seat of the same balance
-        assert 0 < deltas[index] < deltas[unseated_active[0]]
+        expected = sum(credit(spec, state, index, participating, total))
+        assert deltas[index] == expected > 0
+        # The same as an active validator without a seat of the same balance
+        assert deltas[index] == deltas[unseated_active[0]]
     return parked, deltas
 
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_parked_paid_share_full_participation(spec, state):
+def test_parked_paid_credit_full_participation(spec, state):
     check_parked_pay(spec, state, 1, 1)
     yield "post", state
 
@@ -125,7 +109,7 @@ def test_parked_paid_share_full_participation(spec, state):
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_parked_paid_share_partial_participation(spec, state):
+def test_parked_paid_credit_partial_participation(spec, state):
     check_parked_pay(spec, state, 3, 4)
     yield "post", state
 
@@ -133,7 +117,7 @@ def test_parked_paid_share_partial_participation(spec, state):
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_parked_paid_share_low_participation(spec, state):
+def test_parked_paid_credit_low_participation(spec, state):
     # Below the share at which an average seat nets a loss, the credit is still
     # positive outside a leak
     check_parked_pay(spec, state, 1, 2)
@@ -535,7 +519,7 @@ def test_parked_paid_for_last_parked_epoch(spec, state):
     deltas, _, _ = process_rewards(spec, state, participants)
 
     assert deltas[index] > 0
-    assert_parked_share(spec, deltas[index], deltas[unseated_active[0]])
+    assert deltas[index] == deltas[unseated_active[0]]
     yield "post", state
 
 
@@ -639,7 +623,7 @@ def test_legacy_full_exit_of_active_validator_with_derived_key_ignored(spec, sta
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_configured_state_test({"SEAT_QUORUM_DYNASTIES": 2}, activate_at_genesis=True)
-def test_parked_paid_half_with_dual_quorum(spec, state):
+def test_parked_paid_credit_with_dual_quorum(spec, state):
     parked = park_unseated(spec, state, 2)
     next_epoch(spec, state)
     previous_epoch = spec.get_previous_epoch(state)
@@ -655,7 +639,7 @@ def test_parked_paid_half_with_dual_quorum(spec, state):
 
     for index in parked:
         assert deltas[index] > 0
-        assert_parked_share(spec, deltas[index], deltas[unseated_active[0]])
+        assert deltas[index] == deltas[unseated_active[0]]
     yield "post", state
 
 

@@ -178,8 +178,6 @@ SEAT_QUORUM_DYNASTIES: 1
 SEAT_INACTIVITY_SCORE_CAP: 23170
 # 640 signatures, twice the most seat holders in a slot (ceil(10000 / 32) = 313), rounded up
 MAX_ATTESTATION_SIGNATURES_PER_BLOCK: 640
-# 50%; a parked validator's share of an active validator's reward, out of 64
-PARKED_REWARD_WEIGHT: 32
 
 # Fork choice
 # ---------------------------------------------------------------

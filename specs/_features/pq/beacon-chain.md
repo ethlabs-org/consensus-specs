@@ -38,7 +38,6 @@
   - [Experimental committee rotation](#experimental-committee-rotation)
   - [Time parameters](#time-parameters-1)
   - [Seats](#seats)
-  - [Parked validators](#parked-validators)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
     - [`Attestation`](#attestation)
@@ -227,14 +226,14 @@ from its withdrawal address, as before the fork.
 
 A validator the fork exited that has an execution withdrawal address is parked
 until it rejoins, leaves or becomes withdrawable. A parked validator has no
-duties and is not active, but it is paid the share
-`PARKED_REWARD_WEIGHT / WEIGHT_DENOMINATOR` of what an active validator without
-a seat earns, so being active always pays more. Base rewards are computed over
-the effective balance of active and parked validators together, so issuance
-follows today's curve over all of that stake, and parking changes no active
-validator's rate. Its effective balance stays at its value from the fork, so
-top-ups raise neither its pay nor the stake the curve counts, and its withdrawal
-address can make it withdrawable sooner with a full exit request.
+duties and is not active, but it is paid the attestation rewards an active
+validator without a seat earns. Being active adds proposer rewards and execution
+layer fees. Base rewards are computed over the effective balance of active and
+parked validators together, so issuance follows today's curve over all of that
+stake, and parking changes no active validator's rate. Its effective balance
+stays at its value from the fork, so top-ups raise neither its pay nor the stake
+the curve counts, and its withdrawal address can make it withdrawable sooner
+with a full exit request.
 
 Execution layer requests keep their formats. A request's 48-byte public key
 field is 16 zero bytes followed by an XMSS public key. Deposits no longer carry
@@ -790,21 +789,6 @@ and reaches zero at `SEAT_INACTIVITY_SCORE_CAP`. 23,170 is about `2**14.5`, at
 which a seat loses half its weight after 4,096 epochs of absence in a leak, as
 an effective balance does from the inactivity penalty. A value of 0 turns the
 discount off.
-
-### Parked validators
-
-*[New in PQ]*
-
-| Name                   | Value                 |
-| ---------------------- | --------------------- |
-| `PARKED_REWARD_WEIGHT` | `Uint64(2**5)` (= 32) |
-
-*Note*: `PARKED_REWARD_WEIGHT` must be less than `WEIGHT_DENOMINATOR`, so a
-parked validator earns less than an active validator without a seat whenever the
-latter earns anything. Since base rewards count parked stake, total issuance is
-at most the curve over all of it for any such value. At 32 a parked validator
-earns about 40% of what an active one does per ETH, which leaves most of the
-income as the reason to register.
 
 ## Containers
 
@@ -2485,10 +2469,9 @@ about 1% of the time for 32 ETH on mainnet, so a validator that never votes
 would keep nearly all of its income. A holder whose seat weight the inactivity
 discount has removed is paid as one without a seat.
 
-*Note*: A parked validator earns the share
-`PARKED_REWARD_WEIGHT / WEIGHT_DENOMINATOR` of the reward a validator without a
-seat earns, on its effective balance from the fork. It is zero in a leak, as
-that reward is.
+*Note*: A parked validator holds no seat, so it earns the reward a validator
+without a seat earns, on its effective balance from the fork, and nothing in a
+leak.
 
 ```python
 def get_flag_index_deltas(
@@ -2538,9 +2521,6 @@ def get_flag_index_deltas(
         if state.validators[index].slashed:
             penalties[index] += penalty
             continue
-        # [New in PQ]
-        if is_parked_validator(state.validators[index], previous_epoch):
-            reward = reward * PARKED_REWARD_WEIGHT // WEIGHT_DENOMINATOR
         rewards[index] += reward
         # [New in PQ]
         # A seat holder that missed the flag gives back the reward and pays the
