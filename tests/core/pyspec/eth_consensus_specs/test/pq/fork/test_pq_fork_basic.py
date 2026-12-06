@@ -329,3 +329,42 @@ def test_fork_ptc_window_matches_smaller_selection(spec, phases, state):
             state, indices, seed, size=post_spec.PTC_SIZE_PQ, shuffle_indices=False
         )
         assert list(post_state.ptc_window[spec.SLOTS_PER_EPOCH + offset]) == list(expected)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_moves_unregistered_validators_with_execution_address_to_inactive_set(
+    spec, phases, state
+):
+    epoch = spec.get_current_epoch(state)
+    eth1, compounding, bls, slashed, exiting, pending = range(6)
+    address = b"\x22" * 20
+    for index, prefix in (
+        (eth1, spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX),
+        (compounding, spec.COMPOUNDING_WITHDRAWAL_PREFIX),
+        (slashed, spec.COMPOUNDING_WITHDRAWAL_PREFIX),
+        (exiting, spec.COMPOUNDING_WITHDRAWAL_PREFIX),
+        (pending, spec.COMPOUNDING_WITHDRAWAL_PREFIX),
+    ):
+        state.validators[index].withdrawal_credentials = prefix + b"\x00" * 11 + address
+    state.validators[bls].withdrawal_credentials = spec.BLS_WITHDRAWAL_PREFIX + b"\x00" * 31
+    spec.slash_validator(state, slashed)
+    spec.initiate_validator_exit(state, exiting)
+    state.validators[pending].activation_epoch = epoch + 1
+    register_xmss_pubkeys(spec, state, range(6, len(state.validators)))
+
+    post_state = yield from run_fork_test(phases[PQ], state)
+
+    post_spec = phases[PQ]
+    for index in (eth1, compounding):
+        validator = post_state.validators[index]
+        assert validator.exit_epoch == epoch
+        assert validator.withdrawable_epoch == post_spec.FAR_FUTURE_EPOCH
+        assert post_spec.is_in_inactive_set(validator, epoch)
+        assert not post_spec.is_active_validator(validator, epoch)
+    for index in (bls, slashed, exiting, pending):
+        validator = post_state.validators[index]
+        assert validator.withdrawable_epoch != post_spec.FAR_FUTURE_EPOCH
+        assert not post_spec.is_in_inactive_set(validator, epoch + 1)

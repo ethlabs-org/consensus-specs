@@ -45,6 +45,13 @@ penalty before the sweep. A validator with `0x00` withdrawal credentials has no
 withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
+A validator that did not register but was active, unslashed and not exiting at
+the fork, and has an execution withdrawal address, joins the inactive set
+instead: it is exited at the fork without a withdrawable epoch, so it keeps its
+balance, and it is paid a share of an active validator's reward until its
+withdrawal address asks for a full exit, see
+[`is_in_inactive_set`](./beacon-chain.md#new-is_in_inactive_set).
+
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its
 XMSS public key, as a validator does, so a legacy deposit for it still tops it
@@ -167,6 +174,14 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             exit_epoch = min(validator.exit_epoch, epoch)
             if validator.slashed:
                 withdrawable_epoch = validator.withdrawable_epoch
+            # [New in PQ]
+            # Inactive set: exited, withdrawable only once it asks for a full exit
+            elif (
+                heze.is_active_validator(validator, epoch)
+                and validator.exit_epoch == FAR_FUTURE_EPOCH
+                and heze.has_execution_withdrawal_credential(validator)
+            ):
+                withdrawable_epoch = FAR_FUTURE_EPOCH
             else:
                 withdrawable_epoch = min(
                     validator.withdrawable_epoch,
