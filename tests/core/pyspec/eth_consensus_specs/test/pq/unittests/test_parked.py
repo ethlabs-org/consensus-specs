@@ -514,10 +514,18 @@ def test_parked_paid_for_last_parked_epoch(spec, state):
     assert spec.is_parked_validator(state.validators[index], previous_epoch)
     assert not spec.is_parked_validator(state.validators[index], spec.get_current_epoch(state))
     participants = spec.get_signer_indices(state, previous_epoch)
+    unseated_active = [
+        other
+        for other in get_unseated_indices(spec, state, previous_epoch)
+        if state.validators[other].effective_balance == state.validators[index].effective_balance
+    ]
 
     deltas, _, _ = process_rewards(spec, state, participants)
 
+    # Half of each of the three flag credits of an active validator without a
+    # seat, rounded down
     assert deltas[index] > 0
+    assert 0 <= deltas[unseated_active[0]] - 2 * deltas[index] <= 3
     yield "post", state
 
 
