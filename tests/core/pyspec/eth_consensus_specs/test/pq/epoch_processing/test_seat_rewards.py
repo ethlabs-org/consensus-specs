@@ -439,12 +439,13 @@ def test_fully_discounted_holder_paid_as_unseated(spec, state):
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_inactivity_scores_move_only_for_seat_holders(spec, state):
+def test_inactivity_scores_of_validators_without_seat_fall(spec, state):
     """
     In a leak, a seat holder that missed its target gains
     ``INACTIVITY_SCORE_BIAS`` and one that met it loses one point. A validator
-    without a seat had no duty, so its score does not move, unless it is
-    slashed.
+    without a seat had no duty, so it counts as having met it and loses one
+    point, unless it is slashed. A seat holder whose seats the discount has
+    brought to zero weight still has its duty and gains on a miss.
     """
     for _ in range(int(spec.MIN_EPOCHS_TO_INACTIVITY_PENALTY) + 3):
         next_epoch(spec, state)
@@ -458,18 +459,23 @@ def test_inactivity_scores_move_only_for_seat_holders(spec, state):
         state.inactivity_scores[index] = 10
     slashed_index = unseated[0]
     state.validators[slashed_index].slashed = True
+    cap = spec.config.SEAT_INACTIVITY_SCORE_CAP
+    weightless = min(signers - participants)
+    state.inactivity_scores[weightless] = cap
+    assert spec.get_seat_weights(state, previous_epoch)[weightless] == 0
 
     yield from run_epoch_processing_with(spec, state, "process_inactivity_updates")
 
     for index in unseated:
         if index != slashed_index:
-            assert state.inactivity_scores[index] == 10
+            assert state.inactivity_scores[index] == 9
     # A slashed validator counts as missing its duty, with or without a seat
     assert state.inactivity_scores[slashed_index] == 10 + spec.config.INACTIVITY_SCORE_BIAS
+    assert state.inactivity_scores[weightless] == cap + spec.config.INACTIVITY_SCORE_BIAS
     for index in participants:
         assert state.inactivity_scores[index] == 9
     for index in signers:
-        if index not in participants:
+        if index not in participants and index != weightless:
             assert state.inactivity_scores[index] == 10 + spec.config.INACTIVITY_SCORE_BIAS
 
 
@@ -478,8 +484,8 @@ def test_inactivity_scores_move_only_for_seat_holders(spec, state):
 @spec_state_test
 def test_inactivity_scores_recover_without_seat(spec, state):
     """
-    Outside a leak every score recovers, including that of a validator without
-    a seat.
+    Outside a leak every score recovers, and a validator without a seat also
+    loses the point of a validator that met its duty.
     """
     next_epoch(spec, state)
     assert not spec.is_in_inactivity_leak(state)
@@ -491,4 +497,4 @@ def test_inactivity_scores_recover_without_seat(spec, state):
     yield from run_epoch_processing_with(spec, state, "process_inactivity_updates")
 
     for index in unseated:
-        assert state.inactivity_scores[index] == 20 - spec.config.INACTIVITY_SCORE_RECOVERY_RATE
+        assert state.inactivity_scores[index] == 20 - 1 - spec.config.INACTIVITY_SCORE_RECOVERY_RATE
