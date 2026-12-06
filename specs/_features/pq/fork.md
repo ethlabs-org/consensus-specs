@@ -81,7 +81,8 @@ so it is a legacy deposit. Its validator takes the XMSS public key and VRF root
 that a validator that did not register takes, and it is exited at once, so the
 validator sweep refunds its balance after the withdrawability delay.
 
-The proposer lookahead and the PTC window are kept, so the slots and votes they
+The proposer lookahead and the PTC window are kept, with each committee in the
+window cut to its first `PTC_SIZE_PQ` members, so the slots and votes they
 assign to validators that did not register are missed.
 
 *TODO*: Prevent registrations from stealing new deposits. A deposit for a new
