@@ -1427,10 +1427,6 @@ def compute_seat_holders(
 
 *[Modified in PQ]*
 
-*Note*: The payload timeliness committee is drawn from all active validators,
-not from the slot's beacon committees, so a validator without a seat still
-serves on it.
-
 ```python
 def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
     """
@@ -2141,8 +2137,9 @@ def process_epoch(state: BeaconState) -> None:
 
 *[Modified in PQ]*
 
-*Note*: The previous and the current epoch are measured each in its own seat
-lists, which differ when a dynasty takes effect at the current epoch.
+*Note*: The previous and the current epoch are each measured in the seat list of
+the dynasty in effect at that epoch. The two differ when a dynasty takes effect
+at the current epoch.
 
 ```python
 def process_justification_and_finalization(state: BeaconState) -> None:
