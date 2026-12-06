@@ -16,6 +16,7 @@
   - [Modified `verify_execution_requests_limits`](#modified-verify_execution_requests_limits)
   - [Modified `compute_attestation_subnet_prefix_bits`](#modified-compute_attestation_subnet_prefix_bits)
   - [Modified `compute_subscribed_subnet`](#modified-compute_subscribed_subnet)
+  - [Modified `compute_min_epochs_for_block_requests`](#modified-compute_min_epochs_for_block_requests)
 - [MetaData](#metadata)
 - [The gossip domain: gossipsub](#the-gossip-domain-gossipsub)
   - [Topics and messages](#topics-and-messages)
@@ -246,6 +247,27 @@ def compute_subscribed_subnet(node_id: NodeID, epoch: Epoch, index: int) -> Subn
     )
     # [Modified in PQ:EIP8530]
     return SubnetID((permutated_prefix + index) % ATTESTATION_SUBNET_COUNT_PQ)
+```
+
+### Modified `compute_min_epochs_for_block_requests`
+
+*[Modified in PQ]*
+
+*Note*: The weak subjectivity period is
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ`, see the
+[weak subjectivity guide](./weak-subjectivity.md), so nodes serve blocks for at
+least that long, and for the Gloas churn term on top so that the range is no
+shorter than before.
+
+```python
+def compute_min_epochs_for_block_requests() -> Epoch:
+    """
+    Return the minimum epoch range over which a node must serve blocks.
+    """
+    numerator = 3 * CHURN_LIMIT_QUOTIENT_GLOAS * CONSOLIDATION_CHURN_LIMIT_QUOTIENT
+    denominator = 2 * CONSOLIDATION_CHURN_LIMIT_QUOTIENT + 3 * CHURN_LIMIT_QUOTIENT_GLOAS
+    # [Modified in PQ]
+    return MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ + (numerator // denominator) // 2
 ```
 
 ## MetaData
