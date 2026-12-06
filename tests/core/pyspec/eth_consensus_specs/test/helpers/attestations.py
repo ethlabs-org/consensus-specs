@@ -31,8 +31,6 @@ def get_max_committees_per_slot(spec):
 
 
 def get_min_attestation_inclusion_delay(spec):
-    if is_post_pq(spec):
-        return spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ
     return spec.MIN_ATTESTATION_INCLUSION_DELAY
 
 
