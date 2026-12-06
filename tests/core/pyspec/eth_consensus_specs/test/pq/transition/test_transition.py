@@ -147,6 +147,7 @@ def test_transition_full_last_pre_fork_payload_with_pq_registration(
 
     assert state.latest_block_hash == post_spec.Hash32(b"\x42" * 32)
     assert len(state.pending_deposits) == pre_pending_deposits_len + 1
+    assert state.validators[0].pubkey == xmss_pubkeys[0]
 
     yield "blocks", blocks
     yield "post", state
@@ -185,25 +186,27 @@ def test_transition_full_last_pre_fork_payload_with_voluntary_exit(
 
 
 @with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=2)])
-def test_transition_late_registration_rejoins(
+def test_transition_late_registration_ignored_during_fork_lookahead(
     state, fork_epoch, spec, post_spec, pre_tag, post_tag
 ):
     """
-    Test that a validator whose registration arrives in the last Heze payload,
-    too late for the fork, is exited at the fork and rejoins when the first PQ
-    block processes that registration.
+    Test that a registration in the last Heze payload, too late for the fork,
+    does not let the validator the fork exited rejoin while the proposer
+    lookahead and PTC window computed before the fork still assign it duties.
     """
     post_spec, _ = spec_with_config_overrides(
         get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
     )
-    yield "pre", state
-
     index = 0
     set_compounding_withdrawal_address(spec, state, index, b"\x22" * 20)
+    register_xmss_pubkeys(spec, state, range(1, len(state.validators)))
     pq_data = xmss_pubkeys[index] + get_vrf_root(index)
     registrations = spec.ValidatorPQRegistrationRequests.of(
         prepare_validator_pq_registration_request(spec, state, index, pq_data)
     )
+
+    yield "pre", state
+
     blocks, state = _transition_to_pq_after_full_payload(
         spec,
         post_spec,
@@ -211,10 +214,13 @@ def test_transition_late_registration_rejoins(
         fork_epoch,
         pre_tag,
         spec.ExecutionRequests(validator_pq_registrations=registrations),
-        registered_indices=range(1, len(state.validators)),
+        registered_indices=[],
     )
-    assert state.validators[index].exit_epoch == fork_epoch
-    assert not post_spec.is_active_validator(state.validators[index], fork_epoch)
+    exited = state.validators[index].copy()
+    assert exited.exit_epoch == fork_epoch
+    assert exited.withdrawable_epoch == (
+        fork_epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
 
     requests = post_spec.ExecutionRequests(validator_pq_registrations=registrations)
     block = _build_block_on_full_parent(post_spec, state, requests)
@@ -222,12 +228,7 @@ def test_transition_late_registration_rejoins(
     block.state_root = state.hash_tree_root()
     blocks.append(post_tag(sign_block(post_spec, state, block)))
 
-    validator = state.validators[index]
-    assert validator.pubkey == xmss_pubkeys[index]
-    assert validator.vrf_root == get_vrf_root(index)
-    assert validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
-    assert validator.withdrawable_epoch == post_spec.FAR_FUTURE_EPOCH
-    assert validator.activation_epoch == post_spec.compute_activation_exit_epoch(fork_epoch)
+    assert state.validators[index] == exited
 
     yield "blocks", blocks
     yield "post", state
