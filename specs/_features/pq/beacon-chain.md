@@ -7,6 +7,7 @@
 - [Introduction](#introduction)
 - [Types](#types)
   - [Modified `CommitteeBits`](#modified-committeebits)
+  - [Modified `PayloadTimelinessCommittee`](#modified-payloadtimelinesscommittee)
   - [New `VRFProof`](#new-vrfproof)
   - [New `AttestationProof`](#new-attestationproof)
   - [New `XMSSPubkey`](#new-xmsspubkey)
@@ -248,7 +249,8 @@ withdrawal address. The block body no longer has `voluntary_exits`.
 
 Blocks no longer carry payload attestations, which spares proposers from
 aggregating them. The payload timeliness committee still broadcasts its votes,
-which fork choice uses as before.
+which fork choice uses as before. The committee has `PTC_SIZE_PQ` members
+instead of `PTC_SIZE`.
 
 Attestations no longer carry a signature. A block instead carries one `proof` of
 the signatures of all its attestations, which replaces verifying each
@@ -289,6 +291,20 @@ class CommitteeBits(BitVector):
 
     # [Modified in PQ:EIP8530]
     LENGTH = MAX_COMMITTEES_PER_SLOT_PQ
+```
+
+### Modified `PayloadTimelinessCommittee`
+
+*[Modified in PQ]*
+
+```python
+class PayloadTimelinessCommittee(Vector[ValidatorIndex]):
+    """
+    The payload timeliness committee of a slot.
+    """
+
+    # [Modified in PQ]
+    LENGTH = PTC_SIZE_PQ
 ```
 
 ### New `VRFProof`
@@ -545,6 +561,16 @@ class DynastySeats(Vector[Seats]):
 | Name                         | Value                 |
 | ---------------------------- | --------------------- |
 | `MAX_COMMITTEES_PER_SLOT_PQ` | `Uint64(2**4)` (= 16) |
+
+*[New in PQ]*
+
+| Name          | Value                  |
+| ------------- | ---------------------- |
+| `PTC_SIZE_PQ` | `Uint64(2**7)` (= 128) |
+
+*Note*: Payload attestations are not aggregated, and every node receives every
+one of them. With 2,404-byte signatures, `PTC_SIZE_PQ` members send about 0.31
+MB per slot, where `PTC_SIZE` members would send about 1.26 MB.
 
 ### XMSS
 
@@ -1458,7 +1484,8 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
             state,
             indices,
             seed,
-            size=PTC_SIZE,
+            # [Modified in PQ]
+            size=PTC_SIZE_PQ,
             # [Modified in PQ]
             shuffle_indices=True,
         )

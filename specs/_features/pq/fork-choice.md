@@ -5,6 +5,7 @@
 <!-- mdformat-toc start --slug=github --no-anchors --maxlevel=6 --minlevel=2 -->
 
 - [Introduction](#introduction)
+- [Constants](#constants)
 - [Handlers](#handlers)
   - [Modified `on_block`](#modified-on_block)
   - [Modified `on_attestation`](#modified-on_attestation)
@@ -12,6 +13,11 @@
 - [Helpers](#helpers)
   - [Modified `get_aggregate_due_ms`](#modified-get_aggregate_due_ms)
   - [New `get_aggregation_cutoff_ms`](#new-get_aggregation_cutoff_ms)
+  - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
+  - [Modified `payload_timeliness`](#modified-payload_timeliness)
+  - [Modified `payload_data_availability`](#modified-payload_data_availability)
+  - [New `has_payload_vote_margin`](#new-has_payload_vote_margin)
+  - [Modified `should_extend_payload`](#modified-should_extend_payload)
   - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
   - [Modified `get_attestation_score`](#modified-get_attestation_score)
   - [Modified `is_head_weak`](#modified-is_head_weak)
@@ -31,6 +37,21 @@ state, and proposer boost and the re-org thresholds are fractions of that
 state's total seat weight. A validator that enters a seat weighs nothing until
 the justified checkpoint reaches its dynasty, and one that leaves keeps its
 weight until then, as a new or exiting validator does with its balance.
+
+## Constants
+
+*[Modified in PQ]*
+
+| Name                                 | Value                             |
+| ------------------------------------ | --------------------------------- |
+| `PAYLOAD_TIMELY_THRESHOLD`           | `Uint64(PTC_SIZE_PQ // 2)` (= 64) |
+| `DATA_AVAILABILITY_TIMELY_THRESHOLD` | `Uint64(PTC_SIZE_PQ // 2)` (= 64) |
+
+*Note*: The thresholds are half of the PQ committee. `payload_timeliness` and
+`payload_data_availability` take half of the length of a block's vote list
+instead, which equals them for a PQ block. The votes on the last block before
+the fork come from a committee of `PTC_SIZE` members, and are counted against
+half of that in the first slot after the fork.
 
 ## Handlers
 
@@ -73,8 +94,10 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
     head = get_head(store)
     store.blocks[block_root] = block
     store.block_states[block_root] = state
-    store.payload_timeliness_vote[block_root] = [None] * PTC_SIZE
-    store.payload_data_availability_vote[block_root] = [None] * PTC_SIZE
+    # [Modified in PQ]
+    store.payload_timeliness_vote[block_root] = [None] * PTC_SIZE_PQ
+    # [Modified in PQ]
+    store.payload_data_availability_vote[block_root] = [None] * PTC_SIZE_PQ
 
     # [Modified in PQ:EIP8530]
     # Removed `notify_ptc_messages`
@@ -222,6 +245,148 @@ def get_aggregation_cutoff_ms(position: Uint64) -> Uint64:
     """
     delay_ms = position * get_slot_component_duration_ms(AGGREGATOR_DELAY_BPS)
     return get_slot_component_duration_ms(AGGREGATION_CUTOFF_BPS) + delay_ms
+```
+
+### Modified `get_forkchoice_store`
+
+*[Modified in PQ]*
+
+```python
+def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -> Store:
+    assert anchor_block.state_root == hash_tree_root(anchor_state)
+    anchor_root = hash_tree_root(anchor_block)
+    anchor_epoch = get_current_epoch(anchor_state)
+    justified_checkpoint = Checkpoint(epoch=anchor_epoch, root=anchor_root)
+    finalized_checkpoint = Checkpoint(epoch=anchor_epoch, root=anchor_root)
+    genesis_time_ms = seconds_to_milliseconds(anchor_state.genesis_time)
+    return Store(
+        time_ms=compute_time_at_slot_ms(genesis_time_ms, anchor_state.slot),
+        genesis_time_ms=genesis_time_ms,
+        justified_checkpoint=justified_checkpoint,
+        finalized_checkpoint=finalized_checkpoint,
+        unrealized_justified_checkpoint=justified_checkpoint,
+        unrealized_finalized_checkpoint=finalized_checkpoint,
+        proposer_boost_root=Root(),
+        equivocating_indices=set(),
+        blocks={anchor_root: anchor_block.copy()},
+        block_states={anchor_root: anchor_state.copy()},
+        # [New in Gloas:EIP7732]
+        block_timeliness={anchor_root: [True, True]},
+        checkpoint_states={justified_checkpoint: anchor_state.copy()},
+        latest_messages={},
+        unrealized_justifications={anchor_root: justified_checkpoint},
+        # [New in Gloas:EIP7732]
+        payloads={},
+        # [Modified in PQ]
+        payload_timeliness_vote={anchor_root: [None] * PTC_SIZE_PQ},
+        # [Modified in PQ]
+        payload_data_availability_vote={anchor_root: [None] * PTC_SIZE_PQ},
+    )
+```
+
+### Modified `payload_timeliness`
+
+*[Modified in PQ]*
+
+```python
+def payload_timeliness(store: Store, root: Root, timely: bool) -> bool:
+    """
+    Return whether the execution payload for the beacon block with root ``root``
+    is considered ``timely`` (or not, when ``timely`` is ``False``), taking into
+    consideration local availability and PTC votes.
+    """
+    # The beacon block root must be known
+    assert root in store.payload_timeliness_vote
+
+    # If the payload is not locally available, the payload
+    # is not considered available regardless of the PTC vote
+    if not is_payload_verified(store, root):
+        return not timely
+
+    votes = [bool(vote) for vote in store.payload_timeliness_vote[root] if vote is not None]
+    # [Modified in PQ]
+    threshold = len(store.payload_timeliness_vote[root]) // 2
+    return sum(vote == timely for vote in votes) > threshold
+```
+
+### Modified `payload_data_availability`
+
+*[Modified in PQ]*
+
+```python
+def payload_data_availability(store: Store, root: Root, available: bool) -> bool:
+    """
+    Return whether the blob data for the beacon block with root ``root`` is
+    considered ``available`` (or not, when ``available`` is ``False``), taking into
+    consideration local availability and PTC votes.
+    """
+    # The beacon block root must be known
+    assert root in store.payload_data_availability_vote
+
+    # If the payload is not locally available, the blob data
+    # is not considered available regardless of the PTC vote
+    if not is_payload_verified(store, root):
+        return not available
+
+    votes = [bool(vote) for vote in store.payload_data_availability_vote[root] if vote is not None]
+    # [Modified in PQ]
+    threshold = len(store.payload_data_availability_vote[root]) // 2
+    return sum(vote == available for vote in votes) > threshold
+```
+
+### New `has_payload_vote_margin`
+
+*[New in PQ]*
+
+```python
+def has_payload_vote_margin(votes: Sequence[Boolean | None]) -> bool:
+    """
+    Return whether the votes in favor exceed those against by more than
+    ``PROPOSER_SCORE_BOOST`` percent of ``votes``.
+    """
+    score = 0
+    for vote in votes:
+        if vote is not None:
+            score += 1 if vote else -1
+    return score > len(votes) * PROPOSER_SCORE_BOOST // 100
+```
+
+### Modified `should_extend_payload`
+
+*[Modified in PQ]*
+
+*Note*: Blocks no longer carry PTC votes, so a PTC member that sends "no" to the
+next proposer and "yes" to others can make attesters overrule an honest proposer
+that built on the empty payload. When the proposer boost block builds on the
+beacon block `root` and chooses *empty*, the PTC view therefore overrules it
+only if, on top of a majority, the votes in favor exceed those against by
+`PROPOSER_SCORE_BOOST` percent of the vote list. An attacker needs more than
+half that many equivocating members to overrule an honest proposer. In turn, a
+proposer with at least `(100 - PROPOSER_SCORE_BOOST) / 2` percent of the
+committee can orphan a timely payload, where it needed half before.
+
+```python
+def should_extend_payload(store: Store, root: Root) -> bool:
+    assert store.blocks[root].slot + 1 == get_current_slot(store)
+    if not is_payload_verified(store, root):
+        return False
+    proposer_root = store.proposer_boost_root
+    payload_is_timely = (
+        payload_timeliness(store, root, timely=True)
+        # [New in PQ]
+        and has_payload_vote_margin(store.payload_timeliness_vote[root])
+    )
+    payload_data_is_available = (
+        payload_data_availability(store, root, available=True)
+        # [New in PQ]
+        and has_payload_vote_margin(store.payload_data_availability_vote[root])
+    )
+    return (
+        (payload_is_timely and payload_data_is_available)
+        or proposer_root == Root()
+        or store.blocks[proposer_root].parent_root != root
+        or is_parent_node_full(store, store.blocks[proposer_root])
+    )
 ```
 
 ### Modified `calculate_committee_fraction`

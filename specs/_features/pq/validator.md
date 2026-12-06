@@ -868,6 +868,11 @@ Sync committees are removed in PQ, so validators have no sync committee duties.
 
 ### Payload timeliness attestation
 
+*Note*: A validator looks up its PTC assignments in `PQ_FORK_EPOCH` with
+`get_ptc_assignment` on the upgraded PQ state. On a state from before the fork
+it would find positions up to `PTC_SIZE`, while only the first `PTC_SIZE_PQ`
+members of each committee stay in it.
+
 #### Constructing the `PayloadAttestationMessage`
 
 *[Modified in PQ:EIP8530]*

@@ -17,6 +17,7 @@
   - [New `initialize_aggregation_committee_window`](#new-initialize_aggregation_committee_window)
   - [New `initialize_dynasty_seats`](#new-initialize_dynasty_seats)
   - [New `scale_builder_payment_weights`](#new-scale_builder_payment_weights)
+  - [New `compute_ptc_window`](#new-compute_ptc_window)
 - [Fork to PQ](#fork-to-pq)
   - [Fork trigger](#fork-trigger)
   - [Upgrading the state](#upgrading-the-state)
@@ -73,7 +74,8 @@ so it is a legacy deposit. Its validator takes the XMSS public key and VRF root
 that a validator that did not register takes, and it is exited at once, so the
 validator sweep refunds its balance after the withdrawability delay.
 
-The proposer lookahead and the PTC window are kept, so the slots and votes they
+The proposer lookahead and the PTC window are kept, with each committee in the
+window cut to its first `PTC_SIZE_PQ` members, so the slots and votes they
 assign to validators that did not register are missed.
 
 *TODO*: Prevent registrations from stealing new deposits. A deposit for a new
@@ -364,6 +366,28 @@ def scale_builder_payment_weights(state: BeaconState, total_balance: Gwei) -> No
         state.builder_pending_payments[index] = payment
 ```
 
+### New `compute_ptc_window`
+
+*[New in PQ]*
+
+*Note*: The balance-weighted selection draws members one at a time, so the first
+`PTC_SIZE_PQ` members of a committee in the window are the committee that the
+same selection draws with size `PTC_SIZE_PQ`.
+
+```python
+def compute_ptc_window(pre: heze.BeaconState) -> PayloadTimelinessCommitteeWindow:
+    """
+    Return the PTC window of ``pre`` with each committee cut to its first
+    ``PTC_SIZE_PQ`` members.
+    """
+    return PayloadTimelinessCommitteeWindow(
+        data=[
+            PayloadTimelinessCommittee(data=[committee[index] for index in range(PTC_SIZE_PQ)])
+            for committee in pre.ptc_window
+        ]
+    )
+```
+
 ## Fork to PQ
 
 ### Fork trigger
@@ -445,7 +469,8 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         builder_pending_withdrawals=compute_builder_pending_withdrawals(pre),
         latest_execution_payload_bid=pre.latest_execution_payload_bid,
         payload_expected_withdrawals=pre.payload_expected_withdrawals,
-        ptc_window=pre.ptc_window,
+        # [Modified in PQ]
+        ptc_window=compute_ptc_window(pre),
         # [Modified in PQ:EIP8530]
         # Removed `validator_pq_registrations`
         # [Modified in PQ:EIP8530]
