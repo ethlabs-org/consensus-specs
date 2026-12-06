@@ -30,8 +30,6 @@ MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD: 16
 
 # Type-specific SSZ bounds
 # ---------------------------------------------------------------
-# 1,545,215 bytes, ~1.5 MiB
-MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ: 1545215
 # 3,601,688 bytes, ~3.4 MiB
 MAX_ATTESTER_SLASHING_SIZE_PQ: 3601688
 # 199,240 bytes, ~195 KiB

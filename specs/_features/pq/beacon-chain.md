@@ -16,9 +16,6 @@
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
   - [New `BuilderPreregistrations`](#new-builderpreregistrations)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
-  - [New `AggregationCommittee`](#new-aggregationcommittee)
-  - [New `AggregationCommittees`](#new-aggregationcommittees)
-  - [New `AggregationCommitteeWindow`](#new-aggregationcommitteewindow)
   - [New `Seats`](#new-seats)
   - [New `DynastySeats`](#new-dynastyseats)
 - [Constants](#constants)
@@ -82,8 +79,6 @@
     - [New `compute_deposit_pubkey`](#new-compute_deposit_pubkey)
     - [New `compute_vrf_leaf`](#new-compute_vrf_leaf)
     - [New `compute_deposit_vrf_root`](#new-compute_deposit_vrf_root)
-    - [New `compute_aggregation_committee`](#new-compute_aggregation_committee)
-    - [New `compute_aggregation_committees`](#new-compute_aggregation_committees)
     - [New `compute_seat_holders`](#new-compute_seat_holders)
     - [Modified `compute_ptc`](#modified-compute_ptc)
     - [New `compute_pre_fork_execution_requests_root`](#new-compute_pre_fork_execution_requests_root)
@@ -104,7 +99,6 @@
     - [New `get_total_seat_weight`](#new-get_total_seat_weight)
     - [Modified `get_builder_payment_quorum_threshold`](#modified-get_builder_payment_quorum_threshold)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
-    - [New `get_aggregation_committee`](#new-get_aggregation_committee)
     - [New `get_attestation_statements`](#new-get_attestation_statements)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
     - [New `get_builder_preregistration`](#new-get_builder_preregistration)
@@ -133,7 +127,6 @@
       - [New `is_dynasty_ready_to_advance`](#new-is_dynasty_ready_to_advance)
       - [New `process_dynasty_rotation`](#new-process_dynasty_rotation)
       - [New `process_seated_exits`](#new-process_seated_exits)
-    - [New `process_aggregation_committee_window`](#new-process_aggregation_committee_window)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
@@ -209,10 +202,6 @@ commits to the slot's secret. Its RANDAO reveal is the secret for the slot with
 the leaf's Merkle branch, a `VRFProof`, which the proposer committed to before
 the fork. The branch holds only commitments, so it reveals no other secret.
 
-Aggregators no longer select themselves. Each beacon committee has an
-aggregation committee, sampled by effective balance and kept in
-`aggregation_committee_window`.
-
 A validator's record carries the XMSS public key and VRF root it registered
 before the fork in place of its BLS public key, and a builder's record the XMSS
 public key it registered. Validators that did not register are exited at the
@@ -254,10 +243,11 @@ which fork choice uses as before.
 
 Attestations no longer carry a signature. A block instead carries one `proof` of
 the signatures of all its attestations, which replaces verifying each
-attestation's aggregate signature in turn. An aggregate on the wire carries a
-`proof` of its own in `AggregateAndProof`, and the proposer merges those into
-the block's `proof`. Merging concatenates the proofs, so a block includes
-attestations from the slot before it, as before PQ.
+attestation's aggregate signature in turn. Attestations are not aggregated on
+the network. Every validator's `SingleAttestation` goes to one global topic, and
+the proposer builds the block's attestations and their `proof` from the single
+attestations it received. Proving concatenates the signatures, so a block
+includes attestations from the slot before it, as before PQ.
 
 Only a small set of validators signs. The state keeps a list of `SEAT_COUNT`
 seats, each held by a validator drawn by effective balance, so a validator can
@@ -402,43 +392,6 @@ class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
     """
 ```
 
-### New `AggregationCommittee`
-
-*[New in PQ:EIP8530]*
-
-```python
-class AggregationCommittee(ProgressiveList[ValidatorIndex]):
-    """
-    The aggregators of a beacon committee.
-    """
-```
-
-### New `AggregationCommittees`
-
-*[New in PQ:EIP8530]*
-
-```python
-class AggregationCommittees(ProgressiveList[AggregationCommittee]):
-    """
-    The aggregation committee of each beacon committee of a slot, in committee
-    order.
-    """
-```
-
-### New `AggregationCommitteeWindow`
-
-*[New in PQ:EIP8530]*
-
-```python
-class AggregationCommitteeWindow(Vector[AggregationCommittees]):
-    """
-    A rolling window of the aggregation committees of the previous, current, and
-    lookahead epochs.
-    """
-
-    LENGTH = Uint64(MIN_SEED_LOOKAHEAD + 2) * Uint64(SLOTS_PER_EPOCH)
-```
-
 ### New `Seats`
 
 *[New in PQ]*
@@ -468,12 +421,6 @@ class DynastySeats(Vector[Seats]):
 ## Constants
 
 ### Misc
-
-*[New in PQ:EIP8530]*
-
-| Name                        | Value                |
-| --------------------------- | -------------------- |
-| `AGGREGATORS_PER_COMMITTEE` | `Uint64(2**2)` (= 4) |
 
 *[New in PQ]*
 
@@ -689,20 +636,19 @@ the fixed-size experiment. Do not crash, re-filter stages or select a fallback
 count because the assumption changed. Existing consensus validity rules continue
 to apply.
 
-All count consumers MUST use the queried vote/duty epoch, including lookahead
-aggregation-committee windows, duty APIs, subnet assignments, and validation of
-older attestations. The same slot's shuffled validator range is partitioned into
-more or fewer committees; each validator still receives one attestation duty per
-epoch. Existing previous-epoch inclusion rules and proof merging apply across
-geometry boundaries. No new gossip topics, stagger rules or inclusion delays are
-introduced. Use a distinct agreed network/fork identity and never reuse a
-database under different rotation configuration.
+All count consumers MUST use the queried vote/duty epoch, including duty APIs
+and validation of older attestations. The same slot's shuffled validator range
+is partitioned into more or fewer committees; each validator still receives one
+attestation duty per epoch. Existing previous-epoch inclusion rules and proof
+merging apply across geometry boundaries. No new gossip topics, stagger rules or
+inclusion delays are introduced. Use a distinct agreed network/fork identity and
+never reuse a database under different rotation configuration.
 
 Before deployment, participating clients MUST compare shared boundary fixtures:
-committee counts and exact assignments, genesis aggregation-window roots,
-lookahead from epoch 7 into epoch 8, cycle wrap, next-epoch duties/subnets, and
-a block containing eligible votes from both geometries. Prepared boundary states
-can exercise these cases without running an entire proving-network cycle.
+committee counts and exact assignments, lookahead from epoch 7 into epoch 8,
+cycle wrap, next-epoch duties, and a block containing eligible votes from both
+geometries. Prepared boundary states can exercise these cases without running an
+entire proving-network cycle.
 
 Geometry-dependent gossip-scoring assumptions are a client integration concern,
 not new consensus rules. Clients SHOULD document their expected-rate policy and
@@ -793,11 +739,11 @@ class BeaconBlockBody(ProgressiveContainer):
 
 #### `BeaconState`
 
-*[Modified in PQ:EIP8205:EIP8530]*
+*[Modified in PQ:EIP8205:EIP8530:NoAggregation]*
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=54, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=53, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -851,8 +797,8 @@ class BeaconState(ProgressiveContainer):
     validator_preregistrations: ValidatorPreregistrations
     # [New in PQ:EIP8205]
     builder_preregistrations: BuilderPreregistrations
-    # [New in PQ:EIP8530]
-    aggregation_committee_window: AggregationCommitteeWindow
+    # [Modified in PQ:NoAggregation]
+    # Removed `aggregation_committee_window`
     # [New in PQ]
     dynasty: Uint64
     # [New in PQ]
@@ -1339,58 +1285,6 @@ def compute_deposit_vrf_root(deposit: PendingDeposit) -> Root:
     return Root(deposit.signature[:32])
 ```
 
-#### New `compute_aggregation_committee`
-
-*[New in PQ:EIP8530]*
-
-```python
-def compute_aggregation_committee(
-    state: BeaconState,
-    slot: Slot,
-    index: CommitteeIndex,
-) -> AggregationCommittee:
-    """
-    Return the aggregation committee of the beacon committee at ``slot`` for
-    ``index``, sampled by effective balance without duplicates.
-    """
-    epoch = compute_epoch_at_slot(slot)
-    seed = sha256(
-        get_seed(state, epoch, DOMAIN_SELECTION_PROOF) + uint_to_bytes(slot) + uint_to_bytes(index)
-    )
-    candidates = list(get_beacon_committee(state, slot, index))
-    aggregators: list[ValidatorIndex] = []
-    while len(aggregators) < AGGREGATORS_PER_COMMITTEE and len(candidates) > 0:
-        aggregator = compute_balance_weighted_selection(
-            state,
-            candidates,
-            sha256(seed + uint_to_bytes(Uint64(len(aggregators)))),
-            size=Uint64(1),
-            shuffle_indices=False,
-        )[0]
-        aggregators.append(aggregator)
-        candidates = [candidate for candidate in candidates if candidate != aggregator]
-    return AggregationCommittee(data=aggregators)
-```
-
-#### New `compute_aggregation_committees`
-
-*[New in PQ:EIP8530]*
-
-```python
-def compute_aggregation_committees(state: BeaconState, slot: Slot) -> AggregationCommittees:
-    """
-    Return the aggregation committee of each beacon committee at ``slot``, in
-    committee order.
-    """
-    committees_per_slot = get_committee_count_per_slot(state, compute_epoch_at_slot(slot))
-    return AggregationCommittees(
-        data=[
-            compute_aggregation_committee(state, slot, CommitteeIndex(index))
-            for index in range(committees_per_slot)
-        ]
-    )
-```
-
 #### New `compute_seat_holders`
 
 *[New in PQ]*
@@ -1863,37 +1757,15 @@ def get_indexed_attestation(
     )
 ```
 
-#### New `get_aggregation_committee`
-
-*[New in PQ:EIP8530]*
-
-```python
-def get_aggregation_committee(
-    state: BeaconState,
-    slot: Slot,
-    index: CommitteeIndex,
-) -> AggregationCommittee:
-    """
-    Return the aggregation committee of the beacon committee at ``slot`` for
-    ``index``.
-    """
-    epoch = compute_epoch_at_slot(slot)
-    state_epoch = get_current_epoch(state)
-    if epoch < state_epoch:
-        assert epoch + 1 == state_epoch
-        return state.aggregation_committee_window[slot % SLOTS_PER_EPOCH][index]
-    assert epoch <= state_epoch + MIN_SEED_LOOKAHEAD
-    offset = Uint64(epoch - state_epoch + 1) * SLOTS_PER_EPOCH
-    return state.aggregation_committee_window[offset + slot % SLOTS_PER_EPOCH][index]
-```
-
 #### New `get_attestation_statements`
 
 *[New in PQ:EIP8530]*
 
-*Note*: A network aggregate covers one committee, so its `proof` proves one
-statement. Statements are per committee so that the proposer can merge those
-proofs into the block's `proof`.
+*Note*: Statements are per committee, as in EIP-8530, where a network aggregate
+covered one committee. Attestations are no longer aggregated on the network, but
+per-committee statements keep the block's `proof` in EIP-8530's format. A
+concatenated proof holds the signatures in the order of the attestation's
+aggregation bits either way.
 
 ```python
 def get_attestation_statements(
@@ -2133,8 +2005,8 @@ def process_epoch(state: BeaconState) -> None:
     process_seated_exits(state)
     process_proposer_lookahead(state)
     process_ptc_window(state)
-    # [New in PQ:EIP8530]
-    process_aggregation_committee_window(state)
+    # [Modified in PQ:NoAggregation]
+    # Removed `process_aggregation_committee_window`
     # [New in PQ:EIP8205]
     process_preregistration_expiry(state)
 ```
@@ -2473,27 +2345,6 @@ def process_seated_exits(state: BeaconState) -> None:
         shift = exit_epoch - validator.exit_epoch
         validator.exit_epoch += shift
         validator.withdrawable_epoch += shift
-```
-
-#### New `process_aggregation_committee_window`
-
-*[New in PQ:EIP8530]*
-
-```python
-def process_aggregation_committee_window(state: BeaconState) -> None:
-    """
-    Update the cached aggregator window.
-    """
-    window_length = len(state.aggregation_committee_window)
-    state.aggregation_committee_window[: window_length - SLOTS_PER_EPOCH] = (
-        state.aggregation_committee_window[SLOTS_PER_EPOCH:]
-    )
-    next_epoch = get_current_epoch(state) + MIN_SEED_LOOKAHEAD + 1
-    start_slot = compute_start_slot_at_epoch(next_epoch)
-    state.aggregation_committee_window[window_length - SLOTS_PER_EPOCH :] = [
-        compute_aggregation_committees(state, Slot(slot))
-        for slot in range(start_slot, start_slot + SLOTS_PER_EPOCH)
-    ]
 ```
 
 #### New `process_preregistration_expiry`

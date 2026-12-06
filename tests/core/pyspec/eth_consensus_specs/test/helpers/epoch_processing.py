@@ -39,7 +39,6 @@ def get_process_calls(spec):
         "process_seated_exits",  # pq
         "process_proposer_lookahead",  # fulu
         "process_ptc_window",  # gloas
-        "process_aggregation_committee_window",  # pq
         "process_preregistration_expiry",  # eip8205
     ]
 

@@ -4,7 +4,6 @@ from eth_consensus_specs.test.context import (
     single_phase,
     spec_state_test,
     spec_test,
-    with_all_phases,
     with_all_phases_except,
     with_all_phases_from_to,
     with_custom_state,
@@ -34,7 +33,6 @@ from eth_consensus_specs.test.helpers.forks import (
     is_post_deneb,
     is_post_electra,
     is_post_gloas,
-    is_post_pq,
 )
 from eth_consensus_specs.test.helpers.gossip import (
     get_filename,
@@ -80,7 +78,7 @@ def create_signed_aggregate_and_proof(spec, state, attestation, aggregator_index
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__valid(spec, state):
     """
@@ -135,7 +133,7 @@ def test_gossip_beacon_aggregate_and_proof__valid(spec, state):
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__reject_committee_index_out_of_range(spec, state):
     """
@@ -262,7 +260,7 @@ def test_gossip_beacon_aggregate_and_proof__ignore_slot_not_within_range(spec, s
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__ignore_far_future_slot(spec, state):
     """
@@ -324,7 +322,7 @@ def test_gossip_beacon_aggregate_and_proof__ignore_far_future_slot(spec, state):
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__valid_within_clock_disparity(spec, state):
     """
@@ -380,7 +378,7 @@ def test_gossip_beacon_aggregate_and_proof__valid_within_clock_disparity(spec, s
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__reject_epoch_mismatch(spec, state):
     """
@@ -439,7 +437,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_epoch_mismatch(spec, state):
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__ignore_already_seen_aggregate(spec, state):
     """
@@ -516,7 +514,7 @@ def test_gossip_beacon_aggregate_and_proof__ignore_already_seen_aggregate(spec, 
     yield "messages", "meta", messages
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__ignore_same_data_root_without_superset(spec, state):
     """
@@ -623,7 +621,7 @@ def test_gossip_beacon_aggregate_and_proof__ignore_same_data_root_without_supers
     yield "messages", "meta", messages
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__valid_two_aggregators_same_data(spec, state):
     """
@@ -734,7 +732,7 @@ def test_gossip_beacon_aggregate_and_proof__valid_two_aggregators_same_data(spec
     yield "messages", "meta", messages
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__ignore_block_not_seen(spec, state):
     """
@@ -796,7 +794,7 @@ def test_gossip_beacon_aggregate_and_proof__ignore_block_not_seen(spec, state):
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__reject_aggregation_bits_size_mismatch(spec, state):
     """
@@ -859,7 +857,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_aggregation_bits_size_mismatc
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__reject_aggregation_bits_size_mismatch_after_seen(
     spec, state
@@ -959,7 +957,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_aggregation_bits_size_mismatc
     yield "messages", "meta", messages
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__reject_no_participants(spec, state):
     """
@@ -1020,7 +1018,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_no_participants(spec, state):
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__ignore_already_seen_aggregator(spec, state):
     """
@@ -1108,7 +1106,7 @@ def test_gossip_beacon_aggregate_and_proof__ignore_already_seen_aggregator(spec,
     yield "messages", "meta", messages
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @with_presets([MAINNET], reason="minimal preset has committees < 16, so everyone is an aggregator")
 @spec_test
 @with_custom_state(
@@ -1203,7 +1201,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_not_aggregator(spec, state):
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__reject_aggregator_not_in_committee(spec, state):
     """
@@ -1254,11 +1252,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_aggregator_not_in_committee(s
         **kwargs,
     )
     assert result == "reject"
-    if is_post_pq(spec):
-        # Only committee members are aggregators
-        assert reason == "validator is not selected as aggregator"
-    else:
-        assert reason == "aggregator is not a member of the committee"
+    assert reason == "aggregator is not a member of the committee"
 
     yield (
         "messages",
@@ -1274,7 +1268,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_aggregator_not_in_committee(s
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__reject_aggregator_index_out_of_range(spec, state):
     """
@@ -1316,11 +1310,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_aggregator_index_out_of_range
         **kwargs,
     )
     assert result == "reject"
-    if is_post_pq(spec):
-        # Only committee members are aggregators
-        assert reason == "validator is not selected as aggregator"
-    else:
-        assert reason == "aggregator is not a member of the committee"
+    assert reason == "aggregator is not a member of the committee"
 
     yield (
         "messages",
@@ -1396,7 +1386,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_invalid_selection_proof(spec,
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 @always_bls
 def test_gossip_beacon_aggregate_and_proof__reject_invalid_aggregator_signature(spec, state):
@@ -1516,7 +1506,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_invalid_aggregate_signature(s
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__reject_block_failed_validation(spec, state):
     """
@@ -1588,7 +1578,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_block_failed_validation(spec,
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__reject_target_not_ancestor(spec, state):
     """
@@ -1648,7 +1638,7 @@ def test_gossip_beacon_aggregate_and_proof__reject_target_not_ancestor(spec, sta
     )
 
 
-@with_all_phases
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_gossip_beacon_aggregate_and_proof__ignore_finalized_not_ancestor(spec, state):
     """

@@ -10,8 +10,6 @@
   - [Modified `on_attestation`](#modified-on_attestation)
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
 - [Helpers](#helpers)
-  - [Modified `get_aggregate_due_ms`](#modified-get_aggregate_due_ms)
-  - [New `get_aggregation_cutoff_ms`](#new-get_aggregation_cutoff_ms)
   - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
   - [Modified `get_attestation_score`](#modified-get_attestation_score)
   - [Modified `is_head_weak`](#modified-is_head_weak)
@@ -31,6 +29,13 @@ state, and proposer boost and the re-org thresholds are fractions of that
 state's total seat weight. A validator that enters a seat weighs nothing until
 the justified checkpoint reaches its dynasty, and one that leaves keeps its
 weight until then, as a new or exiting validator does with its balance.
+
+*[New in PQ:NoAggregation]*
+
+Attestations are not aggregated. Every validator's `SingleAttestation` goes to
+the global `beacon_attestation` topic, so every node sees a slot's votes from
+the wire as they arrive, as it saw them in aggregates before, and proposer boost
+keeps its assumptions. `get_aggregate_due_ms` is removed.
 
 ## Handlers
 
@@ -92,13 +97,13 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
 *[Modified in PQ:EIP8530]*
 
 *Note*: An attestation carries no signature, so `on_attestation` does not check
-one. Gossip validation checks the signature or `proof` of an attestation from
-the wire against the committees of the block it votes for, which are those of
-its target. `process_stark` proves the signatures of the attestations in a block
-against the committees of that block, so an attestation from a block, whose root
-is given as `block_root`, only counts if that block and the target have the same
-shuffling for the target epoch. Otherwise, its votes would go to the target's
-committee members, who did not sign it.
+one. Gossip validation checks the signature of an attestation from the wire
+against the committees of the block it votes for, which are those of its target.
+`process_stark` proves the signatures of the attestations in a block against the
+committees of that block, so an attestation from a block, whose root is given as
+`block_root`, only counts if that block and the target have the same shuffling
+for the target epoch. Otherwise, its votes would go to the target's committee
+members, who did not sign it.
 
 ```python
 def on_attestation(
@@ -190,39 +195,6 @@ def on_payload_attestation_message(
 ```
 
 ## Helpers
-
-### Modified `get_aggregate_due_ms`
-
-*[Modified in PQ:EIP8530]*
-
-```python
-def get_aggregate_due_ms(
-    # [New in PQ:EIP8530]
-    position: Uint64,
-) -> Uint64:
-    """
-    Return how many milliseconds into the slot the aggregator at ``position``
-    in its aggregation committee broadcasts its aggregate.
-    """
-    # [New in PQ:EIP8530]
-    delay_ms = position * get_slot_component_duration_ms(AGGREGATOR_DELAY_BPS)
-    # [Modified in PQ:EIP8530]
-    return get_slot_component_duration_ms(AGGREGATE_DUE_BPS_PQ) + delay_ms
-```
-
-### New `get_aggregation_cutoff_ms`
-
-*[New in PQ:EIP8530]*
-
-```python
-def get_aggregation_cutoff_ms(position: Uint64) -> Uint64:
-    """
-    Return how many milliseconds into the slot the aggregator at ``position``
-    in its aggregation committee stops collecting attestations.
-    """
-    delay_ms = position * get_slot_component_duration_ms(AGGREGATOR_DELAY_BPS)
-    return get_slot_component_duration_ms(AGGREGATION_CUTOFF_BPS) + delay_ms
-```
 
 ### Modified `calculate_committee_fraction`
 

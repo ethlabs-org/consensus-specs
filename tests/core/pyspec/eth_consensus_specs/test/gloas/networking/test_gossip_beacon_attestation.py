@@ -13,10 +13,12 @@ from eth_consensus_specs.test.helpers.execution_payload import (
 from eth_consensus_specs.test.helpers.fork_choice import (
     get_genesis_forkchoice_store_and_block,
 )
+from eth_consensus_specs.test.helpers.forks import is_post_pq
 from eth_consensus_specs.test.helpers.gossip import (
     get_filename,
     get_seen,
     get_spec_block_payload_statuses,
+    get_subnet_meta,
     PAYLOAD_STATUS_INVALIDATED,
     PAYLOAD_STATUS_NOT_VALIDATED,
     PAYLOAD_STATUS_VALID,
@@ -27,6 +29,8 @@ from eth_consensus_specs.test.helpers.state import next_slot, state_transition_a
 
 
 def get_correct_subnet(spec, state, attestation):
+    if is_post_pq(spec):
+        return None
     committees_per_slot = spec.get_committee_count_per_slot(state, attestation.data.target.epoch)
     return spec.compute_subnet_for_attestation(
         committees_per_slot, attestation.data.slot, attestation.committee_index
@@ -78,7 +82,7 @@ def test_gossip_beacon_attestation__reject_data_index_too_high(spec, state):
     assert reason == "attestation data index must be 0 or 1"
     messages.append(
         {
-            "subnet_id": int(subnet_id),
+            **get_subnet_meta(subnet_id),
             "current_time_ms": int(current_time_ms),
             "message": get_filename(attestation),
             "expected": result,
@@ -156,7 +160,7 @@ def test_gossip_beacon_attestation__reject_same_slot_with_payload(spec, state):
     assert reason == "same-slot attestation must attest with index 0"
     messages.append(
         {
-            "subnet_id": int(subnet_id),
+            **get_subnet_meta(subnet_id),
             "current_time_ms": int(current_time_ms),
             "message": get_filename(attestation),
             "expected": result,
@@ -208,7 +212,7 @@ def test_gossip_beacon_attestation__valid_same_slot_index_zero(spec, state):
     assert reason is None
     messages.append(
         {
-            "subnet_id": int(subnet_id),
+            **get_subnet_meta(subnet_id),
             "current_time_ms": int(current_time_ms),
             "message": get_filename(attestation),
             "expected": result,
@@ -298,7 +302,7 @@ def test_gossip_beacon_attestation__ignore_payload_envelope_unseen(spec, state):
     assert reason == "execution payload envelope has not been seen"
     messages.append(
         {
-            "subnet_id": int(subnet_id),
+            **get_subnet_meta(subnet_id),
             "current_time_ms": int(current_time_ms),
             "message": get_filename(attestation),
             "expected": result,
@@ -357,7 +361,7 @@ def test_gossip_beacon_attestation__ignore_payload_pending_el_validation(spec, s
     assert reason == "attested payload is optimistic"
     messages.append(
         {
-            "subnet_id": int(subnet_id),
+            **get_subnet_meta(subnet_id),
             "current_time_ms": int(current_time_ms),
             "message": get_filename(attestation),
             "expected": result,
@@ -416,7 +420,7 @@ def test_gossip_beacon_attestation__reject_payload_failed_el_validation(spec, st
     assert reason == "attested payload is invalid"
     messages.append(
         {
-            "subnet_id": int(subnet_id),
+            **get_subnet_meta(subnet_id),
             "current_time_ms": int(current_time_ms),
             "message": get_filename(attestation),
             "expected": result,
@@ -475,7 +479,7 @@ def test_gossip_beacon_attestation__valid_payload_validated(spec, state):
     assert reason is None
     messages.append(
         {
-            "subnet_id": int(subnet_id),
+            **get_subnet_meta(subnet_id),
             "current_time_ms": int(current_time_ms),
             "message": get_filename(attestation),
             "expected": result,
@@ -538,7 +542,7 @@ def test_gossip_beacon_attestation__ignore_payload_status_without_envelope(spec,
     assert reason == "execution payload envelope has not been seen"
     messages.append(
         {
-            "subnet_id": int(subnet_id),
+            **get_subnet_meta(subnet_id),
             "current_time_ms": int(current_time_ms),
             "message": get_filename(attestation),
             "expected": result,

@@ -101,16 +101,12 @@ def test_gossip_attestation_on_other_branch(spec, state):
     single_attestation = to_single_attestation(spec, state_b, attestation, attester_index)
     assert single_attestation.data.beacon_block_root == root_b
 
-    committees_per_slot = spec.get_committee_count_per_slot(
-        state_b, spec.get_current_epoch(state_b)
-    )
     result, reason = run_validate_gossip(
         spec,
         seen=get_seen(spec),
         store=store,
         attestation=single_attestation,
         current_time_ms=spec.compute_time_at_slot_ms(store.genesis_time_ms, slot) + 500,
-        subnet_id=spec.compute_subnet_for_attestation(committees_per_slot, slot, committee_index),
         block_payload_statuses={},
     )
     assert result == "valid", reason

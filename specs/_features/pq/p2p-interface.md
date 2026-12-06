@@ -5,7 +5,6 @@
 <!-- mdformat-toc start --slug=github --no-anchors --maxlevel=6 --minlevel=2 -->
 
 - [Introduction](#introduction)
-- [Configs](#configs)
 - [Presets](#presets)
   - [Type-specific SSZ bounds](#type-specific-ssz-bounds)
 - [Containers](#containers)
@@ -14,14 +13,13 @@
   - [Modified `compute_fork_version`](#modified-compute_fork_version)
   - [Modified `verify_block_body_operation_limits`](#modified-verify_block_body_operation_limits)
   - [Modified `verify_execution_requests_limits`](#modified-verify_execution_requests_limits)
-  - [Modified `compute_attestation_subnet_prefix_bits`](#modified-compute_attestation_subnet_prefix_bits)
-  - [Modified `compute_subscribed_subnet`](#modified-compute_subscribed_subnet)
 - [MetaData](#metadata)
 - [The gossip domain: gossipsub](#the-gossip-domain-gossipsub)
   - [Topics and messages](#topics-and-messages)
     - [Global topics](#global-topics)
       - [Modified `beacon_block`](#modified-beacon_block)
-      - [Modified `beacon_aggregate_and_proof`](#modified-beacon_aggregate_and_proof)
+      - [New `beacon_attestation`](#new-beacon_attestation)
+      - [Removed `beacon_aggregate_and_proof`](#removed-beacon_aggregate_and_proof)
       - [Removed `voluntary_exit`](#removed-voluntary_exit)
       - [Modified `proposer_slashing`](#modified-proposer_slashing)
       - [Removed `sync_committee_contribution_and_proof`](#removed-sync_committee_contribution_and_proof)
@@ -29,7 +27,7 @@
       - [Modified `execution_payload_bid`](#modified-execution_payload_bid)
       - [Modified `proposer_preferences`](#modified-proposer_preferences)
     - [Attestation subnets](#attestation-subnets)
-      - [Modified `beacon_attestation_{subnet_id}`](#modified-beacon_attestation_subnet_id)
+      - [Removed `beacon_attestation_{subnet_id}`](#removed-beacon_attestation_subnet_id)
     - [Sync committee subnets](#sync-committee-subnets)
 - [The Req/Resp domain](#the-reqresp-domain)
   - [Messages](#messages)
@@ -50,13 +48,13 @@ specifications of previous upgrades, and assumes them as pre-requisite.
 Sync committees are removed in PQ, and with them the light client protocol, so
 the light client topics and request/response methods are no longer used.
 
-## Configs
+*[New in PQ:NoAggregation]*
 
-*[New in PQ:EIP8530]*
-
-| Name                          | Value                 |
-| ----------------------------- | --------------------- |
-| `ATTESTATION_SUBNET_COUNT_PQ` | `Uint64(2**4)` (= 16) |
+Attestations are not aggregated. There are no attestation subnets and no
+aggregate topic. Every validator publishes its `SingleAttestation` to the global
+`beacon_attestation` topic, and the proposer builds the block's attestations and
+`proof` from what it received there, see the
+[honest validator guide](./validator.md#attestations).
 
 ## Presets
 
@@ -70,7 +68,6 @@ which were sized for BLS signatures.
 
 | Name                                       | Value                          |
 | ------------------------------------------ | ------------------------------ |
-| `MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ`   | `Uint64(1545215)` (= ~1.5 MiB) |
 | `MAX_ATTESTER_SLASHING_SIZE_PQ`            | `Uint64(3601688)` (= ~3.4 MiB) |
 | `MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_PQ` | `Uint64(199240)` (= ~195 KiB)  |
 
@@ -214,46 +211,17 @@ def verify_execution_requests_limits(execution_requests: ExecutionRequests) -> N
         raise GossipReject("too many voluntary exit requests")
 ```
 
-### Modified `compute_attestation_subnet_prefix_bits`
-
-*[Modified in PQ:EIP8530]*
-
-```python
-def compute_attestation_subnet_prefix_bits() -> Uint64:
-    """
-    Return the number of NodeId bits to use when mapping to a subscribed subnet.
-    """
-    # [Modified in PQ:EIP8530]
-    return ceillog2(ATTESTATION_SUBNET_COUNT_PQ) + ATTESTATION_SUBNET_EXTRA_BITS
-```
-
-### Modified `compute_subscribed_subnet`
-
-*[Modified in PQ:EIP8530]*
-
-```python
-def compute_subscribed_subnet(node_id: NodeID, epoch: Epoch, index: int) -> SubnetID:
-    prefix_bits = int(compute_attestation_subnet_prefix_bits())
-    node_id_prefix = node_id >> int(NODE_ID_BITS - prefix_bits)
-    node_offset = Uint64(node_id % Uint256(EPOCHS_PER_SUBNET_SUBSCRIPTION))
-    permutation_seed = sha256(
-        uint_to_bytes(Uint64((epoch + node_offset) // EPOCHS_PER_SUBNET_SUBSCRIPTION))
-    )
-    permutated_prefix = compute_shuffled_index(
-        Uint64(node_id_prefix),
-        Uint64(1 << prefix_bits),
-        permutation_seed,
-    )
-    # [Modified in PQ:EIP8530]
-    return SubnetID((permutated_prefix + index) % ATTESTATION_SUBNET_COUNT_PQ)
-```
-
 ## MetaData
 
 *[Modified in PQ:EIP8530]*
 
 The `MetaData` stored locally by clients is updated to remove the `syncnets`
 field, because sync committees are removed.
+
+*[Modified in PQ:NoAggregation]*
+
+There are no attestation subnets, so `attnets` is all zeros, here and in the
+`attnets` ENR entry.
 
 ```
 (
@@ -267,19 +235,32 @@ field, because sync committees are removed.
 
 ### Topics and messages
 
-*[Modified in PQ:EIP8530:EIPXXXX]*
+*[Modified in PQ:EIP8530:EIPXXXX:NoAggregation]*
 
 Topics follow the same specification as in prior upgrades. Every topic whose
 message holds a validator or builder signature is updated to the modified type,
 which carries an XMSS signature instead. The `bls_to_execution_change` topic is
 removed, because `BLSToExecutionChange` is disabled. The `voluntary_exit` topic
-is removed, because voluntary exits are execution layer requests.
+is removed, because voluntary exits are execution layer requests. The
+`beacon_aggregate_and_proof` topic and the `beacon_attestation_{subnet_id}`
+topics are removed, because attestations are not aggregated, and the global
+`beacon_attestation` topic carries every `SingleAttestation` instead.
 
 #### Global topics
 
 ##### Modified `beacon_block`
 
 *[Modified in PQ:EIP8530]*
+
+*[New in PQ:NoAggregation]*
+
+*Note*: Gossip validation checks only the proposer's signature, so propagation
+does not wait for the attestation signatures. Importing the block verifies its
+`proof`, at most `MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE` signatures. Every
+node receives every `SingleAttestation` on the global `beacon_attestation`
+topic, so a node MAY skip verifying a signature in the `proof` that equals one
+it has already verified there for the same attester and data, and MAY verify the
+others in parallel.
 
 ```python
 def validate_beacon_block_gossip(
@@ -381,54 +362,50 @@ def validate_beacon_block_gossip(
     seen.proposer_slots.add(proposer_slot_key)
 ```
 
-##### Modified `beacon_aggregate_and_proof`
+##### New `beacon_attestation`
 
-*[Modified in PQ:EIP8530]*
+*[New in PQ:NoAggregation]*
+
+This topic is used to propagate the `SingleAttestation` of every attester to all
+nodes. Its validation is that of the `beacon_attestation_{subnet_id}` topics
+before PQ, without the subnet check.
+
+Each attester publishes at most one attestation per target epoch, so the topic
+carries about the members of one slot's committees per slot. Every node verifies
+each attestation once, with one XMSS verification. A block includes at most
+`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE` of them.
 
 ```python
-def validate_beacon_aggregate_and_proof_gossip(
+def validate_beacon_attestation_gossip(
     seen: Seen,
     store: Store,
-    signed_aggregate_and_proof: SignedAggregateAndProof,
+    attestation: SingleAttestation,
     current_time_ms: Uint64,
+    # [Modified in PQ:NoAggregation]
+    # Removed `subnet_id`
     block_payload_statuses: dict[Root, PayloadValidationStatus],
 ) -> None:
     """
-    Validate a SignedAggregateAndProof for gossip propagation.
+    Validate a SingleAttestation for gossip propagation.
     Raises GossipIgnore or GossipReject on validation failure.
     """
-    aggregate_and_proof = signed_aggregate_and_proof.message
-    aggregate = aggregate_and_proof.aggregate
-    aggregation_bits = aggregate.aggregation_bits
+    data = attestation.data
+    committee_index = attestation.committee_index
+    attester_index = attestation.attester_index
+    target_epoch = data.target.epoch
 
-    # [REJECT] The aggregate attestation's data index is 0 or 1
-    if aggregate.data.index > 1:
-        raise GossipReject("aggregate data index must be 0 or 1")
+    # [IGNORE] No other valid attestation seen for this target epoch and validator
+    attestation_epoch_key = (target_epoch, attester_index)
+    if attestation_epoch_key in seen.attestation_validator_epochs:
+        raise GossipIgnore("already seen attestation for this epoch and validator")
 
-    # [REJECT] Exactly one committee is specified by the committee bits
-    committee_indices = get_committee_indices(aggregate.committee_bits)
-    if len(committee_indices) != 1:
-        raise GossipReject("aggregate committee bits must specify exactly one committee")
-    index = committee_indices[0]
-
-    # [IGNORE] A valid aggregate with a superset of aggregation bits has not already been seen
-    aggregate_data_root = hash_tree_root(aggregate.data)
-    aggregate_cache_key = (aggregate_data_root, index)
-    aggregate_bits = tuple(bool(bit) for bit in aggregation_bits)
-    seen_bits = seen.aggregate_data_roots.get(aggregate_cache_key, set())
-    if is_non_strict_superset(seen_bits, aggregate_bits):
-        raise GossipIgnore("already seen aggregate for this data")
-
-    # [IGNORE] This is the first valid aggregate for this epoch and aggregator
-    aggregator_index = aggregate_and_proof.aggregator_index
-    target_epoch = aggregate.data.target.epoch
-    aggregator_epoch_key = (target_epoch, aggregator_index)
-    if aggregator_epoch_key in seen.aggregator_epochs:
-        raise GossipIgnore("already seen aggregate for this epoch and aggregator")
+    # [REJECT] The attestation's data index is 0 or 1
+    if data.index > 1:
+        raise GossipReject("attestation data index must be 0 or 1")
 
     # [IGNORE] The block being voted for has been seen (via gossip or non-gossip sources)
     # (MAY be queued until block is retrieved)
-    block_root = aggregate.data.beacon_block_root
+    block_root = data.beacon_block_root
     if block_root not in store.blocks:
         raise GossipIgnore("block being voted for has not been seen")
 
@@ -436,18 +413,18 @@ def validate_beacon_aggregate_and_proof_gossip(
     if block_root not in store.block_states:
         raise GossipReject("block being voted for failed validation")
 
-    # [IGNORE] The aggregate attestation's slot is not from a future slot
+    # [IGNORE] The attestation's slot is not from a future slot
     # (MAY be queued for processing at the appropriate slot)
-    if is_future_slot(store, aggregate.data.slot, current_time_ms):
-        raise GossipIgnore("aggregate slot is from a future slot")
+    if is_future_slot(store, data.slot, current_time_ms):
+        raise GossipIgnore("attestation slot is from a future slot")
 
-    # [IGNORE] The aggregate attestation's epoch is either the current or previous epoch
-    attestation_epoch = compute_epoch_at_slot(aggregate.data.slot)
+    # [IGNORE] The attestation's epoch is either the current or previous epoch
+    attestation_epoch = compute_epoch_at_slot(data.slot)
     if not is_current_or_previous_epoch(store, attestation_epoch, current_time_ms):
-        raise GossipIgnore("aggregate epoch is not current or previous epoch")
+        raise GossipIgnore("attestation epoch is not current or previous epoch")
 
-    # [REJECT] The aggregate attestation's epoch matches its target
-    if aggregate.data.target.epoch != compute_epoch_at_slot(aggregate.data.slot):
+    # [REJECT] The attestation's epoch matches its target
+    if target_epoch != compute_epoch_at_slot(data.slot):
         raise GossipReject("attestation epoch does not match target epoch")
 
     # [Modified in PQ:EIP8530]
@@ -460,57 +437,47 @@ def validate_beacon_aggregate_and_proof_gossip(
         process_slots(state, start_slot)
 
     # [REJECT] The committee index is within the expected range
-    committee_count = get_committee_count_per_slot(state, aggregate.data.target.epoch)
-    if index >= committee_count:
+    committees_per_slot = get_committee_count_per_slot(state, target_epoch)
+    if committee_index >= committees_per_slot:
         raise GossipReject("committee index out of range")
 
-    # [REJECT] The number of aggregation bits matches the committee size
-    committee = get_beacon_committee(state, aggregate.data.slot, index)
-    if len(aggregation_bits) != len(committee):
-        raise GossipReject("aggregation bits length does not match committee size")
+    # [Modified in PQ:NoAggregation]
+    # Removed the subnet check
 
-    # [REJECT] The aggregate attestation has participants
-    attesting_indices = get_attesting_indices(state, aggregate)
-    if len(attesting_indices) < 1:
-        raise GossipReject("aggregate has no participants")
+    # [REJECT] The attester is a member of the committee
+    committee = get_beacon_committee(state, data.slot, committee_index)
+    if attester_index not in committee:
+        raise GossipReject("attester is not a member of the committee")
 
     # [Modified in PQ:EIP8530]
-    # [REJECT] The validator is one of the committee's aggregators
-    if not is_aggregator(state, aggregate.data.slot, index, aggregator_index):
-        raise GossipReject("validator is not selected as aggregator")
+    # [REJECT] The attestation signature is valid
+    attester = state.validators[attester_index]
+    domain = get_domain(state, DOMAIN_BEACON_ATTESTER, target_epoch)
+    signing_root = compute_signing_root(data, domain)
+    if not xmss_verify(attester.pubkey, signing_root, attestation.signature):
+        raise GossipReject("invalid attestation signature")
 
-    # [Modified in PQ:EIP8530]
-    # [REJECT] The aggregator signature is valid
-    domain = get_domain(state, DOMAIN_AGGREGATE_AND_PROOF, target_epoch)
-    signing_root = compute_signing_root(aggregate_and_proof, domain)
-    pubkey = state.validators[aggregator_index].pubkey
-    if not xmss_verify(pubkey, signing_root, signed_aggregate_and_proof.signature):
-        raise GossipReject("invalid aggregator signature")
-
-    # [Modified in PQ:EIP8530]
-    # [REJECT] The aggregate stark is valid
-    statements = get_attestation_statements(state, aggregate)
-    if not stark_verify_aggregates(statements, aggregate_and_proof.proof):
-        raise GossipReject("invalid aggregate stark")
-
-    # [REJECT] The target block is an ancestor of the LMD vote block
-    checkpoint_block = get_checkpoint_block(store, block_root, aggregate.data.target.epoch)
-    if checkpoint_block != aggregate.data.target.root:
+    # [REJECT] The attestation's target block is an ancestor of the LMD vote block
+    target_checkpoint_block = get_checkpoint_block(store, block_root, target_epoch)
+    if target_checkpoint_block != data.target.root:
         raise GossipReject("target block is not an ancestor of LMD vote block")
 
-    # [IGNORE] The finalized checkpoint is an ancestor of the block
+    # [IGNORE] The current finalized checkpoint is an ancestor of the block
     finalized_epoch = store.finalized_checkpoint.epoch
     finalized_checkpoint_block = get_checkpoint_block(store, block_root, finalized_epoch)
     if finalized_checkpoint_block != store.finalized_checkpoint.root:
         raise GossipIgnore("finalized checkpoint is not an ancestor of block")
 
-    verify_attestation_payload_status(store, aggregate.data, block_payload_statuses)
+    verify_attestation_payload_status(store, data, block_payload_statuses)
 
-    seen.aggregator_epochs.add(aggregator_epoch_key)
-    if aggregate_cache_key not in seen.aggregate_data_roots:
-        seen.aggregate_data_roots[aggregate_cache_key] = set()
-    seen.aggregate_data_roots[aggregate_cache_key].add(aggregate_bits)
+    seen.attestation_validator_epochs.add(attestation_epoch_key)
 ```
+
+##### Removed `beacon_aggregate_and_proof`
+
+*[Modified in PQ:NoAggregation]*
+
+Attestations are not aggregated in PQ, so this topic is no longer used.
 
 ##### Removed `voluntary_exit`
 
@@ -870,115 +837,12 @@ def validate_proposer_preferences_gossip(
 
 #### Attestation subnets
 
-##### Modified `beacon_attestation_{subnet_id}`
+##### Removed `beacon_attestation_{subnet_id}`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:NoAggregation]*
 
-There are `ATTESTATION_SUBNET_COUNT_PQ` attestation subnets. `Attnets` keeps its
-length of `ATTESTATION_SUBNET_COUNT` bits, so `MetaData` and the `attnets` ENR
-entry are unchanged, and only the bits of the `ATTESTATION_SUBNET_COUNT_PQ`
-subnets may be set.
-
-```python
-def validate_beacon_attestation_gossip(
-    seen: Seen,
-    store: Store,
-    attestation: SingleAttestation,
-    current_time_ms: Uint64,
-    subnet_id: SubnetID,
-    block_payload_statuses: dict[Root, PayloadValidationStatus],
-) -> None:
-    """
-    Validate a SingleAttestation for gossip propagation on a subnet.
-    Raises GossipIgnore or GossipReject on validation failure.
-    """
-    data = attestation.data
-    committee_index = attestation.committee_index
-    attester_index = attestation.attester_index
-    target_epoch = data.target.epoch
-
-    # [IGNORE] No other valid attestation seen for this target epoch and validator
-    attestation_epoch_key = (target_epoch, attester_index)
-    if attestation_epoch_key in seen.attestation_validator_epochs:
-        raise GossipIgnore("already seen attestation for this epoch and validator")
-
-    # [REJECT] The attestation's data index is 0 or 1
-    if data.index > 1:
-        raise GossipReject("attestation data index must be 0 or 1")
-
-    # [IGNORE] The block being voted for has been seen (via gossip or non-gossip sources)
-    # (MAY be queued until block is retrieved)
-    block_root = data.beacon_block_root
-    if block_root not in store.blocks:
-        raise GossipIgnore("block being voted for has not been seen")
-
-    # [REJECT] The block being voted for passes validation
-    if block_root not in store.block_states:
-        raise GossipReject("block being voted for failed validation")
-
-    # [IGNORE] The attestation's slot is not from a future slot
-    # (MAY be queued for processing at the appropriate slot)
-    if is_future_slot(store, data.slot, current_time_ms):
-        raise GossipIgnore("attestation slot is from a future slot")
-
-    # [IGNORE] The attestation's epoch is either the current or previous epoch
-    attestation_epoch = compute_epoch_at_slot(data.slot)
-    if not is_current_or_previous_epoch(store, attestation_epoch, current_time_ms):
-        raise GossipIgnore("attestation epoch is not current or previous epoch")
-
-    # [REJECT] The attestation's epoch matches its target
-    if target_epoch != compute_epoch_at_slot(data.slot):
-        raise GossipReject("attestation epoch does not match target epoch")
-
-    # [Modified in PQ:EIP8530]
-    state = store.block_states[block_root]
-
-    # [New in PQ:EIP8530]
-    if get_current_epoch(state) + MIN_SEED_LOOKAHEAD < attestation_epoch:
-        state = state.copy()
-        start_slot = compute_start_slot_at_epoch(attestation_epoch)
-        process_slots(state, start_slot)
-
-    # [REJECT] The committee index is within the expected range
-    committees_per_slot = get_committee_count_per_slot(state, target_epoch)
-    if committee_index >= committees_per_slot:
-        raise GossipReject("committee index out of range")
-
-    # [REJECT] The attestation is for the correct subnet
-    expected_subnet = compute_subnet_for_attestation(
-        committees_per_slot, data.slot, committee_index
-    )
-    if expected_subnet != subnet_id:
-        raise GossipReject("attestation is for wrong subnet")
-
-    # [REJECT] The attester is a member of the committee
-    committee = get_beacon_committee(state, data.slot, committee_index)
-    if attester_index not in committee:
-        raise GossipReject("attester is not a member of the committee")
-
-    # [Modified in PQ:EIP8530]
-    # [REJECT] The attestation signature is valid
-    attester = state.validators[attester_index]
-    domain = get_domain(state, DOMAIN_BEACON_ATTESTER, target_epoch)
-    signing_root = compute_signing_root(data, domain)
-    if not xmss_verify(attester.pubkey, signing_root, attestation.signature):
-        raise GossipReject("invalid attestation signature")
-
-    # [REJECT] The attestation's target block is an ancestor of the LMD vote block
-    target_checkpoint_block = get_checkpoint_block(store, block_root, target_epoch)
-    if target_checkpoint_block != data.target.root:
-        raise GossipReject("target block is not an ancestor of LMD vote block")
-
-    # [IGNORE] The current finalized checkpoint is an ancestor of the block
-    finalized_epoch = store.finalized_checkpoint.epoch
-    finalized_checkpoint_block = get_checkpoint_block(store, block_root, finalized_epoch)
-    if finalized_checkpoint_block != store.finalized_checkpoint.root:
-        raise GossipIgnore("finalized checkpoint is not an ancestor of block")
-
-    verify_attestation_payload_status(store, data, block_payload_statuses)
-
-    seen.attestation_validator_epochs.add(attestation_epoch_key)
-```
+Attestations are published to the global `beacon_attestation` topic in PQ, so
+these topics are no longer used.
 
 #### Sync committee subnets
 
