@@ -4,7 +4,6 @@ from eth_consensus_specs.test.context import (
 )
 from eth_consensus_specs.test.helpers.deposits import prepare_pending_deposit
 from eth_consensus_specs.test.helpers.registry import get_balances, get_validators
-from eth_consensus_specs.test.helpers.seats import NEW_VALIDATORS_EXITED, skip_with_seats
 from eth_consensus_specs.test.helpers.state import transition_to
 
 
@@ -50,7 +49,6 @@ def test_pending_deposit_extra_gwei(spec, state):
 @with_electra_and_later
 @spec_state_test
 def test_multiple_pending_deposits_same_pubkey(spec, state):
-    skip_with_seats(spec, NEW_VALIDATORS_EXITED)
     # Create multiple deposits with the same pubkey
     index = len(state.validators)
     deposit = prepare_pending_deposit(
@@ -68,7 +66,6 @@ def test_multiple_pending_deposits_same_pubkey(spec, state):
 @with_electra_and_later
 @spec_state_test
 def test_multiple_pending_deposits_same_pubkey_different_signature(spec, state):
-    skip_with_seats(spec, NEW_VALIDATORS_EXITED)
     # Create multiple deposits with the same pubkey, but only the first has a valid signature
     index = len(state.validators)
 
@@ -94,7 +91,6 @@ def test_multiple_pending_deposits_same_pubkey_different_signature(spec, state):
 @with_electra_and_later
 @spec_state_test
 def test_multiple_pending_deposits_same_pubkey_compounding(spec, state):
-    skip_with_seats(spec, NEW_VALIDATORS_EXITED)
     # Create multiple deposits with the same pubkey and compounding creds
     index = len(state.validators)
     deposit = prepare_pending_deposit(
@@ -116,7 +112,6 @@ def test_multiple_pending_deposits_same_pubkey_compounding(spec, state):
 @with_electra_and_later
 @spec_state_test
 def test_multiple_pending_deposits_same_pubkey_below_upward_threshold(spec, state):
-    skip_with_seats(spec, NEW_VALIDATORS_EXITED)
     # Create multiple deposits with top up lower than the upward threshold
     index = len(state.validators)
     deposit_0 = prepare_pending_deposit(
@@ -140,7 +135,6 @@ def test_multiple_pending_deposits_same_pubkey_below_upward_threshold(spec, stat
 @with_electra_and_later
 @spec_state_test
 def test_multiple_pending_deposits_same_pubkey_above_upward_threshold(spec, state):
-    skip_with_seats(spec, NEW_VALIDATORS_EXITED)
     # Create multiple deposits with top up greater than the upward threshold
     index = len(state.validators)
     deposit_0 = prepare_pending_deposit(

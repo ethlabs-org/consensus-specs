@@ -86,7 +86,6 @@
     - [New `is_legacy_pubkey`](#new-is_legacy_pubkey)
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
     - [Modified `is_pending_validator`](#modified-is_pending_validator)
-    - [Modified `is_eligible_for_activation_queue`](#modified-is_eligible_for_activation_queue)
     - [Modified `is_eligible_for_activation`](#modified-is_eligible_for_activation)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
     - [New `has_seat_quorum`](#new-has_seat_quorum)
@@ -223,6 +222,15 @@ validator that did not register takes at the fork, and it is exited at once, so
 the validator sweep refunds its balance after the withdrawability delay. A
 legacy builder deposit's builder is keyed the same way and initiates its exit at
 once. A legacy withdrawal or consolidation request is ignored.
+
+Validator deposits stop at the fork. The fork applies every pending deposit at
+once, and deposit requests from execution payloads after the fork are accepted
+but not processed, so ETH sent to the deposit contract after the fork is not
+credited. Whether execution clients stop producing deposit requests is a
+separate choice that does not affect the consensus layer. No validator is
+activated after the fork other than one already funded for activation before it,
+so a validator that exits cannot come back. Validator preregistrations, which
+only deposits read, are kept but have no effect.
 
 Without deposit signatures, anyone who sees the first deposit for a new XMSS
 public key could get in first with a deposit of their own withdrawal
@@ -1469,34 +1477,14 @@ def is_pending_validator(
     return False
 ```
 
-#### Modified `is_eligible_for_activation_queue`
-
-*[Modified in PQ]*
-
-*Note*: Validators created after the fork are exited at once, see
-[`apply_pending_deposit`](#modified-apply_pending_deposit), so an exited
-validator must not enter the activation queue, or it would become active after
-its exit and slashable until withdrawable.
-
-```python
-def is_eligible_for_activation_queue(validator: Validator) -> bool:
-    """
-    Check if ``validator`` is eligible to be placed into the activation queue.
-    """
-    return (
-        validator.activation_eligibility_epoch == FAR_FUTURE_EPOCH
-        and validator.effective_balance >= MIN_ACTIVATION_BALANCE
-        # [New in PQ]
-        and validator.exit_epoch == FAR_FUTURE_EPOCH
-    )
-```
-
 #### Modified `is_eligible_for_activation`
 
 *[Modified in PQ]*
 
 *Note*: A validator the fork exited may already have been placed in the
-activation queue, and must not be activated after its exit.
+activation queue, and a validator a legacy deposit creates is exited at once.
+Neither must be activated after its exit, or it would be slashable until
+withdrawable.
 
 ```python
 def is_eligible_for_activation(state: BeaconState, validator: Validator) -> bool:
@@ -2519,13 +2507,9 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 *[Modified in PQ:EIP8530]*
 
 *Note*: Deposits carry no signature, so a deposit for a new validator is not
-verified. Its validator, legacy or not, is exited at once without consuming exit
-churn, since it was never active, and the validator sweep refunds it. It becomes
-withdrawable after `MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs rather than
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ`, since it never held a seat or voted.
-No validator is activated after the fork, other than one that registered before
-it and was already funded for activation, so a validator that exits to avoid a
-seat cannot come back. Deposits to existing validators still top them up.
+verified. The validator of a legacy deposit is exited at once without consuming
+exit churn, since it was never active, and becomes withdrawable after
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs, as after any exit.
 
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
@@ -2551,12 +2535,12 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
             deposit.withdrawal_credentials,
             deposit.amount,
         )
-        # [New in PQ]
-        # No new validator is activated, so it is exited at once
-        epoch = get_current_epoch(state)
-        validator = state.validators[index]
-        validator.exit_epoch = epoch
-        validator.withdrawable_epoch = epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        # [New in PQ:EIP8530]
+        if is_legacy_pubkey(deposit.pubkey):
+            epoch = get_current_epoch(state)
+            validator = state.validators[index]
+            validator.exit_epoch = epoch
+            validator.withdrawable_epoch = epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
     else:
         # [Modified in PQ:EIP8530]
         validator_index = ValidatorIndex(validator_pubkeys.index(pubkey))
@@ -2573,7 +2557,7 @@ so that one rule covers all deposits. Such a deposit is refunded only after the
 queue reaches it, which for a deposit pending at the fork is when it would have
 been processed anyway. Exempting legacy deposits from churn would let anyone
 make a regular deposit for the XMSS public key derived from a BLS public key,
-then top it up with legacy deposits without consuming churn.
+then top up that active validator with legacy deposits without consuming churn.
 
 ```python
 def process_pending_deposits(state: BeaconState) -> None:
@@ -3470,6 +3454,12 @@ execution requests, updates payload availability, and updates the latest block
 hash. It is called by `process_parent_execution_payload` during block processing
 and by the validator during block production before computing withdrawals.
 
+*Note*: Deposit requests from a payload after the fork are not processed. They
+are still part of the payload's execution requests, whose root the bid commits
+to, so the consensus layer does not depend on whether execution clients keep
+producing them. The first PQ block still processes the deposits of a full parent
+from before the fork.
+
 ```python
 def apply_parent_execution_payload(
     state: BeaconState,
@@ -3521,7 +3511,10 @@ def apply_parent_execution_payload(
         for operation in operations:
             fn(state, operation)
 
-    for_ops(requests.deposits, process_deposit_request)
+    # [Modified in PQ]
+    # Only deposits made before the fork are processed
+    if compute_epoch_at_slot(parent_slot) < PQ_FORK_EPOCH:
+        for_ops(requests.deposits, process_deposit_request)
     for_ops(requests.withdrawals, process_withdrawal_request)
     for_ops(requests.consolidations, process_consolidation_request)
     for_ops(requests.builder_deposits, process_builder_deposit_request)

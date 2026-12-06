@@ -13,7 +13,6 @@ from eth_consensus_specs.test.helpers.keys import (
     privkeys,
 )
 from eth_consensus_specs.test.helpers.registry import get_balances, get_builders, get_validators
-from eth_consensus_specs.test.helpers.seats import NEW_VALIDATORS_EXITED, skip_with_seats
 from eth_consensus_specs.utils import bls
 
 
@@ -92,7 +91,6 @@ def test_process_pending_deposits__existing_validator_valid_non_builder_topup(sp
 @always_bls
 def test_process_pending_deposits__pending_validator_invalid_non_builder_topup(spec, state):
     """A valid deposit creates the validator; its later invalid non-B0 top-up still funds it."""
-    skip_with_seats(spec, NEW_VALIDATORS_EXITED)
     amount = spec.MIN_DEPOSIT_AMOUNT
     pubkey = state.builders[0].pubkey
     privkey = builder_pubkey_to_privkey[pubkey]

@@ -44,14 +44,6 @@ penalty before the sweep. A validator with `0x00` withdrawal credentials has no
 withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
-No validator is activated after the fork other than one that registered and was
-already funded for activation at the fork, see
-[`apply_pending_deposit`](./beacon-chain.md#modified-apply_pending_deposit). A
-validator that registered but has neither entered the activation queue nor
-reached `MIN_ACTIVATION_BALANCE` could only be activated by a later top-up, so
-it is exited at the fork and becomes withdrawable
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs later, and the sweep refunds it.
-
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its
 XMSS public key, as a validator does, so a legacy deposit for it still tops it
@@ -70,15 +62,21 @@ builder, so that two would share the same XMSS public key.
 
 Pending deposits name their validator by BLS public key. The fork renames a
 pending deposit for an existing validator to 16 zero bytes followed by that
-validator's XMSS public key, so it still tops up that validator. A top-up for a
-validator that did not register is postponed until the validator is
-withdrawable, as for any exiting validator, and is then applied without
-consuming churn, so the validator sweep withdraws it.
+validator's XMSS public key, so it still tops up that validator. A pending
+deposit for a new validator is kept as is. It names a BLS public key, so it is a
+legacy deposit.
 
-A pending deposit for a new validator is kept as is. It names a BLS public key,
-so it is a legacy deposit. Its validator takes the XMSS public key and VRF root
-that a validator that did not register takes, and it is exited at once, so the
-validator sweep refunds its balance after the withdrawability delay.
+Validator deposits stop at the fork: deposit requests from execution payloads
+after it are ignored, so ETH sent to the deposit contract after the fork is not
+credited. The fork applies every pending deposit at once, without churn, through
+`apply_pending_deposit`, and empties the queue. A top-up is credited to its
+validator, and the sweep withdraws it with the rest of the balance if the
+validator is exited. A legacy deposit for a new validator creates a validator
+with the XMSS public key and VRF root that a validator that did not register
+takes, which is exited at once, so the validator sweep refunds its balance after
+the withdrawability delay. Only deposits in the last payload before the fork,
+which the first PQ block processes, still enter the queue, and they drain
+through `process_pending_deposits`.
 
 The proposer lookahead and the PTC window are kept, so the slots and votes they
 assign to validators that did not register are missed.
@@ -167,16 +165,6 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             vrf_root = Root(pq_data[32:])
             exit_epoch = validator.exit_epoch
             withdrawable_epoch = validator.withdrawable_epoch
-            # [New in PQ]
-            if (
-                validator.activation_eligibility_epoch == FAR_FUTURE_EPOCH
-                and validator.exit_epoch == FAR_FUTURE_EPOCH
-                and validator.effective_balance < MIN_ACTIVATION_BALANCE
-            ):
-                # Only a later top-up could make it eligible for activation,
-                # which would reopen activations, so it is exited and refunded
-                exit_epoch = epoch
-                withdrawable_epoch = Epoch(epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY)
         else:
             pubkey = compute_legacy_xmss_pubkey(validator.pubkey)
             vrf_root = compute_legacy_vrf_root(validator.pubkey)
@@ -460,6 +448,11 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         dynasty_seats=DynastySeats(),
     )
 
+    # [New in PQ]
+    # Deposits stop at the fork, so every pending deposit is applied now
+    for deposit in post.pending_deposits:
+        apply_pending_deposit(post, deposit)
+    post.pending_deposits = PendingDeposits()
     # [New in PQ]
     post.dynasty_seats = initialize_dynasty_seats(post)
     # [New in PQ]
