@@ -265,11 +265,11 @@ Additionally, these fields if `get_proposer_head` is implemented:
 get_proposer_head: string             -- Encoded 32-byte value from get_proposer_head(store)
 payload_timeliness_vote: {            -- [New in Gloas]
     block_root: string,               -- Encoded 32-byte beacon block root
-    votes: [bool | null, ...]         -- Votes ordered by PTC positions. Length is `PTC_SIZE`.
+    votes: [bool | null, ...]         -- Votes ordered by PTC positions. Length is `PTC_SIZE` (`PTC_SIZE_PQ` from PQ).
 }
 payload_data_availability_vote: {     -- [New in Gloas]
     block_root: string,               -- Encoded 32-byte beacon block root
-    votes: [bool | null, ...]         -- Votes ordered by PTC positions. Length is `PTC_SIZE`.
+    votes: [bool | null, ...]         -- Votes ordered by PTC positions. Length is `PTC_SIZE` (`PTC_SIZE_PQ` from PQ).
 }
 ```
 

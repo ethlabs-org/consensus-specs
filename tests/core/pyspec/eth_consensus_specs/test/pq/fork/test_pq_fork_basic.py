@@ -299,3 +299,33 @@ def test_fork_next_epoch_with_block(spec, phases, state):
     register_xmss_pubkeys(spec, state)
     next_epoch_via_block(spec, state)
     yield from run_fork_test(phases[PQ], state)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_ptc_window_matches_smaller_selection(spec, phases, state):
+    """
+    The cut PTC window holds the committees that the pre-fork rule draws with
+    ``PTC_SIZE_PQ`` members.
+    """
+    register_xmss_pubkeys(spec, state)
+    post_spec = phases[PQ]
+    assert post_spec.PTC_SIZE_PQ < spec.PTC_SIZE
+    post_state = yield from run_fork_test(post_spec, state)
+
+    epoch = spec.get_current_epoch(state)
+    start_slot = spec.compute_start_slot_at_epoch(epoch)
+    for offset in range(spec.SLOTS_PER_EPOCH):
+        slot = spec.Slot(start_slot + offset)
+        seed = spec.sha256(
+            spec.get_seed(state, epoch, spec.DOMAIN_PTC_ATTESTER) + spec.uint_to_bytes(slot)
+        )
+        indices = []
+        for index in range(spec.get_committee_count_per_slot(state, epoch)):
+            indices.extend(spec.get_beacon_committee(state, slot, spec.CommitteeIndex(index)))
+        expected = spec.compute_balance_weighted_selection(
+            state, indices, seed, size=post_spec.PTC_SIZE_PQ, shuffle_indices=False
+        )
+        assert list(post_state.ptc_window[spec.SLOTS_PER_EPOCH + offset]) == list(expected)
