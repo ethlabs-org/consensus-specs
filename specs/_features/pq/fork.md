@@ -45,6 +45,14 @@ before the sweep. A validator with `0x00` withdrawal credentials has no
 withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
+No validator is activated after the fork other than one the fork exited that
+rejoins, see
+[`apply_pending_deposit`](./beacon-chain.md#modified-apply_pending_deposit). A
+validator that registered but has neither entered the activation queue nor
+reached `MIN_ACTIVATION_BALANCE` could only be activated by a later top-up, so
+it is exited at the fork and becomes withdrawable
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs later, and the sweep refunds it.
+
 Until a validator that the fork exited becomes withdrawable, its withdrawal
 address can still register an XMSS public key and VRF root for it, and the
 validator then rejoins with the same index and balance, see
@@ -170,6 +178,16 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             vrf_root = Root(pq_data[32:])
             exit_epoch = validator.exit_epoch
             withdrawable_epoch = validator.withdrawable_epoch
+            # [New in PQ]
+            if (
+                validator.activation_eligibility_epoch == FAR_FUTURE_EPOCH
+                and validator.exit_epoch == FAR_FUTURE_EPOCH
+                and validator.effective_balance < MIN_ACTIVATION_BALANCE
+            ):
+                # Only a later top-up could make it eligible for activation,
+                # which would reopen activations, so it is exited and refunded
+                exit_epoch = epoch
+                withdrawable_epoch = Epoch(epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY)
         else:
             pubkey = compute_legacy_xmss_pubkey(validator.pubkey)
             vrf_root = compute_legacy_vrf_root(validator.pubkey)

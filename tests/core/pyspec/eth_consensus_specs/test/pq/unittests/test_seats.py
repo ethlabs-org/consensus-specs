@@ -245,16 +245,25 @@ def test_ptc_without_active_seat_holders(spec, state):
     for index in holders:
         state.validators[index].exit_epoch = epoch + 1
         state.validators[index].withdrawable_epoch = epoch + 2
-    remaining = set(spec.get_active_validator_indices(state, epoch + 1))
+    remaining = spec.get_active_validator_indices(state, epoch + 1)
     assert len(remaining) > 0
-    assert not remaining & holders
+    assert not set(remaining) & holders
+    # Unequal balances tell a draw by balance from other draws
+    state.validators[remaining[0]].effective_balance = spec.EFFECTIVE_BALANCE_INCREMENT
 
     for slot in range(
         spec.compute_start_slot_at_epoch(epoch + 1), spec.compute_start_slot_at_epoch(epoch + 2)
     ):
+        seed = spec.sha256(
+            spec.get_seed(state, epoch + 1, spec.DOMAIN_PTC_ATTESTER)
+            + spec.uint_to_bytes(spec.Slot(slot))
+        )
         ptc = list(spec.compute_ptc(state, spec.Slot(slot)))
-        assert len(ptc) == spec.PTC_SIZE
-        assert set(ptc) <= remaining
+        assert ptc == list(
+            spec.compute_balance_weighted_selection(
+                state, remaining, seed, size=spec.PTC_SIZE, shuffle_indices=True
+            )
+        )
     yield from run_epoch_processing_with(spec, state, "process_ptc_window")
 
 

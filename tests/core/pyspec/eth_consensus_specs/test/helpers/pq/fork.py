@@ -109,8 +109,19 @@ def run_fork_test(post_spec, pre_state):
             pq_data = registered[index]
             assert post_validator.pubkey == pq_data[:32]
             assert post_validator.vrf_root == pq_data[32:]
-            assert post_validator.exit_epoch == pre_validator.exit_epoch
-            assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
+            if (
+                pre_validator.activation_eligibility_epoch == post_spec.FAR_FUTURE_EPOCH
+                and pre_validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
+                and pre_validator.effective_balance < post_spec.MIN_ACTIVATION_BALANCE
+            ):
+                # It could only be activated by a top-up after the fork
+                assert post_validator.exit_epoch == post_state.fork.epoch
+                assert post_validator.withdrawable_epoch == (
+                    post_state.fork.epoch + post_spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+                )
+            else:
+                assert post_validator.exit_epoch == pre_validator.exit_epoch
+                assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
         else:
             assert post_validator.pubkey == post_spec.compute_legacy_xmss_pubkey(
                 pre_validator.pubkey

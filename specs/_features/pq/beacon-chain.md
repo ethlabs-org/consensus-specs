@@ -86,6 +86,8 @@
     - [New `is_legacy_pubkey`](#new-is_legacy_pubkey)
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
     - [Modified `is_pending_validator`](#modified-is_pending_validator)
+    - [Modified `is_eligible_for_activation_queue`](#modified-is_eligible_for_activation_queue)
+    - [Modified `is_eligible_for_activation`](#modified-is_eligible_for_activation)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
     - [New `is_exited_by_fork`](#new-is_exited_by_fork)
     - [New `has_seat_quorum`](#new-has_seat_quorum)
@@ -1370,9 +1372,12 @@ effective balance, so this keeps the committee in proportion to stake, as in
 Gloas, where it is drawn by balance from committees that hold every active
 validator. Drawing by balance again from the seat holders would count balance
 twice. A seat needs no rejection sampling, so the draw stays cheap however many
-small validators are active. If no seat in effect has an active holder, as after
-a fork at which nobody registered or once every holder has exited, the committee
-is drawn by balance from all active validators.
+small validators are active. If no seat in effect has an active holder, as once
+every holder has exited, or if no unslashed validator was active when the seats
+were drawn, the committee is drawn by balance from all active validators. With
+no active validator at all, as after a fork at which nobody registered, neither
+this draw nor the proposer draw can proceed. The go or no-go threshold on
+registered stake rules that state out, as it does for proposers.
 
 ```python
 def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
@@ -1501,6 +1506,51 @@ def is_pending_validator(
         if compute_deposit_pubkey(pending_deposit.pubkey) == pubkey:
             return True
     return False
+```
+
+#### Modified `is_eligible_for_activation_queue`
+
+*[Modified in PQ]*
+
+*Note*: Validators created after the fork are exited at once, see
+[`apply_pending_deposit`](#modified-apply_pending_deposit), so an exited
+validator must not enter the activation queue, or it would become active after
+its exit and slashable until withdrawable.
+
+```python
+def is_eligible_for_activation_queue(validator: Validator) -> bool:
+    """
+    Check if ``validator`` is eligible to be placed into the activation queue.
+    """
+    return (
+        validator.activation_eligibility_epoch == FAR_FUTURE_EPOCH
+        and validator.effective_balance >= MIN_ACTIVATION_BALANCE
+        # [New in PQ]
+        and validator.exit_epoch == FAR_FUTURE_EPOCH
+    )
+```
+
+#### Modified `is_eligible_for_activation`
+
+*[Modified in PQ]*
+
+*Note*: A validator the fork exited may already have been placed in the
+activation queue, and must not be activated after its exit.
+
+```python
+def is_eligible_for_activation(state: BeaconState, validator: Validator) -> bool:
+    """
+    Check if ``validator`` is eligible for activation.
+    """
+    return (
+        # Placement in queue is finalized
+        validator.activation_eligibility_epoch <= state.finalized_checkpoint.epoch
+        # Has not yet been activated
+        and validator.activation_epoch == FAR_FUTURE_EPOCH
+        # [New in PQ]
+        # Has not been exited
+        and validator.exit_epoch == FAR_FUTURE_EPOCH
+    )
 ```
 
 #### Modified `is_valid_indexed_attestation`
@@ -2553,11 +2603,12 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 
 *Note*: Deposits carry no signature, so a deposit for a new validator is not
 verified. Its validator, legacy or not, is exited at once without consuming exit
-churn, since it was never active, and becomes withdrawable after
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs, as after any exit, so the
-validator sweep refunds it. No validator is activated after the fork, other than
-one the fork exited that rejoins, so a validator that exits to avoid a seat
-cannot come back. Deposits to existing validators still top them up.
+churn, since it was never active, and the validator sweep refunds it. It becomes
+withdrawable after `MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs rather than
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ`, since it never held a seat or voted.
+No validator is activated after the fork, other than one the fork exited that
+rejoins, so a validator that exits to avoid a seat cannot come back. Deposits to
+existing validators still top them up.
 
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
@@ -2605,7 +2656,7 @@ so that one rule covers all deposits. Such a deposit is refunded only after the
 queue reaches it, which for a deposit pending at the fork is when it would have
 been processed anyway. Exempting legacy deposits from churn would let anyone
 make a regular deposit for the XMSS public key derived from a BLS public key,
-then top up that active validator with legacy deposits without consuming churn.
+then top it up with legacy deposits without consuming churn.
 
 ```python
 def process_pending_deposits(state: BeaconState) -> None:
