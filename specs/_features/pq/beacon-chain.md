@@ -3478,6 +3478,11 @@ contract verifies a proof of possession of the registered XMSS public key, so
 the request carries none. Pending deposits for the validator are renamed to its
 new XMSS public key, so they still top it up.
 
+*Note*: A validator with `0x01` withdrawal credentials can rejoin too, and is
+switched to compounding credentials, as an active set registered before the
+fork only has. An exited validator cannot send a switch request, so it could not
+rejoin otherwise.
+
 ```python
 def process_validator_pq_registration_request(
     state: BeaconState, request: ValidatorPQRegistrationRequest
@@ -3509,7 +3514,7 @@ def process_validator_pq_registration_request(
         return
 
     # Verify the request comes from the validator's withdrawal address
-    if not has_compounding_withdrawal_credential(validator):
+    if not has_execution_withdrawal_credential(validator):
         return
     if validator.withdrawal_credentials[12:] != request.source_address:
         return
@@ -3533,6 +3538,8 @@ def process_validator_pq_registration_request(
         if compute_deposit_pubkey(deposit.pubkey) == legacy_pubkey:
             deposit.pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + pubkey)
             state.pending_deposits[deposit_index] = deposit
+    if has_eth1_withdrawal_credential(validator):
+        switch_to_compounding_validator(state, index)
 ```
 
 ##### Validator preregistration requests

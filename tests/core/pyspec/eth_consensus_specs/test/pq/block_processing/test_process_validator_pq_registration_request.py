@@ -197,15 +197,30 @@ def test_rejoin_wrong_source_address_ignored(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_rejoin_eth1_credentials_ignored(spec, state):
+def test_rejoin_eth1_credentials_switched_to_compounding(spec, state):
     index, bls_pubkey = prepare_rejoin(spec, state)
     state.validators[index].withdrawal_credentials = (
         spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
     )
+    state.validators[index].effective_balance = spec.MIN_ACTIVATION_BALANCE
+    excess = spec.Gwei(3 * 10**9)
+    state.balances[index] = spec.MIN_ACTIVATION_BALANCE + excess
+    pre_pending = len(state.pending_deposits)
 
-    yield from run_registration_processing(
-        spec, state, prepare_request(spec, bls_pubkey), valid=False
+    yield from run_registration_processing(spec, state, prepare_request(spec, bls_pubkey))
+
+    validator = state.validators[index]
+    assert validator.withdrawal_credentials == (
+        spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
     )
+    assert validator.pubkey == xmss_pubkeys[FRESH_INDEX]
+    assert validator.exit_epoch == spec.FAR_FUTURE_EPOCH
+    # The excess over the minimum is queued as a deposit for the new key
+    assert state.balances[index] == spec.MIN_ACTIVATION_BALANCE
+    assert len(state.pending_deposits) == pre_pending + 1
+    deposit = state.pending_deposits[-1]
+    assert deposit.pubkey == spec.XMSS_DEPOSIT_PREFIX + xmss_pubkeys[FRESH_INDEX]
+    assert deposit.amount == excess
 
 
 @with_phases([PQ])
