@@ -38,10 +38,9 @@ def test_fork_draws_first_dynasty(spec, phases, state):
     epoch = post_spec.get_current_epoch(post_state)
     assert post_state.dynasty == 0
     assert post_state.dynasty_start_epoch == epoch
-    seats = list(post_state.dynasty_seats[0])
+    seats = list(post_state.current_dynasty_seats)
     assert len(seats) == post_spec.config.SEAT_COUNT
-    for entry in post_state.dynasty_seats:
-        assert list(entry) == seats
+    assert list(post_state.previous_dynasty_seats) == seats
     active = set(post_spec.get_active_validator_indices(post_state, epoch))
     assert set(seats) <= active
     assert post_spec.get_signer_indices(post_state, epoch) == sorted(set(seats))
@@ -122,4 +121,4 @@ def test_fork_does_not_seat_exiting_validators(spec, phases, state):
     epoch = post_spec.get_current_epoch(post_state)
     for index in exiting:
         assert post_spec.is_active_validator(post_state.validators[index], epoch)
-    assert not set(post_state.dynasty_seats[0]) & exiting
+    assert not set(post_state.current_dynasty_seats) & exiting

@@ -13,7 +13,6 @@ from eth_consensus_specs.test.helpers.attestations import (
 )
 from eth_consensus_specs.test.helpers.block import build_empty_block_for_next_slot
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
-from eth_consensus_specs.test.helpers.seats import get_dynasty_seats
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
 
 SLOW_MAINNET = "seat draws are slow with the mainnet seat count"
@@ -127,9 +126,7 @@ def get_offline_set(spec, state, share_numerator, share_denominator):
     Return validators, by index, that hold more than the given share of seats in
     every stored seat list.
     """
-    lists = [
-        get_dynasty_seats(spec, state, dynasty) for dynasty in range(spec.DYNASTY_SEATS_LENGTH)
-    ]
+    lists = [list(state.previous_dynasty_seats), list(state.current_dynasty_seats)]
     offline = set()
     for index in range(len(state.validators)):
         shares_met = all(
@@ -167,10 +164,7 @@ def test_stall_heals_through_seat_discount(spec, state):
     unseated = [
         index
         for index in spec.get_active_validator_indices(state, spec.get_current_epoch(state))
-        if all(
-            index not in get_dynasty_seats(spec, state, dynasty)
-            for dynasty in range(spec.DYNASTY_SEATS_LENGTH)
-        )
+        if index not in state.previous_dynasty_seats and index not in state.current_dynasty_seats
     ]
     # One validator without a seat goes offline too, and has no duty to miss
     unseated_offline = unseated[-1]
@@ -205,9 +199,9 @@ def test_stall_heals_through_seat_discount(spec, state):
     # More than 40% of the seats were offline, so they had to lose more than a
     # quarter of their weight, which takes a score of half the cap
     assert max_offline_score >= spec.config.SEAT_INACTIVITY_SCORE_CAP // 2
-    if all(
-        unseated_offline not in get_dynasty_seats(spec, state, dynasty)
-        for dynasty in range(spec.DYNASTY_SEATS_LENGTH)
+    if (
+        unseated_offline not in state.previous_dynasty_seats
+        and unseated_offline not in state.current_dynasty_seats
     ):
         assert state.inactivity_scores[unseated_offline] == 0
 

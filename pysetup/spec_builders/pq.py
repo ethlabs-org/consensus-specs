@@ -20,10 +20,11 @@ from eth_consensus_specs.utils.ssz.bytes import Bytes16
         # are rekeyed on them.
         return """
 def _seat_key(state):
-    # EIP-8453 builds on PQ without the seats
-    if not hasattr(state, "dynasty_seats"):
-        return ()
-    return (state.dynasty_seats.hash_tree_root(), state.dynasty_start_epoch, state.dynasty)
+    return (
+        state.previous_dynasty_seats.hash_tree_root(),
+        state.current_dynasty_seats.hash_tree_root(),
+        state.dynasty_start_epoch,
+    )
 
 
 _get_signer_indices = get_signer_indices

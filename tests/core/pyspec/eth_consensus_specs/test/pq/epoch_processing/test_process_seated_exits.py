@@ -205,13 +205,13 @@ def test_exiting_validators_not_drawn(spec, state):
         if index not in keep:
             state.validators[index].exit_epoch = current_epoch + 1000
             state.validators[index].withdrawable_epoch = current_epoch + 1256
-    old_seats = list(state.dynasty_seats[state.dynasty % spec.DYNASTY_SEATS_LENGTH])
+    old_seats = list(state.current_dynasty_seats)
     step = get_seats_per_step(spec, state)
     first = state.dynasty * step % len(old_seats)
 
     yield from run_epoch_processing_with(spec, state, "process_dynasty_rotation")
 
-    new_seats = list(state.dynasty_seats[state.dynasty % spec.DYNASTY_SEATS_LENGTH])
+    new_seats = list(state.current_dynasty_seats)
     entrants = [new_seats[(first + offset) % len(new_seats)] for offset in range(step)]
     assert set(entrants) <= keep
 
@@ -226,8 +226,7 @@ def test_release_after_rotation(spec, state):
     that its old seat list judges.
     """
     prepare(spec, state)
-    index = state.dynasty % spec.DYNASTY_SEATS_LENGTH
-    seats = list(state.dynasty_seats[index])
+    seats = list(state.current_dynasty_seats)
     step = get_seats_per_step(spec, state)
     first = state.dynasty * step % len(seats)
     holder = next(
@@ -238,7 +237,7 @@ def test_release_after_rotation(spec, state):
         if validator_index not in seats
     )
     seats[first] = holder
-    state.dynasty_seats[index] = spec.Seats(data=seats)
+    state.current_dynasty_seats = spec.Seats(data=seats)
     spec.process_voluntary_exit_request(
         state, spec.VoluntaryExitRequest(pubkey=state.validators[holder].pubkey)
     )
@@ -272,8 +271,7 @@ def test_holder_keeping_a_seat_stays_postponed(spec, state):
     holds a seat of the newest dynasty, so its exit stays postponed.
     """
     prepare(spec, state)
-    index = state.dynasty % spec.DYNASTY_SEATS_LENGTH
-    seats = list(state.dynasty_seats[index])
+    seats = list(state.current_dynasty_seats)
     step = get_seats_per_step(spec, state)
     first = state.dynasty * step % len(seats)
     holder = next(
@@ -287,7 +285,7 @@ def test_holder_keeping_a_seat_stays_postponed(spec, state):
     kept = next(position for position in range(len(seats)) if position not in replaced)
     seats[first] = holder
     seats[kept] = holder
-    state.dynasty_seats[index] = spec.Seats(data=seats)
+    state.current_dynasty_seats = spec.Seats(data=seats)
     spec.initiate_validator_exit(state, holder)
     next_epoch(spec, state)
     make_dynasty_ready(spec, state)

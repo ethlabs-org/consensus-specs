@@ -16,6 +16,7 @@ from eth_consensus_specs.test.helpers.seats import (
     make_dynasty_ready,
     seat_leaver,
     seated_participants_for_share,
+    set_dynasty_seats,
     set_participation,
 )
 from eth_consensus_specs.test.helpers.state import next_epoch, state_transition_and_sign_block
@@ -199,8 +200,7 @@ def test_quorum_at_exactly_two_thirds(spec, state):
     """
     epoch = spec.get_current_epoch(state)
     seats = [spec.ValidatorIndex(index) for index in range(60)]
-    for dynasty in range(spec.DYNASTY_SEATS_LENGTH):
-        state.dynasty_seats[dynasty] = spec.Seats(data=seats)
+    set_dynasty_seats(spec, state, seats)
     set_participation(spec, state, epoch, set(range(40)))
     assert has_seat_quorum(spec, state, epoch)
     set_participation(spec, state, epoch, set(range(39)))

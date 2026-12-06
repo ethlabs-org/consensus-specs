@@ -17,9 +17,7 @@
   - [New `BuilderPreregistrations`](#new-builderpreregistrations)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
   - [New `Seats`](#new-seats)
-  - [New `DynastySeats`](#new-dynastyseats)
 - [Constants](#constants)
-  - [Misc](#misc)
   - [Domain types](#domain-types)
   - [XMSS](#xmss)
   - [VRF](#vrf)
@@ -27,12 +25,12 @@
   - [Legacy domains](#legacy-domains)
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
-  - [Misc](#misc-1)
+  - [Misc](#misc)
   - [XMSS](#xmss-1)
   - [Max operations per block](#max-operations-per-block)
   - [Execution](#execution)
 - [Configs](#configs)
-  - [Misc](#misc-2)
+  - [Misc](#misc-1)
   - [Experimental committee rotation](#experimental-committee-rotation)
   - [Time parameters](#time-parameters)
   - [Seats](#seats)
@@ -73,7 +71,7 @@
     - [New `stark_prove_aggregates`](#new-stark_prove_aggregates)
     - [New `stark_merge_proofs`](#new-stark_merge_proofs)
     - [New `stark_verify_aggregates`](#new-stark_verify_aggregates)
-  - [Misc](#misc-3)
+  - [Misc](#misc-2)
     - [New `compute_legacy_xmss_pubkey`](#new-compute_legacy_xmss_pubkey)
     - [New `compute_legacy_vrf_root`](#new-compute_legacy_vrf_root)
     - [New `compute_deposit_pubkey`](#new-compute_deposit_pubkey)
@@ -402,30 +400,7 @@ class Seats(ProgressiveList[ValidatorIndex]):
     """
 ```
 
-### New `DynastySeats`
-
-*[New in PQ]*
-
-```python
-class DynastySeats(Vector[Seats]):
-    """
-    The seats of the last ``DYNASTY_SEATS_LENGTH`` dynasties, the seats of
-    dynasty ``d`` at index ``d % DYNASTY_SEATS_LENGTH``: the current dynasty
-    and the one before, which is in effect until the current one starts.
-    """
-
-    LENGTH = DYNASTY_SEATS_LENGTH
-```
-
 ## Constants
-
-### Misc
-
-*[New in PQ]*
-
-| Name                   | Value       |
-| ---------------------- | ----------- |
-| `DYNASTY_SEATS_LENGTH` | `Uint64(2)` |
 
 ### Domain types
 
@@ -742,7 +717,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=53, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=54, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -803,7 +778,9 @@ class BeaconState(ProgressiveContainer):
     # [New in PQ]
     dynasty_start_epoch: Epoch
     # [New in PQ]
-    dynasty_seats: DynastySeats
+    previous_dynasty_seats: Seats
+    # [New in PQ]
+    current_dynasty_seats: Seats
 ```
 
 #### `Builder`
@@ -1585,11 +1562,10 @@ def get_seats(state: BeaconState, epoch: Epoch) -> Seats:
     """
     Return the seats of the dynasty in effect at ``epoch``.
     """
-    index = state.dynasty % DYNASTY_SEATS_LENGTH
     if epoch < state.dynasty_start_epoch:
-        # The dynasty before, which at the fork is the fork's own dynasty
-        index = (index + DYNASTY_SEATS_LENGTH - 1) % DYNASTY_SEATS_LENGTH
-    return state.dynasty_seats[index]
+        # At the fork, the dynasty before is the fork's own dynasty
+        return state.previous_dynasty_seats
+    return state.current_dynasty_seats
 ```
 
 #### New `get_signer_indices`
@@ -2239,7 +2215,7 @@ under the seats it had.
 def process_dynasty_rotation(state: BeaconState) -> None:
     if not is_dynasty_ready_to_advance(state):
         return
-    seats = list(state.dynasty_seats[state.dynasty % DYNASTY_SEATS_LENGTH])
+    seats = list(state.current_dynasty_seats)
     start_epoch = compute_activation_exit_epoch(get_current_epoch(state))
     if len(seats) == 0:
         # No validator was a candidate when the seats were last drawn
@@ -2252,7 +2228,8 @@ def process_dynasty_rotation(state: BeaconState) -> None:
         entrants = compute_seat_holders(state, start_epoch, seats_per_step)
         for offset, holder in enumerate(entrants):
             seats[(first_seat + offset) % len(seats)] = holder
-    state.dynasty_seats[state.dynasty % DYNASTY_SEATS_LENGTH] = Seats(data=seats)
+    state.previous_dynasty_seats = state.current_dynasty_seats
+    state.current_dynasty_seats = Seats(data=seats)
     state.dynasty_start_epoch = start_epoch
 ```
 

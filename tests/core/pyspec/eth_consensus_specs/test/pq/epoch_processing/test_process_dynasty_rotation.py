@@ -14,6 +14,7 @@ from eth_consensus_specs.test.helpers.seats import (
     get_dynasty_seats,
     get_seats_per_step,
     make_dynasty_ready,
+    set_dynasty_seats,
 )
 from eth_consensus_specs.test.helpers.state import next_epoch
 
@@ -21,7 +22,7 @@ SLOW_MAINNET = "seat draws are slow with the mainnet seat count"
 
 
 def get_replaced_positions(spec, state, dynasty):
-    seat_count = len(state.dynasty_seats[0])
+    seat_count = len(state.current_dynasty_seats)
     step = get_seats_per_step(spec, state)
     first = dynasty * step % seat_count
     return {(first + offset) % seat_count for offset in range(step)}
@@ -212,13 +213,11 @@ def test_rotation_cursor_wraps(spec, state):
     With 60 seats and 7 seats per step, the ninth dynasty replaces seats 56 to
     59 and then 0 to 2.
     """
-    assert len(state.dynasty_seats[0]) == 60
+    assert len(state.current_dynasty_seats) == 60
     assert get_seats_per_step(spec, state) == 7
     state.dynasty = 8
     old_seats = get_dynasty_seats(spec, state, 8)
-    # Fill the ring so that dynasty 8's list is the one in effect
-    for dynasty in range(spec.DYNASTY_SEATS_LENGTH):
-        state.dynasty_seats[dynasty] = spec.Seats(data=old_seats)
+    set_dynasty_seats(spec, state, old_seats)
 
     yield from run_epoch_processing_with(spec, state, "process_dynasty_rotation")
 

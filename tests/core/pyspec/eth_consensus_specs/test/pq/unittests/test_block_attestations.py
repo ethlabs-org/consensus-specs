@@ -13,6 +13,7 @@ from eth_consensus_specs.test.helpers.attestations import (
 from eth_consensus_specs.test.helpers.block import build_empty_block_for_next_slot
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
 from eth_consensus_specs.test.helpers.keys import privkeys
+from eth_consensus_specs.test.helpers.seats import set_dynasty_seats
 from eth_consensus_specs.test.helpers.state import next_slot, state_transition_and_sign_block
 
 
@@ -39,9 +40,7 @@ def seat_every_validator(spec, state):
     """
     Give every validator one seat, so that a slot has two committees.
     """
-    seats = spec.Seats(data=range(len(state.validators)))
-    for dynasty in range(spec.DYNASTY_SEATS_LENGTH):
-        state.dynasty_seats[dynasty] = seats
+    set_dynasty_seats(spec, state, range(len(state.validators)))
 
 
 def get_single_attestations(spec, state, data, committee_index):

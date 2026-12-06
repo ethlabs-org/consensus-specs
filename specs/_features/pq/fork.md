@@ -309,15 +309,13 @@ def compute_builder_pending_payments(pre: heze.BeaconState) -> BuilderPendingPay
 *[New in PQ]*
 
 ```python
-def initialize_dynasty_seats(state: BeaconState) -> DynastySeats:
+def initialize_dynasty_seats(state: BeaconState) -> Seats:
     """
     Return the seats of the first dynasty, ``SEAT_COUNT`` seats drawn by
-    effective balance from the validators active at the current epoch, in every
-    entry. Used to initialize the ``dynasty_seats`` field in the beacon state
-    at genesis and after forks.
+    effective balance from the validators active at the current epoch. Used to
+    initialize both seat lists in the beacon state at genesis and after forks.
     """
-    seats = Seats(data=compute_seat_holders(state, get_current_epoch(state), SEAT_COUNT))
-    return DynastySeats(data=[seats.copy() for _ in range(DYNASTY_SEATS_LENGTH)])
+    return Seats(data=compute_seat_holders(state, get_current_epoch(state), SEAT_COUNT))
 ```
 
 ### New `scale_builder_payment_weights`
@@ -439,11 +437,15 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         # [New in PQ]
         dynasty_start_epoch=epoch,
         # [New in PQ]
-        dynasty_seats=DynastySeats(),
+        previous_dynasty_seats=Seats(),
+        # [New in PQ]
+        current_dynasty_seats=Seats(),
     )
 
     # [New in PQ]
-    post.dynasty_seats = initialize_dynasty_seats(post)
+    post.current_dynasty_seats = initialize_dynasty_seats(post)
+    # [New in PQ]
+    post.previous_dynasty_seats = post.current_dynasty_seats.copy()
     # [New in PQ]
     scale_builder_payment_weights(post, heze.get_total_active_balance(pre))
     return post

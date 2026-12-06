@@ -41,18 +41,30 @@ def get_unseated_index(spec, state, indices):
     """
     if not hasattr(spec, "get_signer_indices"):
         return indices[0]
-    seated = set()
-    for seats in state.dynasty_seats:
-        seated |= set(seats)
+    seated = set(state.previous_dynasty_seats) | set(state.current_dynasty_seats)
     return next(index for index in indices if index not in seated)
 
 
 def get_dynasty_seats(spec, state, dynasty):
-    return list(state.dynasty_seats[dynasty % spec.DYNASTY_SEATS_LENGTH])
+    """
+    Return the stored seats of ``dynasty``, the current one or the one before.
+    """
+    if dynasty == state.dynasty:
+        return list(state.current_dynasty_seats)
+    assert dynasty + 1 == state.dynasty
+    return list(state.previous_dynasty_seats)
+
+
+def set_dynasty_seats(spec, state, seats):
+    """
+    Store ``seats`` as the seats of both the current dynasty and the one before.
+    """
+    state.previous_dynasty_seats = spec.Seats(data=seats)
+    state.current_dynasty_seats = spec.Seats(data=seats)
 
 
 def get_seats_per_step(spec, state):
-    return max(1, len(state.dynasty_seats[0]) // spec.config.SEAT_ROTATION_QUOTIENT)
+    return max(1, len(state.current_dynasty_seats) // spec.config.SEAT_ROTATION_QUOTIENT)
 
 
 def seat_leaver(spec, state):
@@ -65,8 +77,7 @@ def seat_leaver(spec, state):
     leaver = next(index for index in range(len(state.validators)) if index not in seats)
     step = get_seats_per_step(spec, state)
     seats[:step] = [leaver] * step
-    for dynasty in range(spec.DYNASTY_SEATS_LENGTH):
-        state.dynasty_seats[dynasty] = spec.Seats(data=seats)
+    set_dynasty_seats(spec, state, seats)
     return leaver
 
 
