@@ -134,14 +134,24 @@ def run_fork_test(post_spec, pre_state):
                 pre_validator.pubkey
             )
             assert post_validator.exit_epoch == min(pre_validator.exit_epoch, post_state.fork.epoch)
+            # Parked if it was active and not exiting, with an execution address
+            is_parked = (
+                not pre_validator.slashed
+                and pre_validator.activation_epoch <= post_state.fork.epoch
+                and pre_validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
+                and post_spec.has_execution_withdrawal_credential(pre_validator)
+            )
             if pre_validator.slashed:
                 assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
+            elif is_parked:
+                assert post_validator.withdrawable_epoch == post_spec.FAR_FUTURE_EPOCH
             else:
                 assert post_validator.withdrawable_epoch == min(
                     pre_validator.withdrawable_epoch,
                     post_state.fork.epoch
                     + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY,
                 )
+            assert post_spec.is_parked_validator(post_validator, post_state.fork.epoch) == is_parked
 
     # Each pending deposit for an existing validator names its XMSS public key
     pre_pubkeys = [validator.pubkey for validator in pre_state.validators]
