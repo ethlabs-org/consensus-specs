@@ -802,7 +802,9 @@ discount off.
 *Note*: A parked validator earns the attestation reward of an active validator
 without a seat less `1 / PARKED_REWARD_QUOTIENT` of it, 9/10 of it with 10.
 Since base rewards count parked stake, total issuance is at most the curve over
-all of it.
+all of it. The exception is the epoch in which the window ends: the validators
+still parked stop counting towards the base reward in that epoch, but are paid
+once more for the epoch before.
 
 ## Containers
 
@@ -1875,11 +1877,13 @@ def get_parked_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[V
 *[New in PQ]*
 
 *Note*: Parked validators' effective balances do not change, so this total
-changes only when one rejoins, leaves or becomes withdrawable. Clients can keep
-it rather than recompute it. It counts the parked validators at the current
-epoch, as the total active balance counts the active ones, while rewards pay
-those parked in the previous epoch. The two differ only in the epoch a validator
-stops being parked.
+changes only when a block makes one rejoin or leave, and when the window ends.
+Clients can keep it rather than recompute it. It counts the parked validators at
+the current epoch, as the total active balance counts the active ones, while
+rewards pay those parked in the previous epoch. A validator that rejoins or
+leaves drops out of both at once, so the two differ only in the fork epoch, when
+the validators just parked count but are paid as active for the epoch before,
+and in the epoch the window ends.
 
 ```python
 def get_total_parked_balance(state: BeaconState) -> Gwei:

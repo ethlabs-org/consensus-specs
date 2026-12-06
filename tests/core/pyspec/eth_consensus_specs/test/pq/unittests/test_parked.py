@@ -738,9 +738,48 @@ def test_base_reward_drops_parked_stake_after_exit(spec, state):
         amount=spec.FULL_EXIT_REQUEST_AMOUNT,
     )
 
+    active_index = get_unseated_indices(spec, state, spec.get_current_epoch(state))[-1]
+    base_reward = int(spec.get_base_reward(state, active_index))
+
     spec.process_withdrawal_request(state, request)
 
     assert int(spec.get_total_parked_balance(state)) == (
         parked_balance - int(state.validators[index].effective_balance)
     )
+    # Less stake under the curve, so every active validator's base reward rises
+    assert int(spec.get_base_reward(state, active_index)) > base_reward
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_parked_total_counts_frozen_effective_balance_of_parked_only(spec, state):
+    """
+    The parked total counts parked validators' frozen effective balances, not
+    their balances, and not validators the fork exited without parking them.
+    """
+    parked, bls = park_unseated(spec, state, 2)
+    state.validators[bls].withdrawal_credentials = spec.BLS_WITHDRAWAL_PREFIX + b"\x00" * 31
+    state.balances[parked] += 100 * spec.EFFECTIVE_BALANCE_INCREMENT
+
+    assert int(spec.get_total_parked_balance(state)) == int(
+        state.validators[parked].effective_balance
+    )
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_configured_state_test(
+    {"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY": 8}, activate_at_genesis=True
+)
+def test_parked_total_empty_once_window_ends(spec, state):
+    # The window ends with no change to the validators, only to the epoch
+    (index,) = park_unseated(spec, state)
+    withdrawable_epoch = state.validators[index].withdrawable_epoch
+    state.slot = spec.compute_start_slot_at_epoch(withdrawable_epoch - 1)
+    assert int(spec.get_total_parked_balance(state)) == int(
+        state.validators[index].effective_balance
+    )
+    state.slot = spec.compute_start_slot_at_epoch(withdrawable_epoch)
+    assert int(spec.get_total_parked_balance(state)) == 0
     yield "post", state
