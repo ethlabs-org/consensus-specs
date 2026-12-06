@@ -37,20 +37,23 @@ A validator that did not register takes
 XMSS public key, and `keccak256(pubkey + LEGACY_VRF_ROOT_DOMAIN)` as its VRF
 root. No signature verifies against that key. The validator is exited at the
 fork and becomes withdrawable `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`
-epochs later, unless it was already due to become withdrawable sooner, and the
-validator sweep then withdraws its balance. A slashed validator instead keeps
+epochs later, and the validator sweep then withdraws its balance. A validator
+that was already exiting becomes withdrawable at its own withdrawable epoch, but
+no later than one epoch before that. A slashed validator instead keeps
 its withdrawable epoch, so `process_slashings` still applies its slashing
 penalty before the sweep. A validator with `0x00` withdrawal credentials has no
 withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
-Until an exited validator that did not register becomes withdrawable, its
-withdrawal address can still register an XMSS public key and VRF root for it,
-and the validator then rejoins with the same index and balance, see
+Until a validator that the fork exited becomes withdrawable, its withdrawal
+address can still register an XMSS public key and VRF root for it, and the
+validator then rejoins with the same index and balance, see
 [`process_validator_pq_registration_request`](./beacon-chain.md#modified-process_validator_pq_registration_request).
 This lets owners whose withdrawal address could not register before the fork,
 such as a contract that needs an upgrade first, come back without exiting and
-depositing again.
+depositing again. A validator that was already exiting before the fork becomes
+withdrawable at least one epoch before those the fork exits, which tells them
+apart, so it cannot cancel its exit this way.
 
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its
@@ -173,10 +176,14 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             exit_epoch = min(validator.exit_epoch, epoch)
             if validator.slashed:
                 withdrawable_epoch = validator.withdrawable_epoch
+            # [Modified in PQ]
+            elif validator.exit_epoch == FAR_FUTURE_EPOCH:
+                withdrawable_epoch = Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY)
             else:
+                # [Modified in PQ]
                 withdrawable_epoch = min(
                     validator.withdrawable_epoch,
-                    Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY),
+                    Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY - 1),
                 )
         validators.append(
             Validator(
