@@ -59,7 +59,7 @@ def get_ptc_size(spec):
     """
     Return the number of members of a payload timeliness committee.
     """
-    return len(spec.PayloadTimelinessCommittee())
+    return spec.PTC_SIZE_PQ if is_post_pq(spec) else spec.PTC_SIZE
 
 
 def ptc_size_balances(spec):
