@@ -14,6 +14,8 @@
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [Modified `payload_timeliness`](#modified-payload_timeliness)
   - [Modified `payload_data_availability`](#modified-payload_data_availability)
+  - [New `get_payload_vote_score`](#new-get_payload_vote_score)
+  - [Modified `should_extend_payload`](#modified-should_extend_payload)
   - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
   - [Modified `get_attestation_score`](#modified-get_attestation_score)
   - [Modified `is_head_weak`](#modified-is_head_weak)
@@ -316,6 +318,62 @@ def payload_data_availability(store: Store, root: Root, available: bool) -> bool
     # [Modified in PQ]
     threshold = len(store.payload_data_availability_vote[root]) // 2
     return sum(vote == available for vote in votes) > threshold
+```
+
+### New `get_payload_vote_score`
+
+*[New in PQ]*
+
+```python
+def get_payload_vote_score(votes: Sequence[Boolean | None]) -> int:
+    """
+    Return the number of votes in favor minus the number of votes against.
+    """
+    score = 0
+    for vote in votes:
+        if vote is not None:
+            score += 1 if vote else -1
+    return score
+```
+
+### Modified `should_extend_payload`
+
+*[Modified in PQ]*
+
+*Note*: Blocks no longer carry PTC votes, so a PTC member that sends "no" to the
+next proposer and "yes" to others can make attesters overrule an honest proposer
+that built on the empty payload. When the proposer boost block builds on the
+beacon block `root` and chooses *empty*, the PTC view therefore overrules it
+only if, on top of a majority, the votes in favor exceed those against by
+`PROPOSER_SCORE_BOOST` percent of the vote list. An attacker needs more than
+half that many equivocating members to overrule an honest proposer. In turn, a
+proposer with more than `(100 - PROPOSER_SCORE_BOOST) / 2` percent of the
+committee can orphan a timely payload, where it needed half before.
+
+```python
+def should_extend_payload(store: Store, root: Root) -> bool:
+    assert store.blocks[root].slot + 1 == get_current_slot(store)
+    if not is_payload_verified(store, root):
+        return False
+    proposer_root = store.proposer_boost_root
+    # [New in PQ]
+    boost = len(store.payload_timeliness_vote[root]) * PROPOSER_SCORE_BOOST // 100
+    payload_is_timely = (
+        payload_timeliness(store, root, timely=True)
+        # [New in PQ]
+        and get_payload_vote_score(store.payload_timeliness_vote[root]) > boost
+    )
+    payload_data_is_available = (
+        payload_data_availability(store, root, available=True)
+        # [New in PQ]
+        and get_payload_vote_score(store.payload_data_availability_vote[root]) > boost
+    )
+    return (
+        (payload_is_timely and payload_data_is_available)
+        or proposer_root == Root()
+        or store.blocks[proposer_root].parent_root != root
+        or is_parent_node_full(store, store.blocks[proposer_root])
+    )
 ```
 
 ### Modified `calculate_committee_fraction`
