@@ -43,15 +43,14 @@ penalty before the sweep. A validator with `0x00` withdrawal credentials has no
 withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
-The registered validators that are active and not exiting at the fork are ranked
-by effective balance, ties broken by the lower index. The first
-`MAX_ACTIVE_VALIDATORS` stay active and the rest join the inactive set. A
-validator that did not register but was active, unslashed and not exiting at the
-fork, and has an execution withdrawal address, joins it too. A validator in the
-inactive set is exited at the fork without a withdrawable epoch, so it keeps its
-balance, and it is paid a share of an active validator's reward until its
-withdrawal address asks for a full exit, see
-[`is_in_inactive_set`](./beacon-chain.md#new-is_in_inactive_set).
+Up to `MAX_ACTIVE_VALIDATORS` registered validators stay active at the fork:
+those already exiting, until they exit, then the others by effective balance,
+ties broken by the lower index. Every other validator that was active and not
+exiting at the fork, and has an execution withdrawal address, joins the inactive
+set, whether it registered or not. A validator in the inactive set is exited at
+the fork without a withdrawable epoch, so it keeps its balance, and it is paid a
+share of an active validator's reward until its withdrawal address asks for a
+full exit, see [`is_in_inactive_set`](./beacon-chain.md#new-is_in_inactive_set).
 
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its
@@ -162,9 +161,9 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
     """
     Return the validators with their XMSS public keys and VRF roots. An
     unregistered validator gets keys derived from its BLS public key and is
-    exited. Registered validators beyond the cap, and unregistered ones with an
-    execution withdrawal address that were active and not exiting, join the
-    inactive set.
+    exited. Validators that were active and not exiting, with an execution
+    withdrawal address, join the inactive set, apart from the registered ones
+    that stay active.
     """
     epoch = heze.get_current_epoch(pre)
     registered = {
@@ -172,59 +171,56 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
         for registration in get_validator_pq_registrations(pre)
     }
     # [New in PQ:TopN]
-    # Registered validators that are already exiting keep their places until
-    # they exit. The others are ranked, largest effective balance first and ties
-    # by lowest index, for the places left.
-    active = [
-        index for index in registered if heze.is_active_validator(pre.validators[index], epoch)
-    ]
-    exiting = {index for index in active if pre.validators[index].exit_epoch != FAR_FUTURE_EPOCH}
+    # Up to `MAX_ACTIVE_VALIDATORS` registered validators stay active: those
+    # already exiting until they exit, then the largest effective balances, ties
+    # broken by the lowest index
     ranked = sorted(
-        [index for index in active if index not in exiting],
+        [index for index in registered if heze.is_active_validator(pre.validators[index], epoch)],
         key=lambda index: (
+            pre.validators[index].exit_epoch == FAR_FUTURE_EPOCH,
             MAX_EFFECTIVE_BALANCE_ELECTRA - pre.validators[index].effective_balance,
             index,
         ),
     )
-    room = MAX_ACTIVE_VALIDATORS - min(len(exiting), MAX_ACTIVE_VALIDATORS)
-    beyond_cap = set(ranked[room:])
+    staying_active = set(ranked[:MAX_ACTIVE_VALIDATORS])
+    inactive_set = {
+        ValidatorIndex(index)
+        for index, validator in enumerate(pre.validators)
+        if heze.is_active_validator(validator, epoch)
+        and validator.exit_epoch == FAR_FUTURE_EPOCH
+        and heze.has_execution_withdrawal_credential(validator)
+        and ValidatorIndex(index) not in staying_active
+    }
     validators = Validators()
     for index, validator in enumerate(pre.validators):
-        # [New in PQ:TopN]
-        activation_epoch = validator.activation_epoch
         if ValidatorIndex(index) in registered:
             pq_data = registered[ValidatorIndex(index)]
             pubkey = XMSSPubkey(pq_data[:32])
             vrf_root = Root(pq_data[32:])
             exit_epoch = validator.exit_epoch
             withdrawable_epoch = validator.withdrawable_epoch
-            # [New in PQ:TopN]
-            if ValidatorIndex(index) in beyond_cap:
-                exit_epoch = epoch
-                withdrawable_epoch = FAR_FUTURE_EPOCH
-            # [New in PQ:TopN]
-            # Scheduled to activate after the fork: activated again under the cap
-            if epoch < activation_epoch < FAR_FUTURE_EPOCH:
-                activation_epoch = FAR_FUTURE_EPOCH
         else:
             pubkey = compute_legacy_xmss_pubkey(validator.pubkey)
             vrf_root = compute_legacy_vrf_root(validator.pubkey)
             exit_epoch = min(validator.exit_epoch, epoch)
             if validator.slashed:
                 withdrawable_epoch = validator.withdrawable_epoch
-            # [New in PQ:TopN]
-            # Inactive set: exited, but withdrawable only once it asks for a full exit
-            elif (
-                heze.is_active_validator(validator, epoch)
-                and validator.exit_epoch == FAR_FUTURE_EPOCH
-                and heze.has_execution_withdrawal_credential(validator)
-            ):
-                withdrawable_epoch = FAR_FUTURE_EPOCH
             else:
                 withdrawable_epoch = min(
                     validator.withdrawable_epoch,
                     Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY),
                 )
+        # [New in PQ:TopN]
+        # Inactive set: exited, but withdrawable only once it asks for a full exit
+        if ValidatorIndex(index) in inactive_set:
+            exit_epoch = epoch
+            withdrawable_epoch = FAR_FUTURE_EPOCH
+        # [New in PQ:TopN]
+        # Registered and scheduled to activate after the fork: activated again
+        # under the cap
+        activation_epoch = validator.activation_epoch
+        if ValidatorIndex(index) in registered and epoch < activation_epoch < FAR_FUTURE_EPOCH:
+            activation_epoch = FAR_FUTURE_EPOCH
         validators.append(
             Validator(
                 pubkey=pubkey,
