@@ -257,6 +257,14 @@ no weight to the attestations of a slashed validator. Otherwise members slashed
 for a third of the committee could vote against a timely payload and, with the
 margin `should_extend_payload` requires, orphan it. Gossip still relays them.
 
+A position that holds a vote and receives a different one is cleared. Gossip
+forwards at most two different votes from a member on a block, so the position
+stays clear, and every node that receives both counts the member as absent
+whatever their order. An equivocating member thus has the power of one that
+withholds its vote. Once every node has both votes of each equivocating member,
+no node counts more than half of the committee in favor of a payload that an
+honest proposer saw more than half vote against.
+
 ```python
 def on_payload_attestation_message(
     store: Store,
@@ -306,6 +314,15 @@ def on_payload_attestation_message(
     payload_timeliness_vote = store.payload_timeliness_vote[data.beacon_block_root]
     payload_data_availability_vote = store.payload_data_availability_vote[data.beacon_block_root]
     for ptc_index in ptc_indices:
+        # [New in PQ]
+        # A member that sends two different votes counts as absent
+        if payload_timeliness_vote[ptc_index] is not None and (
+            payload_timeliness_vote[ptc_index] != data.payload_present
+            or payload_data_availability_vote[ptc_index] != data.blob_data_available
+        ):
+            payload_timeliness_vote[ptc_index] = None
+            payload_data_availability_vote[ptc_index] = None
+            continue
         payload_timeliness_vote[ptc_index] = data.payload_present
         payload_data_availability_vote[ptc_index] = data.blob_data_available
 ```
