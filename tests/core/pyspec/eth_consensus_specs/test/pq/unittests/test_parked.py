@@ -71,6 +71,18 @@ def process_rewards(spec, state, participants):
     return deltas, participating, total
 
 
+def assert_parked_share(spec, parked_delta, unseated_delta):
+    """
+    A parked validator earns each of the three flag credits of an active
+    validator without a seat of the same balance, less ``1 /
+    PARKED_REWARD_QUOTIENT`` of it rounded down, so strictly less overall.
+    """
+    quotient = int(spec.config.PARKED_REWARD_QUOTIENT)
+    assert parked_delta < unseated_delta
+    # Each flag gives up its credit // quotient, so 3 flags lose under 3 more
+    assert -3 * quotient < quotient * (unseated_delta - parked_delta) - unseated_delta <= 0
+
+
 def check_parked_pay(spec, state, numerator, denominator):
     parked = park_unseated(spec, state, 2)
     next_epoch(spec, state)
@@ -91,10 +103,13 @@ def check_parked_pay(spec, state, numerator, denominator):
     deltas, participating, total = process_rewards(spec, state, participants)
 
     for index in parked:
-        expected = sum(credit(spec, state, index, participating, total))
+        expected = sum(
+            amount - amount // int(spec.config.PARKED_REWARD_QUOTIENT)
+            for amount in credit(spec, state, index, participating, total)
+        )
         assert deltas[index] == expected > 0
-        # The same as an active validator without a seat of the same balance
-        assert deltas[index] == deltas[unseated_active[0]]
+        # Strictly less than an active validator without a seat of the same balance
+        assert_parked_share(spec, deltas[index], deltas[unseated_active[0]])
     return parked, deltas
 
 
@@ -519,7 +534,7 @@ def test_parked_paid_for_last_parked_epoch(spec, state):
     deltas, _, _ = process_rewards(spec, state, participants)
 
     assert deltas[index] > 0
-    assert deltas[index] == deltas[unseated_active[0]]
+    assert_parked_share(spec, deltas[index], deltas[unseated_active[0]])
     yield "post", state
 
 
@@ -639,7 +654,7 @@ def test_parked_paid_credit_with_dual_quorum(spec, state):
 
     for index in parked:
         assert deltas[index] > 0
-        assert deltas[index] == deltas[unseated_active[0]]
+        assert_parked_share(spec, deltas[index], deltas[unseated_active[0]])
     yield "post", state
 
 

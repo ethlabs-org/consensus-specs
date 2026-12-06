@@ -38,6 +38,7 @@
   - [Experimental committee rotation](#experimental-committee-rotation)
   - [Time parameters](#time-parameters-1)
   - [Seats](#seats)
+  - [Parked validators](#parked-validators)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
     - [`Attestation`](#attestation)
@@ -226,14 +227,14 @@ from its withdrawal address, as before the fork.
 
 A validator the fork exited that has an execution withdrawal address is parked
 until it rejoins, leaves or becomes withdrawable. A parked validator has no
-duties and is not active, but it is paid the attestation rewards an active
-validator without a seat earns. Being active adds proposer rewards and execution
-layer fees. Base rewards are computed over the effective balance of active and
-parked validators together, so issuance follows today's curve over all of that
-stake, and parking changes no active validator's rate. Its effective balance
-stays at its value from the fork, so top-ups raise neither its pay nor the stake
-the curve counts, and its withdrawal address can make it withdrawable sooner
-with a full exit request.
+duties and is not active, but it is paid all but `1 / PARKED_REWARD_QUOTIENT` of
+the attestation rewards an active validator without a seat earns. Being active
+adds the rest, proposer rewards and execution layer fees. Base rewards are
+computed over the effective balance of active and parked validators together, so
+issuance follows today's curve over all of that stake, and parking changes no
+active validator's rate. Its effective balance stays at its value from the fork,
+so top-ups raise neither its pay nor the stake the curve counts, and its
+withdrawal address can make it withdrawable sooner with a full exit request.
 
 Execution layer requests keep their formats. A request's 48-byte public key
 field is 16 zero bytes followed by an XMSS public key. Deposits no longer carry
@@ -789,6 +790,19 @@ and reaches zero at `SEAT_INACTIVITY_SCORE_CAP`. 23,170 is about `2**14.5`, at
 which a seat loses half its weight after 4,096 epochs of absence in a leak, as
 an effective balance does from the inactivity penalty. A value of 0 turns the
 discount off.
+
+### Parked validators
+
+*[New in PQ]*
+
+| Name                     | Value        |
+| ------------------------ | ------------ |
+| `PARKED_REWARD_QUOTIENT` | `Uint64(10)` |
+
+*Note*: A parked validator earns the attestation reward of an active validator
+without a seat less `1 / PARKED_REWARD_QUOTIENT` of it, 9/10 of it with 10.
+Since base rewards count parked stake, total issuance is at most the curve over
+all of it.
 
 ## Containers
 
@@ -1862,7 +1876,10 @@ def get_parked_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[V
 
 *Note*: Parked validators' effective balances do not change, so this total
 changes only when one rejoins, leaves or becomes withdrawable. Clients can keep
-it rather than recompute it.
+it rather than recompute it. It counts the parked validators at the current
+epoch, as the total active balance counts the active ones, while rewards pay
+those parked in the previous epoch. The two differ only in the epoch a validator
+stops being parked.
 
 ```python
 def get_total_parked_balance(state: BeaconState) -> Gwei:
@@ -2470,8 +2487,8 @@ would keep nearly all of its income. A holder whose seat weight the inactivity
 discount has removed is paid as one without a seat.
 
 *Note*: A parked validator holds no seat, so it earns the reward a validator
-without a seat earns, on its effective balance from the fork, and nothing in a
-leak.
+without a seat earns, less `1 / PARKED_REWARD_QUOTIENT` of it, on its effective
+balance from the fork, and nothing in a leak.
 
 ```python
 def get_flag_index_deltas(
@@ -2521,6 +2538,9 @@ def get_flag_index_deltas(
         if state.validators[index].slashed:
             penalties[index] += penalty
             continue
+        # [New in PQ]
+        if is_parked_validator(state.validators[index], previous_epoch):
+            reward -= reward // PARKED_REWARD_QUOTIENT
         rewards[index] += reward
         # [New in PQ]
         # A seat holder that missed the flag gives back the reward and pays the
