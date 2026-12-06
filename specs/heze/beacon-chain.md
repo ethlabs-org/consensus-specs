@@ -624,11 +624,12 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
 
 ###### New `process_validator_pq_registration_request`
 
-*Note*: Invalid requests are ignored. Validators with `0x00` or `0x01`
-withdrawal credentials cannot register, and must switch to `0x02` credentials
-before registering. Pending and active validators can register PQ material, as
-long as the request comes from their withdrawal address and the first 32 bytes
-of its PQ data are not already registered. Exited validators cannot register.
+*Note*: Invalid requests are ignored. Validators with `0x00` withdrawal
+credentials cannot register, and must switch to execution credentials before
+registering. Validators with `0x01` or `0x02` credentials can register. Pending
+and active validators can register PQ material, as long as the request comes
+from their withdrawal address and the first 32 bytes of its PQ data are not
+already registered. Exited validators cannot register.
 
 *Note*: The first 32 bytes of the PQ data are intended for a PQ public key.
 Before accepting a request, the predeploy contract checks a proof of possession
@@ -650,8 +651,8 @@ def process_validator_pq_registration_request(
     if validator.exit_epoch != FAR_FUTURE_EPOCH:
         return
 
-    # Verify the validator has compounding withdrawal credentials
-    if not has_compounding_withdrawal_credential(validator):
+    # Verify the validator has execution withdrawal credentials
+    if not has_execution_withdrawal_credential(validator):
         return
 
     # Verify the request comes from the validator's withdrawal address

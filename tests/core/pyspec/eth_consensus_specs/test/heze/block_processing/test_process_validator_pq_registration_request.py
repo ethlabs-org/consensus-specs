@@ -159,7 +159,7 @@ def test_process_validator_pq_registration_request__eth1_withdrawal_credentials(
     )
     request = prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 64)
 
-    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
 
 
 @with_all_phases_from_except(HEZE, [PQ])

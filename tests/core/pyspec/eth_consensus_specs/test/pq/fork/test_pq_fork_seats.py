@@ -5,7 +5,9 @@ from eth_consensus_specs.test.context import (
     with_state,
 )
 from eth_consensus_specs.test.helpers.constants import HEZE, MINIMAL, PQ
+from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.fork import (
+    get_registration_pq_data,
     PQ_FORK_TEST_META_TAGS,
     register_builder_xmss_pubkeys,
     register_xmss_pubkeys,
@@ -95,3 +97,42 @@ def test_fork_scales_builder_payment_weights(spec, phases, state):
     pq_quorum = post_spec.get_builder_payment_quorum_threshold(post_state)
     assert post_state.builder_pending_payments[0].weight >= pq_quorum
     assert post_state.builder_pending_payments[1].weight < pq_quorum
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@with_presets([MINIMAL], reason="seat draws are slow with the mainnet seat count")
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_keeps_registered_eth1_credential_validator(spec, phases, state):
+    """
+    A validator with ``0x01`` credentials that registers through its withdrawal
+    address keeps its XMSS public key and stays active after the fork, while
+    one with ``0x00`` credentials cannot register and is exited.
+    """
+    next_epoch(spec, state)
+    eth1_index, bls_index = 0, 1
+    state.validators[eth1_index].withdrawal_credentials = (
+        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x11" * 20
+    )
+    state.validators[bls_index].withdrawal_credentials = (
+        spec.BLS_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x22" * 20
+    )
+    for index, address in ((eth1_index, b"\x11" * 20), (bls_index, b"\x22" * 20)):
+        spec.process_validator_pq_registration_request(
+            state,
+            spec.ValidatorPQRegistrationRequest(
+                source_address=address,
+                validator_pubkey=state.validators[index].pubkey,
+                pq_data=get_registration_pq_data(xmss_pubkeys[index], get_vrf_root(index)),
+            ),
+        )
+    register_xmss_pubkeys(spec, state, range(2, len(state.validators)))
+    register_builder_xmss_pubkeys(spec, state)
+    post_state = yield from run_fork_test(phases[PQ], state)
+
+    post_spec = phases[PQ]
+    epoch = post_spec.get_current_epoch(post_state)
+    assert post_state.validators[eth1_index].pubkey == xmss_pubkeys[eth1_index]
+    assert post_spec.is_active_validator(post_state.validators[eth1_index], epoch)
+    assert post_state.validators[bls_index].exit_epoch <= epoch
