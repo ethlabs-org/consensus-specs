@@ -13,24 +13,20 @@ from eth_consensus_specs.test.helpers.block import (
 from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.deposits import prepare_deposit_request
 from eth_consensus_specs.test.helpers.fork_transition import state_transition_across_slots
-from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.fork import register_xmss_pubkeys
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
 from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_registration_request import (
     prepare_validator_pq_registration_request,
-    set_compounding_withdrawal_address,
 )
 
 
-def _transition_to_pq_after_full_payload(
-    spec, post_spec, state, fork_epoch, pre_tag, requests, registered_indices=None
-):
+def _transition_to_pq_after_full_payload(spec, post_spec, state, fork_epoch, pre_tag, requests):
     """
     Build blocks up to the last pre-fork slot, whose bid commits to
     ``requests``, then upgrade the state at the fork slot. Return the pre-fork
     blocks and the post-fork state.
     """
-    register_xmss_pubkeys(spec, state, registered_indices)
+    register_xmss_pubkeys(spec, state)
     last_pre_fork_slot = spec.Uint64(fork_epoch) * spec.SLOTS_PER_EPOCH - 1
     blocks = [
         pre_tag(block)
@@ -116,8 +112,8 @@ def test_transition_full_last_pre_fork_payload_with_pq_registration(
 ):
     """
     Test that the first PQ block can build on the full payload of the last
-    Heze block when that payload has PQ registration requests. A request for a
-    validator that registered before the fork is ignored.
+    Heze block when that payload has PQ registration requests, which it
+    carries but does not process.
     """
     post_spec, _ = spec_with_config_overrides(
         get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
@@ -147,7 +143,6 @@ def test_transition_full_last_pre_fork_payload_with_pq_registration(
 
     assert state.latest_block_hash == post_spec.Hash32(b"\x42" * 32)
     assert len(state.pending_deposits) == pre_pending_deposits_len + 1
-    assert state.validators[0].pubkey == xmss_pubkeys[0]
 
     yield "blocks", blocks
     yield "post", state
@@ -183,52 +178,3 @@ def test_transition_full_last_pre_fork_payload_with_voluntary_exit(
 
     yield "blocks", blocks
     yield "post", None
-
-
-@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=2)])
-def test_transition_late_registration_ignored_during_fork_lookahead(
-    state, fork_epoch, spec, post_spec, pre_tag, post_tag
-):
-    """
-    Test that a registration in the last Heze payload, too late for the fork,
-    does not let the validator the fork exited rejoin while the proposer
-    lookahead and PTC window computed before the fork still assign it duties.
-    """
-    post_spec, _ = spec_with_config_overrides(
-        get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
-    )
-    index = 0
-    set_compounding_withdrawal_address(spec, state, index, b"\x22" * 20)
-    register_xmss_pubkeys(spec, state, range(1, len(state.validators)))
-    pq_data = xmss_pubkeys[index] + get_vrf_root(index)
-    registrations = spec.ValidatorPQRegistrationRequests.of(
-        prepare_validator_pq_registration_request(spec, state, index, pq_data)
-    )
-
-    yield "pre", state
-
-    blocks, state = _transition_to_pq_after_full_payload(
-        spec,
-        post_spec,
-        state,
-        fork_epoch,
-        pre_tag,
-        spec.ExecutionRequests(validator_pq_registrations=registrations),
-        registered_indices=[],
-    )
-    exited = state.validators[index].copy()
-    assert exited.exit_epoch == fork_epoch
-    assert exited.withdrawable_epoch == (
-        fork_epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
-    )
-
-    requests = post_spec.ExecutionRequests(validator_pq_registrations=registrations)
-    block = _build_block_on_full_parent(post_spec, state, requests)
-    post_spec.process_block(state, block)
-    block.state_root = state.hash_tree_root()
-    blocks.append(post_tag(sign_block(post_spec, state, block)))
-
-    assert state.validators[index] == exited
-
-    yield "blocks", blocks
-    yield "post", state

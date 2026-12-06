@@ -89,7 +89,6 @@
     - [Modified `is_eligible_for_activation_queue`](#modified-is_eligible_for_activation_queue)
     - [Modified `is_eligible_for_activation`](#modified-is_eligible_for_activation)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
-    - [New `is_exited_by_fork`](#new-is_exited_by_fork)
     - [New `has_seat_quorum`](#new-has_seat_quorum)
   - [Beacon state accessors](#beacon-state-accessors)
     - [Modified `get_attestation_participation_flag_indices`](#modified-get_attestation_participation_flag_indices)
@@ -163,8 +162,6 @@
       - [Execution-layer consolidation requests](#execution-layer-consolidation-requests)
         - [Modified `is_valid_switch_to_compounding_request`](#modified-is_valid_switch_to_compounding_request)
         - [Modified `process_consolidation_request`](#modified-process_consolidation_request)
-      - [Validator PQ registration requests](#validator-pq-registration-requests)
-        - [Modified `process_validator_pq_registration_request`](#modified-process_validator_pq_registration_request)
       - [Validator preregistration requests](#validator-preregistration-requests)
         - [New `process_validator_preregistration_request`](#new-process_validator_preregistration_request)
       - [Builder preregistration requests](#builder-preregistration-requests)
@@ -214,9 +211,7 @@ before the fork in place of its BLS public key, and a builder's record the XMSS
 public key it registered. Validators that did not register are exited at the
 fork and become withdrawable `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`
 epochs later, and builders that did not register are withdrawn at the fork. See
-[the fork document](./fork.md) for details. Until it becomes withdrawable, a
-validator the fork exited can rejoin with its index and balance by registering
-from its withdrawal address, as before the fork.
+[the fork document](./fork.md) for details.
 
 Execution layer requests keep their formats. A request's 48-byte public key
 field is 16 zero bytes followed by an XMSS public key. Deposits no longer carry
@@ -736,13 +731,7 @@ withdrawals are paced in stake, so the cheapest seat holders can leave far
 faster than a third of the stake can. A validator stays slashable until it is
 withdrawable, and so does a balance until its partial withdrawal, so
 `MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ`, about 9.1 days, bounds the weak
-subjectivity period from below whatever leaves. It must differ from
-`UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`, which marks the validators the
-fork exited.
-
-*Note*: `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` is also how long a
-validator exited at the fork for not registering can still rejoin, about 73
-days.
+subjectivity period from below whatever leaves.
 
 ### Seats
 
@@ -962,13 +951,10 @@ class DepositRequest(Container):
 
 *[Modified in PQ:EIP8205:EIPXXXX]*
 
-*Note*: The PQ registration request lists are kept. Validator registrations are
-still produced by the execution layer and are processed to let a validator
-exited at the fork rejoin, see
-[`process_validator_pq_registration_request`](#modified-process_validator_pq_registration_request).
-Builder registrations are no longer processed. That list lets the first PQ block
-carry the requests of a full parent from before the fork, and is empty for every
-later parent, since the execution layer no longer produces them.
+*Note*: The PQ registration request lists are kept but no longer processed. They
+let the first PQ block carry the requests of a full parent from before the fork,
+and are empty for every later parent, since the execution layer no longer
+produces them.
 
 ```python
 class ExecutionRequests(ProgressiveContainer):
@@ -1584,34 +1570,6 @@ def is_valid_indexed_attestation(
     statement = XMSSAggregateStatement(pubkeys=pubkeys, message=signing_root)
     # [Modified in PQ:RawSignatures]
     return xmss_verify_statements([statement], indexed_attestation.signatures)
-```
-
-#### New `is_exited_by_fork`
-
-*[New in PQ]*
-
-*Note*: The fork exits a validator that did not register, and makes it
-withdrawable exactly `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs later
-only if it was active, unslashed and not already exiting, since it makes
-validators that were already exiting withdrawable earlier, see
-[the fork document](./fork.md). No later exit has the fork epoch as its exit
-epoch. A validator that rejoins no longer has these epochs. A validator's
-withdrawable epoch is never before its exit epoch.
-
-```python
-def is_exited_by_fork(validator: Validator, epoch: Epoch) -> bool:
-    """
-    Check if the fork exited ``validator``, which was active, unslashed and not
-    exiting at the fork, and it is exited but not withdrawable at ``epoch``.
-    """
-    return (
-        not validator.slashed
-        and validator.activation_epoch <= PQ_FORK_EPOCH
-        and validator.exit_epoch == PQ_FORK_EPOCH
-        and validator.withdrawable_epoch - validator.exit_epoch
-        == UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
-        and validator.exit_epoch <= epoch < validator.withdrawable_epoch
-    )
 ```
 
 #### New `has_seat_quorum`
@@ -2606,9 +2564,9 @@ verified. Its validator, legacy or not, is exited at once without consuming exit
 churn, since it was never active, and the validator sweep refunds it. It becomes
 withdrawable after `MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs rather than
 `MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ`, since it never held a seat or voted.
-No validator is activated after the fork, other than one the fork exited that
-rejoins, so a validator that exits to avoid a seat cannot come back. Deposits to
-existing validators still top them up.
+No validator is activated after the fork, other than one that registered before
+it and was already funded for activation, so a validator that exits to avoid a
+seat cannot come back. Deposits to existing validators still top them up.
 
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
@@ -3451,85 +3409,6 @@ def process_consolidation_request(
     initiate_validator_consolidation(state, source_index, target_index)
 ```
 
-##### Validator PQ registration requests
-
-###### Modified `process_validator_pq_registration_request`
-
-*[Modified in PQ]*
-
-*Note*: A validator that did not register before the fork is exited at it, see
-[the fork document](./fork.md). Until it becomes withdrawable it can still
-rejoin with the same index and balance: its withdrawal address sends a PQ
-registration, as before the fork, and the validator takes the registered XMSS
-public key and VRF root and is activated as a new validator would be once its
-eligibility is finalized. It earns nothing until it is active.
-
-*Note*: The rejoin consumes no activation churn. A validator gets seat weight
-only when a dynasty draws it into a seat, so a validator that becomes active
-does not change the weight of any quorum, and the dynasty rotation alone bounds
-how fast the seats change. Waiting for finality fixes the set of validators a
-dynasty can draw before the RANDAO it draws with is known.
-
-*Note*: A rejoin is refused while the proposer lookahead and PTC window computed
-before the fork still assign duties, which the validator's new key could
-otherwise perform before it is active.
-
-*Note*: The request names the BLS public key the validator had before the fork,
-from which its current XMSS public key was derived. The registration system
-contract verifies a proof of possession of the registered XMSS public key, so
-the request carries none. Pending deposits for the validator are renamed to its
-new XMSS public key, so they still top it up.
-
-```python
-def process_validator_pq_registration_request(
-    state: BeaconState, request: ValidatorPQRegistrationRequest
-) -> None:
-    """
-    Let the validator that did not register for ``request.validator_pubkey``,
-    and was exited at the fork, rejoin with the registered XMSS public key and
-    VRF root, if it is not withdrawable yet.
-    """
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
-    legacy_pubkey = compute_legacy_xmss_pubkey(request.validator_pubkey)
-    if legacy_pubkey not in validator_pubkeys:
-        return
-    index = ValidatorIndex(validator_pubkeys.index(legacy_pubkey))
-    validator = state.validators[index]
-    current_epoch = get_current_epoch(state)
-
-    if not is_exited_by_fork(validator, current_epoch):
-        return
-    # Verify the duties assigned before the fork have passed
-    if current_epoch <= PQ_FORK_EPOCH + MIN_SEED_LOOKAHEAD:
-        return
-
-    # Verify the request comes from the validator's withdrawal address
-    if not has_execution_withdrawal_credential(validator):
-        return
-    if validator.withdrawal_credentials[12:] != request.source_address:
-        return
-
-    # Verify the XMSS public key is not in use
-    pubkey = XMSSPubkey(request.pq_data[:32])
-    if pubkey in validator_pubkeys:
-        return
-    if get_validator_preregistration(state, pubkey) is not None:
-        return
-    if is_pending_validator(state.pending_deposits, pubkey):
-        return
-
-    validator.pubkey = pubkey
-    validator.vrf_root = Root(request.pq_data[32:])
-    validator.activation_eligibility_epoch = current_epoch + 1
-    validator.activation_epoch = FAR_FUTURE_EPOCH
-    validator.exit_epoch = FAR_FUTURE_EPOCH
-    validator.withdrawable_epoch = FAR_FUTURE_EPOCH
-    for deposit_index, deposit in enumerate(state.pending_deposits):
-        if compute_deposit_pubkey(deposit.pubkey) == legacy_pubkey:
-            deposit.pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + pubkey)
-            state.pending_deposits[deposit_index] = deposit
-```
-
 ##### Validator preregistration requests
 
 ###### New `process_validator_preregistration_request`
@@ -3692,8 +3571,8 @@ def apply_parent_execution_payload(
     for_ops(requests.consolidations, process_consolidation_request)
     for_ops(requests.builder_deposits, process_builder_deposit_request)
     for_ops(requests.builder_exits, process_builder_exit_request)
-    # [Modified in PQ]
-    for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
+    # [Modified in PQ:EIP8530]
+    # Removed `process_validator_pq_registration_request`
     # [Modified in PQ:EIP8530]
     # Removed `process_builder_pq_registration_request`
     # [New in PQ:EIP8205]

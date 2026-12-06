@@ -162,26 +162,6 @@ def test_fork_exiting_validator_not_registered(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_exiting_validator_not_registered_late_withdrawable(spec, phases, state):
-    exiting_index = 0
-    spec.initiate_validator_exit(state, exiting_index)
-    # Due to become withdrawable only after the delay would end, as behind a
-    # long exit queue
-    epoch = spec.get_current_epoch(state)
-    delay_end = epoch + phases[PQ].config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
-    state.validators[exiting_index].withdrawable_epoch = delay_end + 10
-    register_xmss_pubkeys(spec, state, range(1, len(state.validators)))
-    post_state = yield from run_fork_test(phases[PQ], state)
-
-    # It becomes withdrawable an epoch before the validators the fork exits,
-    # so it cannot rejoin as one of them
-    assert post_state.validators[exiting_index].withdrawable_epoch == delay_end - 1
-
-
-@with_phases(phases=[HEZE], other_phases=[PQ])
-@spec_test
-@with_state
-@with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_pending_top_up_deposit(spec, phases, state):
     register_xmss_pubkeys(spec, state)
     state.pending_deposits.append(
