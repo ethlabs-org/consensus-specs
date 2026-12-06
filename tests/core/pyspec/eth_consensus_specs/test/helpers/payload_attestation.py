@@ -55,11 +55,18 @@ def get_random_payload_attestations(spec, state, rng):
     return [payload_attestation]
 
 
+def get_ptc_size(spec):
+    """
+    Return the number of members of a payload timeliness committee.
+    """
+    return len(spec.PayloadTimelinessCommittee())
+
+
 def ptc_size_balances(spec):
     """
-    Return a balances list sized to PTC_SIZE so each PTC seat can be pinned to a unique validator.
+    Return a balances list sized to the PTC so each PTC seat can be pinned to a unique validator.
     """
-    return [spec.MAX_EFFECTIVE_BALANCE] * spec.PTC_SIZE
+    return [spec.MAX_EFFECTIVE_BALANCE] * get_ptc_size(spec)
 
 
 def setup_verified_parent_with_distinct_ptc(spec, state):
@@ -70,7 +77,7 @@ def setup_verified_parent_with_distinct_ptc(spec, state):
     """
     block_slot = state.slot + 1
     window_idx = spec.SLOTS_PER_EPOCH + block_slot % spec.SLOTS_PER_EPOCH
-    for i in range(spec.PTC_SIZE):
+    for i in range(get_ptc_size(spec)):
         state.ptc_window[window_idx][i] = spec.ValidatorIndex(i)
 
     store, block_root, block_state, signed_block, test_steps = yield from setup_one_block_store(

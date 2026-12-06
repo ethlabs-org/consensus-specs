@@ -85,6 +85,7 @@ get_attesting_indices = cache_this(
             "MAX_VOLUNTARY_EXITS",
             "MIN_ATTESTATION_INCLUSION_DELAY",
             "MIN_SYNC_COMMITTEE_PARTICIPANTS",
+            "PTC_SIZE",
             "SYNC_COMMITTEE_SIZE",
             "UPDATE_TIMEOUT",
         }
