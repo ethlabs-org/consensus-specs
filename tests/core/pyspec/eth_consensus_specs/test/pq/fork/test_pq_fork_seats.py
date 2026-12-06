@@ -182,24 +182,30 @@ def test_fork_refunds_unregistered_validator_never_active(spec, phases, state):
     """
     An unregistered validator that was not yet active at the fork cannot
     rejoin, so the fork exits it with the short delay and the sweep refunds it,
-    while an unregistered active one gets the rejoin window.
+    while an unregistered active one, including one activated at the fork
+    epoch, gets the rejoin window.
     """
     next_epoch(spec, state)
-    pending, active = len(state.validators) - 2, len(state.validators) - 1
-    state.validators[pending].activation_epoch = spec.FAR_FUTURE_EPOCH
-    register_xmss_pubkeys(spec, state, range(len(state.validators) - 2))
+    epoch = spec.get_current_epoch(state)
+    unregistered = list(range(len(state.validators) - 4, len(state.validators)))
+    dormant, scheduled, at_fork, active = unregistered
+    state.validators[dormant].activation_epoch = spec.FAR_FUTURE_EPOCH
+    state.validators[scheduled].activation_epoch = epoch + 1
+    state.validators[at_fork].activation_epoch = epoch
+    register_xmss_pubkeys(spec, state, range(len(state.validators) - 4))
     register_builder_xmss_pubkeys(spec, state)
     post_state = yield from run_fork_test(phases[PQ], state)
 
     post_spec = phases[PQ]
-    epoch = post_spec.get_current_epoch(post_state)
-    refunded = post_state.validators[pending]
-    assert (
-        refunded.withdrawable_epoch == epoch + post_spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-    )
-    assert refunded.exit_epoch == epoch
-    window = post_state.validators[active]
-    assert window.withdrawable_epoch == (
-        epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
-    )
-    assert window.exit_epoch == epoch
+    assert post_spec.get_current_epoch(post_state) == epoch
+    short = epoch + post_spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    long = epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    for index, withdrawable in (
+        (dormant, short),
+        (scheduled, short),
+        (at_fork, long),
+        (active, long),
+    ):
+        validator = post_state.validators[index]
+        assert validator.exit_epoch == epoch
+        assert validator.withdrawable_epoch == withdrawable
