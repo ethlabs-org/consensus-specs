@@ -10,6 +10,15 @@ PQ_FORK_TEST_META_TAGS = {
 }
 
 
+def skip_deposits_ignored(spec):
+    """
+    Skip a test inherited from an earlier fork that expects deposit requests
+    after the PQ fork to be processed. They are ignored.
+    """
+    if is_post_pq(spec):
+        dump_skipping_message("pq: deposit requests after the fork are ignored")
+
+
 def skip_no_activations(spec):
     """
     Skip a test inherited from an earlier fork that expects validators to be

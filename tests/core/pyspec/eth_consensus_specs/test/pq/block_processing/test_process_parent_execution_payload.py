@@ -64,7 +64,12 @@ def test_parent_payload_validator_preregistration_stored(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_parent_payload_deposit_first_for_same_pubkey(spec, state):
+def test_parent_payload_deposit_ignored(spec, state):
+    """
+    A deposit request from a payload after the fork is not processed: it adds
+    no pending deposit, and it does not consume a preregistration of its key,
+    which therefore stays in the state.
+    """
     deposit_request = prepare_deposit_request(
         spec,
         len(state.validators),
@@ -86,8 +91,8 @@ def test_parent_payload_deposit_first_for_same_pubkey(spec, state):
 
     yield from run_parent_execution_payload_processing(spec, state, requests)
 
-    assert len(state.pending_deposits) == pre_pending_deposits + 1
-    assert len(state.validator_preregistrations) == 0
+    assert len(state.pending_deposits) == pre_pending_deposits
+    assert len(state.validator_preregistrations) == 1
 
 
 @with_phases([PQ])
