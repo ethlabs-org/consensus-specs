@@ -698,8 +698,9 @@ effect, a single quorum.
 *Note*: A seat's weight falls with the square of its holder's inactivity score
 and reaches zero at `SEAT_INACTIVITY_SCORE_CAP`. 23,170 is about `2**14.5`, at
 which a seat loses half its weight after 4,096 epochs of absence in a leak, as
-an effective balance does from the inactivity penalty. A value of 0 turns the
-discount off.
+an effective balance does from the inactivity penalty. A seat at full weight
+weighs `SEAT_INACTIVITY_SCORE_CAP`, so fast confirmation can take percentages of
+seat weight as it does of balances.
 
 ## Containers
 
@@ -1656,8 +1657,6 @@ def get_seat_weights(state: BeaconState, epoch: Epoch) -> Sequence[Uint64]:
     holds in the dynasty in effect, discounted by its inactivity score.
     """
     seat_counts = get_seat_counts(state, epoch)
-    if SEAT_INACTIVITY_SCORE_CAP == 0:
-        return seat_counts
     seat_weights = [Uint64(0)] * len(state.validators)
     for index in range(len(state.validators)):
         if seat_counts[index] > 0:
