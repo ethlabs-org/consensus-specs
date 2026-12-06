@@ -127,30 +127,6 @@ def test_inactive_set_unpaid_and_unscored_in_leak(spec, state):
     assert deltas[0] < 0
 
 
-@with_phases([PQ])
-@spec_state_test
-def test_inactive_set_effective_balance_frozen(spec, state):
-    move_to_inactive_set(spec, state, 1)
-    active_index = 0
-    state.validators[active_index].withdrawal_credentials = (
-        spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
-    )
-    pre_effective_balance = state.validators[1].effective_balance
-    for index in (active_index, 1):
-        state.balances[index] += 10 * spec.EFFECTIVE_BALANCE_INCREMENT
-    spec.process_effective_balance_updates(state)
-
-    assert state.validators[1].effective_balance == pre_effective_balance
-    assert state.validators[active_index].effective_balance == (
-        pre_effective_balance + 10 * spec.EFFECTIVE_BALANCE_INCREMENT
-    )
-
-    # Nor does a lower balance change it
-    state.balances[1] = pre_effective_balance - 5 * spec.EFFECTIVE_BALANCE_INCREMENT
-    spec.process_effective_balance_updates(state)
-    assert state.validators[1].effective_balance == pre_effective_balance
-
-
 def withdrawal_request(spec, state, index, amount, source_address=ADDRESS):
     return spec.WithdrawalRequest(
         source_address=source_address,

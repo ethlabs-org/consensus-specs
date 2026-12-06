@@ -117,7 +117,6 @@
     - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
     - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
     - [Modified `process_registry_updates`](#modified-process_registry_updates)
-    - [Modified `process_effective_balance_updates`](#modified-process_effective_balance_updates)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
   - [Block processing](#block-processing)
@@ -210,10 +209,9 @@ and not exiting, and has an execution withdrawal address. A validator in the
 inactive set is exited at the fork but never becomes withdrawable on its own, so
 it keeps its balance, has no duties and counts in no total of active stake. It
 is paid the attestation reward of an active validator that attested, less
-`1 / INACTIVE_SET_REWARD_QUOTIENT` of it, on its effective balance from the
-fork, which no longer changes. Base rewards follow the curve over the active and
-inactive sets together. A validator stays in the inactive set until its
-withdrawal address asks for a full exit, or a later upgrade changes it.
+`1 / INACTIVE_SET_REWARD_QUOTIENT` of it. Base rewards follow the curve over the
+active and inactive sets together. A validator stays in the inactive set until
+its withdrawal address asks for a full exit, or a later upgrade changes it.
 Validators are activated only while the active set is below the cap.
 
 Validator deposits stop at the fork. The fork applies every pending deposit at
@@ -1727,11 +1725,6 @@ def get_inactive_set_indices(state: BeaconState, epoch: Epoch) -> Sequence[Valid
 
 *[New in PQ:TopN]*
 
-*Note*: The effective balances in the inactive set do not change, so this total
-changes only when a full exit request takes a validator out of it. It counts the
-inactive set at the current epoch, as the total active balance counts the active
-validators.
-
 ```python
 def get_total_inactive_set_balance(state: BeaconState) -> Gwei:
     """
@@ -2121,36 +2114,6 @@ def process_registry_updates(state: BeaconState) -> None:
             # A validator that exited before its activation never becomes active
             if validator.exit_epoch == FAR_FUTURE_EPOCH:
                 active_count += 1
-```
-
-#### Modified `process_effective_balance_updates`
-
-*[Modified in PQ:TopN]*
-
-*Note*: A validator in the inactive set keeps its effective balance from the
-fork, so that neither top-ups nor its own rewards raise its pay or the stake the
-base reward counts.
-
-```python
-def process_effective_balance_updates(state: BeaconState) -> None:
-    # Update effective balances with hysteresis
-    for index, validator in enumerate(state.validators):
-        # [New in PQ:TopN]
-        if is_in_inactive_set(validator, get_current_epoch(state)):
-            continue
-        balance = state.balances[index]
-        HYSTERESIS_INCREMENT = Uint64(EFFECTIVE_BALANCE_INCREMENT // HYSTERESIS_QUOTIENT)
-        DOWNWARD_THRESHOLD = HYSTERESIS_INCREMENT * HYSTERESIS_DOWNWARD_MULTIPLIER
-        UPWARD_THRESHOLD = HYSTERESIS_INCREMENT * HYSTERESIS_UPWARD_MULTIPLIER
-        max_effective_balance = get_max_effective_balance(validator)
-
-        if (
-            balance + DOWNWARD_THRESHOLD < validator.effective_balance
-            or validator.effective_balance + UPWARD_THRESHOLD < balance
-        ):
-            validator.effective_balance = min(
-                balance - balance % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
-            )
 ```
 
 #### Modified `apply_pending_deposit`
