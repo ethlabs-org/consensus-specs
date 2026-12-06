@@ -14,8 +14,8 @@ def test_aggregation_committee_window_follows_seats(spec, state):
     Test that the aggregation committees in the window, kept from earlier epoch
     transitions, are those of the seat committees of their epoch on both sides
     of a dynasty switch: the epoch before the switch draws its aggregators from
-    the dynasty before, which includes a validator that left its seats, and the
-    switch epoch from the new one.
+    the committees of the dynasty before, which include a validator that left
+    its seats, and the switch epoch from those of the new one.
     """
     # A validator without a seat takes the seats the first rotation replaces,
     # so that it leaves at dynasty 1
@@ -37,7 +37,7 @@ def test_aggregation_committee_window_follows_seats(spec, state):
         next_epoch(spec, state)
 
     # The window now holds the epoch before the switch and the switch epoch
-    leaver_aggregates = False
+    leaver_epochs = set()
     for epoch, holders in ((start_epoch - 1, old_seats), (start_epoch, new_seats)):
         start_slot = spec.compute_start_slot_at_epoch(epoch)
         for slot in range(start_slot, start_slot + spec.SLOTS_PER_EPOCH):
@@ -52,7 +52,7 @@ def test_aggregation_committee_window_follows_seats(spec, state):
                 )
                 assert len(aggregators) == min(spec.AGGREGATORS_PER_COMMITTEE, len(committee))
                 assert set(aggregators) <= set(committee)
-                if leaver in aggregators:
-                    assert epoch < start_epoch
-                    leaver_aggregates = True
-    assert leaver_aggregates
+                if leaver in committee:
+                    leaver_epochs.add(epoch)
+    # The leaver can aggregate only before the switch
+    assert leaver_epochs == {start_epoch - 1}

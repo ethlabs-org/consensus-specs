@@ -67,7 +67,7 @@ def test_attestations_across_switch(spec, state):
     transition_to(
         spec,
         state,
-        spec.compute_start_slot_at_epoch(start_epoch) + spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ,
+        spec.compute_start_slot_at_epoch(start_epoch) + spec.MIN_ATTESTATION_INCLUSION_DELAY,
     )
     old_members = get_epoch_members(spec, state, start_epoch - 1)
     new_members = get_epoch_members(spec, state, start_epoch)
@@ -144,7 +144,7 @@ def test_proposer_reward_per_seat(spec, state):
     The proposer is rewarded for each attester in proportion to its seats, as a
     share of the base rewards of all active validators.
     """
-    transition_to_slot_via_block(spec, state, spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ + 1)
+    transition_to_slot_via_block(spec, state, spec.MIN_ATTESTATION_INCLUSION_DELAY + 1)
     attestation = get_valid_attestation(spec, state, slot=1, signed=True)
     epoch = spec.get_current_epoch(state)
     seats = list(spec.get_seats(state, epoch))
@@ -195,7 +195,7 @@ def test_builder_payment_weight_in_seats(spec, state):
     whole slot's committees reach the payment quorum, which is measured in seat
     weight.
     """
-    transition_to_slot_via_block(spec, state, spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ)
+    transition_to_slot_via_block(spec, state, spec.MIN_ATTESTATION_INCLUSION_DELAY)
     attestation = get_valid_attestation(spec, state, slot=0, index=0, signed=True)
     attestation.data.index = 0
     sign_attestation(spec, state, attestation)

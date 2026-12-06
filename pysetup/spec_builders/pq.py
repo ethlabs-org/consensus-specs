@@ -82,7 +82,6 @@ get_attesting_indices = cache_this(
             "MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE",
             "MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE",
             "MAX_VOLUNTARY_EXITS",
-            "MIN_ATTESTATION_INCLUSION_DELAY",
             "MIN_SYNC_COMMITTEE_PARTICIPANTS",
             "SYNC_COMMITTEE_SIZE",
             "UPDATE_TIMEOUT",

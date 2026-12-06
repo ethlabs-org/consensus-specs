@@ -22,7 +22,7 @@ def build_block_with_attestations(spec, state, participation_fn):
     would include, leaving out a slot whose committees all stay offline.
     """
     block = build_empty_block_for_next_slot(spec, state)
-    delay = spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ
+    delay = spec.MIN_ATTESTATION_INCLUSION_DELAY
     slots = []
     if state.slot >= delay:
         slot = state.slot - delay + 1
