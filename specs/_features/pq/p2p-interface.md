@@ -70,8 +70,8 @@ which were sized for BLS signatures.
 
 | Name                                       | Value                          |
 | ------------------------------------------ | ------------------------------ |
-| `MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ`   | `Uint64(1055231)` (= ~1 MiB)   |
-| `MAX_ATTESTER_SLASHING_SIZE_PQ`            | `Uint64(2621720)` (= ~2.5 MiB) |
+| `MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ`   | `Uint64(1545215)` (= ~1.5 MiB) |
+| `MAX_ATTESTER_SLASHING_SIZE_PQ`            | `Uint64(3601688)` (= ~3.4 MiB) |
 | `MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_PQ` | `Uint64(199240)` (= ~195 KiB)  |
 
 ## Containers

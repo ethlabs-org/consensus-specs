@@ -420,6 +420,16 @@ holds the `proof` of each network aggregate behind `body.attestations`, ordered
 as the attestations are and, within each, by committee index. The merged proof
 then proves the statements that `process_stark` checks.
 
+*[New in PQ:Concatenation]*
+
+A proof is a concatenation of signatures, so the proposer does not depend on
+aggregators. For a committee whose aggregate it did not receive, or whose
+aggregate misses attesters it saw, it can build the network aggregate itself
+from the `SingleAttestation`s it received with equal data: an `Attestation` for
+the committee with their aggregation bits, and its proof with
+`get_aggregate_stark(state, aggregate, signatures)`, where `signatures` are
+theirs in committee order, exactly as an aggregator does.
+
 ##### Voluntary exits
 
 *[Modified in PQ:EIPXXXX]*

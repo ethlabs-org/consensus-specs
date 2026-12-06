@@ -17,7 +17,7 @@ from eth_consensus_specs.test.helpers.signatures import (
     sign,
     XMSS_TEST_LEAF_INDEX,
 )
-from eth_consensus_specs.utils import bls, xmss
+from eth_consensus_specs.utils import bls
 from eth_consensus_specs.utils.bls import only_with_bls
 
 
@@ -85,8 +85,8 @@ def transition_unsigned_block(spec, state, block):
         state.latest_block_header.slot < block.slot
     )  # There may not already be a block in this slot or past it.
     assert state.slot == block.slot  # The block must be for this slot
-    # With real XMSS signatures, a block with attestations needs a real proof
-    if is_post_pq(spec) and xmss.xmss_active and len(block.body.proof) == 0:
+    # A block with attestations needs a proof of their signatures
+    if is_post_pq(spec) and len(block.body.proof) == 0:
         block.body.proof = get_block_proof(spec, state, block.body.attestations)
     spec.process_block(state, block)
     return block

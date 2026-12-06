@@ -173,8 +173,11 @@ carries its leaf index, and verification accepts a signature at any leaf. An
 honest signer picks its leaves so that it never reuses one, see the
 [honest validator guide](./validator.md#protection-best-practices).
 
-XMSS has no native aggregation. A STARK instead proves many XMSS signatures at
-once, such as those of attestations in an `AttestationProof`.
+XMSS has no native aggregation. An `AttestationProof` instead holds the
+signatures of many attesters, concatenated in the order of their public keys,
+and is verified signature by signature. A later upgrade can replace the
+concatenation with a STARK that proves the same statements, without changing how
+proofs are produced, merged and checked.
 
 XMSS signatures are not unique, so a proposer could grind a signature-based
 RANDAO reveal. Each validator instead has a secret random value for each slot,
@@ -287,7 +290,8 @@ class VRFProof(Vector[Bytes32]):
 ```python
 class AttestationProof(ByteList):
     """
-    A STARK proof of the XMSS signatures of attestations.
+    The XMSS signatures of attestations, concatenated, in place of a STARK
+    proof of them.
     """
 
     LIMIT = MAX_STARK_PROOF_SIZE
@@ -493,13 +497,13 @@ class AggregationCommitteeWindow(Vector[AggregationCommittees]):
 
 *[New in PQ:EIP8530]*
 
-| Name                   | Value                         |
-| ---------------------- | ----------------------------- |
-| `MAX_STARK_PROOF_SIZE` | `Uint64(2**20)` (= 1,048,576) |
+| Name                   | Value                              |
+| ---------------------- | ---------------------------------- |
+| `MAX_STARK_PROOF_SIZE` | `Uint64(640 * 2404)` (= 1,538,560) |
 
-*Note*: `MAX_STARK_PROOF_SIZE` is a placeholder for the size of a STARK proof.
-The reference concatenation fits at most
-`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE` signatures in a proof.
+*Note*: A proof is a concatenation of signatures, so `MAX_STARK_PROOF_SIZE`
+bounds the signatures in a block's proof at
+`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE`, 640.
 
 ### Max operations per block
 
@@ -1125,7 +1129,14 @@ def stark_prove_aggregates(
     ``statements`` in order, and within a statement in the order of its public
     keys.
     """
-    return AttestationProof(data=stark.ProveAggregates(statements, signatures))
+    # [Modified in PQ:Concatenation]
+    assert len(statements) == len(signatures)
+    data = b""
+    for statement, statement_signatures in zip(statements, signatures, strict=True):
+        assert len(statement.pubkeys) == len(statement_signatures)
+        for signature in statement_signatures:
+            data += bytes(signature)
+    return AttestationProof(data=data)
 ```
 
 #### New `stark_merge_proofs`
@@ -1138,7 +1149,11 @@ def stark_merge_proofs(proofs: Sequence[AttestationProof]) -> AttestationProof:
     Return one proof of the concatenation, in order, of the lists of statements
     that ``proofs`` prove.
     """
-    return AttestationProof(data=stark.MergeProofs(proofs))
+    # [Modified in PQ:Concatenation]
+    data = b""
+    for proof in proofs:
+        data += bytes(proof)
+    return AttestationProof(data=data)
 ```
 
 #### New `stark_verify_aggregates`
@@ -1155,7 +1170,18 @@ def stark_verify_aggregates(
     each of its public keys, a signature that
     ``xmss_verify(pubkey, statement.message, signature)`` accepts.
     """
-    return stark.VerifyAggregates(statements, proof)
+    # [Modified in PQ:Concatenation]
+    signature_count = sum(len(statement.pubkeys) for statement in statements)
+    if len(proof) != signature_count * XMSS_SIGNATURE_SIZE:
+        return False
+    offset = 0
+    for statement in statements:
+        for pubkey in statement.pubkeys:
+            signature = XMSSSignature(proof[offset : offset + XMSS_SIGNATURE_SIZE])
+            if not xmss_verify(pubkey, statement.message, signature):
+                return False
+            offset += XMSS_SIGNATURE_SIZE
+    return True
 ```
 
 ### Misc

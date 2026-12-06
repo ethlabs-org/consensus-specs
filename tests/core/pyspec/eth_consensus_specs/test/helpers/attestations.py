@@ -16,7 +16,6 @@ from eth_consensus_specs.test.helpers.state import (
     next_slot,
     state_transition_and_sign_block,
 )
-from eth_consensus_specs.utils import stark
 
 
 def get_attestation_subnet_count(spec):
@@ -101,7 +100,7 @@ def prove_attestation_signatures(spec, state, attestation_data, participants, si
         pubkeys=[state.validators[index].pubkey for index in participants],
         message=spec.compute_signing_root(attestation_data, domain),
     )
-    return spec.AttestationProof(data=stark.ProveAggregates([statement], [signatures]))
+    return spec.stark_prove_aggregates([statement], [signatures])
 
 
 def get_indexed_attestation(spec, state, attestation, signed=True):
