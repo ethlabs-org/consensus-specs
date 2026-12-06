@@ -127,7 +127,9 @@ def get_offline_set(spec, state, share_numerator, share_denominator):
     Return validators, by index, that hold more than the given share of seats in
     every stored seat list.
     """
-    lists = [get_dynasty_seats(spec, state, dynasty) for dynasty in range(3)]
+    lists = [
+        get_dynasty_seats(spec, state, dynasty) for dynasty in range(spec.DYNASTY_SEATS_LENGTH)
+    ]
     offline = set()
     for index in range(len(state.validators)):
         shares_met = all(
@@ -165,7 +167,10 @@ def test_stall_heals_through_seat_discount(spec, state):
     unseated = [
         index
         for index in spec.get_active_validator_indices(state, spec.get_current_epoch(state))
-        if all(index not in get_dynasty_seats(spec, state, dynasty) for dynasty in range(3))
+        if all(
+            index not in get_dynasty_seats(spec, state, dynasty)
+            for dynasty in range(spec.DYNASTY_SEATS_LENGTH)
+        )
     ]
     # One validator without a seat goes offline too, and has no duty to miss
     unseated_offline = unseated[-1]
@@ -200,7 +205,10 @@ def test_stall_heals_through_seat_discount(spec, state):
     # More than 40% of the seats were offline, so they had to lose more than a
     # quarter of their weight, which takes a score of half the cap
     assert max_offline_score >= spec.config.SEAT_INACTIVITY_SCORE_CAP // 2
-    if all(unseated_offline not in get_dynasty_seats(spec, state, dynasty) for dynasty in range(3)):
+    if all(
+        unseated_offline not in get_dynasty_seats(spec, state, dynasty)
+        for dynasty in range(spec.DYNASTY_SEATS_LENGTH)
+    ):
         assert state.inactivity_scores[unseated_offline] == 0
 
 

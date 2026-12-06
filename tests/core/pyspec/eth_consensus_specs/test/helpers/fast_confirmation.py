@@ -4,6 +4,7 @@ from random import Random
 
 from eth_utils import encode_hex
 
+from eth_consensus_specs.test.context import dump_skipping_message
 from eth_consensus_specs.test.helpers.attestations import (
     get_max_attestations,
     get_min_attestation_inclusion_delay,
@@ -92,6 +93,8 @@ def graffiti_to_str(graffiti: bytes) -> str:
 
 class FCRTest:
     def __init__(self, spec, seed):
+        if not hasattr(spec, "get_fast_confirmation_store"):
+            dump_skipping_message("the fork does not specify the fast confirmation rule")
         self.spec = spec
         self.seed = seed
 

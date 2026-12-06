@@ -46,7 +46,7 @@ def test_seat_weights_discounted_by_inactivity(spec, state):
     active at the epoch weigh nothing.
     """
     epoch = spec.get_current_epoch(state)
-    seats = spec.get_seat_lists(state, epoch)[-1]
+    seats = spec.get_seats(state, epoch)
     holders = spec.get_signer_indices(state, epoch)
     cap = spec.config.SEAT_INACTIVITY_SCORE_CAP
     full, half, capped, beyond, exited = holders[:5]
@@ -76,7 +76,7 @@ def test_seat_weights_without_discount(spec, state):
     score, so quorums are counted in undiscounted seats.
     """
     epoch = spec.get_current_epoch(state)
-    seats = spec.get_seat_lists(state, epoch)[-1]
+    seats = spec.get_seats(state, epoch)
     for index in range(len(state.validators)):
         state.inactivity_scores[index] = 10**6
     weights = spec.get_seat_weights(state, seats, epoch)
@@ -98,7 +98,7 @@ def test_quorum_restored_by_discount(spec, state):
     epoch = spec.get_previous_epoch(state)
     participants = seated_participants_for_share(spec, state, epoch, 3, 5)
     set_participation(spec, state, epoch, participants)
-    seats = spec.get_seat_lists(state, epoch)[-1]
+    seats = spec.get_seats(state, epoch)
     absent = [index for index in spec.get_signer_indices(state, epoch) if index not in participants]
     cap = spec.config.SEAT_INACTIVITY_SCORE_CAP
     outcomes = []
@@ -142,29 +142,14 @@ def vote_with_new_seats(spec, state):
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
-@spec_configured_state_test({"SEAT_QUORUM_DYNASTIES": 2, "SEAT_INACTIVITY_SCORE_CAP": 0})
-def test_dual_quorum_needs_both_dynasties(spec, state):
-    """
-    With ``SEAT_QUORUM_DYNASTIES`` of 2, the holders of both dynasties' seats
-    are in committees, and votes that hold two thirds of the new seats but not
-    of the old ones are no quorum.
-    """
-    epoch, old_seats, new_seats = vote_with_new_seats(spec, state)
-    assert [list(seats) for seats in spec.get_seat_lists(state, epoch)] == [old_seats, new_seats]
-    assert spec.get_signer_indices(state, epoch) == sorted(set(old_seats + new_seats))
-    assert not spec.has_seat_quorum(state, epoch)
-
-
-@with_phases([PQ])
-@with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_configured_state_test({"SEAT_INACTIVITY_SCORE_CAP": 0})
 def test_single_quorum_counts_dynasty_in_effect(spec, state):
     """
-    Control for ``test_dual_quorum_needs_both_dynasties``: with
-    ``SEAT_QUORUM_DYNASTIES`` of 1, the same votes are a quorum.
+    Votes that hold two thirds of the new seats but not of the old ones are a
+    quorum in the first epoch of the new dynasty, which alone counts.
     """
     epoch, _, new_seats = vote_with_new_seats(spec, state)
-    assert [list(seats) for seats in spec.get_seat_lists(state, epoch)] == [new_seats]
+    assert list(spec.get_seats(state, epoch)) == new_seats
     assert spec.has_seat_quorum(state, epoch)
 
 
@@ -180,9 +165,7 @@ def test_fork_choice_weights_in_seats(spec, state):
     store = get_genesis_forkchoice_store(spec, state)
     justified_state = store.checkpoint_states[store.justified_checkpoint]
     epoch = spec.get_current_epoch(justified_state)
-    weights = spec.get_seat_weights(
-        justified_state, spec.get_seat_lists(justified_state, epoch)[-1], epoch
-    )
+    weights = spec.get_seat_weights(justified_state, spec.get_seats(justified_state, epoch), epoch)
     seated = spec.get_signer_indices(justified_state, epoch)[:3]
     unseated = get_unseated_indices(spec, justified_state, epoch)[:3]
     root = store.justified_checkpoint.root

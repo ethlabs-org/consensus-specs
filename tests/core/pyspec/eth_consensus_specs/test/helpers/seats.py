@@ -14,7 +14,6 @@ SLASHINGS_IN_BALANCE = (
     "but it is measured against the seat holders' balance"
 )
 PAYMENT_IN_BALANCE = "expects builder payment weight in effective balance, but it is seat weight"
-FCR_IN_BALANCE = "measures fast confirmation weights in balances, but they are seat weights"
 COMMITTEES_OF_ALL = (
     "expects every active validator in a committee or several committees per slot, "
     "but committees hold only seat holders"
@@ -87,7 +86,7 @@ def seated_participants_for_share(spec, state, epoch, numerator, denominator):
     Return the smallest prefix of the epoch's seat holders, by index, that holds
     at least ``numerator / denominator`` of the in-effect seat weight.
     """
-    seats = spec.get_seat_lists(state, epoch)[-1]
+    seats = spec.get_seats(state, epoch)
     weights = spec.get_seat_weights(state, seats, epoch)
     total = sum(weights)
     chosen = set()

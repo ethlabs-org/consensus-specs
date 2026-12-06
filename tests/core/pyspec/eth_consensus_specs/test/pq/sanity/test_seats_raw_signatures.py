@@ -1,6 +1,5 @@
 from eth_consensus_specs.test.context import (
     always_bls,
-    spec_configured_state_test,
     spec_state_test,
     with_phases,
     with_presets,
@@ -116,7 +115,7 @@ def test_committees_list_each_seat_holder_once(spec, state):
     ``ceil(holders / SLOTS_PER_EPOCH)``, half of the signature cap at most.
     """
     epoch = spec.get_current_epoch(state)
-    seats = spec.get_seat_lists(state, epoch)[-1]
+    seats = spec.get_seats(state, epoch)
     seat_counts = spec.get_seat_counts(state, seats, epoch)
     assert max(seat_counts) >= 2
 
@@ -138,13 +137,12 @@ def test_committees_list_each_seat_holder_once(spec, state):
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
-@spec_configured_state_test({"SEAT_QUORUM_DYNASTIES": 2})
-def test_committees_list_holders_of_both_dynasties_once(spec, state):
+@spec_state_test
+def test_committees_list_holders_of_new_dynasty_once(spec, state):
     """
-    Test that with ``SEAT_QUORUM_DYNASTIES`` of 2, the committees of the first
-    epoch of a dynasty list each active holder of a seat in it or in the
-    dynasty before exactly once, including one that left its seats, and leave
-    out a holder that exited.
+    Test that the committees of the first epoch of a dynasty list each active
+    holder of its seats exactly once, and leave out a holder that left its
+    seats and a holder that exited.
     """
     leaver = make_leaver(spec, state, 1)
     exiter = next(index for index in get_dynasty_seats(spec, state, 0) if index != leaver)
@@ -158,10 +156,10 @@ def test_committees_list_holders_of_both_dynasties_once(spec, state):
     transition_to(spec, state, spec.compute_start_slot_at_epoch(start_epoch))
 
     members = get_epoch_members(spec, state, start_epoch)
-    expected = (old_seats | new_seats) - {exiter}
     assert len(members) == len(set(members))
-    assert set(members) == expected
-    assert leaver in members
+    assert set(members) == new_seats - {exiter}
+    assert leaver not in members
+    assert exiter in new_seats
     assert exiter not in members
 
 
@@ -176,7 +174,7 @@ def test_multi_seat_holder_signs_once(spec, state):
     one vote earns the weight of all its seats.
     """
     epoch = spec.get_current_epoch(state)
-    seats = spec.get_seat_lists(state, epoch)[-1]
+    seats = spec.get_seats(state, epoch)
     seat_counts = spec.get_seat_counts(state, seats, epoch)
     holder = max(range(len(seat_counts)), key=lambda index: seat_counts[index])
     assert seat_counts[holder] >= 2
@@ -219,7 +217,7 @@ def test_multi_seat_holder_vote_earns_all_its_seats(spec, state):
     the same committee.
     """
     epoch = spec.get_current_epoch(state)
-    seats = spec.get_seat_lists(state, epoch)[-1]
+    seats = spec.get_seats(state, epoch)
     seat_counts = spec.get_seat_counts(state, seats, epoch)
     holder = max(range(len(seat_counts)), key=lambda index: seat_counts[index])
     seat_count = int(seat_counts[holder])
@@ -264,8 +262,8 @@ def test_block_signatures_across_dynasty_switch(spec, state):
     entered a seat.
     """
     # A validator without a seat takes the seats the second rotation
-    # replaces, so that it leaves at dynasty 2, when the three stored seat
-    # lists all differ
+    # replaces, so that it leaves at dynasty 2, when the stored lists have both
+    # been rotated
     leaver = make_leaver(spec, state, 2)
     next_epoch(spec, state)
     assert state.dynasty == 1
@@ -277,7 +275,7 @@ def test_block_signatures_across_dynasty_switch(spec, state):
     old_seats = set(get_dynasty_seats(spec, state, 1))
     new_seats = set(get_dynasty_seats(spec, state, 2))
     assert leaver in old_seats - new_seats
-    assert len({tuple(get_dynasty_seats(spec, state, d)) for d in range(3)}) == 3
+    assert set(get_dynasty_seats(spec, state, 0)) != old_seats
 
     transition_to(spec, state, spec.compute_start_slot_at_epoch(start_epoch - 1))
     old_slot, old_index = find_slot_of(spec, state, start_epoch - 1, leaver)

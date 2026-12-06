@@ -21,7 +21,7 @@ def expected_flag_deltas(spec, state, participants):
     when that is positive, and nothing otherwise.
     """
     previous_epoch = spec.get_previous_epoch(state)
-    seats = spec.get_seat_lists(state, previous_epoch)[-1]
+    seats = spec.get_seats(state, previous_epoch)
     cap = int(spec.config.SEAT_INACTIVITY_SCORE_CAP)
     weights = {}
     for holder in seats:

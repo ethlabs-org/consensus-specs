@@ -9,7 +9,6 @@ from eth_consensus_specs.test.context import (
 from eth_consensus_specs.test.helpers.fast_confirmation import (
     FCRTest,
 )
-from eth_consensus_specs.test.helpers.seats import FCR_IN_BALANCE, skip_with_seats
 
 """
 Test is_one_confirmed for Gloas
@@ -84,7 +83,6 @@ def test_is_one_confirmed_delayed_with_mixed_payload_votes_in_empty_slot(spec, s
 
 
 def _run_empty_slot_discount_with_pending_and_payload_votes(spec, state, parent_full):
-    skip_with_seats(spec, FCR_IN_BALANCE)
     fcr = FCRTest(spec, seed=1)
     store, fcr_store = fcr.initialize(state)
 
