@@ -265,6 +265,8 @@ def test_only_fork_parks(spec, state):
 @with_phases([PQ])
 @spec_state_test
 def test_parked_effective_balance_frozen(spec, state):
+    next_epoch(spec, state)
+    # Parked from the current epoch, still active in the previous one
     (index,) = park_unseated(spec, state)
     effective_balance = state.validators[index].effective_balance
     state.balances[index] += 5 * spec.EFFECTIVE_BALANCE_INCREMENT
@@ -364,8 +366,14 @@ def test_parked_full_exit(spec, state):
     (index,) = park_unseated(spec, state)
     state.slot = spec.compute_start_slot_at_epoch(spec.Epoch(1000))
     current_epoch = spec.get_current_epoch(state)
+    earliest_exit_epoch = state.earliest_exit_epoch
+    exit_balance_to_consume = state.exit_balance_to_consume
 
     spec.process_withdrawal_request(state, full_exit_request(spec, state, index))
+
+    # No exit churn is consumed
+    assert state.earliest_exit_epoch == earliest_exit_epoch
+    assert state.exit_balance_to_consume == exit_balance_to_consume
 
     validator = state.validators[index]
     assert validator.withdrawable_epoch == (
@@ -539,4 +547,31 @@ def test_voluntary_exit_request_cannot_reach_parked(spec, state):
     )
 
     assert state == pre
+    yield "post", state
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_newly_parked_paid_as_active_for_epoch_before(spec, state):
+    """
+    In the first epoch transition after the fork, a validator parked at it was
+    still active in the previous epoch, so it is paid once, as an active
+    validator without a seat, not as parked.
+    """
+    next_epoch(spec, state)
+    (index,) = park_unseated(spec, state)
+    previous_epoch = spec.get_previous_epoch(state)
+    assert spec.is_active_validator(state.validators[index], previous_epoch)
+    assert not spec.is_parked_validator(state.validators[index], previous_epoch)
+    unseated_active = [
+        other
+        for other in unseated_active_like(spec, state, previous_epoch, index)
+        if other != index
+    ]
+    participants = seated_participants_for_share(spec, state, previous_epoch, 1, 1)
+
+    deltas, _, _ = process_rewards(spec, state, participants)
+
+    assert deltas[index] == deltas[unseated_active[0]] > 0
     yield "post", state
