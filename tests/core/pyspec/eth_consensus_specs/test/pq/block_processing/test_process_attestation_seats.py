@@ -5,7 +5,7 @@ from eth_consensus_specs.test.helpers.attestations import (
     sign_attestation,
 )
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
-from eth_consensus_specs.test.helpers.seats import get_dynasty_seats, seat_leaver
+from eth_consensus_specs.test.helpers.seats import get_dynasty_seats, has_seat_quorum, seat_leaver
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     transition_to,
@@ -198,7 +198,7 @@ def test_late_inclusion_across_switch_justifies_with_old_seats(spec, state):
 
     old_seats = set(get_dynasty_seats(spec, state, 0))
     assert attesters == old_seats
-    assert spec.has_seat_quorum(state, target_epoch)
+    assert has_seat_quorum(spec, state, target_epoch)
 
     yield "pre", state
     spec.process_slots(state, state.slot + 1)

@@ -114,6 +114,17 @@ def set_participation(spec, state, epoch, participants):
         participation[index] = full_flags if index in participants else spec.ParticipationFlags(0)
 
 
+def has_seat_quorum(spec, state, epoch):
+    """
+    Return whether the unslashed validators with a timely target vote for
+    ``epoch`` hold two thirds of the seat weight in effect at ``epoch``, which
+    is what ``process_justification_and_finalization`` checks for each epoch.
+    """
+    total = spec.get_total_seat_weight(state, epoch)
+    target = spec.get_participating_seat_weight(state, spec.TIMELY_TARGET_FLAG_INDEX, epoch)
+    return 3 * target >= 2 * total
+
+
 def seated_participants_for_share(spec, state, epoch, numerator, denominator):
     """
     Return the smallest prefix of the epoch's seat holders, by index, that holds

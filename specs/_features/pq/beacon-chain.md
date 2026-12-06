@@ -87,7 +87,6 @@
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
     - [Modified `is_pending_validator`](#modified-is_pending_validator)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
-    - [New `has_seat_quorum`](#new-has_seat_quorum)
   - [Beacon state accessors](#beacon-state-accessors)
     - [Modified `get_attesting_indices`](#modified-get_attesting_indices)
     - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
@@ -97,6 +96,7 @@
     - [New `get_seat_counts`](#new-get_seat_counts)
     - [New `get_seat_weights`](#new-get_seat_weights)
     - [New `get_total_seat_weight`](#new-get_total_seat_weight)
+    - [New `get_participating_seat_weight`](#new-get_participating_seat_weight)
     - [Modified `get_builder_payment_quorum_threshold`](#modified-get_builder_payment_quorum_threshold)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
     - [New `get_attestation_statements`](#new-get_attestation_statements)
@@ -115,7 +115,6 @@
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Justification and finalization](#justification-and-finalization)
       - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
-      - [Modified `weigh_justification_and_finalization`](#modified-weigh_justification_and_finalization)
     - [Inactivity scores](#inactivity-scores)
       - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
     - [Rewards and penalties](#rewards-and-penalties)
@@ -1476,44 +1475,6 @@ def is_valid_indexed_attestation(
     return stark_verify_aggregates([statement], indexed_attestation.proof)
 ```
 
-#### New `has_seat_quorum`
-
-*[New in PQ]*
-
-*Note*: A new dynasty needs a finalized checkpoint at or after the start of the
-current one, which is later than any checkpoint two forked branches share. So
-before either branch finalizes a checkpoint of its own, each enters at most one
-dynasty after the fork, replacing the same seats, and the seat lists that judge
-the two branches' votes differ in at most
-`max(1, SEAT_COUNT // SEAT_ROTATION_QUOTIENT)` positions. Two conflicting
-finalized checkpoints then make validators holding at least
-`1/3 - 1/SEAT_ROTATION_QUOTIENT` of the seats slashable (for `SEAT_COUNT` at
-least `SEAT_ROTATION_QUOTIENT`). Exits do not lower the bound, since
-`process_seated_exits` keeps every unslashed holder active while a seat list
-that holds it counts, and a slashed holder is slashable anyway. The bound counts
-seats, not stake. It is exact for weights without the inactivity discount. With
-the discount, scores can differ between branches, so a quorum on one branch can
-count fewer seats than two thirds, which is the safety cost the inactivity leak
-already has. Even with equal scores, after a leak that lowered the seat weight
-of a dynasty to a share `w` of its full weight, the entrants of the next dynasty
-weigh `1/SEAT_ROTATION_QUOTIENT` against `w`, and two quorums in consecutive
-dynasties need not overlap once `w` is at most `2/SEAT_ROTATION_QUOTIENT`.
-
-```python
-def has_seat_quorum(state: BeaconState, epoch: Epoch) -> bool:
-    """
-    Check if the unslashed validators with a timely target vote for ``epoch``
-    hold two thirds of the seat weight of the dynasty in effect at ``epoch``.
-    """
-    participating_indices = get_unslashed_participating_indices(
-        state, TIMELY_TARGET_FLAG_INDEX, epoch
-    )
-    seat_weights = get_seat_weights(state, epoch)
-    total_weight = sum(seat_weights)
-    participating_weight = sum(seat_weights[index] for index in participating_indices)
-    return participating_weight > 0 and participating_weight * 3 >= total_weight * 2
-```
-
 ### Beacon state accessors
 
 #### Modified `get_attesting_indices`
@@ -1703,6 +1664,21 @@ def get_total_seat_weight(state: BeaconState, epoch: Epoch) -> Uint64:
     least 1 to avoid divisions by zero.
     """
     return max(Uint64(1), Uint64(sum(get_seat_weights(state, epoch))))
+```
+
+#### New `get_participating_seat_weight`
+
+*[New in PQ]*
+
+```python
+def get_participating_seat_weight(state: BeaconState, flag_index: int, epoch: Epoch) -> Uint64:
+    """
+    Return the seat weight at ``epoch`` of the unslashed validators that have
+    the flag ``flag_index`` for ``epoch``.
+    """
+    seat_weights = get_seat_weights(state, epoch)
+    participating_indices = get_unslashed_participating_indices(state, flag_index, epoch)
+    return Uint64(sum(seat_weights[index] for index in participating_indices))
 ```
 
 #### Modified `get_builder_payment_quorum_threshold`
@@ -2013,9 +1989,32 @@ def process_epoch(state: BeaconState) -> None:
 
 *[Modified in PQ]*
 
-*Note*: The previous and the current epoch are each measured in the seat list of
-the dynasty in effect at that epoch. The two differ when a dynasty takes effect
-at the current epoch.
+*Note*: The previous and the current epoch are each measured in the seat weight
+of the dynasty in effect at that epoch. The two differ when a dynasty takes
+effect at the current epoch. `weigh_justification_and_finalization` compares
+both epochs with one total, so each epoch's weights are multiplied by the other
+epoch's total, which keeps both comparisons exact. The products stay below
+`2**62` while a dynasty's seats weigh less than `2**31`, about eight times the
+mainnet maximum.
+
+*Note*: A new dynasty needs a finalized checkpoint at or after the start of the
+current one, which is later than any checkpoint two forked branches share. So
+before either branch finalizes a checkpoint of its own, each enters at most one
+dynasty after the fork, replacing the same seats, and the seat lists that judge
+the two branches' votes differ in at most
+`max(1, SEAT_COUNT // SEAT_ROTATION_QUOTIENT)` positions. Two conflicting
+finalized checkpoints then make validators holding at least
+`1/3 - 1/SEAT_ROTATION_QUOTIENT` of the seats slashable (for `SEAT_COUNT` at
+least `SEAT_ROTATION_QUOTIENT`). Exits do not lower the bound, since
+`process_seated_exits` keeps every unslashed holder active while a seat list
+that holds it counts, and a slashed holder is slashable anyway. The bound counts
+seats, not stake. It is exact for weights without the inactivity discount. With
+the discount, scores can differ between branches, so a quorum on one branch can
+count fewer seats than two thirds, which is the safety cost the inactivity leak
+already has. Even with equal scores, after a leak that lowered the seat weight
+of a dynasty to a share `w` of its full weight, the entrants of the next dynasty
+weigh `1/SEAT_ROTATION_QUOTIENT` against `w`, and two quorums in consecutive
+dynasties need not overlap once `w` is at most `2/SEAT_ROTATION_QUOTIENT`.
 
 ```python
 def process_justification_and_finalization(state: BeaconState) -> None:
@@ -2024,63 +2023,22 @@ def process_justification_and_finalization(state: BeaconState) -> None:
     if get_current_epoch(state) <= GENESIS_EPOCH + 1:
         return
     # [Modified in PQ]
-    weigh_justification_and_finalization(
-        state,
-        has_seat_quorum(state, get_previous_epoch(state)),
-        has_seat_quorum(state, get_current_epoch(state)),
-    )
-```
-
-##### Modified `weigh_justification_and_finalization`
-
-*[Modified in PQ]*
-
-```python
-def weigh_justification_and_finalization(
-    state: BeaconState,
-    # [Modified in PQ]
-    # Removed `total_active_balance`
-    # [Modified in PQ]
-    previous_epoch_has_quorum: bool,
-    # [Modified in PQ]
-    current_epoch_has_quorum: bool,
-) -> None:
     previous_epoch = get_previous_epoch(state)
     current_epoch = get_current_epoch(state)
-    old_previous_justified_checkpoint = state.previous_justified_checkpoint
-    old_current_justified_checkpoint = state.current_justified_checkpoint
-
-    # Process justifications
-    state.previous_justified_checkpoint = state.current_justified_checkpoint
-    state.justification_bits[1:] = state.justification_bits[: JUSTIFICATION_BITS_LENGTH - 1]
-    state.justification_bits[0] = Boolean(False)
-    # [Modified in PQ]
-    if previous_epoch_has_quorum:
-        state.current_justified_checkpoint = Checkpoint(
-            epoch=previous_epoch, root=get_block_root(state, previous_epoch)
-        )
-        state.justification_bits[1] = Boolean(True)
-    # [Modified in PQ]
-    if current_epoch_has_quorum:
-        state.current_justified_checkpoint = Checkpoint(
-            epoch=current_epoch, root=get_block_root(state, current_epoch)
-        )
-        state.justification_bits[0] = Boolean(True)
-
-    # Process finalizations
-    bits = state.justification_bits
-    # The 2nd/3rd/4th most recent epochs are justified, the 2nd using the 4th as source
-    if all(bits[1:4]) and old_previous_justified_checkpoint.epoch + 3 == current_epoch:
-        state.finalized_checkpoint = old_previous_justified_checkpoint
-    # The 2nd/3rd most recent epochs are justified, the 2nd using the 3rd as source
-    if all(bits[1:3]) and old_previous_justified_checkpoint.epoch + 2 == current_epoch:
-        state.finalized_checkpoint = old_previous_justified_checkpoint
-    # The 1st/2nd/3rd most recent epochs are justified, the 1st using the 3rd as source
-    if all(bits[0:3]) and old_current_justified_checkpoint.epoch + 2 == current_epoch:
-        state.finalized_checkpoint = old_current_justified_checkpoint
-    # The 1st/2nd most recent epochs are justified, the 1st using the 2nd as source
-    if all(bits[0:2]) and old_current_justified_checkpoint.epoch + 1 == current_epoch:
-        state.finalized_checkpoint = old_current_justified_checkpoint
+    previous_total_weight = get_total_seat_weight(state, previous_epoch)
+    current_total_weight = get_total_seat_weight(state, current_epoch)
+    previous_target_weight = get_participating_seat_weight(
+        state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
+    )
+    current_target_weight = get_participating_seat_weight(
+        state, TIMELY_TARGET_FLAG_INDEX, current_epoch
+    )
+    weigh_justification_and_finalization(
+        state,
+        Gwei(previous_total_weight * current_total_weight),
+        Gwei(previous_target_weight * current_total_weight),
+        Gwei(current_target_weight * previous_total_weight),
+    )
 ```
 
 #### Inactivity scores
@@ -2150,11 +2108,8 @@ def get_flag_index_deltas(
     weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
     # [New in PQ]
     signer_indices = get_signer_indices(state, previous_epoch)
-    seat_weights = get_seat_weights(state, previous_epoch)
     total_seat_weight = get_total_seat_weight(state, previous_epoch)
-    participating_seat_weight = sum(
-        seat_weights[index] for index in unslashed_participating_indices
-    )
+    participating_seat_weight = get_participating_seat_weight(state, flag_index, previous_epoch)
     for index in get_eligible_validator_indices(state):
         base_reward = get_base_reward(state, index)
         # [Modified in PQ]

@@ -6,11 +6,13 @@ from eth_consensus_specs.test.context import (
 )
 from eth_consensus_specs.test.helpers.block import build_empty_block
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
+from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_to
 from eth_consensus_specs.test.helpers.fork_choice import get_genesis_forkchoice_store
 from eth_consensus_specs.test.helpers.seats import (
     advance_past_dynasty_start,
     get_dynasty_seats,
     get_unseated_indices,
+    has_seat_quorum,
     make_dynasty_ready,
     seat_leaver,
     seated_participants_for_share,
@@ -111,7 +113,7 @@ def test_quorum_restored_by_discount(spec, state):
         weights = independent_weights(spec, state, seats, epoch)
         voted = sum(weights[index] for index in participants)
         expected = voted > 0 and 3 * voted >= 2 * sum(weights)
-        assert spec.has_seat_quorum(state, epoch) == expected
+        assert has_seat_quorum(spec, state, epoch) == expected
         outcomes.append(expected)
     assert outcomes[0] is False
     assert outcomes[-1] is True
@@ -153,7 +155,7 @@ def test_single_quorum_counts_dynasty_in_effect(spec, state):
     """
     epoch, _, new_seats = vote_with_new_seats(spec, state)
     assert list(spec.get_seats(state, epoch)) == new_seats
-    assert spec.has_seat_quorum(state, epoch)
+    assert has_seat_quorum(spec, state, epoch)
 
 
 @with_phases([PQ])
@@ -184,7 +186,7 @@ def test_quorum_before_dynasty_start_counts_dynasty_before(spec, state):
     assert 3 * sum(1 for holder in old_seats if holder in participants) < 2 * len(old_seats)
     set_participation(spec, state, epoch, participants)
     assert list(spec.get_seats(state, epoch)) == old_seats
-    assert not spec.has_seat_quorum(state, epoch)
+    assert not has_seat_quorum(spec, state, epoch)
 
 
 @with_phases([PQ])
@@ -200,9 +202,67 @@ def test_quorum_at_exactly_two_thirds(spec, state):
     for dynasty in range(spec.DYNASTY_SEATS_LENGTH):
         state.dynasty_seats[dynasty] = spec.Seats(data=seats)
     set_participation(spec, state, epoch, set(range(40)))
-    assert spec.has_seat_quorum(state, epoch)
+    assert has_seat_quorum(spec, state, epoch)
     set_participation(spec, state, epoch, set(range(39)))
-    assert not spec.has_seat_quorum(state, epoch)
+    assert not has_seat_quorum(spec, state, epoch)
+
+
+def holders_for_weight(spec, state, epoch, holders, minimum):
+    """
+    Return the shortest prefix of ``holders`` whose seat weight at ``epoch`` is
+    at least ``minimum``, and that weight.
+    """
+    weights = spec.get_seat_weights(state, epoch)
+    chosen = set()
+    held = 0
+    for index in holders:
+        if held >= minimum:
+            break
+        chosen.add(index)
+        held += weights[index]
+    return chosen, held
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_justification_weighs_each_epoch_in_its_dynasty(spec, state):
+    """
+    In the first epoch of a dynasty, the previous epoch is weighed in the old
+    seats and the current one in the new. The old seats' leaver weighs nothing,
+    so the old total is smaller. Votes holding two thirds of the old total but
+    not of the new justify the previous epoch and not the current one.
+    """
+    leaver = seat_leaver(spec, state)
+    state.inactivity_scores[leaver] = spec.config.SEAT_INACTIVITY_SCORE_CAP
+    start_epoch, _ = advance_to_first_dynasty(spec, state)
+    run_epoch_processing_to(spec, state, "process_justification_and_finalization")
+    previous_epoch = spec.get_previous_epoch(state)
+    assert previous_epoch + 1 == start_epoch == spec.get_current_epoch(state)
+    previous_total = spec.get_total_seat_weight(state, previous_epoch)
+    current_total = spec.get_total_seat_weight(state, start_epoch)
+    assert previous_total < current_total
+
+    holders = [index for index in spec.get_signer_indices(state, start_epoch) if index != leaver]
+    minimum = (2 * previous_total + 2) // 3
+    previous_voters, previous_weight = holders_for_weight(
+        spec, state, previous_epoch, holders, minimum
+    )
+    current_voters, current_weight = holders_for_weight(spec, state, start_epoch, holders, minimum)
+    assert 3 * previous_weight >= 2 * previous_total
+    assert 3 * previous_weight < 2 * current_total
+    assert 3 * current_weight >= 2 * previous_total
+    assert 3 * current_weight < 2 * current_total
+    set_participation(spec, state, previous_epoch, previous_voters)
+    set_participation(spec, state, start_epoch, current_voters)
+
+    yield "pre", state
+    spec.process_justification_and_finalization(state)
+    yield "post", state
+
+    assert state.justification_bits[1]
+    assert not state.justification_bits[0]
+    assert state.current_justified_checkpoint.epoch == previous_epoch
 
 
 @with_phases([PQ])
@@ -218,7 +278,7 @@ def test_no_quorum_without_seat_weight(spec, state):
         state.inactivity_scores[index] = spec.config.SEAT_INACTIVITY_SCORE_CAP
     set_participation(spec, state, epoch, set())
     assert sum(spec.get_seat_weights(state, epoch)) == 0
-    assert not spec.has_seat_quorum(state, epoch)
+    assert not has_seat_quorum(spec, state, epoch)
 
 
 @with_phases([PQ])
