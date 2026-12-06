@@ -3412,12 +3412,12 @@ def process_builder_exit_request(state: BeaconState, request: BuilderExitRequest
 
 *[Modified in PQ:EIP8530]*
 
+*Note*: A full exit request for a parked validator can name it by the BLS public
+key it had before the fork, as a legacy request, since withdrawal contracts that
+send exit requests store that key. Any other legacy request is ignored.
+
 ```python
 def process_withdrawal_request(state: BeaconState, withdrawal_request: WithdrawalRequest) -> None:
-    # [New in PQ:EIP8530]
-    if is_legacy_pubkey(withdrawal_request.validator_pubkey):
-        return
-
     amount = withdrawal_request.amount
     is_full_exit_request = amount == FULL_EXIT_REQUEST_AMOUNT
 
@@ -3428,8 +3428,8 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
         return
 
     validator_pubkeys = [validator.pubkey for validator in state.validators]
-    # [Modified in PQ:EIP8530]
-    request_pubkey = XMSSPubkey(withdrawal_request.validator_pubkey[16:])
+    # [Modified in PQ]
+    request_pubkey = compute_deposit_pubkey(withdrawal_request.validator_pubkey)
     if request_pubkey not in validator_pubkeys:
         return
     index = ValidatorIndex(validator_pubkeys.index(request_pubkey))
@@ -3450,6 +3450,9 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
                 validator.withdrawable_epoch,
                 Epoch(get_current_epoch(state) + MIN_VALIDATOR_WITHDRAWABILITY_DELAY),
             )
+        return
+    # [New in PQ:EIP8530]
+    if is_legacy_pubkey(withdrawal_request.validator_pubkey):
         return
     if not is_active_validator(validator, get_current_epoch(state)):
         return
