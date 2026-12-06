@@ -86,8 +86,9 @@
     - [New `is_legacy_pubkey`](#new-is_legacy_pubkey)
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
     - [Modified `is_pending_validator`](#modified-is_pending_validator)
+    - [Modified `is_eligible_for_activation_queue`](#modified-is_eligible_for_activation_queue)
+    - [Modified `is_eligible_for_activation`](#modified-is_eligible_for_activation)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
-    - [New `is_exited_by_fork`](#new-is_exited_by_fork)
     - [New `has_seat_quorum`](#new-has_seat_quorum)
   - [Beacon state accessors](#beacon-state-accessors)
     - [Modified `get_attestation_participation_flag_indices`](#modified-get_attestation_participation_flag_indices)
@@ -1468,6 +1469,51 @@ def is_pending_validator(
     return False
 ```
 
+#### Modified `is_eligible_for_activation_queue`
+
+*[Modified in PQ]*
+
+*Note*: Validators created after the fork are exited at once, see
+[`apply_pending_deposit`](#modified-apply_pending_deposit), so an exited
+validator must not enter the activation queue, or it would become active after
+its exit and slashable until withdrawable.
+
+```python
+def is_eligible_for_activation_queue(validator: Validator) -> bool:
+    """
+    Check if ``validator`` is eligible to be placed into the activation queue.
+    """
+    return (
+        validator.activation_eligibility_epoch == FAR_FUTURE_EPOCH
+        and validator.effective_balance >= MIN_ACTIVATION_BALANCE
+        # [New in PQ]
+        and validator.exit_epoch == FAR_FUTURE_EPOCH
+    )
+```
+
+#### Modified `is_eligible_for_activation`
+
+*[Modified in PQ]*
+
+*Note*: A validator the fork exited may already have been placed in the
+activation queue, and must not be activated after its exit.
+
+```python
+def is_eligible_for_activation(state: BeaconState, validator: Validator) -> bool:
+    """
+    Check if ``validator`` is eligible for activation.
+    """
+    return (
+        # Placement in queue is finalized
+        validator.activation_eligibility_epoch <= state.finalized_checkpoint.epoch
+        # Has not yet been activated
+        and validator.activation_epoch == FAR_FUTURE_EPOCH
+        # [New in PQ]
+        # Has not been exited
+        and validator.exit_epoch == FAR_FUTURE_EPOCH
+    )
+```
+
 #### Modified `is_valid_indexed_attestation`
 
 *[Modified in PQ:EIP8530:RawSignatures]*
@@ -2474,11 +2520,12 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 
 *Note*: Deposits carry no signature, so a deposit for a new validator is not
 verified. Its validator, legacy or not, is exited at once without consuming exit
-churn, since it was never active, and becomes withdrawable after
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs, as after any exit, so the
-validator sweep refunds it. No validator is activated after the fork, other than
-one the fork exited that rejoins, so a validator that exits to avoid a seat
-cannot come back. Deposits to existing validators still top them up.
+churn, since it was never active, and the validator sweep refunds it. It becomes
+withdrawable after `MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs rather than
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ`, since it never held a seat or voted.
+No validator is activated after the fork, other than one that registered before
+it and was already funded for activation, so a validator that exits to avoid a
+seat cannot come back. Deposits to existing validators still top them up.
 
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
@@ -2526,7 +2573,7 @@ so that one rule covers all deposits. Such a deposit is refunded only after the
 queue reaches it, which for a deposit pending at the fork is when it would have
 been processed anyway. Exempting legacy deposits from churn would let anyone
 make a regular deposit for the XMSS public key derived from a BLS public key,
-then top up that active validator with legacy deposits without consuming churn.
+then top it up with legacy deposits without consuming churn.
 
 ```python
 def process_pending_deposits(state: BeaconState) -> None:

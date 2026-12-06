@@ -157,3 +157,50 @@ def test_legacy_top_up_exited_validator_postponed(spec, state):
     assert state.balances[validator_index] == pre_balance
     assert len(state.pending_deposits) == 1
     assert state.pending_deposits[0] == deposit
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_new_validator_never_queued_for_activation(spec, state):
+    """
+    A validator created after the fork is exited at once, and its exit keeps
+    it out of the activation queue, so it never becomes active or slashable.
+    """
+    index = len(state.validators)
+    amount = spec.MIN_ACTIVATION_BALANCE
+    deposit = prepare_pending_deposit(
+        spec, spec.XMSS_DEPOSIT_PREFIX + xmss_pubkeys[index], amount, b"\x88" * 32 + bytes(64)
+    )
+    state.pending_deposits.append(deposit)
+    state.deposit_balance_to_consume = amount
+    spec.process_pending_deposits(state)
+    assert spec.is_eligible_for_activation_queue(state.validators[index]) is False
+
+    yield from run_epoch_processing_with(spec, state, "process_registry_updates")
+
+    validator = state.validators[index]
+    assert validator.activation_eligibility_epoch == spec.FAR_FUTURE_EPOCH
+    assert validator.activation_epoch == spec.FAR_FUTURE_EPOCH
+    assert not spec.is_slashable_validator(validator, validator.exit_epoch + 1)
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_exited_validator_in_queue_not_activated(spec, state):
+    """
+    A validator already placed in the activation queue that is exited, as the
+    fork exits one that did not register, is not activated afterwards.
+    """
+    index = len(state.validators) - 1
+    validator = state.validators[index]
+    validator.activation_eligibility_epoch = state.finalized_checkpoint.epoch
+    validator.activation_epoch = spec.FAR_FUTURE_EPOCH
+    validator.exit_epoch = spec.get_current_epoch(state)
+    validator.withdrawable_epoch = (
+        validator.exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
+    assert not spec.is_eligible_for_activation(state, validator)
+
+    yield from run_epoch_processing_with(spec, state, "process_registry_updates")
+
+    assert state.validators[index].activation_epoch == spec.FAR_FUTURE_EPOCH
