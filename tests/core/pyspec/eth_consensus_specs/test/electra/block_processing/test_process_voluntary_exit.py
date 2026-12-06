@@ -15,6 +15,7 @@ from eth_consensus_specs.test.helpers.voluntary_exits import (
     run_voluntary_exit_processing,
     sign_voluntary_exit,
 )
+from eth_consensus_specs.test.helpers.withdrawals import get_withdrawability_delay
 
 #  ********************
 #  * EXIT QUEUE TESTS *
@@ -29,7 +30,7 @@ def test_min_balance_exit(spec, state):
     current_epoch = spec.get_current_epoch(state)
     expected_exit_epoch = spec.compute_activation_exit_epoch(current_epoch)
     expected_withdrawable_epoch = (
-        expected_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        expected_exit_epoch + get_withdrawability_delay(spec)
     )
     churn_limit = get_exit_churn_limit(spec, state)
     # Set the balance to consume equal to churn limit
@@ -89,7 +90,7 @@ def test_min_balance_exits_up_to_churn(spec, state):
     # Last validator also fits in the churn limit
     expected_exit_epoch = spec.compute_activation_exit_epoch(spec.get_current_epoch(state))
     expected_withdrawable_epoch = (
-        expected_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        expected_exit_epoch + get_withdrawability_delay(spec)
     )
     # Check exit epoch and withdrawable epoch
     assert get_validators(spec, state)[num_to_exit].exit_epoch == expected_exit_epoch
@@ -110,7 +111,7 @@ def test_min_balance_exits_above_churn(spec, state):
     single_validator_balance = spec.MIN_ACTIVATION_BALANCE
     expected_exit_epoch = spec.compute_activation_exit_epoch(spec.get_current_epoch(state))
     expected_withdrawable_epoch = (
-        expected_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        expected_exit_epoch + get_withdrawability_delay(spec)
     )
     churn_limit = get_exit_churn_limit(spec, state)
     # Set the balance to consume equal to churn limit
@@ -178,7 +179,7 @@ def test_max_balance_exit(spec, state):
     additional_epochs = spec.Uint64((to_exit - 1) // churn_limit)
     expected_exit_epoch = earliest_exit_epoch + additional_epochs
     expected_withdrawable_epoch = (
-        expected_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        expected_exit_epoch + get_withdrawability_delay(spec)
     )
     assert get_validators(spec, state)[validator_index].exit_epoch == expected_exit_epoch
     assert (
@@ -217,7 +218,7 @@ def test_exit_with_balance_equal_to_churn_limit(spec, state):
     # Validator consumes churn limit fully in the current epoch
     expected_exit_epoch = spec.compute_activation_exit_epoch(spec.get_current_epoch(state))
     expected_withdrawable_epoch = (
-        expected_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        expected_exit_epoch + get_withdrawability_delay(spec)
     )
     assert get_validators(spec, state)[validator_index].exit_epoch == expected_exit_epoch
     assert (
@@ -259,7 +260,7 @@ def test_exit_with_balance_multiple_of_churn_limit(spec, state):
         spec.compute_activation_exit_epoch(spec.get_current_epoch(state)) + epochs_to_consume - 1
     )
     expected_withdrawable_epoch = (
-        expected_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        expected_exit_epoch + get_withdrawability_delay(spec)
     )
     assert get_validators(spec, state)[validator_index].exit_epoch == expected_exit_epoch
     assert (
@@ -305,7 +306,7 @@ def test_exit_existing_churn_and_churn_limit_balance(spec, state):
 
     expected_exit_epoch = earliest_exit_epoch + 1
     expected_withdrawable_epoch = (
-        expected_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        expected_exit_epoch + get_withdrawability_delay(spec)
     )
     # Check exit epoch
     assert get_validators(spec, state)[validator_index].exit_epoch == expected_exit_epoch
@@ -355,7 +356,7 @@ def test_exit_existing_churn_and_balance_multiple_of_churn_limit(spec, state):
     # Validator fully consumes epochs_to_consume and gets into the next one
     expected_exit_epoch = earliest_exit_epoch + epochs_to_consume
     expected_withdrawable_epoch = (
-        expected_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        expected_exit_epoch + get_withdrawability_delay(spec)
     )
     assert get_validators(spec, state)[validator_index].exit_epoch == expected_exit_epoch
     assert (
