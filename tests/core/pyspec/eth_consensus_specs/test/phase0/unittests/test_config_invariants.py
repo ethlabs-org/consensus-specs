@@ -84,9 +84,6 @@ def test_time(spec, state):
     check_bound(get_min_attestation_inclusion_delay(spec), 1, spec.SLOTS_PER_EPOCH)
     if is_post_pq(spec):
         assert spec.config.ATTESTATION_DUE_BPS_GLOAS <= spec.BASIS_POINTS
-        assert spec.config.AGGREGATION_CUTOFF_BPS < spec.config.AGGREGATE_DUE_BPS_PQ
-        last_delay_bps = (spec.AGGREGATORS_PER_COMMITTEE - 1) * spec.config.AGGREGATOR_DELAY_BPS
-        assert spec.config.AGGREGATE_DUE_BPS_PQ + last_delay_bps <= spec.BASIS_POINTS
     elif is_post_gloas(spec):
         assert spec.config.ATTESTATION_DUE_BPS_GLOAS <= spec.BASIS_POINTS
         assert spec.config.AGGREGATE_DUE_BPS_GLOAS <= spec.BASIS_POINTS

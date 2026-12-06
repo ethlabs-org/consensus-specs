@@ -231,6 +231,9 @@ def run_validate_gossip(spec, **kwargs):
     assert len(matches) == 1, f"expected exactly one gossip message kwarg, got {len(matches)}"
     func_name = _MESSAGE_INFO[type(matches[0]).__name__]["validation_fn"]
     spec_func = getattr(spec, func_name)
+    # From PQ, attestations go to one global topic and have no subnet
+    if "subnet_id" in kwargs and kwargs["subnet_id"] is None:
+        del kwargs["subnet_id"]
     extras = set(kwargs) - set(inspect.signature(spec_func).parameters)
     assert not extras, f"unexpected kwargs for {func_name}: {sorted(extras)}"
 
@@ -241,6 +244,16 @@ def run_validate_gossip(spec, **kwargs):
         return "ignore", str(e)
     except spec.GossipReject as e:
         return "reject", str(e)
+
+
+def get_subnet_meta(subnet_id):
+    """
+    The ``subnet_id`` entry of a message's meta, or none from PQ, where
+    attestations have no subnet.
+    """
+    if subnet_id is None:
+        return {}
+    return {"subnet_id": int(subnet_id)}
 
 
 def get_seen(spec):

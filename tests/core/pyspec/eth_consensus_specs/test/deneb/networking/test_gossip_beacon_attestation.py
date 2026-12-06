@@ -9,10 +9,11 @@ from eth_consensus_specs.test.helpers.attestations import (
 from eth_consensus_specs.test.helpers.fork_choice import (
     get_genesis_forkchoice_store_and_block,
 )
-from eth_consensus_specs.test.helpers.forks import is_post_electra, is_post_gloas
+from eth_consensus_specs.test.helpers.forks import is_post_electra, is_post_gloas, is_post_pq
 from eth_consensus_specs.test.helpers.gossip import (
     get_filename,
     get_seen,
+    get_subnet_meta,
     run_validate_gossip,
     wrap_genesis_block,
 )
@@ -21,6 +22,8 @@ from eth_consensus_specs.test.helpers.state import transition_to
 
 
 def get_correct_subnet_for_attestation(spec, state, attestation):
+    if is_post_pq(spec):
+        return None
     committees_per_slot = spec.get_committee_count_per_slot(state, attestation.data.target.epoch)
     committee_index = (
         attestation.committee_index if is_post_electra(spec) else attestation.data.index
@@ -77,7 +80,7 @@ def epoch_window_close_time(spec, store, attestation_epoch):
 
 def build_message(attestation, subnet_id, current_time_ms, expected, reason=None):
     message = {
-        "subnet_id": int(subnet_id),
+        **get_subnet_meta(subnet_id),
         "current_time_ms": int(current_time_ms),
         "message": get_filename(attestation),
         "expected": expected,

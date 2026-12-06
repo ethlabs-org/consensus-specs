@@ -9,12 +9,6 @@
   - [Misc](#misc)
   - [XMSS](#xmss)
   - [XMSS leaf offsets](#xmss-leaf-offsets)
-- [Configs](#configs)
-  - [Time parameters](#time-parameters)
-- [Containers](#containers)
-  - [Modified containers](#modified-containers)
-    - [`AggregateAndProof`](#aggregateandproof)
-    - [`SignedAggregateAndProof`](#signedaggregateandproof)
 - [Helpers](#helpers)
   - [New `compute_xmss_attestation_leaf_index`](#new-compute_xmss_attestation_leaf_index)
   - [New `compute_xmss_leaf_index`](#new-compute_xmss_leaf_index)
@@ -50,13 +44,7 @@
   - [Attesting](#attesting)
     - [Construct attestation](#construct-attestation)
       - [Signature](#signature-1)
-    - [Attestation subnet](#attestation-subnet)
-      - [Modified `compute_subnet_for_attestation`](#modified-compute_subnet_for_attestation)
-  - [Attestation aggregation](#attestation-aggregation)
-    - [Aggregation selection](#aggregation-selection)
-    - [Construct aggregate](#construct-aggregate)
-      - [Aggregate stark](#aggregate-stark)
-    - [Broadcast aggregate](#broadcast-aggregate)
+    - [Broadcast attestation](#broadcast-attestation)
   - [Sync committees](#sync-committees)
   - [Payload timeliness attestation](#payload-timeliness-attestation)
     - [Constructing the `PayloadAttestationMessage`](#constructing-the-payloadattestationmessage)
@@ -104,51 +92,14 @@ reserved leaf, see [Protection best practices](#protection-best-practices).
 | Name                                     | Value       |
 | ---------------------------------------- | ----------- |
 | `LEAF_OFFSET_BEACON_PROPOSER`            | `Uint64(0)` |
-| `LEAF_OFFSET_AGGREGATE_AND_PROOF`        | `Uint64(1)` |
 | `LEAF_OFFSET_PTC_ATTESTER`               | `Uint64(2)` |
 | `LEAF_OFFSET_PROPOSER_PREFERENCES`       | `Uint64(3)` |
 | `LEAF_OFFSET_EXECUTION_PAYLOAD_ENVELOPE` | `Uint64(4)` |
 
-## Configs
+*[Modified in PQ:NoAggregation]*
 
-### Time parameters
-
-*[New in PQ:EIP8530]*
-
-| Name                     | Value          | Duration                  |
-| ------------------------ | -------------- | ------------------------- |
-| `AGGREGATION_CUTOFF_BPS` | `Uint64(4000)` | 40% of `SLOT_DURATION_MS` |
-| `AGGREGATE_DUE_BPS_PQ`   | `Uint64(6000)` | 60% of `SLOT_DURATION_MS` |
-| `AGGREGATOR_DELAY_BPS`   | `Uint64(500)`  | 5% of `SLOT_DURATION_MS`  |
-
-## Containers
-
-### Modified containers
-
-#### `AggregateAndProof`
-
-*[Modified in PQ:EIP8530]*
-
-```python
-class AggregateAndProof(Container):
-    aggregator_index: ValidatorIndex
-    aggregate: Attestation
-    # [Modified in PQ:EIP8530]
-    # Removed `selection_proof`
-    # [New in PQ:EIP8530]
-    proof: AttestationProof
-```
-
-#### `SignedAggregateAndProof`
-
-*[Modified in PQ:EIP8530]*
-
-```python
-class SignedAggregateAndProof(Container):
-    message: AggregateAndProof
-    # [Modified in PQ:EIP8530]
-    signature: XMSSSignature
-```
+*Note*: Offset 1 held aggregates, which are removed. It stays unused, so that
+the other offsets keep their leaves.
 
 ## Helpers
 
@@ -416,61 +367,99 @@ proposer's VRF proof for `block.slot`.
 
 ##### Attestations
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:NoAggregation]*
 
-The proposer should run the following function to construct an on chain final
-aggregate from a list of network aggregates with equal `AttestationData`:
+Attestations are not aggregated on the network. The proposer builds the block's
+attestations from the `SingleAttestation`s it received on the global
+`beacon_attestation` topic, one `Attestation` for each `AttestationData`, with a
+bit for each attester in the order of its committee, as an on chain aggregate
+was built from network aggregates before. It passes the single attestations that
+are valid for inclusion in the block, in order of priority, to
+`compute_block_attestations`, which keeps the first single attestation of each
+attester for each data and stops at the per-block limits.
 
 ```python
-def compute_on_chain_aggregate(network_aggregates: Sequence[Attestation]) -> Attestation:
-    aggregates = sorted(
-        network_aggregates, key=lambda a: get_committee_indices(a.committee_bits)[0]
-    )
+def compute_block_attestations(
+    state: BeaconState,
+    single_attestations: Sequence[SingleAttestation],
+) -> tuple[Sequence[Attestation], AttestationProof]:
+    """
+    Return the attestations that ``single_attestations`` make up, in order of
+    the first single attestation with each data, and the proof of their
+    signatures for ``body.proof``.
+    """
+    max_signatures = MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE
+    groups: dict[Root, dict[ValidatorIndex, SingleAttestation]] = {}
+    signature_count = 0
+    for single_attestation in single_attestations:
+        if signature_count == max_signatures:
+            break
+        data_root = hash_tree_root(single_attestation.data)
+        if data_root not in groups:
+            if len(groups) == MAX_ATTESTATIONS_PQ:
+                continue
+            groups[data_root] = {}
+        group = groups[data_root]
+        if single_attestation.attester_index not in group:
+            group[single_attestation.attester_index] = single_attestation
+            signature_count += 1
 
-    data = aggregates[0].data
-    aggregation_bits = AggregationBits()
-    for a in aggregates:
-        for b in a.aggregation_bits:
-            aggregation_bits.append(b)
-
-    committee_indices = [
-        get_committee_indices(aggregate.committee_bits)[0] for aggregate in aggregates
-    ]
-    # [Modified in PQ:EIP8530]
-    committee_flags = [(index in committee_indices) for index in range(MAX_COMMITTEES_PER_SLOT_PQ)]
-    committee_bits = CommitteeBits(data=committee_flags)
-
-    return Attestation(
-        aggregation_bits=AggregationBits(data=aggregation_bits),
-        data=data,
-        # [Modified in PQ:EIP8530]
-        # Removed `signature`
-        committee_bits=CommitteeBits(data=committee_bits),
-    )
+    attestations = []
+    statements: list[XMSSAggregateStatement] = []
+    signatures: list[list[XMSSSignature]] = []
+    for group in groups.values():
+        data = next(iter(group.values())).data
+        committee_indices = sorted({single.committee_index for single in group.values()})
+        aggregation_bits = []
+        for committee_index in committee_indices:
+            committee = get_beacon_committee(state, data.slot, committee_index)
+            committee_signatures = []
+            for validator_index in committee:
+                single = group.get(validator_index)
+                included = single is not None and single.committee_index == committee_index
+                aggregation_bits.append(included)
+                if included:
+                    committee_signatures.append(single.signature)
+            signatures.append(committee_signatures)
+        attestation = Attestation(
+            aggregation_bits=AggregationBits(data=aggregation_bits),
+            data=data,
+            committee_bits=CommitteeBits(
+                data=[index in committee_indices for index in range(MAX_COMMITTEES_PER_SLOT_PQ)]
+            ),
+        )
+        attestations.append(attestation)
+        statements.extend(get_attestation_statements(state, attestation))
+    return attestations, stark_prove_aggregates(statements, signatures)
 ```
+
+The proposer sets `body.attestations` and `body.proof` to the attestations and
+proof that `compute_block_attestations` returns. The proof holds the signatures
+in the order of the statements that `process_stark` checks: attestations in
+block order, committees in index order within each, and attesters in committee
+order within each committee.
+
+A block holds at most `MAX_ATTESTATIONS_PQ` attestations, one per data, and
+`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE` signatures. After missed slots,
+the single attestations of several slots wait for one block and can exceed these
+limits. A signature costs the same block space whatever it earns, so the
+proposer orders the single attestations by the reward they bring:
+
+1. Those of attesters that the chain does not yet credit for the data's target
+   epoch with the flags the attestation would earn come first. Others earn
+   nothing, and the proposer leaves them out.
+2. Among those, the previous slot's come first, since only they earn the head
+   flag, then those still timely for the source flag, then the rest, oldest
+   first, since they leave the range of includable slots first.
+3. Within a slot, data with more attesters comes first, so the attestation limit
+   leaves out the fewest signatures.
 
 ##### Proof
 
-*[New in PQ:EIP8530]*
+*[Modified in PQ:NoAggregation]*
 
-The proposer sets `body.proof` to `stark_merge_proofs(proofs)`, where `proofs`
-holds the `proof` of each network aggregate behind `body.attestations`, ordered
-as the attestations are and, within each, by committee index. The merged proof
-then proves the statements that `process_stark` checks.
-
-*[New in PQ:Concatenation]*
-
-A proof is a concatenation of signatures, so the proposer does not depend on
-aggregators. For a committee whose aggregate it did not receive, or whose
-aggregate misses attesters it saw, it can build the network aggregate itself
-from the `SingleAttestation`s it received with equal data: an `Attestation` for
-the committee with their aggregation bits, and its proof with
-`get_aggregate_stark(state, aggregate, signatures)`, where `signatures` are
-theirs in committee order, exactly as an aggregator does. It can also take
-signatures out of the aggregates it received, the `XMSS_SIGNATURE_SIZE`-byte
-slices of their proofs in the order of their aggregation bits, and combine them
-with the single attestations. A block's merged proof holds at most
-`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE` signatures.
+`compute_block_attestations` proves the signatures of `body.attestations` with
+`stark_prove_aggregates`, so the proposer does not merge proofs.
 
 ##### Voluntary exits
 
@@ -678,183 +667,15 @@ def get_attestation_signature(
     return xmss_sign(privkey, leaf_index, signing_root)
 ```
 
-#### Attestation subnet
+#### Broadcast attestation
 
-##### Modified `compute_subnet_for_attestation`
+*[Modified in PQ:NoAggregation]*
 
-*[Modified in PQ:EIP8530]*
-
-```python
-def compute_subnet_for_attestation(
-    committees_per_slot: Uint64,
-    slot: Slot,
-    committee_index: CommitteeIndex,
-) -> SubnetID:
-    """
-    Compute the correct subnet for an attestation.
-    """
-    slots_since_epoch_start = Uint64(slot % SLOTS_PER_EPOCH)
-    committees_since_epoch_start = committees_per_slot * slots_since_epoch_start
-
-    # [Modified in PQ:EIP8530]
-    return SubnetID((committees_since_epoch_start + committee_index) % ATTESTATION_SUBNET_COUNT_PQ)
-```
-
-### Attestation aggregation
-
-#### Aggregation selection
-
-*[Modified in PQ:EIP8530]*
-
-`get_slot_signature` is deprecated. A validator aggregates for its committee if
-it is in the committee's aggregation committee.
-
-```python
-def is_aggregator(
-    state: BeaconState,
-    slot: Slot,
-    index: CommitteeIndex,
-    # [New in PQ:EIP8530]
-    validator_index: ValidatorIndex,
-    # [Modified in PQ:EIP8530]
-    # Removed `slot_signature`
-) -> bool:
-    # [Modified in PQ:EIP8530]
-    return validator_index in get_aggregation_committee(state, slot, index)
-```
-
-#### Construct aggregate
-
-*[Modified in PQ:EIP8530]*
-
-The aggregators of a committee are staggered in the order of its aggregation
-committee, `get_aggregation_committee(state, slot, index)`. Let `position` be
-the aggregator's index in it. The aggregator collects attestations until
-`get_aggregation_cutoff_ms(position)` milliseconds into the slot, then
-constructs its aggregate from them.
-
-For example, with a `SLOT_DURATION_MS` of 12 seconds, attestations are due 3
-seconds into the slot. An aggregator has from then until its cutoff to receive
-attestations, and from its cutoff until it broadcasts to build its proof. The
-next slot's proposer can include the aggregate, and has until the start of its
-slot, 12 seconds into the attestations' slot, to receive the aggregate and merge
-its proof:
-
-| Position | Cutoff at | Broadcasts at | Collects for | Proves for | Until proposal |
-| :------: | :-------: | :-----------: | :----------: | :--------: | :------------: |
-|    0     |   4.8s    |     7.2s      |     1.8s     |    2.4s    |      4.8s      |
-|    1     |   5.4s    |     7.8s      |     2.4s     |    2.4s    |      4.2s      |
-|    2     |   6.0s    |     8.4s      |     3.0s     |    2.4s    |      3.6s      |
-|    3     |   6.6s    |     9.0s      |     3.6s     |    2.4s    |      3.0s      |
-
-##### Aggregate stark
-
-*[New in PQ:EIP8530]*
-
-An attestation carries no signature, so the aggregator proves the signatures of
-the attestations it aggregates with an `AttestationProof`, in place of an
-aggregate signature. It passes the signatures of the attesters in the order of
-their committee:
-
-```python
-def get_aggregate_stark(
-    state: BeaconState,
-    aggregate: Attestation,
-    signatures: Sequence[XMSSSignature],
-) -> AttestationProof:
-    """
-    Return the proof of ``signatures``, the signatures of the attesters of
-    ``aggregate`` in committee order.
-    """
-    statements = get_attestation_statements(state, aggregate)
-    return stark_prove_aggregates(statements, [signatures])
-```
-
-#### Broadcast aggregate
-
-*[Modified in PQ:EIP8530]*
-
-The aggregator broadcasts its aggregate `get_aggregate_due_ms(position)`
-milliseconds into the slot, but only if no aggregate with the same data and
-committee that it has received includes all of its attesters, that is, if
-`should_broadcast_aggregate(aggregate, received_aggregates)` returns `True`.
-Otherwise, gossip would ignore it, as it does any aggregate whose attesters are
-all in an aggregate already seen.
-
-```python
-def should_broadcast_aggregate(
-    aggregate: Attestation,
-    received_aggregates: Sequence[Attestation],
-) -> bool:
-    """
-    Return whether no aggregate in ``received_aggregates`` with the same data
-    and committee as ``aggregate`` includes all of its attesters.
-    """
-    received_bits: set[tuple[bool, ...]] = set()
-    for received in received_aggregates:
-        if received.data != aggregate.data:
-            continue
-        if received.committee_bits != aggregate.committee_bits:
-            continue
-        received_bits.add(tuple(bool(bit) for bit in received.aggregation_bits))
-    aggregate_bits = tuple(bool(bit) for bit in aggregate.aggregation_bits)
-    return not is_non_strict_superset(received_bits, aggregate_bits)
-```
-
-Each received aggregate is compared on its own, not together with the others. A
-proposer can include only one aggregate per committee, so two aggregates that
-together cover the aggregator's attesters do not make its aggregate redundant.
-For example, here is whether an aggregator in a committee of four broadcasts an
-aggregate with attesters 0 and 1 (`1100`), given the aggregates with the same
-data and committee that it has received:
-
-| Received          | Broadcast | Why                                       |
-| :---------------- | :-------: | :---------------------------------------- |
-| Nothing           |    Yes    | There is nothing to compare against       |
-| `1000`            |    Yes    | It lacks attester 1                       |
-| `1110`            |    No     | It has attesters 0 and 1                  |
-| `1100`            |    No     | An identical aggregate counts as superset |
-| `1000` and `0100` |    Yes    | Neither has both attesters 0 and 1        |
-| `0011`            |    Yes    | It has neither attester 0 nor 1           |
-
-```python
-def get_aggregate_and_proof(
-    # [Modified in PQ:EIP8530]
-    # Removed `state`
-    aggregator_index: ValidatorIndex,
-    aggregate: Attestation,
-    # [Modified in PQ:EIP8530]
-    # Removed `privkey`
-    # [New in PQ:EIP8530]
-    proof: AttestationProof,
-) -> AggregateAndProof:
-    return AggregateAndProof(
-        aggregator_index=aggregator_index,
-        aggregate=aggregate,
-        # [Modified in PQ:EIP8530]
-        # Removed `selection_proof`
-        # [New in PQ:EIP8530]
-        proof=proof,
-    )
-```
-
-```python
-def get_aggregate_and_proof_signature(
-    state: BeaconState,
-    aggregate_and_proof: AggregateAndProof,
-    # [Modified in PQ:EIP8530]
-    privkey: Bytes32,
-) -> XMSSSignature:
-    aggregate = aggregate_and_proof.aggregate
-    domain = get_domain(
-        state, DOMAIN_AGGREGATE_AND_PROOF, compute_epoch_at_slot(aggregate.data.slot)
-    )
-    signing_root = compute_signing_root(aggregate_and_proof, domain)
-    # [New in PQ:EIP8530]
-    leaf_index = compute_xmss_leaf_index(aggregate.data.slot, LEAF_OFFSET_AGGREGATE_AND_PROOF)
-    # [Modified in PQ:EIP8530]
-    return xmss_sign(privkey, leaf_index, signing_root)
-```
+The validator publishes its `SingleAttestation` to the global
+`beacon_attestation` topic `get_attestation_due_ms()` milliseconds into the
+slot. There are no attestation subnets, so it subscribes to no subnets, and
+`compute_subnet_for_attestation` is removed. Validators no longer aggregate
+attestations.
 
 ### Sync committees
 
