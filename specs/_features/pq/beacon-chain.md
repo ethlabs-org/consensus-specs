@@ -1351,19 +1351,9 @@ def compute_seat_holders(
 
 *[Modified in PQ]*
 
-*Note*: The payload timeliness committee is drawn uniformly from the seats of
-the dynasty in effect whose holders are active, without repeating a seat, so a
-validator serves in proportion to the seats it holds. Seats are drawn by
-effective balance, so this keeps the committee in proportion to stake, as in
-Gloas, where it is drawn by balance from committees that hold every active
-validator. Drawing by balance again from the seat holders would count balance
-twice. A seat needs no rejection sampling, so the draw stays cheap however many
-small validators are active. If no seat in effect has an active holder, as once
-every holder has exited, or if no unslashed validator was active when the seats
-were drawn, the committee is drawn by balance from all active validators. With
-no active validator at all, as after a fork at which nobody registered, neither
-this draw nor the proposer draw can proceed. The go or no-go threshold on
-registered stake rules that state out, as it does for proposers.
+*Note*: The payload timeliness committee is drawn from all active validators,
+not from the slot's beacon committees, so a validator without a seat still
+serves on it.
 
 ```python
 def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
@@ -1373,28 +1363,16 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
     epoch = compute_epoch_at_slot(slot)
     seed = sha256(get_seed(state, epoch, DOMAIN_PTC_ATTESTER) + uint_to_bytes(slot))
     # [Modified in PQ]
-    seats = [
-        index
-        for index in get_seat_lists(state, epoch)[-1]
-        if is_active_validator(state.validators[index], epoch)
-    ]
-    if len(seats) == 0:
-        # No seat in effect has an active holder, so draw by balance from all
-        # active validators instead
-        return PayloadTimelinessCommittee(
-            data=compute_balance_weighted_selection(
-                state,
-                get_active_validator_indices(state, epoch),
-                seed,
-                size=PTC_SIZE,
-                shuffle_indices=True,
-            )
-        )
-    count = Uint64(len(seats))
+    indices = get_active_validator_indices(state, epoch)
     return PayloadTimelinessCommittee(
-        data=[
-            seats[compute_shuffled_index(Uint64(i) % count, count, seed)] for i in range(PTC_SIZE)
-        ]
+        data=compute_balance_weighted_selection(
+            state,
+            indices,
+            seed,
+            size=PTC_SIZE,
+            # [Modified in PQ]
+            shuffle_indices=True,
+        )
     )
 ```
 

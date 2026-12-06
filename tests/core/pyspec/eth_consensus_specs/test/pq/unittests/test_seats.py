@@ -5,7 +5,6 @@ from eth_consensus_specs.test.context import (
     with_presets,
 )
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
-from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
 from eth_consensus_specs.test.helpers.fork_choice import get_genesis_forkchoice_store
 from eth_consensus_specs.test.helpers.seats import (
     advance_past_dynasty_start,
@@ -205,66 +204,17 @@ def test_fork_choice_weights_in_seats(spec, state):
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_ptc_drawn_from_seats(spec, state):
+def test_ptc_drawn_from_all_active(spec, state):
     """
-    The payload timeliness committee is drawn from the seats of the dynasty in
-    effect, without repeating a seat, so only seat holders serve on it and a
-    holder appears at most as often as it holds seats.
+    The payload timeliness committee is drawn from all active validators, so
+    validators without a seat serve on it.
     """
     epoch = spec.get_current_epoch(state)
-    seats = list(spec.get_seat_lists(state, epoch)[-1])
-    assert len(seats) >= spec.PTC_SIZE
     unseated = set(get_unseated_indices(spec, state, epoch))
     members = set()
-    for slot in range(
-        spec.compute_start_slot_at_epoch(epoch), spec.compute_start_slot_at_epoch(epoch + 1)
-    ):
-        ptc = list(spec.compute_ptc(state, spec.Slot(slot)))
-        assert len(ptc) == spec.PTC_SIZE
-        for index in set(ptc):
-            assert ptc.count(index) <= seats.count(index)
-        members |= set(ptc)
-    assert members <= set(seats)
-    assert not members & unseated
-    # Different slots draw different seats
-    assert len(members) > spec.PTC_SIZE
-    yield from ()
-
-
-@with_phases([PQ])
-@with_presets([MINIMAL], reason=SLOW_MAINNET)
-@spec_state_test
-def test_ptc_without_active_seat_holders(spec, state):
-    """
-    When every holder of the seats in effect has exited, the payload
-    timeliness committee is drawn from the remaining active validators, and
-    the PTC window is computed without failing.
-    """
-    epoch = spec.get_current_epoch(state)
-    holders = set(spec.get_seat_lists(state, epoch + 1)[-1])
-    for index in holders:
-        state.validators[index].exit_epoch = epoch + 1
-        state.validators[index].withdrawable_epoch = epoch + 2
-    remaining = spec.get_active_validator_indices(state, epoch + 1)
-    assert len(remaining) > 0
-    assert not set(remaining) & holders
-    # Unequal balances tell a draw by balance from other draws
-    state.validators[remaining[0]].effective_balance = spec.EFFECTIVE_BALANCE_INCREMENT
-
-    for slot in range(
-        spec.compute_start_slot_at_epoch(epoch + 1), spec.compute_start_slot_at_epoch(epoch + 2)
-    ):
-        seed = spec.sha256(
-            spec.get_seed(state, epoch + 1, spec.DOMAIN_PTC_ATTESTER)
-            + spec.uint_to_bytes(spec.Slot(slot))
-        )
-        ptc = list(spec.compute_ptc(state, spec.Slot(slot)))
-        assert ptc == list(
-            spec.compute_balance_weighted_selection(
-                state, remaining, seed, size=spec.PTC_SIZE, shuffle_indices=True
-            )
-        )
-    yield from run_epoch_processing_with(spec, state, "process_ptc_window")
+    for slot in range(spec.compute_start_slot_at_epoch(epoch + 1)):
+        members |= set(spec.compute_ptc(state, spec.Slot(slot)))
+    assert members & unseated
 
 
 @with_phases([PQ])
