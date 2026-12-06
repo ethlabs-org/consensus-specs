@@ -50,9 +50,7 @@ def test_voluntary_exit_request(spec, state):
 
     validator = state.validators[validator_index]
     assert validator.exit_epoch == spec.compute_activation_exit_epoch(spec.get_current_epoch(state))
-    assert validator.withdrawable_epoch == (
-        validator.exit_epoch + get_withdrawability_delay(spec)
-    )
+    assert validator.withdrawable_epoch == (validator.exit_epoch + get_withdrawability_delay(spec))
 
 
 @with_phases([PQ])

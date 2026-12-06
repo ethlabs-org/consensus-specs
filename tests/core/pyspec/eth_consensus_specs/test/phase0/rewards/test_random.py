@@ -126,9 +126,7 @@ def test_full_random_without_leak_and_current_exit_0(spec, state):
         # patch exited validators to exit in the current epoch
         validator = get_validators(spec, state)[index]
         validator.exit_epoch = current_epoch
-        validator.withdrawable_epoch = (
-            current_epoch + get_withdrawability_delay(spec)
-        )
+        validator.withdrawable_epoch = current_epoch + get_withdrawability_delay(spec)
 
     # re-randomize attestation participation for the current epoch
     randomize_attestation_participation(spec, state, rng)

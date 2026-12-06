@@ -1400,8 +1400,7 @@ def run_consolidation_processing(spec, state, consolidation, success=True):
         )
         # Check that the withdrawable_epoch is set correctly
         assert get_validators(spec, state)[source_index].withdrawable_epoch == (
-            get_validators(spec, state)[source_index].exit_epoch
-            + get_withdrawability_delay(spec)
+            get_validators(spec, state)[source_index].exit_epoch + get_withdrawability_delay(spec)
         )
         # Check that the correct consolidation has been appended
         expected_new_pending_consolidation = spec.PendingConsolidation(
