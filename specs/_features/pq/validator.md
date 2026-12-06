@@ -488,11 +488,11 @@ address.
 
 *Note*: While a validator holds a seat of the newest dynasty, its exit is
 postponed each epoch, so its `exit_epoch` and `withdrawable_epoch` can move
-later than first set, by up to `SEAT_ROTATION_QUOTIENT` dynasties and for as
-long as finality stalls. The validator keeps its duties until it reaches its
-current `exit_epoch`, and should read it again from the state rather than stop
-at the first one. This applies to an exit from an execution layer request and to
-an ejection too.
+later than first set, for up to a full turnover of the seats (at most
+`SEAT_ROTATION_QUOTIENT + 1` dynasties) and for as long as finality stalls. The
+validator keeps its duties until it reaches its current `exit_epoch`, and should
+read it again from the state rather than stop at the first one. This applies to
+an exit from an execution layer request and to an ejection too.
 
 ##### Sync committee
 

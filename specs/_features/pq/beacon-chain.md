@@ -2463,10 +2463,14 @@ def process_seated_exits(state: BeaconState) -> None:
     """
     Postpone the exits of the unslashed holders of seats of the newest dynasty.
     """
-    exit_epoch = compute_activation_exit_epoch(get_current_epoch(state)) + 1
+    current_epoch = get_current_epoch(state)
+    exit_epoch = compute_activation_exit_epoch(current_epoch) + 1
     for index in set(get_seats(state, exit_epoch)):
         validator = state.validators[index]
         if validator.slashed or validator.exit_epoch >= exit_epoch:
+            continue
+        # A validator that has already exited is never made active again
+        if validator.exit_epoch <= current_epoch:
             continue
         # Keep the withdrawability delay set when the exit was initiated
         shift = exit_epoch - validator.exit_epoch
