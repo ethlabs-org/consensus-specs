@@ -14,6 +14,7 @@ from eth_consensus_specs.test.helpers.state import (
     get_validator_index_by_pubkey,
 )
 from eth_consensus_specs.test.helpers.withdrawals import (
+    get_withdrawability_delay,
     set_compounding_withdrawal_credential,
     set_eth1_withdrawal_credential_with_balance,
 )
@@ -74,7 +75,7 @@ def run_withdrawal_request_processing(spec, state, withdrawal_request, valid=Tru
             )
             assert get_validators(spec, state)[validator_index].exit_epoch == spec.FAR_FUTURE_EPOCH
             expected_withdrawable_epoch = (
-                state.earliest_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+                state.earliest_exit_epoch + get_withdrawability_delay(spec)
             )
             expected_partial_withdrawal = spec.PendingPartialWithdrawal(
                 validator_index=validator_index,

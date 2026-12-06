@@ -718,6 +718,19 @@ configuration hashes solely for rotation.
 | ---------------------------------------------- | ------------------------- |
 | `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**14)` (= 16,384) |
 
+*[New in PQ]*
+
+| Name                                     | Value                    |
+| ---------------------------------------- | ------------------------ |
+| `MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ` | `Epoch(2**11)` (= 2,048) |
+
+*Note*: Safety is counted in seats, while exits, consolidations and partial
+withdrawals are paced in stake, so the cheapest seat holders can leave far
+faster than a third of the stake can. A validator stays slashable until it is
+withdrawable, and so does a balance until its partial withdrawal, so
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ`, about 9.1 days, bounds the weak
+subjectivity period from below whatever leaves.
+
 ### Seats
 
 *[New in PQ]*
@@ -1949,7 +1962,8 @@ def queue_excess_active_balance(state: BeaconState, index: ValidatorIndex) -> No
 *[Modified in PQ:EIP8530]*
 
 *Note*: PQ removes the PQ registrations from the state, so an exit no longer
-removes one.
+removes one. A validator becomes withdrawable
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ` epochs after its exit.
 
 ```python
 def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
@@ -1963,7 +1977,8 @@ def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
     exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
 
     validator.exit_epoch = exit_queue_epoch
-    validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    # [Modified in PQ]
+    validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ
 ```
 
 #### Modified `initiate_validator_consolidation`
@@ -1971,7 +1986,9 @@ def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
 *[Modified in PQ:EIP8530]*
 
 *Note*: PQ removes the PQ registrations from the state, so a consolidation no
-longer removes one.
+longer removes one. The source becomes withdrawable
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ` epochs after its exit, as after any
+exit, since its balance may move to a validator with fewer seats.
 
 ```python
 def initiate_validator_consolidation(
@@ -1987,8 +2004,9 @@ def initiate_validator_consolidation(
     source_validator.exit_epoch = compute_consolidation_epoch_and_update_churn(
         state, source_validator.effective_balance
     )
+    # [Modified in PQ]
     source_validator.withdrawable_epoch = (
-        source_validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        source_validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ
     )
     state.pending_consolidations.append(
         PendingConsolidation(source_index=source_index, target_index=target_index)
@@ -3176,7 +3194,8 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
             state.balances[index] - MIN_ACTIVATION_BALANCE - pending_balance_to_withdraw, amount
         )
         exit_queue_epoch = compute_exit_epoch_and_update_churn(state, to_withdraw)
-        withdrawable_epoch = exit_queue_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        # [Modified in PQ]
+        withdrawable_epoch = exit_queue_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ
         state.pending_partial_withdrawals.append(
             PendingPartialWithdrawal(
                 validator_index=index,

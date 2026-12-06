@@ -969,3 +969,13 @@ def _verify_withdrawals_requests(execution_payload, pending_withdrawal_requests)
         withdrawal = execution_payload.withdrawals[index]
         assert withdrawal.validator_index == request.validator_index
         assert withdrawal.amount == request.amount
+
+
+def get_withdrawability_delay(spec):
+    """
+    Return the number of epochs between a validator's exit and the epoch it
+    becomes withdrawable, which PQ lengthens.
+    """
+    if hasattr(spec.config, "MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ"):
+        return spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ
+    return spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
