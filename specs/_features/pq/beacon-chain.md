@@ -1580,6 +1580,34 @@ def is_valid_indexed_attestation(
     return stark_verify_aggregates([statement], indexed_attestation.proof)
 ```
 
+#### New `is_exited_by_fork`
+
+*[New in PQ]*
+
+*Note*: The fork exits a validator that did not register, and makes it
+withdrawable exactly `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs
+later only if it was active, unslashed and not already exiting, since it makes
+validators that were already exiting withdrawable earlier, see
+[the fork document](./fork.md). No later exit has the fork epoch as its exit
+epoch. A validator that rejoins no longer has these epochs. A validator's
+withdrawable epoch is never before its exit epoch.
+
+```python
+def is_exited_by_fork(validator: Validator, epoch: Epoch) -> bool:
+    """
+    Check if the fork exited ``validator``, which was active, unslashed and not
+    exiting at the fork, and it is not withdrawable at ``epoch``.
+    """
+    return (
+        not validator.slashed
+        and validator.activation_epoch <= PQ_FORK_EPOCH
+        and validator.exit_epoch == PQ_FORK_EPOCH
+        and validator.withdrawable_epoch - validator.exit_epoch
+        == UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+        and epoch < validator.withdrawable_epoch
+    )
+```
+
 #### New `has_seat_quorum`
 
 *[New in PQ]*
@@ -3468,10 +3496,7 @@ does not change the weight of any quorum, and the dynasty rotation alone bounds
 how fast the seats change. Waiting for finality fixes the set of validators a
 dynasty can draw before the RANDAO it draws with is known.
 
-*Note*: Only validators that the fork exited become withdrawable exactly
-`UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs after it, since the fork
-makes validators that were already exiting withdrawable earlier. A rejoin is
-refused while the proposer lookahead and PTC window computed before the fork
+*Note*: A rejoin is refused while the proposer lookahead and PTC window computed before the fork
 still assign duties, which the validator's new key could otherwise perform
 before it is active.
 
@@ -3498,21 +3523,14 @@ def process_validator_pq_registration_request(
     validator = state.validators[index]
     current_epoch = get_current_epoch(state)
 
-    # Verify the fork exited the validator, which was active at it
-    if validator.slashed:
-        return
-    if validator.activation_epoch > PQ_FORK_EPOCH:
-        return
-    if validator.withdrawable_epoch != PQ_FORK_EPOCH + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY:
-        return
-    if current_epoch >= validator.withdrawable_epoch:
+    if not is_exited_by_fork(validator, current_epoch):
         return
     # Verify the duties assigned before the fork have passed
     if current_epoch <= PQ_FORK_EPOCH + MIN_SEED_LOOKAHEAD:
         return
 
     # Verify the request comes from the validator's withdrawal address
-    if not has_compounding_withdrawal_credential(validator):
+    if not has_execution_withdrawal_credential(validator):
         return
     if validator.withdrawal_credentials[12:] != request.source_address:
         return
