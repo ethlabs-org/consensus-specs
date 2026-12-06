@@ -704,10 +704,7 @@ def test_epoch_boundary_full_parent_all_requests_gap_5_epochs(spec, state):
         post_withdrawable_epoch = get_validators(spec, state)[exit_index].withdrawable_epoch
         assert post_exit_epoch < spec.FAR_FUTURE_EPOCH
         assert post_exit_epoch >= current_epoch
-        assert (
-            post_withdrawable_epoch
-            == post_exit_epoch + get_withdrawability_delay(spec)
-        )
+        assert post_withdrawable_epoch == post_exit_epoch + get_withdrawability_delay(spec)
         assert get_balances(spec, state)[exit_index] > 0
         exit_epochs.append(post_exit_epoch)
 

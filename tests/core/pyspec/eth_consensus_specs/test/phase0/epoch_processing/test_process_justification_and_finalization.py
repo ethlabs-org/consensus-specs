@@ -349,9 +349,7 @@ def test_balance_threshold_with_exited_validators(spec, state):
         validator = get_validators(spec, state)[index]
         validator.exit_epoch = epoch
         validator.withdrawable_epoch = epoch + 1
-        validator.withdrawable_epoch = (
-            validator.exit_epoch + get_withdrawability_delay(spec)
-        )
+        validator.withdrawable_epoch = validator.exit_epoch + get_withdrawability_delay(spec)
 
     exited_validators = get_unslashed_exited_validators(spec, state)
     assert len(exited_validators) != 0
