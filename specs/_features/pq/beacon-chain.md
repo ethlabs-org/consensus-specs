@@ -207,9 +207,12 @@ effective balances stay active, up to the cap. Every other validator that stays
 joins the inactive set: a registered validator beyond the cap or not yet active,
 and a validator that did not register but was active and not exiting, with an
 execution withdrawal address. The fork makes it not yet active, as a validator
-waiting for activation is, and no validator is activated after the fork. So it
-keeps its balance, has no duties, cannot be slashed and counts in no total of
-active stake. It is paid the attestation reward of an active validator that
+waiting for activation is. So it keeps its balance, has no duties, cannot be
+slashed and counts in no total of active stake. When exits free places in the
+active set, they go to validators in the inactive set whose withdrawal address
+asked for one with a partial withdrawal request, largest effective balance
+first, at the pace of consolidation churn. No other validator is activated after
+the fork. It is paid the attestation reward of an active validator that
 attested, less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it, and base rewards follow
 the curve over the active and inactive sets together. A validator stays in the
 inactive set until its withdrawal address asks for a full exit, which makes it
@@ -1502,9 +1505,9 @@ def is_valid_indexed_attestation(
 *[New in PQ:TopN]*
 
 *Note*: The fork moves a validator to the inactive set by making it not yet
-active, and no validator is activated after the fork, so every validator that is
-not yet active and not exiting is in the inactive set. A validator created after
-the fork is exited at once, so it never joins.
+active, so every validator that is not yet active and not exiting is in the
+inactive set, until it exits or is activated into a free place. A validator
+created after the fork is exited at once, so it never joins.
 
 ```python
 def is_in_inactive_set(validator: Validator, epoch: Epoch) -> bool:
@@ -2046,9 +2049,15 @@ def process_inactive_set_rewards(state: BeaconState) -> None:
 
 *[Modified in PQ:TopN]*
 
-*Note*: No validator is activated after the fork, so the active set only shrinks
-as validators exit, and a validator that is not yet active stays in the inactive
-set.
+*Note*: A place in the active set is taken by a validator that is active or due
+to be, until its exit epoch. Free places go to the validators in the inactive
+set that asked for one after the fork, so that their
+`activation_eligibility_epoch` is later than the fork's and finalized, largest
+effective balance first and then lowest index. Each is charged to consolidation
+churn, which `compute_weak_subjectivity_period` counts in full, so the weak
+subjectivity period still holds, and its activation epoch is the consolidation
+epoch. Activations stop while consolidations do, when the churn is too small for
+a single validator.
 
 ```python
 def process_registry_updates(state: BeaconState) -> None:
@@ -2065,6 +2074,33 @@ def process_registry_updates(state: BeaconState) -> None:
             initiate_validator_exit(state, ValidatorIndex(index))
         # [Modified in PQ:TopN]
         # Removed activations
+
+    # [New in PQ:TopN]
+    # Fill the places that exits free from the validators that asked for one
+    if get_consolidation_churn_limit(state) <= MIN_ACTIVATION_BALANCE:
+        return
+    places_taken = len([
+        validator
+        for validator in state.validators
+        if validator.activation_epoch < FAR_FUTURE_EPOCH and current_epoch < validator.exit_epoch
+    ])
+    candidates = [
+        index
+        for index, validator in enumerate(state.validators)
+        if is_eligible_for_activation(state, validator)
+        and state.fork.epoch < validator.activation_eligibility_epoch
+        and validator.exit_epoch == FAR_FUTURE_EPOCH
+    ]
+    candidates.sort(
+        key=lambda index: (
+            MAX_EFFECTIVE_BALANCE_ELECTRA - state.validators[index].effective_balance,
+            index,
+        )
+    )
+    for index in candidates[: MAX_ACTIVE_VALIDATORS - min(places_taken, MAX_ACTIVE_VALIDATORS)]:
+        state.validators[index].activation_epoch = compute_consolidation_epoch_and_update_churn(
+            state, state.validators[index].effective_balance
+        )
 ```
 
 #### Modified `apply_pending_deposit`
@@ -2747,11 +2783,14 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
         return
     # [New in PQ:TopN]
     # A validator in the inactive set casts no votes and cannot be slashed, so
-    # its full exit consumes no churn and it is withdrawable at once
+    # its full exit consumes no churn and it is withdrawable at once. A partial
+    # request asks for a place in the active set
     if is_in_inactive_set(validator, get_current_epoch(state)):
         if is_full_exit_request:
             validator.exit_epoch = get_current_epoch(state)
             validator.withdrawable_epoch = get_current_epoch(state)
+        else:
+            validator.activation_eligibility_epoch = get_current_epoch(state)
         return
     if not is_active_validator(validator, get_current_epoch(state)):
         return
