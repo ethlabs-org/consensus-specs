@@ -87,6 +87,7 @@
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
     - [Modified `is_pending_validator`](#modified-is_pending_validator)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
+    - [New `is_exited_by_fork`](#new-is_exited_by_fork)
     - [New `has_seat_quorum`](#new-has_seat_quorum)
   - [Beacon state accessors](#beacon-state-accessors)
     - [Modified `get_attestation_participation_flag_indices`](#modified-get_attestation_participation_flag_indices)
@@ -1506,8 +1507,8 @@ def is_valid_indexed_attestation(
 *[New in PQ]*
 
 *Note*: The fork exits a validator that did not register, and makes it
-withdrawable exactly `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs
-later only if it was active, unslashed and not already exiting, since it makes
+withdrawable exactly `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs later
+only if it was active, unslashed and not already exiting, since it makes
 validators that were already exiting withdrawable earlier, see
 [the fork document](./fork.md). No later exit has the fork epoch as its exit
 epoch. A validator that rejoins no longer has these epochs. A validator's
@@ -2512,9 +2513,12 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 *[Modified in PQ:EIP8530]*
 
 *Note*: Deposits carry no signature, so a deposit for a new validator is not
-verified. The validator of a legacy deposit is exited at once without consuming
-exit churn, since it was never active, and becomes withdrawable after
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs, as after any exit.
+verified. Its validator, legacy or not, is exited at once without consuming exit
+churn, since it was never active, and becomes withdrawable after
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs, as after any exit, so the
+validator sweep refunds it. No validator is activated after the fork, other than
+one the fork exited that rejoins, so a validator that exits to avoid a seat
+cannot come back. Deposits to existing validators still top them up.
 
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
@@ -2540,12 +2544,12 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
             deposit.withdrawal_credentials,
             deposit.amount,
         )
-        # [New in PQ:EIP8530]
-        if is_legacy_pubkey(deposit.pubkey):
-            epoch = get_current_epoch(state)
-            validator = state.validators[index]
-            validator.exit_epoch = epoch
-            validator.withdrawable_epoch = epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        # [New in PQ]
+        # No new validator is activated, so it is exited at once
+        epoch = get_current_epoch(state)
+        validator = state.validators[index]
+        validator.exit_epoch = epoch
+        validator.withdrawable_epoch = epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
     else:
         # [Modified in PQ:EIP8530]
         validator_index = ValidatorIndex(validator_pubkeys.index(pubkey))
@@ -3375,9 +3379,9 @@ does not change the weight of any quorum, and the dynasty rotation alone bounds
 how fast the seats change. Waiting for finality fixes the set of validators a
 dynasty can draw before the RANDAO it draws with is known.
 
-*Note*: A rejoin is refused while the proposer lookahead and PTC window computed before the fork
-still assign duties, which the validator's new key could otherwise perform
-before it is active.
+*Note*: A rejoin is refused while the proposer lookahead and PTC window computed
+before the fork still assign duties, which the validator's new key could
+otherwise perform before it is active.
 
 *Note*: The request names the BLS public key the validator had before the fork,
 from which its current XMSS public key was derived. The registration system
