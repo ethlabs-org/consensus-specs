@@ -23,7 +23,12 @@ def run_process_pending_deposits(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_new_validator_deposit(spec, state):
+def test_new_validator_deposit_is_exited(spec, state):
+    """
+    A deposit for a new XMSS public key creates its validator and exits it at
+    once, so the validator sweep refunds it: no validator is activated after
+    the fork.
+    """
     index = len(state.validators)
     pubkey = xmss_pubkeys[index]
     vrf_root = b"\x88" * 32
@@ -41,7 +46,9 @@ def test_new_validator_deposit(spec, state):
     assert validator.pubkey == pubkey
     assert validator.vrf_root == vrf_root
     assert validator.withdrawal_credentials == deposit.withdrawal_credentials
-    assert validator.exit_epoch == spec.FAR_FUTURE_EPOCH
+    epoch = spec.get_current_epoch(state)
+    assert validator.exit_epoch == epoch
+    assert validator.withdrawable_epoch == epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
     assert state.balances[index] == amount
     assert len(state.pending_deposits) == 0
 
