@@ -7,13 +7,13 @@ MAX_COMMITTEES_PER_SLOT_PQ: 4
 
 # Time parameters
 # ---------------------------------------------------------------
-# 2**1 (= 2) slots
-MIN_ATTESTATION_INCLUSION_DELAY_PQ: 2
+# 2**0 (= 1) slot
+MIN_ATTESTATION_INCLUSION_DELAY_PQ: 1
 
 # XMSS
 # ---------------------------------------------------------------
-# 2**20 (= 1,048,576)
-MAX_STARK_PROOF_SIZE: 1048576
+# 2**9 (= 512)
+MAX_INDEXED_ATTESTERS_PQ: 512
 
 # Max operations per block
 # ---------------------------------------------------------------
@@ -35,9 +35,7 @@ MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD: 16
 
 # Type-specific SSZ bounds
 # ---------------------------------------------------------------
-# [customized] 1,052,158 bytes, ~1 MiB
-MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ: 1052158
-# [customized] 2,228,504 bytes, ~2 MiB
-MAX_ATTESTER_SLASHING_SIZE_PQ: 2228504
+# 2,470,168 bytes, ~2.4 MiB
+MAX_ATTESTER_SLASHING_SIZE_PQ: 2470168
 # 199,240 bytes, ~195 KiB
 MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE_PQ: 199240

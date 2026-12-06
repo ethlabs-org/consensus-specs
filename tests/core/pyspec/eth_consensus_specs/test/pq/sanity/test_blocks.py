@@ -14,11 +14,11 @@ from eth_consensus_specs.test.helpers.withdrawals import set_parent_block_full
 
 @with_phases([PQ])
 @spec_state_test
-def test_timely_attestation_for_grandparent_uses_its_payload_availability(spec, state):
+def test_timely_attestation_for_skipped_slot_uses_its_block_payload_availability(spec, state):
     """
-    Test that a timely attestation for a skipped slot, whose block is the
-    grandparent of the including block, is checked against the payload
-    availability of that block rather than that of the parent.
+    Test that a timely attestation for a skipped slot, which votes for the block
+    of an earlier slot, is checked against the payload availability of that
+    block rather than that of the skipped slot.
     """
     set_parent_block_full(spec, state)
 
@@ -55,22 +55,20 @@ def test_timely_attestation_for_grandparent_uses_its_payload_availability(spec, 
         signed=True,
     )
 
-    # Block 3 builds on the payload of block 1, and block 4 builds on block 3
-    # without its payload
+    # Block 3 builds on the payload of block 1 and includes both attestations
     block_3 = build_empty_block(spec, state, slot=attestation_slot + 1)
     block_3.body.signed_execution_payload_bid.message.parent_block_hash = block_1_hash
+    block_3.body.attestations = spec.Attestations.of(matching_attestation, mismatching_attestation)
     signed_block_3 = state_transition_and_sign_block(spec, state, block_3)
 
-    block_4 = build_empty_block_for_next_slot(spec, state)
-    block_4.body.attestations = spec.Attestations.of(matching_attestation, mismatching_attestation)
-    signed_block_4 = state_transition_and_sign_block(spec, state, block_4)
-
-    yield "blocks", [signed_block_1, signed_block_3, signed_block_4]
+    yield "blocks", [signed_block_1, signed_block_3]
     yield "post", state
 
-    assert block_4.slot - attestation_slot == spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ
+    assert block_3.slot - attestation_slot == spec.MIN_ATTESTATION_INCLUSION_DELAY_PQ
     assert state.execution_payload_availability[block_1.slot % spec.SLOTS_PER_HISTORICAL_ROOT]
-    assert not state.execution_payload_availability[block_3.slot % spec.SLOTS_PER_HISTORICAL_ROOT]
+    assert not state.execution_payload_availability[
+        attestation_slot % spec.SLOTS_PER_HISTORICAL_ROOT
+    ]
 
     matching_indices = spec.get_attesting_indices(state, matching_attestation)
     mismatching_indices = spec.get_attesting_indices(state, mismatching_attestation)

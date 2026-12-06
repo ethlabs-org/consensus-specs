@@ -7,10 +7,6 @@ def build_max_size_aggregate_signature(spec):
     return spec.BLSSignature()
 
 
-def build_max_size_attestation_proof(spec):
-    return spec.AttestationProof(data=b"\x00" * spec.MAX_STARK_PROOF_SIZE)
-
-
 def build_max_size_attestation(spec):
     aggregation_bits = spec.AggregationBits(
         data=[True] * (spec.MAX_VALIDATORS_PER_COMMITTEE * get_max_committees_per_slot(spec))
@@ -26,16 +22,20 @@ def build_max_size_attestation(spec):
 
 
 def build_max_size_indexed_attestation(spec):
+    if is_post_pq(spec):
+        return spec.IndexedAttestation(
+            attesting_indices=spec.AttestingIndices(
+                data=[spec.ValidatorIndex(0)] * spec.MAX_INDEXED_ATTESTERS_PQ
+            ),
+            data=spec.AttestationData(),
+            signatures=spec.XMSSSignatures(
+                data=[spec.XMSSSignature()] * spec.MAX_INDEXED_ATTESTERS_PQ
+            ),
+        )
     attesting_indices = spec.AttestingIndices(
         data=[spec.ValidatorIndex(0)]
         * (spec.MAX_VALIDATORS_PER_COMMITTEE * get_max_committees_per_slot(spec))
     )
-    if is_post_pq(spec):
-        return spec.IndexedAttestation(
-            attesting_indices=spec.AttestingIndices(data=attesting_indices),
-            data=spec.AttestationData(),
-            proof=build_max_size_attestation_proof(spec),
-        )
     return spec.IndexedAttestation(
         attesting_indices=spec.AttestingIndices(data=attesting_indices),
         data=spec.AttestationData(),
@@ -55,10 +55,7 @@ def build_max_size_signed_aggregate_and_proof(spec):
         aggregator_index=spec.ValidatorIndex(0),
         aggregate=build_max_size_attestation(spec),
     )
-    if is_post_pq(spec):
-        aggregate_and_proof.proof = spec.AttestationProof(data=b"\x00" * spec.MAX_STARK_PROOF_SIZE)
-    else:
-        aggregate_and_proof.selection_proof = get_dummy_signature(spec)
+    aggregate_and_proof.selection_proof = get_dummy_signature(spec)
     return spec.SignedAggregateAndProof(
         message=aggregate_and_proof,
         signature=get_dummy_signature(spec),
@@ -104,8 +101,6 @@ def build_max_size_signed_execution_proof_envelope(spec):
 
 
 def get_max_signed_aggregate_and_proof_size(spec):
-    if is_post_pq(spec):
-        return spec.MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE_PQ
     return spec.MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE
 
 
@@ -130,3 +125,89 @@ def get_max_signed_inclusion_list_size(spec):
 
 def get_max_signed_execution_proof_envelope_size(spec):
     return spec.MAX_SIGNED_EXECUTION_PROOF_ENVELOPE_SIZE
+
+
+def build_max_size_execution_requests_pq(spec):
+    def full(list_type, item_type, count):
+        return list_type(data=[item_type()] * count)
+
+    return spec.ExecutionRequests(
+        # Deposit requests have no consensus limit since Gloas. Electra's limit
+        # is well above what an execution payload's gas allows today.
+        deposits=full(
+            spec.DepositRequests,
+            spec.DepositRequest,
+            spec.electra.MAX_DEPOSIT_REQUESTS_PER_PAYLOAD,
+        ),
+        withdrawals=full(
+            spec.WithdrawalRequests,
+            spec.WithdrawalRequest,
+            spec.MAX_WITHDRAWAL_REQUESTS_PER_PAYLOAD,
+        ),
+        consolidations=full(
+            spec.ConsolidationRequests,
+            spec.ConsolidationRequest,
+            spec.MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD,
+        ),
+        builder_deposits=full(
+            spec.BuilderDepositRequests,
+            spec.BuilderDepositRequest,
+            spec.MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD,
+        ),
+        builder_exits=full(
+            spec.BuilderExitRequests,
+            spec.BuilderExitRequest,
+            spec.MAX_BUILDER_EXIT_REQUESTS_PER_PAYLOAD,
+        ),
+        validator_pq_registrations=full(
+            spec.ValidatorPQRegistrationRequests,
+            spec.ValidatorPQRegistrationRequest,
+            spec.MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD,
+        ),
+        builder_pq_registrations=full(
+            spec.BuilderPQRegistrationRequests,
+            spec.BuilderPQRegistrationRequest,
+            spec.MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD,
+        ),
+        validator_preregistrations=full(
+            spec.ValidatorPreregistrationRequests,
+            spec.ValidatorPreregistrationRequest,
+            spec.MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD,
+        ),
+        builder_preregistrations=full(
+            spec.BuilderPreregistrationRequests,
+            spec.BuilderPreregistrationRequest,
+            spec.MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD,
+        ),
+        voluntary_exits=full(
+            spec.VoluntaryExitRequests,
+            spec.VoluntaryExitRequest,
+            spec.MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD,
+        ),
+    )
+
+
+def build_max_size_signed_beacon_block_pq(spec):
+    """
+    A PQ block with every body field at its limit, including
+    ``MAX_ATTESTATION_SIGNATURES_PER_BLOCK`` attestation signatures.
+    """
+    header = spec.SignedBeaconBlockHeader()
+    proposer_slashing = spec.ProposerSlashing(signed_header_1=header, signed_header_2=header)
+    body = spec.BeaconBlockBody(
+        proposer_slashings=spec.ProposerSlashings(
+            data=[proposer_slashing] * spec.MAX_PROPOSER_SLASHINGS
+        ),
+        attester_slashings=spec.AttesterSlashings(
+            data=[build_max_size_attester_slashing(spec)] * spec.MAX_ATTESTER_SLASHINGS_ELECTRA
+        ),
+        attestations=spec.Attestations(
+            data=[build_max_size_attestation(spec)] * spec.MAX_ATTESTATIONS_PQ
+        ),
+        signed_execution_payload_bid=build_max_size_signed_execution_payload_bid(spec),
+        parent_execution_requests=build_max_size_execution_requests_pq(spec),
+        attestation_signatures=spec.XMSSSignatures(
+            data=[spec.XMSSSignature()] * spec.config.MAX_ATTESTATION_SIGNATURES_PER_BLOCK
+        ),
+    )
+    return spec.SignedBeaconBlock(message=spec.BeaconBlock(body=body))

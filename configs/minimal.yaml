@@ -122,12 +122,6 @@ SLOT_DURATION_MS_EIP8198: 5000
 # PQ
 # 2**14 (= 16,384) epochs
 UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: 16384
-# 4000 basis points, 40% of SLOT_DURATION_MS
-AGGREGATION_CUTOFF_BPS: 4000
-# 6000 basis points, 60% of SLOT_DURATION_MS
-AGGREGATE_DUE_BPS_PQ: 6000
-# 500 basis points, 5% of SLOT_DURATION_MS
-AGGREGATOR_DELAY_BPS: 500
 # EIP8453
 # 2500 basis points, 25% of SLOT_DURATION_MS
 HEAD_VOTE_DUE_BPS: 2500
@@ -180,6 +174,8 @@ SEAT_ROTATION_QUOTIENT: 8
 SEAT_QUORUM_DYNASTIES: 1
 # About 2**14.5; a seat weighs nothing at this inactivity score, 0 turns the discount off
 SEAT_INACTIVITY_SCORE_CAP: 23170
+# 640 signatures, twice the most seat holders in a slot (ceil(10000 / 32) = 313), rounded up
+MAX_ATTESTATION_SIGNATURES_PER_BLOCK: 640
 
 # Fork choice
 # ---------------------------------------------------------------

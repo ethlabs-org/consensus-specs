@@ -6,6 +6,8 @@
 
 - [Introduction](#introduction)
 - [Configs](#configs)
+- [Helpers](#helpers)
+  - [New `initialize_aggregation_committee_window`](#new-initialize_aggregation_committee_window)
 - [Fork to EIP8453](#fork-to-eip8453)
   - [Fork trigger](#fork-trigger)
   - [Upgrading the fork choice store](#upgrading-the-fork-choice-store)
@@ -26,6 +28,29 @@ Warning: this configuration is not definitive.
 | ---------------------- | ------------------------------------- |
 | `EIP8453_FORK_VERSION` | `Version("0xe1000000")`               |
 | `EIP8453_FORK_EPOCH`   | `Epoch(18446744073709551615)` **TBD** |
+
+## Helpers
+
+### New `initialize_aggregation_committee_window`
+
+*[New in EIP8453]*
+
+```python
+def initialize_aggregation_committee_window(state: BeaconState) -> AggregationCommitteeWindow:
+    """
+    Return the cached aggregation committee window starting from the current
+    epoch. Used to initialize the ``aggregation_committee_window`` field in the
+    beacon state at genesis and after forks.
+    """
+    empty_previous_epoch = [AggregationCommittees() for _ in range(SLOTS_PER_EPOCH)]
+    current_epoch = get_current_epoch(state)
+    start_slot = compute_start_slot_at_epoch(current_epoch)
+    end_slot = compute_start_slot_at_epoch(Epoch(current_epoch + MIN_SEED_LOOKAHEAD + 1))
+    aggregation_committees = [
+        compute_aggregation_committees(state, Slot(slot)) for slot in range(start_slot, end_slot)
+    ]
+    return AggregationCommitteeWindow(data=empty_previous_epoch + aggregation_committees)
+```
 
 ## Fork to EIP8453
 

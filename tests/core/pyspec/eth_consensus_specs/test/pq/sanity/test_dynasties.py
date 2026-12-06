@@ -7,7 +7,10 @@ from eth_consensus_specs.test.context import (
     with_phases,
     with_presets,
 )
-from eth_consensus_specs.test.helpers.attestations import get_valid_attestations_at_slot
+from eth_consensus_specs.test.helpers.attestations import (
+    get_valid_attestations_at_slot,
+    merge_committee_attestations,
+)
 from eth_consensus_specs.test.helpers.block import build_empty_block_for_next_slot
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
 from eth_consensus_specs.test.helpers.seats import get_dynasty_seats
@@ -35,7 +38,7 @@ def build_block_with_attestations(spec, state, participation_fn):
             state, spec, slot, participation_fn=participation_fn
         )
         if attestations:
-            block.body.attestations.append(spec.compute_on_chain_aggregate(attestations))
+            block.body.attestations.append(merge_committee_attestations(spec, attestations))
     return block
 
 

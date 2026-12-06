@@ -237,10 +237,8 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
         state.builder_pending_withdrawals = spec.BuilderPendingWithdrawals()
         state.ptc_window = initialize_ptc_window(spec, state)
 
-    if is_post_pq(spec):
-        if hasattr(spec, "initialize_dynasty_seats"):
-            state.dynasty_seats = spec.initialize_dynasty_seats(state)
-        state.aggregation_committee_window = spec.initialize_aggregation_committee_window(state)
+    if is_post_pq(spec) and hasattr(spec, "initialize_dynasty_seats"):
+        state.dynasty_seats = spec.initialize_dynasty_seats(state)
 
     if is_post_fulu(spec):
         # Initialize proposer lookahead list

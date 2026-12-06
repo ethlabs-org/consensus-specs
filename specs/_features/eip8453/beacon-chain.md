@@ -6,6 +6,10 @@
 
 - [Introduction](#introduction)
 - [Types](#types)
+  - [New `AttestationProof`](#new-attestationproof)
+  - [New `AggregationCommittee`](#new-aggregationcommittee)
+  - [New `AggregationCommittees`](#new-aggregationcommittees)
+  - [New `AggregationCommitteeWindow`](#new-aggregationcommitteewindow)
   - [New `AttestationCommittee`](#new-attestationcommittee)
   - [New `AttestationCommitteeBits`](#new-attestationcommitteebits)
   - [New `EffectiveBalanceIncrements`](#new-effectivebalanceincrements)
@@ -29,8 +33,10 @@
   - [Incentivization weights](#incentivization-weights)
   - [Domains](#domains)
   - [Misc](#misc)
+  - [Aggregation](#aggregation)
   - [XMSS leaf offsets](#xmss-leaf-offsets)
 - [Presets](#presets)
+  - [XMSS](#xmss)
   - [Finality gadget](#finality-gadget)
   - [Rounds](#rounds)
   - [Head votes](#head-votes)
@@ -56,13 +62,17 @@
     - [`HeadVote`](#headvote)
     - [`HeadVoteMessage`](#headvotemessage)
 - [Helpers](#helpers)
+  - [Crypto](#crypto)
+    - [New `stark_prove_aggregates`](#new-stark_prove_aggregates)
+    - [New `stark_merge_proofs`](#new-stark_merge_proofs)
+    - [New `stark_verify_aggregates`](#new-stark_verify_aggregates)
   - [Misc](#misc-1)
     - [Modified `compute_xmss_attestation_leaf_index`](#modified-compute_xmss_attestation_leaf_index)
     - [New `compute_round_at_slot`](#new-compute_round_at_slot)
     - [New `compute_start_slot_at_round`](#new-compute_start_slot_at_round)
     - [New `compute_attestation_committee_slot`](#new-compute_attestation_committee_slot)
-    - [Modified `compute_aggregation_committee`](#modified-compute_aggregation_committee)
-    - [Modified `compute_aggregation_committees`](#modified-compute_aggregation_committees)
+    - [New `compute_aggregation_committee`](#new-compute_aggregation_committee)
+    - [New `compute_aggregation_committees`](#new-compute_aggregation_committees)
     - [Modified `compute_ptc`](#modified-compute_ptc)
     - [New `compute_ac_snapshot_seat_indices`](#new-compute_ac_snapshot_seat_indices)
   - [Predicates](#predicates)
@@ -83,7 +93,7 @@
     - [Modified `is_in_inactivity_leak`](#modified-is_in_inactivity_leak)
     - [New `is_valid_aggregation_bits`](#new-is_valid_aggregation_bits)
   - [Beacon state accessors](#beacon-state-accessors)
-    - [Modified `get_aggregation_committee`](#modified-get_aggregation_committee)
+    - [New `get_aggregation_committee`](#new-get_aggregation_committee)
     - [Modified `get_attesting_indices`](#modified-get_attesting_indices)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
     - [Modified `get_attestation_statements`](#modified-get_attestation_statements)
@@ -119,13 +129,14 @@
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Modified `process_builder_pending_payments`](#modified-process_builder_pending_payments)
     - [New `get_ac_weights`](#new-get_ac_weights)
+    - [New `process_aggregation_committee_window`](#new-process_aggregation_committee_window)
     - [New `process_ac_snapshot_seed_update`](#new-process_ac_snapshot_seed_update)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
   - [Block processing](#block-processing)
     - [Modified `process_block`](#modified-process_block)
     - [Operations](#operations)
       - [Modified `process_operations`](#modified-process_operations)
-      - [Modified `process_stark`](#modified-process_stark)
+      - [New `process_stark`](#new-process_stark)
       - [Attestations](#attestations)
         - [Modified `process_attestation`](#modified-process_attestation)
       - [Head votes](#head-votes-1)
@@ -234,6 +245,60 @@ share an XMSS leaf, and its statements are per attestation committee.
 *TODO*: Specify aggregator selection for head votes.
 
 ## Types
+
+*Note*: PQ:RawSignatures removes STARK aggregation and aggregation committees
+from PQ. EIP-8453 aggregates with a STARK, so it defines the types, constants,
+presets and helpers that EIP-8530 defined for them.
+
+### New `AttestationProof`
+
+*[New in EIP8453]*
+
+```python
+class AttestationProof(ByteList):
+    """
+    A STARK proof of the XMSS signatures of attestations.
+    """
+
+    LIMIT = MAX_STARK_PROOF_SIZE
+```
+
+### New `AggregationCommittee`
+
+*[New in EIP8453]*
+
+```python
+class AggregationCommittee(ProgressiveList[ValidatorIndex]):
+    """
+    The aggregators of a beacon committee.
+    """
+```
+
+### New `AggregationCommittees`
+
+*[New in EIP8453]*
+
+```python
+class AggregationCommittees(ProgressiveList[AggregationCommittee]):
+    """
+    The aggregation committee of each beacon committee of a slot, in committee
+    order.
+    """
+```
+
+### New `AggregationCommitteeWindow`
+
+*[New in EIP8453]*
+
+```python
+class AggregationCommitteeWindow(Vector[AggregationCommittees]):
+    """
+    A rolling window of the aggregation committees of the previous, current, and
+    lookahead epochs.
+    """
+
+    LENGTH = Uint64(MIN_SEED_LOOKAHEAD + 2) * Uint64(SLOTS_PER_EPOCH)
+```
 
 ### New `AttestationCommittee`
 
@@ -449,6 +514,14 @@ to `4 + 4 + 2 * (24 + 3) = 62`. PQ has no sync committee duties.
 | `TIMEOUT_DELAY_SLOTS` | `SLOTS_PER_ROUND` |
 | `FG_REWARD_WINDOW`    | `Slot(16)`        |
 
+### Aggregation
+
+*[New in EIP8453]*
+
+| Name                        | Value                |
+| --------------------------- | -------------------- |
+| `AGGREGATORS_PER_COMMITTEE` | `Uint64(2**2)` (= 4) |
+
 ### XMSS leaf offsets
 
 | Name                    | Value       |
@@ -456,6 +529,14 @@ to `4 + 4 + 2 * (24 + 3) = 62`. PQ has no sync committee duties.
 | `LEAF_OFFSET_HEAD_VOTE` | `Uint64(5)` |
 
 ## Presets
+
+### XMSS
+
+*[New in EIP8453]*
+
+| Name                   | Value                         |
+| ---------------------- | ----------------------------- |
+| `MAX_STARK_PROOF_SIZE` | `Uint64(2**20)` (= 1,048,576) |
 
 ### Finality gadget
 
@@ -621,7 +702,7 @@ class AttestationData(Container):
 
 ```python
 class BeaconBlockBody(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=17, gaps=(1, 6, 7, 8, 9, 11))
+    ACTIVE_FIELDS = active_fields(width=18, gaps=(1, 6, 7, 8, 9, 11, 14))
 
     randao_reveal: VRFProof
     graffiti: Bytes32
@@ -741,7 +822,7 @@ signed data, and a wrong value makes the proof invalid.
 
 ```python
 class IndexedAttestation(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=6, gaps=(2,))
+    ACTIVE_FIELDS = active_fields(width=7, gaps=(2, 4))
 
     attesting_indices: AttestingIndices
     data: AttestationData
@@ -849,6 +930,55 @@ class HeadVoteMessage(Container):
 
 ## Helpers
 
+### Crypto
+
+#### New `stark_prove_aggregates`
+
+*[New in EIP8453]*
+
+```python
+def stark_prove_aggregates(
+    statements: Sequence[XMSSAggregateStatement],
+    signatures: Sequence[Sequence[XMSSSignature]],
+) -> AttestationProof:
+    """
+    Return a proof of ``signatures``, which holds the signatures for each of
+    ``statements`` in order, and within a statement in the order of its public
+    keys.
+    """
+    return AttestationProof(data=stark.ProveAggregates(statements, signatures))
+```
+
+#### New `stark_merge_proofs`
+
+*[New in EIP8453]*
+
+```python
+def stark_merge_proofs(proofs: Sequence[AttestationProof]) -> AttestationProof:
+    """
+    Return one proof of the concatenation, in order, of the lists of statements
+    that ``proofs`` prove.
+    """
+    return AttestationProof(data=stark.MergeProofs(proofs))
+```
+
+#### New `stark_verify_aggregates`
+
+*[New in EIP8453]*
+
+```python
+def stark_verify_aggregates(
+    statements: Sequence[XMSSAggregateStatement],
+    proof: AttestationProof,
+) -> bool:
+    """
+    Return ``True`` only if ``proof`` proves, for each of ``statements`` and
+    each of its public keys, a signature that
+    ``xmss_verify(pubkey, statement.message, signature)`` accepts.
+    """
+    return stark.VerifyAggregates(statements, proof)
+```
+
 ### Misc
 
 #### Modified `compute_xmss_attestation_leaf_index`
@@ -914,7 +1044,7 @@ def compute_attestation_committee_slot(round: Round, index: CommitteeIndex) -> S
     return compute_start_slot_at_round(round) + Slot(position)
 ```
 
-#### Modified `compute_aggregation_committee`
+#### New `compute_aggregation_committee`
 
 ```python
 def compute_aggregation_committee(
@@ -945,7 +1075,7 @@ def compute_aggregation_committee(
     return AggregationCommittee(data=aggregators)
 ```
 
-#### Modified `compute_aggregation_committees`
+#### New `compute_aggregation_committees`
 
 The window stores one entry per attestation committee scheduled for the slot, in
 committee index order. Each slot is assigned one contiguous block of indices.
@@ -1341,7 +1471,7 @@ def is_valid_aggregation_bits(state: BeaconState, epoch: Epoch, aggregate: Attes
 
 ### Beacon state accessors
 
-#### Modified `get_aggregation_committee`
+#### New `get_aggregation_committee`
 
 ```python
 def get_aggregation_committee(
@@ -2168,6 +2298,27 @@ def get_ac_weights(state: BeaconState, epoch: Epoch) -> ACWeights:
     )
 ```
 
+#### New `process_aggregation_committee_window`
+
+*[New in EIP8453]*
+
+```python
+def process_aggregation_committee_window(state: BeaconState) -> None:
+    """
+    Update the cached aggregator window.
+    """
+    window_length = len(state.aggregation_committee_window)
+    state.aggregation_committee_window[: window_length - SLOTS_PER_EPOCH] = (
+        state.aggregation_committee_window[SLOTS_PER_EPOCH:]
+    )
+    next_epoch = get_current_epoch(state) + MIN_SEED_LOOKAHEAD + 1
+    start_slot = compute_start_slot_at_epoch(next_epoch)
+    state.aggregation_committee_window[window_length - SLOTS_PER_EPOCH :] = [
+        compute_aggregation_committees(state, Slot(slot))
+        for slot in range(start_slot, start_slot + SLOTS_PER_EPOCH)
+    ]
+```
+
 #### New `process_ac_snapshot_seed_update`
 
 Seal at the end of `snapshot.seed_epoch`, the first full epoch after capture,
@@ -2302,7 +2453,7 @@ def process_operations(
     process_head_vote_rewards(state, body.head_votes, parent_slot)
 ```
 
-##### Modified `process_stark`
+##### New `process_stark`
 
 *Note*: The block's `proof` proves the XMSS statements of its attestations,
 followed by those of its head votes. Head vote VRF openings are verified in

@@ -13,6 +13,7 @@ from dataclasses import replace
 from typing import cast
 
 from eth_consensus_specs.pq import {preset_name} as pq
+from eth_consensus_specs.utils import stark
 """
 
     @classmethod
@@ -42,7 +43,14 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "AGGREGATE_DUE_BPS_PQ",
             "AGGREGATION_CUTOFF_BPS",
             "AGGREGATOR_DELAY_BPS",
+            "MAX_ATTESTATION_SIGNATURES_PER_BLOCK",
             "X_MAX_COMMITTEE_COUNT_PER_SLOT",
+        }
+
+    @classmethod
+    def deprecate_presets(cls) -> set[str]:
+        return {
+            "MAX_INDEXED_ATTESTERS_PQ",
         }
 
     @classmethod
@@ -54,6 +62,7 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "LatestMessage",
             "Seats",
             "SignedAggregateAndProof",
+            "XMSSSignatures",
         }
 
     @classmethod
@@ -68,6 +77,7 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "compute_empty_slot_support_discount",
             "compute_honest_ffg_support_for_current_target",
             "compute_on_chain_aggregate",
+            "compute_on_chain_attestation",
             "compute_pending_deposits",
             "compute_proposer_score",
             "compute_pulled_up_tip",
@@ -137,6 +147,7 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "on_fast_confirmation",
             "on_inclusion_list",
             "on_tick_per_slot",
+            "process_attestation_signatures",
             "process_justification_and_finalization",
             "process_dynasty_rotation",
             "process_participation_flag_updates",
@@ -164,4 +175,5 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "weigh_justification_and_finalization",
             "will_current_target_be_justified",
             "will_no_conflicting_checkpoint_be_justified",
+            "xmss_verify_statements",
         }

@@ -10,7 +10,7 @@ class PQSpecBuilder(BaseSpecBuilder):
     def imports(cls, preset_name: str):
         return f"""
 from eth_consensus_specs.heze import {preset_name} as heze
-from eth_consensus_specs.utils import stark, xmss
+from eth_consensus_specs.utils import xmss
 from eth_consensus_specs.utils.ssz.bytes import Bytes16
 """
 
@@ -54,6 +54,7 @@ get_attesting_indices = cache_this(
     def deprecate_constants(cls) -> set[str]:
         return {
             "CURRENT_SYNC_COMMITTEE_GINDEX_GLOAS",
+            "DOMAIN_AGGREGATE_AND_PROOF",
             "DOMAIN_BLS_TO_EXECUTION_CHANGE",
             "DOMAIN_CONTRIBUTION_AND_PROOF",
             "DOMAIN_SYNC_COMMITTEE",
@@ -96,6 +97,7 @@ get_attesting_indices = cache_this(
     @classmethod
     def deprecate_containers(cls) -> set[str]:
         return {
+            "AggregateAndProof",
             "BLSToExecutionChange",
             "BLSToExecutionChanges",
             "BuilderPQRegistration",
@@ -117,6 +119,7 @@ get_attesting_indices = cache_this(
             "PayloadAttestations",
             "PayloadTimelinessCommitteeBits",
             "PayloadTimelinessCommitteeIndices",
+            "SignedAggregateAndProof",
             "SignedBLSToExecutionChange",
             "SignedContributionAndProof",
             "SignedVoluntaryExit",
@@ -141,6 +144,7 @@ get_attesting_indices = cache_this(
             "apply_light_client_update",
             "block_to_light_client_header",
             "bls_aggregate_signatures",
+            "compute_on_chain_aggregate",
             "compute_subnets_for_sync_committee",
             "compute_sync_committee_period",
             "compute_sync_committee_period_at_slot",
@@ -152,6 +156,9 @@ get_attesting_indices = cache_this(
             "eth_aggregate_pubkeys",
             "eth_fast_aggregate_verify",
             "finalized_root_gindex_at_slot",
+            "get_aggregate_and_proof",
+            "get_aggregate_and_proof_signature",
+            "get_aggregate_due_ms",
             "get_aggregate_signature",
             "get_contribution_and_proof",
             "get_contribution_and_proof_signature",
@@ -168,10 +175,12 @@ get_attesting_indices = cache_this(
             "get_sync_message_due_ms",
             "get_sync_subcommittee_pubkeys",
             "initialize_light_client_store",
+            "is_aggregator",
             "is_assigned_to_sync_committee",
             "is_better_update",
             "is_finality_update",
             "is_next_sync_committee_known",
+            "is_non_strict_superset",
             "is_sync_committee_aggregator",
             "is_sync_committee_update",
             "is_valid_builder_deposit_signature",
@@ -205,6 +214,7 @@ get_attesting_indices = cache_this(
             "upgrade_lc_store_to_gloas",
             "upgrade_lc_update_to_gloas",
             "upgrade_to_heze",
+            "validate_beacon_aggregate_and_proof_gossip",
             "validate_bls_to_execution_change_gossip",
             "validate_light_client_update",
             "validate_sync_committee_contribution_and_proof_gossip",
