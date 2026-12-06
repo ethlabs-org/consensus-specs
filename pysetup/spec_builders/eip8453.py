@@ -83,6 +83,7 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "compute_on_chain_attestation",
             "compute_pending_deposits",
             "compute_proposer_score",
+            "compute_ptc_window",
             "compute_pulled_up_tip",
             "compute_safety_threshold",
             "compute_seat_holders",

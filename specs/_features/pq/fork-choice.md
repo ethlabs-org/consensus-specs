@@ -12,6 +12,8 @@
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
 - [Helpers](#helpers)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
+  - [Modified `payload_timeliness`](#modified-payload_timeliness)
+  - [Modified `payload_data_availability`](#modified-payload_data_availability)
   - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
   - [Modified `get_attestation_score`](#modified-get_attestation_score)
   - [Modified `is_head_weak`](#modified-is_head_weak)
@@ -62,10 +64,11 @@ a node that misses some on the wire still counts them once the block arrives.
 | `PAYLOAD_TIMELY_THRESHOLD`           | `Uint64(PTC_SIZE_PQ // 2)` (= 64) |
 | `DATA_AVAILABILITY_TIMELY_THRESHOLD` | `Uint64(PTC_SIZE_PQ // 2)` (= 64) |
 
-*Note*: The thresholds are half of the PQ committee. The votes on a block from
-before the fork come from a committee of `PTC_SIZE` members, so they are counted
-against the Gloas thresholds of `PTC_SIZE // 2`. This matters only in the first
-slot after the fork, for the payload of the last block before it.
+*Note*: The thresholds are half of the PQ committee. `payload_timeliness` and
+`payload_data_availability` take half of the length of a block's vote list
+instead, which equals them for a PQ block. The votes on the last block before
+the fork come from a committee of `PTC_SIZE` members, and are counted against
+half of that in the first slot after the fork.
 
 ## Handlers
 
@@ -263,6 +266,56 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         # [Modified in PQ]
         payload_data_availability_vote={anchor_root: [None] * PTC_SIZE_PQ},
     )
+```
+
+### Modified `payload_timeliness`
+
+*[Modified in PQ]*
+
+```python
+def payload_timeliness(store: Store, root: Root, timely: bool) -> bool:
+    """
+    Return whether the execution payload for the beacon block with root ``root``
+    is considered ``timely`` (or not, when ``timely`` is ``False``), taking into
+    consideration local availability and PTC votes.
+    """
+    # The beacon block root must be known
+    assert root in store.payload_timeliness_vote
+
+    # If the payload is not locally available, the payload
+    # is not considered available regardless of the PTC vote
+    if not is_payload_verified(store, root):
+        return not timely
+
+    votes = [bool(vote) for vote in store.payload_timeliness_vote[root] if vote is not None]
+    # [Modified in PQ]
+    threshold = len(store.payload_timeliness_vote[root]) // 2
+    return sum(vote == timely for vote in votes) > threshold
+```
+
+### Modified `payload_data_availability`
+
+*[Modified in PQ]*
+
+```python
+def payload_data_availability(store: Store, root: Root, available: bool) -> bool:
+    """
+    Return whether the blob data for the beacon block with root ``root`` is
+    considered ``available`` (or not, when ``available`` is ``False``), taking into
+    consideration local availability and PTC votes.
+    """
+    # The beacon block root must be known
+    assert root in store.payload_data_availability_vote
+
+    # If the payload is not locally available, the blob data
+    # is not considered available regardless of the PTC vote
+    if not is_payload_verified(store, root):
+        return not available
+
+    votes = [bool(vote) for vote in store.payload_data_availability_vote[root] if vote is not None]
+    # [Modified in PQ]
+    threshold = len(store.payload_data_availability_vote[root]) // 2
+    return sum(vote == available for vote in votes) > threshold
 ```
 
 ### Modified `calculate_committee_fraction`
