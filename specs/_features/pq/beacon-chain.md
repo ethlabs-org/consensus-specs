@@ -669,7 +669,7 @@ configuration hashes solely for rotation.
 
 | Name                           | Value                      |
 | ------------------------------ | -------------------------- |
-| `MAX_ACTIVE_VALIDATORS`        | `Uint64(2**16)` (= 65,536) |
+| `MAX_ACTIVE_VALIDATORS`        | `Uint64(2**14)` (= 16,384) |
 | `INACTIVE_SET_REWARD_QUOTIENT` | `Uint64(10)`               |
 
 *Note*: A validator in the inactive set earns the attestation reward of an
