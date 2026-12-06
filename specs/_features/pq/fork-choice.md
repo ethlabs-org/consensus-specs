@@ -5,9 +5,6 @@
 <!-- mdformat-toc start --slug=github --no-anchors --maxlevel=6 --minlevel=2 -->
 
 - [Introduction](#introduction)
-- [Protocols](#protocols)
-  - [`ExecutionEngine`](#executionengine)
-    - [Modified `notify_forkchoice_updated`](#modified-notify_forkchoice_updated)
 - [Handlers](#handlers)
   - [Modified `on_block`](#modified-on_block)
   - [Modified `on_attestation`](#modified-on_attestation)
@@ -53,26 +50,6 @@ subscribe to every attestation subnet, see the
 [honest validator guide](./validator.md#attestation-subnet-subscription), which
 restores `q` close to 1. The votes in the next block are processed as before, so
 a node that misses some on the wire still counts them once the block arrives.
-
-## Protocols
-
-### `ExecutionEngine`
-
-#### Modified `notify_forkchoice_updated`
-
-*[Modified in PQ]*
-
-PQ does not specify the fast confirmation rule, so `safe_block_hash` follows the
-justified checkpoint until a later upgrade specifies the rule again. In PQ,
-`safe_block_hash` **MUST** be computed as the following. All other semantics of
-`notify_forkchoice_updated` and its invocation are inherited from prior forks.
-
-- `safe_block_hash = justified_block_bid.parent_block_hash`.
-
-Where:
-
-- `justified_block = store.blocks[store.justified_checkpoint.root]`,
-- `justified_block_bid = justified_block.body.signed_execution_payload_bid.message`.
 
 ## Handlers
 

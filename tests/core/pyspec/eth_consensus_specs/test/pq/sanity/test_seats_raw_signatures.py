@@ -265,6 +265,7 @@ def test_block_signatures_across_dynasty_switch(spec, state):
     # replaces, so that it leaves at dynasty 2, when the stored lists have both
     # been rotated
     leaver = make_leaver(spec, state, 2)
+    initial_seats = get_dynasty_seats(spec, state, 0)
     next_epoch(spec, state)
     assert state.dynasty == 1
     advance_past_dynasty_start(spec, state)
@@ -275,7 +276,8 @@ def test_block_signatures_across_dynasty_switch(spec, state):
     old_seats = set(get_dynasty_seats(spec, state, 1))
     new_seats = set(get_dynasty_seats(spec, state, 2))
     assert leaver in old_seats - new_seats
-    assert set(get_dynasty_seats(spec, state, 0)) != old_seats
+    assert get_dynasty_seats(spec, state, 2) != initial_seats
+    assert old_seats != set(initial_seats)
 
     transition_to(spec, state, spec.compute_start_slot_at_epoch(start_epoch - 1))
     old_slot, old_index = find_slot_of(spec, state, start_epoch - 1, leaver)

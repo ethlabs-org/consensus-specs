@@ -14,6 +14,7 @@ SLASHINGS_IN_BALANCE = (
     "but it is measured against the seat holders' balance"
 )
 PAYMENT_IN_BALANCE = "expects builder payment weight in effective balance, but it is seat weight"
+FCR_IN_BALANCE = "measures fast confirmation weights in balances, but they are seat weights"
 COMMITTEES_OF_ALL = (
     "expects every active validator in a committee or several committees per slot, "
     "but committees hold only seat holders"
