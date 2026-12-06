@@ -95,3 +95,31 @@ def test_fork_scales_builder_payment_weights(spec, phases, state):
     pq_quorum = post_spec.get_builder_payment_quorum_threshold(post_state)
     assert post_state.builder_pending_payments[0].weight >= pq_quorum
     assert post_state.builder_pending_payments[1].weight < pq_quorum
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@with_presets([MINIMAL], reason="seat draws are slow with the mainnet seat count")
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_does_not_seat_exiting_validators(spec, phases, state):
+    """
+    Validators whose exit was initiated before the fork are active at the fork
+    but are not drawn into the first dynasty.
+    """
+    next_epoch(spec, state)
+    next_epoch(spec, state)
+    register_xmss_pubkeys(spec, state)
+    register_builder_xmss_pubkeys(spec, state)
+    current_epoch = spec.get_current_epoch(state)
+    exiting = set(range(len(state.validators) // 2))
+    for index in exiting:
+        state.validators[index].exit_epoch = current_epoch + 100
+        state.validators[index].withdrawable_epoch = current_epoch + 356
+    post_state = yield from run_fork_test(phases[PQ], state)
+
+    post_spec = phases[PQ]
+    epoch = post_spec.get_current_epoch(post_state)
+    for index in exiting:
+        assert post_spec.is_active_validator(post_state.validators[index], epoch)
+    assert not set(post_state.dynasty_seats[0]) & exiting

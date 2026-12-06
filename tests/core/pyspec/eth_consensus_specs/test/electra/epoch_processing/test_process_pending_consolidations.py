@@ -9,7 +9,7 @@ from eth_consensus_specs.test.helpers.epoch_processing import (
 )
 from eth_consensus_specs.test.helpers.keys import get_request_pubkey
 from eth_consensus_specs.test.helpers.registry import get_balances, get_validators
-from eth_consensus_specs.test.helpers.seats import EXITS_AS_SET, skip_with_seats
+from eth_consensus_specs.test.helpers.seats import get_unseated_index
 from eth_consensus_specs.test.helpers.state import (
     next_epoch_with_full_participation,
 )
@@ -158,10 +158,11 @@ def test_all_consolidation_cases_together(spec, state):
 @with_electra_and_later
 @spec_state_test
 def test_pending_consolidation_future_epoch(spec, state):
-    skip_with_seats(spec, EXITS_AS_SET)
     current_epoch = spec.get_current_epoch(state)
-    source_index = spec.get_active_validator_indices(state, current_epoch)[0]
-    target_index = spec.get_active_validator_indices(state, current_epoch)[1]
+    active_indices = spec.get_active_validator_indices(state, current_epoch)
+    # A seat holder's exit waits for rotation, so the source holds no seat
+    source_index = get_unseated_index(spec, state, active_indices)
+    target_index = next(index for index in active_indices if index != source_index)
     # initiate source exit
     spec.initiate_validator_exit(state, source_index)
     # set withdrawable_epoch to exit_epoch + 1
@@ -202,10 +203,11 @@ def test_pending_consolidation_future_epoch(spec, state):
 @with_electra_and_later
 @spec_state_test
 def test_pending_consolidation_compounding_creds(spec, state):
-    skip_with_seats(spec, EXITS_AS_SET)
     current_epoch = spec.get_current_epoch(state)
-    source_index = spec.get_active_validator_indices(state, current_epoch)[0]
-    target_index = spec.get_active_validator_indices(state, current_epoch)[1]
+    active_indices = spec.get_active_validator_indices(state, current_epoch)
+    # A seat holder's exit waits for rotation, so the source holds no seat
+    source_index = get_unseated_index(spec, state, active_indices)
+    target_index = next(index for index in active_indices if index != source_index)
     # initiate source exit
     spec.initiate_validator_exit(state, source_index)
     # set withdrawable_epoch to exit_epoch + 1
@@ -255,10 +257,11 @@ def test_pending_consolidation_compounding_creds(spec, state):
 @with_electra_and_later
 @spec_state_test
 def test_pending_consolidation_with_pending_deposit(spec, state):
-    skip_with_seats(spec, EXITS_AS_SET)
     current_epoch = spec.get_current_epoch(state)
-    source_index = spec.get_active_validator_indices(state, current_epoch)[0]
-    target_index = spec.get_active_validator_indices(state, current_epoch)[1]
+    active_indices = spec.get_active_validator_indices(state, current_epoch)
+    # A seat holder's exit waits for rotation, so the source holds no seat
+    source_index = get_unseated_index(spec, state, active_indices)
+    target_index = next(index for index in active_indices if index != source_index)
     # initiate source exit
     spec.initiate_validator_exit(state, source_index)
     # set withdrawable_epoch to exit_epoch + 1
