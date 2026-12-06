@@ -2751,10 +2751,10 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
 
 *[Modified in PQ:EIP8530]*
 
-*Note*: A deposit for a parked validator is applied as for an active one, rather
-than postponed until it is withdrawable, so that deposits to parked validators
-cannot hold up the queue for months. Its effective balance does not change while
-it is parked.
+*Note*: A deposit for a validator the fork exited is applied as for an active
+one, rather than postponed until it is withdrawable, so that deposits to these
+validators cannot hold up the queue for months. A parked validator's effective
+balance does not change while it is parked.
 
 *Note*: A legacy deposit consumes churn like any other deposit. This holds even
 when it creates a validator, which is exited at once and never becomes active,
@@ -2792,7 +2792,7 @@ def process_pending_deposits(state: BeaconState) -> None:
             validator = state.validators[ValidatorIndex(validator_pubkeys.index(pubkey))]
             # [Modified in PQ]
             is_validator_exited = validator.exit_epoch < FAR_FUTURE_EPOCH and not (
-                is_parked_validator(validator, get_current_epoch(state))
+                is_exited_by_fork(validator, get_current_epoch(state))
             )
             is_validator_withdrawn = validator.withdrawable_epoch < next_epoch
 
@@ -3418,8 +3418,9 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
     # consumes no churn
     if is_parked_validator(validator, get_current_epoch(state)):
         if is_full_exit_request:
+            # Earlier than the end of the window, so it is no longer parked
             validator.withdrawable_epoch = min(
-                validator.withdrawable_epoch,
+                Epoch(validator.withdrawable_epoch - 1),
                 Epoch(get_current_epoch(state) + MIN_VALIDATOR_WITHDRAWABILITY_DELAY),
             )
         return

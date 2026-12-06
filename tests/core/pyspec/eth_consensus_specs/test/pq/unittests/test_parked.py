@@ -1,4 +1,11 @@
-from eth_consensus_specs.test.context import spec_state_test, with_phases, with_presets
+from eth_consensus_specs.test.context import (
+    get_copy_of_spec,
+    spec_configured_state_test,
+    spec_state_test,
+    spec_with_config_overrides,
+    with_phases,
+    with_presets,
+)
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
 from eth_consensus_specs.test.helpers.keys import pubkeys
 from eth_consensus_specs.test.helpers.seats import (
@@ -431,4 +438,207 @@ def test_legacy_full_exit_of_unparked_exited_validator_ignored(spec, state):
     spec.process_withdrawal_request(state, request)
 
     assert state == pre
+    yield "post", state
+
+
+def next_epoch_with_full_participation(spec, state):
+    epoch = spec.get_current_epoch(state)
+    set_participation(spec, state, epoch, spec.get_signer_indices(state, epoch))
+    next_epoch(spec, state)
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_parked_marker_boundaries(spec, state):
+    """
+    The marker of a validator the fork exited, checked on a fork after
+    genesis: exited exactly at the fork, active at it, and withdrawable exactly
+    the delay later, and parked only from the fork to that epoch.
+    """
+    fork_epoch = 5
+    fork_spec, _ = spec_with_config_overrides(
+        get_copy_of_spec(spec), {"PQ_FORK_EPOCH": fork_epoch}
+    )
+    delay = int(fork_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY)
+    credentials = fork_spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+
+    def validator(activation, exit_epoch, withdrawable):
+        return fork_spec.Validator(
+            withdrawal_credentials=credentials,
+            effective_balance=fork_spec.MIN_ACTIVATION_BALANCE,
+            activation_eligibility_epoch=0,
+            activation_epoch=activation,
+            exit_epoch=exit_epoch,
+            withdrawable_epoch=withdrawable,
+        )
+
+    parked = validator(3, fork_epoch, fork_epoch + delay)
+    # Still active, not parked, before the fork
+    assert fork_spec.is_active_validator(parked, fork_epoch - 1)
+    assert not fork_spec.is_parked_validator(parked, fork_epoch - 1)
+    for epoch in (fork_epoch, fork_epoch + delay - 1):
+        assert fork_spec.is_parked_validator(parked, epoch)
+        assert not fork_spec.is_active_validator(parked, epoch)
+    assert not fork_spec.is_parked_validator(parked, fork_epoch + delay)
+
+    # Activated at the fork epoch, so active at it
+    assert fork_spec.is_parked_validator(
+        validator(fork_epoch, fork_epoch, fork_epoch + delay), fork_epoch
+    )
+    # Due to be activated after it
+    assert not fork_spec.is_parked_validator(
+        validator(fork_epoch + 1, fork_epoch, fork_epoch + delay), fork_epoch + 1
+    )
+    # Exited before the fork with the same gap to its withdrawable epoch
+    assert not fork_spec.is_parked_validator(
+        validator(1, fork_epoch - 1, fork_epoch - 1 + delay), fork_epoch
+    )
+    # A gap other than the delay
+    assert not fork_spec.is_parked_validator(
+        validator(1, fork_epoch, fork_epoch + delay + 1), fork_epoch
+    )
+    yield "post", state
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_configured_state_test(
+    {"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY": 8}, activate_at_genesis=True
+)
+def test_parked_paid_for_last_parked_epoch(spec, state):
+    # Parked in the previous epoch but withdrawable in the current one, so paid
+    (index,) = park_unseated(spec, state)
+    withdrawable_epoch = state.validators[index].withdrawable_epoch
+    while spec.get_current_epoch(state) < withdrawable_epoch:
+        next_epoch_with_full_participation(spec, state)
+    assert not spec.is_in_inactivity_leak(state)
+    previous_epoch = spec.get_previous_epoch(state)
+    assert spec.is_parked_validator(state.validators[index], previous_epoch)
+    assert not spec.is_parked_validator(state.validators[index], spec.get_current_epoch(state))
+    participants = spec.get_signer_indices(state, previous_epoch)
+
+    deltas, _, _ = process_rewards(spec, state, participants)
+
+    assert deltas[index] > 0
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_configured_state_test(
+    {"UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY": 8}, activate_at_genesis=True
+)
+def test_deposit_to_parked_applied_in_last_parked_epoch(spec, state):
+    (index,) = park_unseated(spec, state)
+    state.slot = spec.compute_start_slot_at_epoch(state.validators[index].withdrawable_epoch - 1)
+    state.pending_deposits.append(
+        spec.PendingDeposit(
+            pubkey=spec.XMSS_DEPOSIT_PREFIX + state.validators[index].pubkey,
+            withdrawal_credentials=state.validators[index].withdrawal_credentials,
+            amount=spec.Gwei(10**9),
+            signature=spec.Bytes96(),
+            slot=spec.GENESIS_SLOT,
+        )
+    )
+    balance = state.balances[index]
+
+    spec.process_pending_deposits(state)
+
+    assert len(state.pending_deposits) == 0
+    assert state.balances[index] == balance + spec.Gwei(10**9)
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_deposit_to_fork_exited_bls_validator_not_postponed(spec, state):
+    # A validator the fork exited but did not park, here with 0x00 credentials,
+    # would otherwise hold up the queue for the whole window
+    (index,) = park_unseated(spec, state)
+    state.validators[index].withdrawal_credentials = spec.BLS_WITHDRAWAL_PREFIX + b"\x00" * 31
+    assert not spec.is_parked_validator(state.validators[index], spec.get_current_epoch(state))
+    state.pending_deposits.append(
+        spec.PendingDeposit(
+            pubkey=spec.XMSS_DEPOSIT_PREFIX + state.validators[index].pubkey,
+            withdrawal_credentials=state.validators[index].withdrawal_credentials,
+            amount=spec.Gwei(10**9),
+            signature=spec.Bytes96(),
+            slot=spec.GENESIS_SLOT,
+        )
+    )
+
+    spec.process_pending_deposits(state)
+
+    assert len(state.pending_deposits) == 0
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_parked_full_exit_near_end_of_window(spec, state):
+    # Within MIN_VALIDATOR_WITHDRAWABILITY_DELAY of the end of the window the
+    # exit still unparks the validator, so it is no longer paid or able to rejoin
+    (index,) = park_unseated(spec, state)
+    withdrawable_epoch = state.validators[index].withdrawable_epoch
+    state.slot = spec.compute_start_slot_at_epoch(withdrawable_epoch - 10)
+    request = spec.WithdrawalRequest(
+        source_address=ADDRESS,
+        validator_pubkey=pubkeys[index],
+        amount=spec.FULL_EXIT_REQUEST_AMOUNT,
+    )
+
+    spec.process_withdrawal_request(state, request)
+
+    validator = state.validators[index]
+    assert validator.withdrawable_epoch == withdrawable_epoch - 1
+    assert not spec.is_parked_validator(validator, spec.get_current_epoch(state))
+    pre = state.copy()
+    spec.process_validator_pq_registration_request(state, prepare_request(spec, pubkeys[index]))
+    assert state == pre
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_legacy_full_exit_of_active_validator_with_derived_key_ignored(spec, state):
+    # An active validator whose key happens to be the one derived from a BLS
+    # public key is not reached by a legacy request naming that BLS key
+    state.slot += spec.Uint64(spec.config.SHARD_COMMITTEE_PERIOD) * spec.SLOTS_PER_EPOCH
+    index = 3
+    validator = state.validators[index]
+    validator.pubkey = spec.compute_legacy_xmss_pubkey(pubkeys[index])
+    validator.withdrawal_credentials = spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+    pre = state.copy()
+    request = spec.WithdrawalRequest(
+        source_address=ADDRESS,
+        validator_pubkey=pubkeys[index],
+        amount=spec.FULL_EXIT_REQUEST_AMOUNT,
+    )
+
+    spec.process_withdrawal_request(state, request)
+
+    assert state == pre
+    yield "post", state
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_configured_state_test({"SEAT_QUORUM_DYNASTIES": 2}, activate_at_genesis=True)
+def test_parked_paid_half_with_dual_quorum(spec, state):
+    parked = park_unseated(spec, state, 2)
+    next_epoch(spec, state)
+    previous_epoch = spec.get_previous_epoch(state)
+    unseated_active = [
+        index
+        for index in get_unseated_indices(spec, state, previous_epoch)
+        if state.validators[index].effective_balance
+        == state.validators[parked[0]].effective_balance
+    ]
+    participants = seated_participants_for_share(spec, state, previous_epoch, 3, 4)
+
+    deltas, _, _ = process_rewards(spec, state, participants)
+
+    # Half of each of the three flag credits, rounded down
+    for index in parked:
+        assert 0 <= deltas[unseated_active[0]] - 2 * deltas[index] <= 3
+        assert deltas[index] > 0
     yield "post", state
