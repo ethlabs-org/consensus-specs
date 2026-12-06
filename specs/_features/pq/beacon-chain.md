@@ -1659,8 +1659,8 @@ def is_valid_indexed_attestation(
 
 *Note*: The fork parks a validator by exiting it without setting a withdrawable
 epoch. `initiate_validator_exit`, `slash_validator`, the fork's exit of other
-unregistered validators and the exit of a validator created by a deposit all set
-one, so no other validator is in this state.
+unregistered validators and the exit of a validator created by a legacy deposit
+all set one, so no other validator is in this state.
 
 ```python
 def is_parked_validator(validator: Validator, epoch: Epoch) -> bool:
