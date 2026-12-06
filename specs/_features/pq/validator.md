@@ -428,7 +428,11 @@ aggregate misses attesters it saw, it can build the network aggregate itself
 from the `SingleAttestation`s it received with equal data: an `Attestation` for
 the committee with their aggregation bits, and its proof with
 `get_aggregate_stark(state, aggregate, signatures)`, where `signatures` are
-theirs in committee order, exactly as an aggregator does.
+theirs in committee order, exactly as an aggregator does. It can also take
+signatures out of the aggregates it received, the `XMSS_SIGNATURE_SIZE`-byte
+slices of their proofs in the order of their aggregation bits, and combine them
+with the single attestations. A block's merged proof holds at most
+`MAX_STARK_PROOF_SIZE // XMSS_SIGNATURE_SIZE` signatures.
 
 ##### Voluntary exits
 
