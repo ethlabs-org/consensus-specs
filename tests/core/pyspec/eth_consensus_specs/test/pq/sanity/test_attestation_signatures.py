@@ -23,6 +23,9 @@ from eth_consensus_specs.test.helpers.state import (
 )
 
 SIGNATURE_CAP = 4
+# Enough seats that every validator of the minimal test state holds one, so
+# that each slot has two committees
+ENOUGH_SEATS_FOR_TWO_COMMITTEES = {"SEAT_COUNT": 4096}
 
 
 def get_single_attestations(spec, state, data, attesters_by_committee):
@@ -76,7 +79,7 @@ def get_attestations_with_signatures(spec, state, slot, count):
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason="needs two committees per slot")
-@spec_state_test
+@spec_configured_state_test(ENOUGH_SEATS_FOR_TWO_COMMITTEES)
 @always_bls
 def test_attestation_signatures_in_aggregation_bit_order(spec, state):
     """
@@ -150,7 +153,7 @@ def test_attestation_signatures_in_aggregation_bit_order(spec, state):
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason="needs two committees per slot")
-@spec_state_test
+@spec_configured_state_test(ENOUGH_SEATS_FOR_TWO_COMMITTEES)
 @always_bls
 def test_attestation_signatures_for_second_committee_only(spec, state):
     """
