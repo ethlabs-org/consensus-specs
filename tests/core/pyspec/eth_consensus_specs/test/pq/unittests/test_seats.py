@@ -159,13 +159,16 @@ def test_single_quorum_counts_dynasty_in_effect(spec, state):
 @spec_configured_state_test({"SEAT_INACTIVITY_SCORE_CAP": 0})
 def test_quorum_before_dynasty_start_counts_dynasty_before(spec, state):
     """
-    Before a new dynasty starts, votes that hold two thirds of its seats but
-    not of the dynasty in effect are no quorum.
+    In the epoch before a new dynasty starts, votes that hold two thirds of its
+    seats but not of the dynasty in effect are no quorum, also when that epoch
+    is measured from the dynasty's start epoch.
     """
     next_epoch(spec, state)
     assert state.dynasty == 1
-    epoch = spec.get_current_epoch(state)
-    assert epoch < state.dynasty_start_epoch
+    while spec.get_current_epoch(state) < state.dynasty_start_epoch:
+        next_epoch(spec, state)
+    epoch = spec.get_previous_epoch(state)
+    assert epoch + 1 == state.dynasty_start_epoch
     old_seats = get_dynasty_seats(spec, state, 0)
     new_seats = get_dynasty_seats(spec, state, 1)
     ordered = sorted(
@@ -315,6 +318,8 @@ def test_two_seat_lists_cover_two_epochs_back(spec, state):
     next_epoch(spec, state)
     assert state.dynasty == 2
     second_start = state.dynasty_start_epoch
+    assert second_start - spec.get_current_epoch(state) == spec.MAX_SEED_LOOKAHEAD
+    assert second_start - first_start == 2 + spec.MAX_SEED_LOOKAHEAD
     first_seats = get_dynasty_seats(spec, state, 1)
     second_seats = get_dynasty_seats(spec, state, 2)
     assert first_seats != second_seats

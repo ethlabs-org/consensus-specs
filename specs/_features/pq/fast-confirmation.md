@@ -36,8 +36,8 @@ span's committees hold the new dynasty's holders, of which entrants weigh
 nothing in the balance source and leavers are absent. The weight of a span is
 therefore the sum over its members, never the balance source's total seat
 weight, so that it matches the support those committees can give. The two differ
-by at most `SEAT_COUNT // SEAT_ROTATION_QUOTIENT` seats, as activations and
-exits make them differ today.
+by at most `max(1, SEAT_COUNT // SEAT_ROTATION_QUOTIENT)` seats, as activations
+and exits make them differ today.
 
 *Note*: Committees come from the head state, which can be asked about slots up
 to two epochs before its own, for empty slots during reconfirmation. A state
