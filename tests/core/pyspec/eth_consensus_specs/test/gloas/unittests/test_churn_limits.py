@@ -9,6 +9,7 @@ from eth_consensus_specs.test.context import (
     with_presets,
 )
 from eth_consensus_specs.test.helpers.constants import MINIMAL
+from eth_consensus_specs.test.helpers.seats import skip_with_seats, WSP_IN_SEATS
 
 
 @with_gloas_and_later
@@ -68,6 +69,7 @@ def test_exit_churn_approximately_double_consolidation(spec, state):
 @spec_state_test
 def test_compute_weak_subjectivity_period_weighted_delta(spec, state):
     """WSP uses the EIP-8061 weighted formula: delta = 2*E//3 + A//3 + C."""
+    skip_with_seats(spec, WSP_IN_SEATS)
     t = spec.get_total_active_balance(state)
     exit_churn = spec.get_exit_churn_limit(state)
     activation_churn = spec.get_activation_churn_limit(state)
@@ -94,6 +96,7 @@ def test_compute_weak_subjectivity_period_weighted_delta(spec, state):
 @single_phase
 def test_compute_weak_subjectivity_period_scaled(spec, state):
     """WSP with scaled validators — exit churn exceeds activation cap, affecting delta."""
+    skip_with_seats(spec, WSP_IN_SEATS)
     exit_churn = spec.get_exit_churn_limit(state)
     activation_churn = spec.get_activation_churn_limit(state)
     assert exit_churn > activation_churn

@@ -19,6 +19,7 @@ from eth_consensus_specs.test.helpers.state import (
     state_transition_and_sign_block,
 )
 from eth_consensus_specs.test.helpers.withdrawals import (
+    get_withdrawability_delay,
     prepare_withdrawal_request,
     set_eth1_withdrawal_credential_with_balance,
     set_parent_block_full,
@@ -703,10 +704,7 @@ def test_epoch_boundary_full_parent_all_requests_gap_5_epochs(spec, state):
         post_withdrawable_epoch = get_validators(spec, state)[exit_index].withdrawable_epoch
         assert post_exit_epoch < spec.FAR_FUTURE_EPOCH
         assert post_exit_epoch >= current_epoch
-        assert (
-            post_withdrawable_epoch
-            == post_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-        )
+        assert post_withdrawable_epoch == post_exit_epoch + get_withdrawability_delay(spec)
         assert get_balances(spec, state)[exit_index] > 0
         exit_epochs.append(post_exit_epoch)
 

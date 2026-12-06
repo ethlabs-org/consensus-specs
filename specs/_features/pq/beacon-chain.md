@@ -251,8 +251,8 @@ seats, each held by a validator drawn by effective balance, so a validator can
 hold several seats. Only seat holders are in beacon committees, and each
 attestation counts once per seat its validator holds, in both justification and
 fork choice. Every active validator is still paid, proposes blocks and serves on
-the payload timeliness committee. A validator that holds no seat earns the
-average reward of a seat.
+the payload timeliness committee. Every unslashed validator is paid as one that
+attested, and a seat holder that misses its duty pays for it per seat.
 
 The seats rotate slowly in dynasties. When a checkpoint from the current dynasty
 or later is finalized, the next dynasty replaces
@@ -639,6 +639,19 @@ configuration hashes solely for rotation.
 | Name                                           | Value                     |
 | ---------------------------------------------- | ------------------------- |
 | `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**14)` (= 16,384) |
+
+*[New in PQ]*
+
+| Name                                     | Value                    |
+| ---------------------------------------- | ------------------------ |
+| `MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ` | `Epoch(2**11)` (= 2,048) |
+
+*Note*: Safety is counted in seats, while exits, consolidations and partial
+withdrawals are paced in stake, so the cheapest seat holders can leave far
+faster than a third of the stake can. A validator stays slashable until it is
+withdrawable, and so does a balance until its partial withdrawal, so
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ`, about 9.1 days, bounds the weak
+subjectivity period from below whatever leaves.
 
 ### Seats
 
@@ -1807,7 +1820,8 @@ def queue_excess_active_balance(state: BeaconState, index: ValidatorIndex) -> No
 *[Modified in PQ:EIP8530]*
 
 *Note*: PQ removes the PQ registrations from the state, so an exit no longer
-removes one.
+removes one. A validator becomes withdrawable
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ` epochs after its exit.
 
 ```python
 def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
@@ -1821,7 +1835,8 @@ def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
     exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
 
     validator.exit_epoch = exit_queue_epoch
-    validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    # [Modified in PQ]
+    validator.withdrawable_epoch = validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ
 ```
 
 #### Modified `initiate_validator_consolidation`
@@ -1829,7 +1844,9 @@ def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
 *[Modified in PQ:EIP8530]*
 
 *Note*: PQ removes the PQ registrations from the state, so a consolidation no
-longer removes one.
+longer removes one. The source becomes withdrawable
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ` epochs after its exit, as after any
+exit, since its balance may move to a validator with fewer seats.
 
 ```python
 def initiate_validator_consolidation(
@@ -1845,8 +1862,9 @@ def initiate_validator_consolidation(
     source_validator.exit_epoch = compute_consolidation_epoch_and_update_churn(
         state, source_validator.effective_balance
     )
+    # [Modified in PQ]
     source_validator.withdrawable_epoch = (
-        source_validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        source_validator.exit_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ
     )
     state.pending_consolidations.append(
         PendingConsolidation(source_index=source_index, target_index=target_index)
@@ -2061,12 +2079,22 @@ def process_inactivity_updates(state: BeaconState) -> None:
 *[Modified in PQ]*
 
 *Note*: Participation is measured as a share of the seat weight of the previous
-epoch's dynasty. A seat holder is rewarded and penalized on its own flags, as
-before. A validator without a seat, which could not attest, earns the average
-net reward of a seat, `p * reward - (1 - p) * penalty` where `p` is the share of
-seat weight that has the flag, and is not penalized when that is negative.
-Issuance therefore stays on the curve of the whole active balance, and a seat
-holder that misses its duty earns less than a validator without a seat.
+epoch's dynasty. Every unslashed validator, with or without a seat, earns the
+reward of a validator that has the flag, on its own balance. A seat holder that
+misses the flag gives that reward back and pays the penalty, at a fixed amount
+per unit of seat weight: each unit stands for an equal share of all active
+validators' base rewards, as in the proposer reward of `process_attestation`.
+
+*Note*: Seats are drawn by effective balance, so a validator's expected seat
+weight is proportional to its balance. In expectation over seat draws, a
+validator that misses a share of its votes therefore earns what it would today
+with the same misses, and issuance at a participation share `p` of seat weight
+is today's at participation `p`. A validator without a seat bears others'
+absence only through `p`, as an attesting validator does today. Charged on its
+own balance instead, a miss would cost only while the validator holds a seat,
+about 1% of the time for 32 ETH on mainnet, so a validator that never votes
+would keep nearly all of its income. A holder whose seat weight the inactivity
+discount has removed is paid as one without a seat.
 
 ```python
 def get_flag_index_deltas(
@@ -2083,7 +2111,9 @@ def get_flag_index_deltas(
     )
     weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
     # [New in PQ]
-    signer_indices = get_signer_indices(state, previous_epoch)
+    active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
+    total_base_reward = get_base_reward_per_increment(state) * active_increments
+    seat_weights = get_seat_weights(state, previous_epoch)
     total_seat_weight = get_total_seat_weight(state, previous_epoch)
     participating_seat_weight = get_participating_seat_weight(state, flag_index, previous_epoch)
     for index in get_eligible_validator_indices(state):
@@ -2102,19 +2132,33 @@ def get_flag_index_deltas(
         if flag_index != TIMELY_HEAD_FLAG_INDEX:
             penalty = base_reward * weight // WEIGHT_DENOMINATOR
         # [Modified in PQ]
-        if index in signer_indices or state.validators[index].slashed:
-            if index in unslashed_participating_indices:
-                rewards[index] += reward
-            else:
-                penalties[index] += penalty
-        else:
-            # [New in PQ]
-            average_reward = reward * participating_seat_weight // total_seat_weight
-            average_penalty = (
-                penalty * (total_seat_weight - participating_seat_weight) // total_seat_weight
+        if state.validators[index].slashed:
+            penalties[index] += penalty
+            continue
+        rewards[index] += reward
+        # [New in PQ]
+        # A seat holder that missed the flag gives back the reward and pays the
+        # penalty, per unit of seat weight
+        if seat_weights[index] > 0 and index not in unslashed_participating_indices:
+            # `total_base_reward * seat_weights[index] // total_seat_weight`, split
+            # so that no product reaches 2**64
+            seat_base_reward = (
+                total_base_reward // total_seat_weight * seat_weights[index]
+                + total_base_reward % total_seat_weight * seat_weights[index] // total_seat_weight
             )
-            if average_reward > average_penalty:
-                rewards[index] += average_reward - average_penalty
+            seat_reward = Gwei(0)
+            if not is_in_inactivity_leak(state):
+                seat_reward = (
+                    seat_base_reward
+                    * weight
+                    // WEIGHT_DENOMINATOR
+                    * participating_seat_weight
+                    // total_seat_weight
+                )
+            seat_penalty = Gwei(0)
+            if flag_index != TIMELY_HEAD_FLAG_INDEX:
+                seat_penalty = seat_base_reward * weight // WEIGHT_DENOMINATOR
+            penalties[index] += seat_reward + seat_penalty
     return rewards, penalties
 ```
 
@@ -2308,7 +2352,8 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 *Note*: Deposits carry no signature, so a deposit for a new validator is not
 verified. The validator of a legacy deposit is exited at once without consuming
 exit churn, since it was never active, and becomes withdrawable after
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs, as after any exit.
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs rather than
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ`, since it never held a seat.
 
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
@@ -3058,7 +3103,8 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
             state.balances[index] - MIN_ACTIVATION_BALANCE - pending_balance_to_withdraw, amount
         )
         exit_queue_epoch = compute_exit_epoch_and_update_churn(state, to_withdraw)
-        withdrawable_epoch = exit_queue_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        # [Modified in PQ]
+        withdrawable_epoch = exit_queue_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ
         state.pending_partial_withdrawals.append(
             PendingPartialWithdrawal(
                 validator_index=index,

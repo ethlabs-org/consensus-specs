@@ -16,6 +16,7 @@ from eth_consensus_specs.test.helpers.voluntary_exits import (
     run_voluntary_exit_processing,
     sign_voluntary_exit,
 )
+from eth_consensus_specs.test.helpers.withdrawals import get_withdrawability_delay
 
 
 def run_exit_at_churn_boundary(spec, state):
@@ -35,9 +36,7 @@ def run_exit_at_churn_boundary(spec, state):
     earliest_exit_epoch = spec.compute_activation_exit_epoch(current_epoch)
     additional_epochs = spec.Epoch((to_exit - 1) // exit_churn)
     expected_exit_epoch = earliest_exit_epoch + additional_epochs
-    expected_withdrawable_epoch = (
-        expected_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-    )
+    expected_withdrawable_epoch = expected_exit_epoch + get_withdrawability_delay(spec)
 
     privkey = pubkey_to_privkey[state.validators[validator_index].pubkey]
     signed_voluntary_exit = sign_voluntary_exit(

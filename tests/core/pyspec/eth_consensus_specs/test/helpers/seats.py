@@ -19,6 +19,10 @@ EXITS_AS_SET = (
     "expects a validator's exit to take effect at the epoch set, "
     "but a seat holder's exit waits until rotation replaces its seats"
 )
+WSP_IN_SEATS = (
+    "expects the weak subjectivity period from churn in stake, "
+    "but with seats it is the withdrawability delay"
+)
 COMMITTEES_OF_ALL = (
     "expects every active validator in a committee or several committees per slot, "
     "but committees hold only seat holders"

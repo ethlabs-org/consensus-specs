@@ -1,6 +1,7 @@
 from eth_consensus_specs.test.context import spec_state_test, with_phases
 from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.helpers.keys import xmss_pubkeys
+from eth_consensus_specs.test.helpers.withdrawals import get_withdrawability_delay
 
 
 def advance_past_shard_committee_period(spec, state):
@@ -49,9 +50,7 @@ def test_voluntary_exit_request(spec, state):
 
     validator = state.validators[validator_index]
     assert validator.exit_epoch == spec.compute_activation_exit_epoch(spec.get_current_epoch(state))
-    assert validator.withdrawable_epoch == (
-        validator.exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-    )
+    assert validator.withdrawable_epoch == (validator.exit_epoch + get_withdrawability_delay(spec))
 
 
 @with_phases([PQ])
