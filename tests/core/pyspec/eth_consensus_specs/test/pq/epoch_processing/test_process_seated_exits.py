@@ -3,7 +3,10 @@ from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
 from eth_consensus_specs.test.helpers.seats import get_seats_per_step, make_dynasty_ready
 from eth_consensus_specs.test.helpers.state import next_epoch
-from eth_consensus_specs.test.helpers.withdrawals import set_eth1_withdrawal_credential_with_balance
+from eth_consensus_specs.test.helpers.withdrawals import (
+    get_withdrawability_delay,
+    set_eth1_withdrawal_credential_with_balance,
+)
 
 SLOW_MAINNET = "seat draws are slow with the mainnet seat count"
 
@@ -46,7 +49,7 @@ def assert_held(spec, state, index, gap=None):
     assert spec.is_active_validator(validator, current_epoch)
     assert validator.exit_epoch == spec.compute_activation_exit_epoch(current_epoch)
     if gap is None:
-        gap = spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        gap = get_withdrawability_delay(spec)
     assert validator.withdrawable_epoch == validator.exit_epoch + gap
 
 
@@ -173,16 +176,15 @@ def test_queued_exit_kept_and_churn_untouched(spec, state):
 def test_postponed_exit_keeps_withdrawability_gap(spec, state):
     """
     Postponing moves the withdrawable epoch by as much as the exit epoch, so
-    whatever delay was set at initiation is kept, here one longer than
-    ``MIN_VALIDATOR_WITHDRAWABILITY_DELAY``.
+    whatever delay was set at initiation is kept, here one longer than the
+    delay ``initiate_validator_exit`` sets.
     """
     prepare(spec, state)
     seated, _ = pick_seated_and_unseated(spec, state)
     spec.initiate_validator_exit(state, seated)
-    gap = 2048
+    gap = get_withdrawability_delay(spec) + 1
     validator = state.validators[seated]
     validator.withdrawable_epoch = validator.exit_epoch + gap
-    assert gap != spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
 
     yield "pre", state
     for _ in range(5):
