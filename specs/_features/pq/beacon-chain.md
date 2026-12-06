@@ -1370,7 +1370,9 @@ effective balance, so this keeps the committee in proportion to stake, as in
 Gloas, where it is drawn by balance from committees that hold every active
 validator. Drawing by balance again from the seat holders would count balance
 twice. A seat needs no rejection sampling, so the draw stays cheap however many
-small validators are active.
+small validators are active. If no seat in effect has an active holder, as after
+a fork at which nobody registered or once every holder has exited, the committee
+is drawn by balance from all active validators.
 
 ```python
 def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
@@ -1385,6 +1387,18 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
         for index in get_seat_lists(state, epoch)[-1]
         if is_active_validator(state.validators[index], epoch)
     ]
+    if len(seats) == 0:
+        # No seat in effect has an active holder, so draw by balance from all
+        # active validators instead
+        return PayloadTimelinessCommittee(
+            data=compute_balance_weighted_selection(
+                state,
+                get_active_validator_indices(state, epoch),
+                seed,
+                size=PTC_SIZE,
+                shuffle_indices=True,
+            )
+        )
     count = Uint64(len(seats))
     return PayloadTimelinessCommittee(
         data=[

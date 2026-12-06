@@ -5,6 +5,7 @@ from eth_consensus_specs.test.context import (
     with_presets,
 )
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
+from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
 from eth_consensus_specs.test.helpers.fork_choice import get_genesis_forkchoice_store
 from eth_consensus_specs.test.helpers.seats import (
     advance_past_dynasty_start,
@@ -228,6 +229,33 @@ def test_ptc_drawn_from_seats(spec, state):
     # Different slots draw different seats
     assert len(members) > spec.PTC_SIZE
     yield from ()
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_ptc_without_active_seat_holders(spec, state):
+    """
+    When every holder of the seats in effect has exited, the payload
+    timeliness committee is drawn from the remaining active validators, and
+    the PTC window is computed without failing.
+    """
+    epoch = spec.get_current_epoch(state)
+    holders = set(spec.get_seat_lists(state, epoch + 1)[-1])
+    for index in holders:
+        state.validators[index].exit_epoch = epoch + 1
+        state.validators[index].withdrawable_epoch = epoch + 2
+    remaining = set(spec.get_active_validator_indices(state, epoch + 1))
+    assert len(remaining) > 0
+    assert not remaining & holders
+
+    for slot in range(
+        spec.compute_start_slot_at_epoch(epoch + 1), spec.compute_start_slot_at_epoch(epoch + 2)
+    ):
+        ptc = list(spec.compute_ptc(state, spec.Slot(slot)))
+        assert len(ptc) == spec.PTC_SIZE
+        assert set(ptc) <= remaining
+    yield from run_epoch_processing_with(spec, state, "process_ptc_window")
 
 
 @with_phases([PQ])
