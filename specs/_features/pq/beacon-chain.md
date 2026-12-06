@@ -2068,22 +2068,23 @@ def get_flag_index_deltas(
             state, set(get_active_validator_indices(state, previous_epoch))
         )
         active_increments = previous_active_balance // EFFECTIVE_BALANCE_INCREMENT
-    # [New in PQ:TopN]
-    inactive_set_indices = get_inactive_set_indices(state, previous_epoch)
-    # [Modified in PQ:TopN]
-    for index in list(get_eligible_validator_indices(state)) + list(inactive_set_indices):
+    for index in get_eligible_validator_indices(state):
         base_reward = get_base_reward(state, index)
-        # [Modified in PQ:TopN]
-        if index in unslashed_participating_indices or index in inactive_set_indices:
+        if index in unslashed_participating_indices:
             if not is_in_inactivity_leak(state):
                 reward_numerator = base_reward * weight * unslashed_participating_increments
-                reward = Gwei(reward_numerator // (active_increments * WEIGHT_DENOMINATOR))
-                # [New in PQ:TopN]
-                if index in inactive_set_indices:
-                    reward -= reward // INACTIVE_SET_REWARD_QUOTIENT
-                rewards[index] += reward
+                rewards[index] += reward_numerator // (active_increments * WEIGHT_DENOMINATOR)
         elif flag_index != TIMELY_HEAD_FLAG_INDEX:
             penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
+    # [New in PQ:TopN]
+    # The inactive set is credited with the flag and paid the reward less its quotient
+    if not is_in_inactivity_leak(state):
+        for index in get_inactive_set_indices(state, previous_epoch):
+            reward_numerator = (
+                get_base_reward(state, index) * weight * unslashed_participating_increments
+            )
+            reward = Gwei(reward_numerator // (active_increments * WEIGHT_DENOMINATOR))
+            rewards[index] += reward - reward // INACTIVE_SET_REWARD_QUOTIENT
     return rewards, penalties
 ```
 
