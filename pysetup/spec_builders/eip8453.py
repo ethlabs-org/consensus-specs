@@ -44,6 +44,10 @@ def get_upgraded_state(state: pq.BeaconState | BeaconState) -> BeaconState:
             "AGGREGATION_CUTOFF_BPS",
             "AGGREGATOR_DELAY_BPS",
             "MAX_ATTESTATION_SIGNATURES_PER_BLOCK",
+            "SEAT_COUNT",
+            "SEAT_INACTIVITY_SCORE_CAP",
+            "SEAT_QUORUM_DYNASTIES",
+            "SEAT_ROTATION_QUOTIENT",
             "X_MAX_COMMITTEE_COUNT_PER_SLOT",
         }
 

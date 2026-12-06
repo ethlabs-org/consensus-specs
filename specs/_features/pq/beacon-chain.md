@@ -606,9 +606,10 @@ or 4,006 of 1,456 bytes.
 `SEAT_COUNT` of 10,000 that is at most 313 when every seat has its own holder,
 or 315 with `SEAT_QUORUM_DYNASTIES` of 2, whose committees also hold the dynasty
 before's departing holders. A cap of 640 is twice that, 1.54 MB of signatures of
-2,404 bytes. If seats are spread over fewer holders, as with 8,150 distinct
-holders of 10,000 seats drawn from the most consolidated validator set, a slot
-has about 255 attesters, and the cap absorbs more missed slots.
+2,404 bytes. If seats are spread over fewer holders, as with about 8,150
+distinct holders of 10,000 seats drawn from a fully consolidated set of about
+54,000 validators, a slot has about 255 attesters, and the cap absorbs more
+missed slots.
 
 ### Experimental committee rotation
 

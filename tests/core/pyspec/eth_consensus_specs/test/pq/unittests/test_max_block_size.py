@@ -24,11 +24,13 @@ def test_max_size_block_fits_payload(spec):
 def test_signature_cap_covers_two_slots_of_seat_holders(spec):
     """
     Test that the signature cap is at least twice the most attesters a slot
-    can have, when every seat that counts has its own holder.
+    can have, when every seat that counts has its own holder, with one or two
+    quorum dynasties.
     """
-    if not hasattr(spec.config, "SEAT_COUNT"):
-        return
     seats_per_step = max(1, spec.config.SEAT_COUNT // spec.config.SEAT_ROTATION_QUOTIENT)
-    holders = spec.config.SEAT_COUNT + (spec.config.SEAT_QUORUM_DYNASTIES - 1) * seats_per_step
-    max_per_slot = (holders + spec.SLOTS_PER_EPOCH - 1) // spec.SLOTS_PER_EPOCH
-    assert 2 * max_per_slot <= spec.config.MAX_ATTESTATION_SIGNATURES_PER_BLOCK
+    # With two quorum dynasties, committees also hold the dynasty before's
+    # departing holders
+    for quorum_dynasties in (1, 2):
+        holders = spec.config.SEAT_COUNT + (quorum_dynasties - 1) * seats_per_step
+        max_per_slot = (holders + spec.SLOTS_PER_EPOCH - 1) // spec.SLOTS_PER_EPOCH
+        assert 2 * max_per_slot <= spec.config.MAX_ATTESTATION_SIGNATURES_PER_BLOCK

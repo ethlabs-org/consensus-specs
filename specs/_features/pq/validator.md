@@ -422,12 +422,13 @@ def compute_on_chain_attestation(
 A block carries at most `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` signatures and
 `MAX_ATTESTATIONS_PQ` attestations. When the votes it could include exceed
 these, the proposer prefers the votes that earn it the most reward per
-signature. Each signature costs the same, so this is the votes of the previous
-slot first, which can still earn every flag, then votes whose source flag is
-still timely, within `integer_squareroot(SLOTS_PER_EPOCH)` slots, and then the
-rest, oldest first, since their target epoch leaves the includable range first.
-The proposer can split the attesters of one data over several attestations to
-fit the cap.
+signature. Each signature costs the same, and a vote earns in proportion to the
+seats its validator holds and to the flags it can still earn: every flag for the
+previous slot's votes, source and target within
+`integer_squareroot(SLOTS_PER_EPOCH)` slots, and target alone after that. Among
+votes that earn the same, the older ones go first, since their target epoch
+leaves the includable range first. The proposer can split the attesters of one
+data over several attestations to fit the cap.
 
 ##### Attestation signatures
 
