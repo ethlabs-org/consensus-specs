@@ -7,11 +7,6 @@ MAX_COMMITTEES_PER_SLOT_PQ: 4
 # [customized] 2**3 (= 8) validators
 PTC_SIZE_PQ: 8
 
-# Time parameters
-# ---------------------------------------------------------------
-# 2**1 (= 2) slots
-MIN_ATTESTATION_INCLUSION_DELAY_PQ: 2
-
 # XMSS
 # ---------------------------------------------------------------
 # 640 * 2404 (= 1,538,560), 640 signatures

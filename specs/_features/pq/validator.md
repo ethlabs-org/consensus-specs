@@ -696,18 +696,17 @@ constructs its aggregate from them.
 
 For example, with a `SLOT_DURATION_MS` of 12 seconds, attestations are due 3
 seconds into the slot. An aggregator has from then until its cutoff to receive
-attestations, and from its cutoff until it broadcasts to build its proof. A
-block includes attestations from at least `MIN_ATTESTATION_INCLUSION_DELAY_PQ`
-slots before it, so the earliest proposer that can include the aggregate has
-until the start of its slot, 24 seconds into the attestations' slot, to receive
-the aggregate and merge its proof:
+attestations, and from its cutoff until it broadcasts to build its proof. The
+next slot's proposer can include the aggregate, and has until the start of its
+slot, 12 seconds into the attestations' slot, to receive the aggregate and merge
+its proof:
 
 | Position | Cutoff at | Broadcasts at | Collects for | Proves for | Until proposal |
 | :------: | :-------: | :-----------: | :----------: | :--------: | :------------: |
-|    0     |   4.8s    |     7.2s      |     1.8s     |    2.4s    |     16.8s      |
-|    1     |   5.4s    |     7.8s      |     2.4s     |    2.4s    |     16.2s      |
-|    2     |   6.0s    |     8.4s      |     3.0s     |    2.4s    |     15.6s      |
-|    3     |   6.6s    |     9.0s      |     3.6s     |    2.4s    |     15.0s      |
+|    0     |   4.8s    |     7.2s      |     1.8s     |    2.4s    |      4.8s      |
+|    1     |   5.4s    |     7.8s      |     2.4s     |    2.4s    |      4.2s      |
+|    2     |   6.0s    |     8.4s      |     3.0s     |    2.4s    |      3.6s      |
+|    3     |   6.6s    |     9.0s      |     3.6s     |    2.4s    |      3.0s      |
 
 ##### Aggregate stark
 

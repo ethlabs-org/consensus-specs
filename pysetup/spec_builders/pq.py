@@ -45,7 +45,6 @@ from eth_consensus_specs.utils.ssz.bytes import Bytes16
             "MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE",
             "MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE",
             "MAX_VOLUNTARY_EXITS",
-            "MIN_ATTESTATION_INCLUSION_DELAY",
             "MIN_SYNC_COMMITTEE_PARTICIPANTS",
             "PTC_SIZE",
             "SYNC_COMMITTEE_SIZE",
