@@ -197,15 +197,18 @@ def test_rejoin_wrong_source_address_ignored(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_rejoin_eth1_credentials_ignored(spec, state):
+def test_rejoin_eth1_credentials(spec, state):
+    # A 0x01 validator rejoins and keeps its credentials
     index, bls_pubkey = prepare_rejoin(spec, state)
-    state.validators[index].withdrawal_credentials = (
-        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
-    )
+    credentials = spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+    state.validators[index].withdrawal_credentials = credentials
 
-    yield from run_registration_processing(
-        spec, state, prepare_request(spec, bls_pubkey), valid=False
-    )
+    yield from run_registration_processing(spec, state, prepare_request(spec, bls_pubkey))
+
+    validator = state.validators[index]
+    assert validator.withdrawal_credentials == credentials
+    assert validator.pubkey == xmss_pubkeys[FRESH_INDEX]
+    assert validator.exit_epoch == spec.FAR_FUTURE_EPOCH
 
 
 @with_phases([PQ])
