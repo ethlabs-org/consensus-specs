@@ -1402,8 +1402,7 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
     count = Uint64(len(seats))
     return PayloadTimelinessCommittee(
         data=[
-            seats[compute_shuffled_index(Uint64(i) % count, count, seed)]
-            for i in range(PTC_SIZE)
+            seats[compute_shuffled_index(Uint64(i) % count, count, seed)] for i in range(PTC_SIZE)
         ]
     )
 ```
