@@ -180,6 +180,8 @@ SEAT_COUNT: 64
 SEAT_ROTATION_QUOTIENT: 8
 # About 2**14.5; a seat weighs nothing at this inactivity score, 0 turns the discount off
 SEAT_INACTIVITY_SCORE_CAP: 23170
+# A parked validator earns the attestation reward less 1/10 of it
+PARKED_REWARD_QUOTIENT: 10
 
 # Fork choice
 # ---------------------------------------------------------------
