@@ -92,3 +92,27 @@ def test_partial_withdrawal_withdrawable_after_pq_delay(spec, state):
         state.earliest_exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ
     )
     yield from ()
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_block_requests_cover_weak_subjectivity_period(spec, state):
+    """
+    Nodes serve blocks for at least the weak subjectivity period, which is
+    the PQ withdrawability delay, and for no shorter a range than in Gloas.
+    """
+    epochs = spec.compute_min_epochs_for_block_requests()
+    assert epochs >= spec.compute_weak_subjectivity_period(state)
+    churn_term = (
+        3
+        * spec.config.CHURN_LIMIT_QUOTIENT_GLOAS
+        * spec.config.CONSOLIDATION_CHURN_LIMIT_QUOTIENT
+        // (
+            2 * spec.config.CONSOLIDATION_CHURN_LIMIT_QUOTIENT
+            + 3 * spec.config.CHURN_LIMIT_QUOTIENT_GLOAS
+        )
+        // 2
+    )
+    assert epochs == spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ + churn_term
+    assert epochs > spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY + churn_term
+    yield from ()
