@@ -18,6 +18,7 @@ from eth_consensus_specs.test.helpers.keys import (
     get_request_pubkey,
     pubkeys,
 )
+from eth_consensus_specs.test.helpers.pq.fork import skip_deposits_ignored
 from eth_consensus_specs.test.helpers.registry import get_builders, get_validators
 from eth_consensus_specs.test.helpers.withdrawals import set_parent_block_full
 
@@ -249,6 +250,7 @@ def test_process_parent_execution_payload__full_parent_with_execution_requests(s
     appended to ``pending_deposits``; withdrawal and consolidation requests with
     unknown pubkeys are no-ops.
     """
+    skip_deposits_ignored(spec)
     requests = spec.ExecutionRequests(
         deposits=spec.DepositRequests.of(
             spec.DepositRequest(
@@ -316,6 +318,7 @@ def test_process_parent_execution_payload__builder_credential_deposits_queued(sp
     Test that deposit requests are queued as pending deposits regardless of
     their withdrawal credentials. Deposit requests never create builders.
     """
+    skip_deposits_ignored(spec)
     new_validator_index = len(state.validators)
     new_validator_pubkey = pubkeys[new_validator_index]
     amount = spec.MIN_DEPOSIT_AMOUNT

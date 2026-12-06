@@ -13,6 +13,7 @@ from eth_consensus_specs.test.helpers.deposits import (
 )
 from eth_consensus_specs.test.helpers.forks import is_post_pq
 from eth_consensus_specs.test.helpers.keys import get_deposit_pubkey
+from eth_consensus_specs.test.helpers.pq.fork import skip_deposits_ignored
 from eth_consensus_specs.test.helpers.registry import get_balances, get_validators
 from eth_consensus_specs.test.helpers.signatures import get_placeholder_signature
 from eth_consensus_specs.test.helpers.state import (
@@ -404,6 +405,7 @@ def test_epoch_boundary_full_parent_gap_1_epoch(spec, state):
     Last-payload requests (consolidation + deposit), parent delivered, then
     1 epoch of missed slots. Next block processes the parent's requests.
     """
+    skip_deposits_ignored(spec)
     yield from _run_epoch_boundary_full_parent(spec, state, gap_epochs=1)
 
 
@@ -415,6 +417,7 @@ def test_epoch_boundary_full_parent_gap_2_epochs(spec, state):
     Last-payload requests (consolidation + deposit), parent delivered, then
     2 epochs of missed slots. Next block processes the parent's requests.
     """
+    skip_deposits_ignored(spec)
     yield from _run_epoch_boundary_full_parent(spec, state, gap_epochs=2)
 
 
@@ -426,6 +429,7 @@ def test_epoch_boundary_full_parent_gap_5_epochs(spec, state):
     Last-payload requests (consolidation + deposit), parent delivered, then
     5 epochs of missed slots. Next block processes the parent's requests.
     """
+    skip_deposits_ignored(spec)
     yield from _run_epoch_boundary_full_parent(spec, state, gap_epochs=5)
 
 
@@ -599,6 +603,7 @@ def test_epoch_boundary_full_parent_all_requests_gap_5_epochs(spec, state):
     be honored. The three exits must also make progress through the
     exit-churn state within a single request-processing loop.
     """
+    skip_deposits_ignored(spec)
     # Advance past SHARD_COMMITTEE_PERIOD so process_withdrawal_request
     # accepts the full-exit requests (each requires
     # current_epoch >= activation_epoch + SHARD_COMMITTEE_PERIOD).

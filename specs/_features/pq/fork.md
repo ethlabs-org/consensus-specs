@@ -71,15 +71,21 @@ builder, so that two would share the same XMSS public key.
 
 Pending deposits name their validator by BLS public key. The fork renames a
 pending deposit for an existing validator to 16 zero bytes followed by that
-validator's XMSS public key, so it still tops up that validator. A top-up for a
-validator that did not register is postponed until the validator is
-withdrawable, as for any exiting validator, and is then applied without
-consuming churn, so the validator sweep withdraws it.
+validator's XMSS public key, so it still tops up that validator. A pending
+deposit for a new validator is kept as is. It names a BLS public key, so it is a
+legacy deposit.
 
-A pending deposit for a new validator is kept as is. It names a BLS public key,
-so it is a legacy deposit. Its validator takes the XMSS public key and VRF root
-that a validator that did not register takes, and it is exited at once, so the
-validator sweep refunds its balance after the withdrawability delay.
+Validator deposits stop at the fork: deposit requests from execution payloads
+after it are ignored, so ETH sent to the deposit contract after the fork is not
+credited. The fork applies every pending deposit at once, without churn, through
+`apply_pending_deposit`, and empties the queue. A top-up is credited to its
+validator, and the sweep withdraws it with the rest of the balance if the
+validator is exited. A legacy deposit for a new validator creates a validator
+with the XMSS public key and VRF root that a validator that did not register
+takes, which is exited at once, so the validator sweep refunds its balance after
+the withdrawability delay. Only deposits in the last payload before the fork,
+which the first PQ block processes, still enter the queue, and they drain
+through `process_pending_deposits`.
 
 The PTC window is kept, so the votes it assigns to validators that did not
 register or are no longer active are missed. The proposer lookahead is computed
@@ -469,6 +475,11 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         aggregation_committee_window=AggregationCommitteeWindow(),
     )
 
+    # [New in PQ:TopN]
+    # Deposits stop at the fork, so every pending deposit is applied now
+    for deposit in post.pending_deposits:
+        apply_pending_deposit(post, deposit)
+    post.pending_deposits = PendingDeposits()
     # [New in PQ:EIP8530]
     post.aggregation_committee_window = initialize_aggregation_committee_window(post)
     # [New in PQ:TopN]

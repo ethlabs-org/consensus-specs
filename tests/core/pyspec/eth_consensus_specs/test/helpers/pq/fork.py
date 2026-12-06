@@ -1,11 +1,22 @@
+from eth_consensus_specs.test.context import dump_skipping_message
 from eth_consensus_specs.test.helpers.constants import (
     PQ,
 )
+from eth_consensus_specs.test.helpers.forks import is_post_pq
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_builder_pubkeys, xmss_pubkeys
 
 PQ_FORK_TEST_META_TAGS = {
     "fork": PQ,
 }
+
+
+def skip_deposits_ignored(spec):
+    """
+    Skip a test inherited from an earlier fork that expects deposit requests
+    after the PQ fork to be processed. They are ignored.
+    """
+    if is_post_pq(spec):
+        dump_skipping_message("pq: deposit requests after the fork are ignored")
 
 
 def get_registration_pq_data(xmss_pubkey, vrf_root):
@@ -58,7 +69,6 @@ def run_fork_test(post_spec, pre_state):
         "block_roots",
         "state_roots",
         "historical_roots",
-        "balances",
         "randao_mixes",
         "slashings",
         "justification_bits",
@@ -96,7 +106,6 @@ def run_fork_test(post_spec, pre_state):
         for registration in pre_state.validator_pq_registrations
         if registration.pq_data[:32] not in validator_legacy_pubkeys
     }
-    assert len(post_state.validators) == len(pre_state.validators)
     # Registered validators that are active and already exiting keep their
     # places. The others that are active stay active in the places left, largest
     # effective balance first and then lowest index; the rest join the inactive
@@ -121,7 +130,7 @@ def run_fork_test(post_spec, pre_state):
     room = max(0, int(post_spec.config.MAX_ACTIVE_VALIDATORS) - len(exiting))
     kept = set(candidates[:room])
     for index, (pre_validator, post_validator) in enumerate(
-        zip(pre_state.validators, post_state.validators, strict=True)
+        zip(pre_state.validators, post_state.validators[: len(pre_state.validators)], strict=True)
     ):
         assert post_validator.withdrawal_credentials == pre_validator.withdrawal_credentials
         assert post_validator.effective_balance == pre_validator.effective_balance
@@ -190,21 +199,31 @@ def run_fork_test(post_spec, pre_state):
         for index in post_state.proposer_lookahead[: post_spec.SLOTS_PER_EPOCH]:
             assert index in active_indices
 
-    # Each pending deposit for an existing validator names its XMSS public key
+    # Deposits stop at the fork, which applies every pending deposit: a top-up
+    # is credited to its validator, and a deposit for a new key creates a
+    # validator that is exited at once so that the sweep refunds it
+    assert len(post_state.pending_deposits) == 0
     pre_pubkeys = [validator.pubkey for validator in pre_state.validators]
-    assert len(post_state.pending_deposits) == len(pre_state.pending_deposits)
-    for pre_deposit, post_deposit in zip(
-        pre_state.pending_deposits, post_state.pending_deposits, strict=True
-    ):
-        assert post_deposit.withdrawal_credentials == pre_deposit.withdrawal_credentials
-        assert post_deposit.amount == pre_deposit.amount
-        assert post_deposit.signature == pre_deposit.signature
-        assert post_deposit.slot == pre_deposit.slot
-        if pre_deposit.pubkey in pre_pubkeys:
-            post_validator = post_state.validators[pre_pubkeys.index(pre_deposit.pubkey)]
-            assert post_deposit.pubkey == post_spec.XMSS_DEPOSIT_PREFIX + post_validator.pubkey
+    expected_balances = [int(balance) for balance in pre_state.balances]
+    new_pubkeys = []
+    for deposit in pre_state.pending_deposits:
+        if deposit.pubkey in pre_pubkeys:
+            expected_balances[pre_pubkeys.index(deposit.pubkey)] += int(deposit.amount)
+        elif deposit.pubkey in new_pubkeys:
+            index = len(pre_pubkeys) + new_pubkeys.index(deposit.pubkey)
+            expected_balances[index] += int(deposit.amount)
         else:
-            assert post_deposit.pubkey == pre_deposit.pubkey
+            new_pubkeys.append(deposit.pubkey)
+            expected_balances.append(int(deposit.amount))
+    assert [int(balance) for balance in post_state.balances] == expected_balances
+    assert len(post_state.validators) == len(pre_state.validators) + len(new_pubkeys)
+    for offset, pubkey in enumerate(new_pubkeys):
+        validator = post_state.validators[len(pre_state.validators) + offset]
+        assert validator.pubkey == post_spec.compute_legacy_xmss_pubkey(pubkey)
+        assert validator.exit_epoch == fork_epoch
+        assert validator.withdrawable_epoch == (
+            fork_epoch + post_spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        )
 
     # The aggregator window is empty for the previous epoch and filled for the
     # current and lookahead epochs
