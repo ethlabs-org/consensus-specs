@@ -685,6 +685,13 @@ subnets it subscribes to, and the rest only when the next block includes them.
   `N * (144 + XMSS_SIGNATURE_SIZE)` unique bytes per slot, times the copy factor
   of its gossip mesh.
 
+Proposers are drawn from all active validators, so a proposer subscribes whether
+or not it holds a seat. With `SEAT_COUNT` of 10,000, a slot has about 255 to 313
+attesters in one or two committees, so its votes travel on one or two subnets,
+and a node on two of them sees none of most slots' votes. A node on every subnet
+takes in about 0.65 to 0.80 MB of unique bytes per slot with 2,404-byte
+signatures, less than the block of a 64k validator set without seats.
+
 ### Attestation aggregation
 
 *[Modified in PQ:RawSignatures]*

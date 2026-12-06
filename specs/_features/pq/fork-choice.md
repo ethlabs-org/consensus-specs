@@ -43,8 +43,10 @@ committees exceeds `PROPOSER_SCORE_BOOST / 100`: a share of 0.8 needs `q` above
 withholds its own votes from the subnets and releases them in its block, which
 every node sees in full: `q` above 0.75 for a share of 0.8. A node on 2 of 16
 subnets sees 1/8 of the votes on average, and none in a slot whose committees
-all map to other subnets. Honest attesters therefore subscribe to every
-attestation subnet, see the
+all map to other subnets, which with seats is most slots, since a slot's seat
+holders fill only one or two committees. The shares here are of seat weight, and
+a vote weighs every seat its validator holds. Honest attesters therefore
+subscribe to every attestation subnet, see the
 [honest validator guide](./validator.md#attestation-subnet-subscription), which
 restores `q` close to 1. The votes in the next block are processed as before, so
 a node that misses some on the wire still counts them once the block arrives.

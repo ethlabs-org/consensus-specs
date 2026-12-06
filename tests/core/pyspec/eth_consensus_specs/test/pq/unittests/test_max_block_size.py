@@ -16,3 +16,19 @@ def test_max_size_block_fits_payload(spec):
     """
     encoded = build_max_size_signed_beacon_block_pq(spec).encode_bytes()
     assert len(encoded) <= spec.config.MAX_PAYLOAD_SIZE
+
+
+@with_phases([PQ])
+@spec_test
+@single_phase
+def test_signature_cap_covers_two_slots_of_seat_holders(spec):
+    """
+    Test that the signature cap is at least twice the most attesters a slot
+    can have, when every seat that counts has its own holder.
+    """
+    if not hasattr(spec.config, "SEAT_COUNT"):
+        return
+    seats_per_step = max(1, spec.config.SEAT_COUNT // spec.config.SEAT_ROTATION_QUOTIENT)
+    holders = spec.config.SEAT_COUNT + (spec.config.SEAT_QUORUM_DYNASTIES - 1) * seats_per_step
+    max_per_slot = (holders + spec.SLOTS_PER_EPOCH - 1) // spec.SLOTS_PER_EPOCH
+    assert 2 * max_per_slot <= spec.config.MAX_ATTESTATION_SIGNATURES_PER_BLOCK

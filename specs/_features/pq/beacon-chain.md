@@ -27,13 +27,13 @@
   - [Legacy domains](#legacy-domains)
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
-  - [Misc](#misc)
+  - [Misc](#misc-1)
   - [Time parameters](#time-parameters)
   - [XMSS](#xmss-1)
   - [Max operations per block](#max-operations-per-block)
   - [Execution](#execution)
 - [Configs](#configs)
-  - [Misc](#misc-1)
+  - [Misc](#misc-2)
   - [Attestation signatures](#attestation-signatures)
   - [Experimental committee rotation](#experimental-committee-rotation)
   - [Time parameters](#time-parameters-1)
@@ -73,7 +73,7 @@
     - [New `xmss_sign`](#new-xmss_sign)
     - [New `xmss_verify`](#new-xmss_verify)
     - [New `xmss_verify_statements`](#new-xmss_verify_statements)
-  - [Misc](#misc-2)
+  - [Misc](#misc-3)
     - [New `compute_legacy_xmss_pubkey`](#new-compute_legacy_xmss_pubkey)
     - [New `compute_legacy_vrf_root`](#new-compute_legacy_vrf_root)
     - [New `compute_deposit_pubkey`](#new-compute_deposit_pubkey)
@@ -590,22 +590,25 @@ follows:
 
 *[New in PQ:RawSignatures]*
 
-| Name                                   | Value                     |
-| -------------------------------------- | ------------------------- |
-| `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**11)` (= 2,048) |
+| Name                                   | Value         |
+| -------------------------------------- | ------------- |
+| `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(640)` |
 
 *Note*: A block's attestation signatures take at most
 `MAX_ATTESTATION_SIGNATURES_PER_BLOCK * XMSS_SIGNATURE_SIZE` bytes. A network
 sets the cap to at least twice the attesters per slot, and low enough that a
 block with every other field at its maximum, about 4.65 MB on mainnet, still
 fits in `MAX_PAYLOAD_SIZE`. That leaves room for 2,426 signatures of 2,404 bytes
-or 4,006 of 1,456 bytes. For example:
+or 4,006 of 1,456 bytes.
 
-| Attesters per slot |   Cap | Signatures at cap, 1,456 bytes each | Signatures at cap, 2,404 bytes each |
-| -----------------: | ----: | ----------------------------------: | ----------------------------------: |
-|              1,024 | 2,048 |                             2.98 MB |                             4.92 MB |
-|                512 | 1,024 |                             1.49 MB |                             2.46 MB |
-|                256 |   512 |                             0.75 MB |                             1.23 MB |
+*Note*: Committees list each seat holder once, so a slot has at most
+`ceil(len(get_signer_indices(state, epoch)) / SLOTS_PER_EPOCH)` attesters. With
+`SEAT_COUNT` of 10,000 that is at most 313 when every seat has its own holder,
+or 315 with `SEAT_QUORUM_DYNASTIES` of 2, whose committees also hold the dynasty
+before's departing holders. A cap of 640 is twice that, 1.54 MB of signatures of
+2,404 bytes. If seats are spread over fewer holders, as with 8,150 distinct
+holders of 10,000 seats drawn from the most consolidated validator set, a slot
+has about 255 attesters, and the cap absorbs more missed slots.
 
 ### Experimental committee rotation
 
