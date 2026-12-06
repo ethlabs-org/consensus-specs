@@ -46,12 +46,15 @@ withdrawal address, so its balance stays locked until a later upgrade adds a
 quantum-safe way to set one.
 
 No validator is activated after the fork other than one the fork exited that
-rejoins, see
+rejoins, or one that registered and was already funded for activation at the
+fork, see
 [`apply_pending_deposit`](./beacon-chain.md#modified-apply_pending_deposit). A
 validator that registered but has neither entered the activation queue nor
 reached `MIN_ACTIVATION_BALANCE` could only be activated by a later top-up, so
 it is exited at the fork and becomes withdrawable
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs later, and the sweep refunds it.
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs later, and the sweep refunds it. So
+does a validator that did not register and was not yet active at the fork, which
+cannot rejoin.
 
 Until a validator that the fork exited becomes withdrawable, its withdrawal
 address can still register an XMSS public key and VRF root for it, and the
@@ -195,8 +198,12 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             if validator.slashed:
                 withdrawable_epoch = validator.withdrawable_epoch
             # [Modified in PQ]
-            elif validator.exit_epoch == FAR_FUTURE_EPOCH:
+            elif validator.exit_epoch == FAR_FUTURE_EPOCH and validator.activation_epoch <= epoch:
                 withdrawable_epoch = Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY)
+            # [New in PQ]
+            elif validator.exit_epoch == FAR_FUTURE_EPOCH:
+                # Never active, so it cannot rejoin and is refunded
+                withdrawable_epoch = Epoch(epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY)
             else:
                 # [Modified in PQ]
                 withdrawable_epoch = min(

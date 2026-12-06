@@ -171,3 +171,35 @@ def test_fork_exits_registered_validator_below_activation_balance(spec, phases, 
     kept = post_state.validators[full]
     assert kept.exit_epoch == post_spec.FAR_FUTURE_EPOCH
     assert post_spec.is_eligible_for_activation_queue(kept)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@with_presets([MINIMAL], reason="seat draws are slow with the mainnet seat count")
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_refunds_unregistered_validator_never_active(spec, phases, state):
+    """
+    An unregistered validator that was not yet active at the fork cannot
+    rejoin, so the fork exits it with the short delay and the sweep refunds it,
+    while an unregistered active one gets the rejoin window.
+    """
+    next_epoch(spec, state)
+    pending, active = len(state.validators) - 2, len(state.validators) - 1
+    state.validators[pending].activation_epoch = spec.FAR_FUTURE_EPOCH
+    register_xmss_pubkeys(spec, state, range(len(state.validators) - 2))
+    register_builder_xmss_pubkeys(spec, state)
+    post_state = yield from run_fork_test(phases[PQ], state)
+
+    post_spec = phases[PQ]
+    epoch = post_spec.get_current_epoch(post_state)
+    refunded = post_state.validators[pending]
+    assert (
+        refunded.withdrawable_epoch == epoch + post_spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
+    assert refunded.exit_epoch == epoch
+    window = post_state.validators[active]
+    assert window.withdrawable_epoch == (
+        epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
+    assert window.exit_epoch == epoch

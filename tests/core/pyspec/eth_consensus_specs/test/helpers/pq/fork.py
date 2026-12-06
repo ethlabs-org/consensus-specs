@@ -138,8 +138,16 @@ def run_fork_test(post_spec, pre_state):
             )
             if pre_validator.slashed:
                 assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
-            elif pre_validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH:
+            elif (
+                pre_validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
+                and pre_validator.activation_epoch <= post_state.fork.epoch
+            ):
                 assert post_validator.withdrawable_epoch == delay_end
+            elif pre_validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH:
+                # Never active, so refunded after the short delay
+                assert post_validator.withdrawable_epoch == (
+                    post_state.fork.epoch + post_spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+                )
             else:
                 assert post_validator.withdrawable_epoch == min(
                     pre_validator.withdrawable_epoch, delay_end - 1
