@@ -177,8 +177,15 @@ def run_fork_test(post_spec, pre_state):
             assert post_validator.activation_epoch == far
             assert post_validator.exit_epoch == far
             assert post_validator.withdrawable_epoch == far
-            # It has not asked for a place in the active set yet
-            assert post_validator.activation_eligibility_epoch == fork_epoch
+            # A registered validator has not asked for a place yet; one that did
+            # not register keeps its eligibility, so it can never ask
+            if index in registered:
+                assert post_validator.activation_eligibility_epoch == fork_epoch
+            else:
+                assert (
+                    post_validator.activation_eligibility_epoch
+                    == pre_validator.activation_eligibility_epoch
+                )
         else:
             assert post_validator.activation_epoch == pre_validator.activation_epoch
         if index in registered:

@@ -54,9 +54,11 @@ The fork sets its activation, exit and withdrawable epochs to
 validator's reward until its withdrawal address asks for a full exit, see
 [`is_in_inactive_set`](./beacon-chain.md#new-is_in_inactive_set). It is not
 active in the epoch before the fork either, so that epoch's votes are weighed,
-in justification and rewards, against the validators that stay active. Its
-activation eligibility epoch becomes the fork epoch, so it fills a place that
-exits free only after its withdrawal address asks for one.
+in justification and rewards, against the validators that stay active. A
+registered validator's activation eligibility epoch becomes the fork epoch, so
+it fills a place that exits free only after its withdrawal address asks for one.
+A validator that did not register keeps its earlier eligibility epoch, so it
+cannot ask: it has no key to sign with.
 
 A builder that did not register takes
 `keccak256(pubkey + LEGACY_XMSS_PUBKEY_DOMAIN)` of its BLS public key as its
@@ -212,7 +214,9 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             and (ValidatorIndex(index) in registered or heze.is_active_validator(validator, epoch))
             and ValidatorIndex(index) not in signers
         ):
-            activation_eligibility_epoch = epoch
+            # Only a registered validator can ask for a place after the fork
+            if ValidatorIndex(index) in registered:
+                activation_eligibility_epoch = epoch
             activation_epoch = FAR_FUTURE_EPOCH
             exit_epoch = FAR_FUTURE_EPOCH
             withdrawable_epoch = FAR_FUTURE_EPOCH

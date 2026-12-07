@@ -338,13 +338,23 @@ def after_fork_with_inactive_set(spec, state, inactive):
     )
 
 
+def ask_request(spec, state, index, source_address=ADDRESS):
+    """
+    A consolidation request that names ``index`` as both source and target.
+    """
+    pubkey = spec.XMSS_DEPOSIT_PREFIX + state.validators[index].pubkey
+    return spec.ConsolidationRequest(
+        source_address=source_address, source_pubkey=pubkey, target_pubkey=pubkey
+    )
+
+
 def ask_for_place(spec, state, indices):
     """
-    Send a partial withdrawal request from each validator's withdrawal address,
-    and finalize the epoch it is processed in.
+    Send an asking request from each validator's withdrawal address, and
+    finalize the epoch it is processed in.
     """
     for index in indices:
-        spec.process_withdrawal_request(state, withdrawal_request(spec, state, index, 1))
+        spec.process_consolidation_request(state, ask_request(spec, state, index))
         assert state.validators[index].activation_eligibility_epoch == spec.get_current_epoch(state)
     state.finalized_checkpoint.epoch = spec.get_current_epoch(state)
 
@@ -383,26 +393,51 @@ def expected_consolidation_epochs(spec, state, balances):
 
 @with_phases([PQ])
 @spec_state_test
-def test_partial_request_asks_for_place(spec, state):
+def test_self_consolidation_request_asks_for_place(spec, state):
     move_to_inactive_set(spec, state, 1)
     next_epoch(spec, state)
-    pre_eligibility = state.validators[1].activation_eligibility_epoch
+    state.fork.epoch = spec.get_previous_epoch(state)
+    state.validators[1].activation_eligibility_epoch = state.fork.epoch
+    current_epoch = spec.get_current_epoch(state)
 
-    # From another address it changes nothing
-    spec.process_withdrawal_request(
-        state, withdrawal_request(spec, state, 1, 1, source_address=b"\x33" * 20)
-    )
-    assert state.validators[1].activation_eligibility_epoch == pre_eligibility
-
+    # From another address, or as a partial withdrawal request, it changes nothing
+    spec.process_consolidation_request(state, ask_request(spec, state, 1, b"\x33" * 20))
     spec.process_withdrawal_request(state, withdrawal_request(spec, state, 1, 1))
+    assert state.validators[1].activation_eligibility_epoch == state.fork.epoch
+    assert len(state.pending_partial_withdrawals) == 0
+
+    spec.process_consolidation_request(state, ask_request(spec, state, 1))
 
     validator = state.validators[1]
-    current_epoch = spec.get_current_epoch(state)
     assert validator.activation_eligibility_epoch == current_epoch
-    # It withdraws nothing and stays in the inactive set
-    assert len(state.pending_partial_withdrawals) == 0
-    assert spec.is_in_inactive_set(validator, current_epoch)
+    # It asks only once: a later request leaves the epoch of its first
+    next_epoch(spec, state)
+    spec.process_consolidation_request(state, ask_request(spec, state, 1))
+    validator = state.validators[1]
+    assert validator.activation_eligibility_epoch == current_epoch
+    # It consolidates nothing and stays in the inactive set
+    assert len(state.pending_consolidations) == 0
+    assert spec.is_in_inactive_set(validator, spec.get_current_epoch(state))
     assert validator.activation_epoch == spec.FAR_FUTURE_EPOCH
+
+
+@with_phases([PQ])
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60})
+def test_unregistered_inactive_validator_cannot_ask(spec, state):
+    inactive = [1, 2, 3, 4]
+    after_fork_with_inactive_set(spec, state, inactive)
+    # 1 did not register: the fork left its eligibility from before the fork
+    state.validators[1].activation_eligibility_epoch = state.fork.epoch - 1
+    spec.process_consolidation_request(state, ask_request(spec, state, 1))
+    assert state.validators[1].activation_eligibility_epoch == state.fork.epoch - 1
+    state.finalized_checkpoint.epoch = spec.get_current_epoch(state)
+    free_places(spec, state, [10])
+
+    spec.process_registry_updates(state)
+
+    assert state.validators[1].activation_epoch == spec.FAR_FUTURE_EPOCH
+    assert spec.is_in_inactive_set(state.validators[1], spec.get_current_epoch(state))
+    yield "post", state
 
 
 @with_phases([PQ])
