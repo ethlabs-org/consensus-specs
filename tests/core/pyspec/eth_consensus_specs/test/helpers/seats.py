@@ -6,7 +6,8 @@ REWARDS_PER_VALIDATOR = (
     "but only seat holders attest"
 )
 SCORES_PER_VALIDATOR = (
-    "expects every active validator's inactivity score to move, but only seat holders' scores move"
+    "expects every active validator's inactivity score to follow its own votes, "
+    "but a validator without a seat counts as having voted"
 )
 FFG_IN_BALANCE = "measures justification in balances, but it is measured in seat weight"
 SLASHINGS_IN_BALANCE = (
