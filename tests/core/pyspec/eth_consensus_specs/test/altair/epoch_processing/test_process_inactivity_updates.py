@@ -6,6 +6,7 @@ from eth_consensus_specs.test.helpers.inactivity_scores import (
     randomize_inactivity_scores,
     zero_inactivity_scores,
 )
+from eth_consensus_specs.test.helpers.pq.voting import skip_non_voters_credited
 from eth_consensus_specs.test.helpers.random import (
     randomize_attestation_participation,
     randomize_previous_epoch_participation,
@@ -85,6 +86,7 @@ def test_all_zero_inactivity_scores_empty_participation(spec, state):
 @spec_state_test
 @leaking()
 def test_all_zero_inactivity_scores_empty_participation_leaking(spec, state):
+    skip_non_voters_credited(spec)
     yield from run_inactivity_scores_test(
         spec, state, set_empty_participation, zero_inactivity_scores
     )

@@ -22,6 +22,7 @@ from eth_consensus_specs.test.helpers.attester_slashings import get_indexed_atte
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
 from eth_consensus_specs.test.helpers.forks import (
     is_post_altair,
+    is_post_pq,
 )
 from eth_consensus_specs.test.helpers.rewards import leaking
 from eth_consensus_specs.test.helpers.state import (
@@ -209,6 +210,11 @@ def run_with_participation(spec, state, participation_fn):
     yield from run_process_rewards_and_penalties(spec, state)
 
     attesting_indices = _get_unslashed_attesting_indices(spec, state, attestations)
+    if is_post_pq(spec):
+        # Validators that do not vote count as attesters
+        attesting_indices &= spec.get_voting_validator_indices(
+            state, spec.get_previous_epoch(state)
+        )
     assert len(attesting_indices) == len(participated)
 
     validate_resulting_balances(spec, pre_state, state, attestations)
