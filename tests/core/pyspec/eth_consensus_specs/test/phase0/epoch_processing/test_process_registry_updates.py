@@ -15,6 +15,7 @@ from eth_consensus_specs.test.helpers.deposits import mock_deposit
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
 from eth_consensus_specs.test.helpers.forks import is_post_electra
 from eth_consensus_specs.test.helpers.registry import get_validators
+from eth_consensus_specs.test.helpers.seats import clear_seats
 from eth_consensus_specs.test.helpers.state import next_epoch, next_slots
 
 
@@ -247,6 +248,8 @@ def run_test_ejection_past_churn_limit(spec, state):
 
     for i in range(mock_ejections):
         get_validators(spec, state)[i].effective_balance = spec.config.EJECTION_BALANCE
+    # With seats, a seated validator's exit consumes churn for its seats
+    clear_seats(spec, state, range(mock_ejections))
 
     expected_ejection_epoch = spec.compute_activation_exit_epoch(spec.get_current_epoch(state))
 
@@ -335,6 +338,8 @@ def run_test_activation_queue_activation_and_ejection(spec, state, num_per_statu
         get_validators(spec, state)[
             validator_index
         ].effective_balance = spec.config.EJECTION_BALANCE
+    # With seats, a seated validator's exit consumes churn for its seats
+    clear_seats(spec, state, ejection_indices)
 
     churn_limit = spec.get_validator_churn_limit(state)
     yield from run_process_registry_updates(spec, state)

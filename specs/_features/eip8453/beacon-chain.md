@@ -116,6 +116,7 @@
     - [New `get_fg_rewards`](#new-get_fg_rewards)
   - [Beacon state mutators](#beacon-state-mutators)
     - [New `process_fg_rewards`](#new-process_fg_rewards)
+    - [Modified `get_exit_churn_balance`](#modified-get_exit_churn_balance)
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
   - [Modified `state_transition`](#modified-state_transition)
   - [Modified `process_slots`](#modified-process_slots)
@@ -1993,6 +1994,19 @@ def process_fg_rewards(
     if proposer_reward > 0:
         increase_balance(state, get_beacon_proposer_index(state), proposer_reward)
     return recorded
+```
+
+#### Modified `get_exit_churn_balance`
+
+*Note*: EIP-8453 has no PQ seats, so an exit consumes churn for the validator's
+effective balance, as before PQ.
+
+```python
+def get_exit_churn_balance(state: BeaconState, index: ValidatorIndex) -> Gwei:
+    """
+    Return the churn that the exit of validator ``index`` consumes.
+    """
+    return state.validators[index].effective_balance
 ```
 
 ## Beacon chain state transition function

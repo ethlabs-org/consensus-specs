@@ -17,6 +17,7 @@ from eth_consensus_specs.test.helpers.keys import (
     get_request_pubkey,
 )
 from eth_consensus_specs.test.helpers.registry import get_balances, get_validators
+from eth_consensus_specs.test.helpers.seats import clear_seats
 from eth_consensus_specs.test.helpers.withdrawals import (
     get_withdrawability_delay,
     set_compounding_withdrawal_credential,
@@ -1362,6 +1363,8 @@ def run_consolidation_processing(spec, state, consolidation, success=True):
         target_index = spec.ValidatorIndex(
             validator_pubkeys.index(get_pubkey_from_request(spec, consolidation.target_pubkey))
         )
+        # With seats, a seated source consumes churn for its seats
+        clear_seats(spec, state, [source_index])
         source_validator = get_validators(spec, state)[source_index]
         target_validator = get_validators(spec, state)[target_index]
         pre_exit_epoch_source = source_validator.exit_epoch

@@ -106,6 +106,7 @@
     - [New `get_builder_preregistration`](#new-get_builder_preregistration)
   - [Beacon state mutators](#beacon-state-mutators)
     - [Modified `queue_excess_active_balance`](#modified-queue_excess_active_balance)
+    - [New `get_exit_churn_balance`](#new-get_exit_churn_balance)
     - [Modified `initiate_validator_exit`](#modified-initiate_validator_exit)
     - [Modified `initiate_validator_consolidation`](#modified-initiate_validator_consolidation)
     - [Modified `initiate_builder_exit`](#modified-initiate_builder_exit)
@@ -1957,13 +1958,37 @@ def queue_excess_active_balance(state: BeaconState, index: ValidatorIndex) -> No
         )
 ```
 
+#### New `get_exit_churn_balance`
+
+*[New in PQ]*
+
+*Note*: Safety counts seats, while exit and consolidation churn count stake. A
+seat holder therefore consumes churn for the larger of its effective balance and
+the share of the total active balance its seats stand for, so that seats leave
+no faster than stake does. Its seats are the most it holds in any stored list,
+which covers a dynasty entered but not yet started. Otherwise an attack chain
+could include exits of cheap seat holders that never sign on it and remove their
+seats at their exit epoch, which `MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ` does
+not prevent.
+
+```python
+def get_exit_churn_balance(state: BeaconState, index: ValidatorIndex) -> Gwei:
+    """
+    Return the churn that the exit of validator ``index`` consumes.
+    """
+    seat_count = max(sum(1 for holder in seats if holder == index) for seats in state.dynasty_seats)
+    seat_balance = get_total_active_balance(state) // SEAT_COUNT * seat_count
+    return max(state.validators[index].effective_balance, Gwei(seat_balance))
+```
+
 #### Modified `initiate_validator_exit`
 
 *[Modified in PQ:EIP8530]*
 
 *Note*: PQ removes the PQ registrations from the state, so an exit no longer
 removes one. A validator becomes withdrawable
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ` epochs after its exit.
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY_PQ` epochs after its exit, and a seat
+holder consumes churn for its seats (`get_exit_churn_balance`).
 
 ```python
 def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
@@ -1974,7 +1999,10 @@ def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
     if validator.exit_epoch != FAR_FUTURE_EPOCH:
         return
 
-    exit_queue_epoch = compute_exit_epoch_and_update_churn(state, validator.effective_balance)
+    # [Modified in PQ]
+    exit_queue_epoch = compute_exit_epoch_and_update_churn(
+        state, get_exit_churn_balance(state, index)
+    )
 
     validator.exit_epoch = exit_queue_epoch
     # [Modified in PQ]
@@ -2001,8 +2029,9 @@ def initiate_validator_consolidation(
     the validator with index ``target_index``.
     """
     source_validator = state.validators[source_index]
+    # [Modified in PQ]
     source_validator.exit_epoch = compute_consolidation_epoch_and_update_churn(
-        state, source_validator.effective_balance
+        state, get_exit_churn_balance(state, source_index)
     )
     # [Modified in PQ]
     source_validator.withdrawable_epoch = (

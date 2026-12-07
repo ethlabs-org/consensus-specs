@@ -102,3 +102,27 @@ def seated_participants_for_share(spec, state, epoch, numerator, denominator):
         chosen.add(index)
         held += weights[index]
     return chosen
+
+
+def clear_seats(spec, state, indices):
+    """
+    Give the seats that ``indices`` hold in every stored list to the first
+    active validator outside ``indices``, so that their exits consume churn for
+    their own stake only, as in forks without seats.
+    """
+    if not hasattr(state, "dynasty_seats"):
+        return
+    indices = set(indices)
+    current_epoch = spec.get_current_epoch(state)
+    replacement = next(
+        index
+        for index in spec.get_active_validator_indices(state, current_epoch)
+        if index not in indices
+    )
+    for list_index in range(len(state.dynasty_seats)):
+        state.dynasty_seats[list_index] = spec.Seats(
+            data=[
+                replacement if holder in indices else holder
+                for holder in state.dynasty_seats[list_index]
+            ]
+        )
