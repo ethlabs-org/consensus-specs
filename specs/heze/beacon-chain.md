@@ -612,6 +612,13 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
     assert len(body.bls_to_execution_changes) <= MAX_BLS_TO_EXECUTION_CHANGES
     assert len(body.payload_attestations) <= MAX_PAYLOAD_ATTESTATIONS
 
+    epoch = get_current_epoch(state)
+    if epoch >= SLASHINGS_OFF_EPOCH:
+        assert len(body.proposer_slashings) == 0
+        assert len(body.attester_slashings) == 0
+    if epoch >= VOLUNTARY_EXITS_OFF_EPOCH:
+        assert len(body.voluntary_exits) == 0
+
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)
     for_ops(body.attestations, process_attestation, parent_slot)

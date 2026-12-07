@@ -8,10 +8,15 @@ from eth_consensus_specs.test.helpers.attester_slashings import (
 )
 from eth_consensus_specs.test.helpers.gossip import (
     get_filename,
+    get_optional_time,
     get_seen,
     get_store_from_state,
     run_validate_gossip,
 )
+
+
+def _time(spec, store):
+    return get_optional_time(spec, "validate_attester_slashing_gossip", store.time_ms)
 
 
 @with_all_phases
@@ -35,7 +40,7 @@ def test_gossip_attester_slashing__valid(spec, state):
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "valid"
     assert reason is None
@@ -43,7 +48,7 @@ def test_gossip_attester_slashing__valid(spec, state):
     yield (
         "messages",
         "meta",
-        [{"message": get_filename(attester_slashing), "expected": "valid"}],
+        [{**_time(spec, store), "message": get_filename(attester_slashing), "expected": "valid"}],
     )
 
 
@@ -70,20 +75,23 @@ def test_gossip_attester_slashing__ignore_already_seen(spec, state):
 
     # First validation should pass
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "valid"
     assert reason is None
-    messages.append({"message": get_filename(attester_slashing), "expected": "valid"})
+    messages.append(
+        {**_time(spec, store), "message": get_filename(attester_slashing), "expected": "valid"}
+    )
 
     # Second validation should be ignored (all indices already seen)
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "ignore"
     assert reason == "all attester slashing indices already seen"
     messages.append(
         {
+            **_time(spec, store),
             "message": get_filename(attester_slashing),
             "expected": "ignore",
             "reason": reason,
@@ -117,7 +125,7 @@ def test_gossip_attester_slashing__reject_not_slashable_data(spec, state):
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "reject"
     assert reason == "attestation data is not slashable"
@@ -127,6 +135,7 @@ def test_gossip_attester_slashing__reject_not_slashable_data(spec, state):
         "meta",
         [
             {
+                **_time(spec, store),
                 "message": get_filename(attester_slashing),
                 "expected": "reject",
                 "reason": reason,
@@ -157,7 +166,7 @@ def test_gossip_attester_slashing__reject_invalid_attestation_1(spec, state):
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "reject"
     assert reason == "invalid indexed attestation 1"
@@ -167,6 +176,7 @@ def test_gossip_attester_slashing__reject_invalid_attestation_1(spec, state):
         "meta",
         [
             {
+                **_time(spec, store),
                 "message": get_filename(attester_slashing),
                 "expected": "reject",
                 "reason": reason,
@@ -197,7 +207,7 @@ def test_gossip_attester_slashing__reject_invalid_attestation_2(spec, state):
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "reject"
     assert reason == "invalid indexed attestation 2"
@@ -207,6 +217,7 @@ def test_gossip_attester_slashing__reject_invalid_attestation_2(spec, state):
         "meta",
         [
             {
+                **_time(spec, store),
                 "message": get_filename(attester_slashing),
                 "expected": "reject",
                 "reason": reason,
@@ -239,7 +250,7 @@ def test_gossip_attester_slashing__reject_attesting_index_out_of_range_1(spec, s
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "reject"
     assert reason == "validator index out of range in indexed attestation 1"
@@ -249,6 +260,7 @@ def test_gossip_attester_slashing__reject_attesting_index_out_of_range_1(spec, s
         "meta",
         [
             {
+                **_time(spec, store),
                 "message": get_filename(attester_slashing),
                 "expected": "reject",
                 "reason": reason,
@@ -283,7 +295,7 @@ def test_gossip_attester_slashing__reject_attesting_index_out_of_range_2(spec, s
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "reject"
     assert reason == "validator index out of range in indexed attestation 2"
@@ -293,6 +305,7 @@ def test_gossip_attester_slashing__reject_attesting_index_out_of_range_2(spec, s
         "meta",
         [
             {
+                **_time(spec, store),
                 "message": get_filename(attester_slashing),
                 "expected": "reject",
                 "reason": reason,
@@ -322,7 +335,7 @@ def test_gossip_attester_slashing__ignore_empty_attesting_indices_1(spec, state)
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "ignore"
     assert reason == "all attester slashing indices already seen"
@@ -332,6 +345,7 @@ def test_gossip_attester_slashing__ignore_empty_attesting_indices_1(spec, state)
         "meta",
         [
             {
+                **_time(spec, store),
                 "message": get_filename(attester_slashing),
                 "expected": "ignore",
                 "reason": reason,
@@ -361,7 +375,7 @@ def test_gossip_attester_slashing__ignore_empty_attesting_indices_2(spec, state)
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "ignore"
     assert reason == "all attester slashing indices already seen"
@@ -371,6 +385,7 @@ def test_gossip_attester_slashing__ignore_empty_attesting_indices_2(spec, state)
         "meta",
         [
             {
+                **_time(spec, store),
                 "message": get_filename(attester_slashing),
                 "expected": "ignore",
                 "reason": reason,
@@ -410,7 +425,7 @@ def test_gossip_attester_slashing__reject_unsorted_indices_1(spec, state):
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "reject"
     assert reason == "invalid indexed attestation 1"
@@ -420,6 +435,7 @@ def test_gossip_attester_slashing__reject_unsorted_indices_1(spec, state):
         "meta",
         [
             {
+                **_time(spec, store),
                 "message": get_filename(attester_slashing),
                 "expected": "reject",
                 "reason": reason,
@@ -454,7 +470,7 @@ def test_gossip_attester_slashing__reject_unsorted_indices_2(spec, state):
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "reject"
     assert reason == "invalid indexed attestation 2"
@@ -464,6 +480,7 @@ def test_gossip_attester_slashing__reject_unsorted_indices_2(spec, state):
         "meta",
         [
             {
+                **_time(spec, store),
                 "message": get_filename(attester_slashing),
                 "expected": "reject",
                 "reason": reason,
@@ -500,7 +517,7 @@ def test_gossip_attester_slashing__reject_no_slashable_validators(spec, state):
     yield get_filename(attester_slashing), attester_slashing
 
     result, reason = run_validate_gossip(
-        spec, seen=seen, store=store, attester_slashing=attester_slashing
+        spec, seen=seen, store=store, attester_slashing=attester_slashing, **_time(spec, store)
     )
     assert result == "reject"
     assert reason == "no slashable validators in intersection"
@@ -510,6 +527,7 @@ def test_gossip_attester_slashing__reject_no_slashable_validators(spec, state):
         "meta",
         [
             {
+                **_time(spec, store),
                 "message": get_filename(attester_slashing),
                 "expected": "reject",
                 "reason": reason,

@@ -56,6 +56,7 @@
 - [Configs](#configs)
   - [Validator cycle](#validator-cycle)
   - [Time parameters](#time-parameters)
+  - [Emergency switches](#emergency-switches)
   - [Gas limit schedule](#gas-limit-schedule)
 - [Containers](#containers)
   - [New containers](#new-containers)
@@ -633,6 +634,30 @@ same `Withdrawal` container can be used for validators and builders.
 | Name                                | Value                |
 | ----------------------------------- | -------------------- |
 | `MIN_BUILDER_WITHDRAWABILITY_DELAY` | `Epoch(2**6)` (= 64) |
+
+### Emergency switches
+
+*Note*: These switches let the network turn off operations whose BLS signatures
+could be forged after a break of BLS, without a new fork version. Each switch is
+off until its epoch, which defaults to `FAR_FUTURE_EPOCH`, so setting an epoch
+is a configuration change. Once on, the switches in the state transition only
+make blocks invalid that were valid before, so blocks built under them stay
+valid for nodes that run without them.
+
+*Note*: A switch epoch MUST be set only to an epoch that has not started when
+the value is published, and with enough of the stake running it by then: earlier
+blocks may legitimately contain the operations it turns off, and nodes that miss
+the change stay on the same network without noticing. With
+`VOLUNTARY_EXITS_OFF_EPOCH` on, validators with BLS withdrawal credentials can
+exit only after a BLS to execution change, through an execution-layer withdrawal
+request. A later upgrade that brings back slashing with new evidence must remove
+the `SLASHINGS_OFF_EPOCH` checks.
+
+| Name                        | Value                         |
+| --------------------------- | ----------------------------- |
+| `SLASHINGS_OFF_EPOCH`       | `Epoch(18446744073709551615)` |
+| `VOLUNTARY_EXITS_OFF_EPOCH` | `Epoch(18446744073709551615)` |
+| `PTC_FIRST_VOTE_EPOCH`      | `Epoch(18446744073709551615)` |
 
 ### Gas limit schedule
 
@@ -2223,7 +2248,10 @@ def process_execution_payload_bid(
 *Note*: `process_operations` is modified to process PTC attestations, to pass
 the parent block's slot to `process_attestation`, and removes calls to
 `process_deposit_request`, `process_withdrawal_request`, and
-`process_consolidation_request`.
+`process_consolidation_request`. It also requires the operations that an
+[emergency switch](#emergency-switches) has turned off to be absent.
+Execution-layer withdrawal requests, which exit validators without a BLS
+signature, are not affected.
 
 ```python
 def process_operations(
@@ -2246,6 +2274,14 @@ def process_operations(
     assert len(body.voluntary_exits) <= MAX_VOLUNTARY_EXITS
     assert len(body.bls_to_execution_changes) <= MAX_BLS_TO_EXECUTION_CHANGES
     assert len(body.payload_attestations) <= MAX_PAYLOAD_ATTESTATIONS
+
+    # [New in Gloas]
+    epoch = get_current_epoch(state)
+    if epoch >= SLASHINGS_OFF_EPOCH:
+        assert len(body.proposer_slashings) == 0
+        assert len(body.attester_slashings) == 0
+    if epoch >= VOLUNTARY_EXITS_OFF_EPOCH:
+        assert len(body.voluntary_exits) == 0
 
     # [Modified in Gloas:EIP7732]
     for_ops(body.proposer_slashings, process_proposer_slashing)
