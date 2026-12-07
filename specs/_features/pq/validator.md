@@ -338,8 +338,12 @@ bit for each attester in the order of its committee, as an on chain aggregate
 was built from network aggregates before. It passes the single attestations that
 are valid for inclusion in the block, in order of priority, to
 `compute_block_attestations`, which keeps the first single attestation of each
-attester for each data, skips one whose attester is not in its committee in the
-block's pre-state, and stops at the per-block limits.
+attester for each data, skips one whose attester is not in its committee or
+whose signature does not verify in the block's pre-state, and stops at the
+per-block limits. Gossip checked each signature against the state of the block
+the attestation votes for, which another branch can give other committees or
+public keys. A node that verified the same signature for the same public key and
+signing root on the topic need not verify it again.
 
 ```python
 def compute_block_attestations(
@@ -359,12 +363,19 @@ def compute_block_attestations(
             break
         data = single_attestation.data
         committee_index = single_attestation.committee_index
-        # Skip an attester that is not in its committee in ``state``, as when
-        # its attestation was checked against another branch's shuffling
+        # Skip an attester that is not in its committee in ``state``, or whose
+        # signature does not verify against its public key in ``state``, as
+        # when its attestation was checked against another branch
         if committee_index >= get_committee_count_per_slot(state, compute_epoch_at_slot(data.slot)):
             continue
         if single_attestation.attester_index not in get_beacon_committee(
             state, data.slot, committee_index
+        ):
+            continue
+        attester = state.validators[single_attestation.attester_index]
+        domain = get_domain(state, DOMAIN_BEACON_ATTESTER, data.target.epoch)
+        if not xmss_verify(
+            attester.pubkey, compute_signing_root(data, domain), single_attestation.signature
         ):
             continue
         data_root = hash_tree_root(data)

@@ -153,7 +153,8 @@ Block files (`block_<root>.ssz_snappy`) serve multiple purposes:
      - If the validation function takes `current_time_ms`, pass
        `message.current_time_ms`. Values need not be monotonic.
      - For subnet-scoped topics such as `beacon_attestation`, `blob_sidecar`,
-       and `data_column_sidecar`, pass `message.subnet_id`.
+       and `data_column_sidecar`, pass `message.subnet_id` when present. PQ's
+       `beacon_attestation` topic is global, so its messages have none.
      - For `partial_data_column_sidecar`, pass the `PartialDataColumnGroupID`
        referenced by `message.group_id` and `message.column_index`.
    - Verify the result matches `expected`.
