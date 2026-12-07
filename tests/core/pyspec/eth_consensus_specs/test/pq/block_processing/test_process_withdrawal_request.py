@@ -1,7 +1,11 @@
-from eth_consensus_specs.test.context import spec_state_test, with_phases
+from eth_consensus_specs.test.context import (
+    spec_configured_state_test,
+    spec_state_test,
+    with_phases,
+)
 from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.helpers.keys import pubkeys, xmss_pubkeys
-from eth_consensus_specs.test.helpers.pq.reserve import ADDRESS, move_to_reserve
+from eth_consensus_specs.test.helpers.pq.reserve import ADDRESS, move_to_reserve, set_fork_in_past
 from eth_consensus_specs.test.helpers.withdrawals import (
     set_compounding_withdrawal_credential_with_balance,
     set_eth1_withdrawal_credential_with_balance,
@@ -132,12 +136,13 @@ def test_reserve_full_exit_at_next_epoch(spec, state):
 
 
 @with_phases([PQ])
-@spec_state_test
+@spec_configured_state_test({"PQ_FORK_EPOCH": 2}, activate_at_genesis=True)
 def test_reserve_unregistered_full_exit_at_next_epoch(spec, state):
     """
     A validator in the reserve that did not register has a withdrawal
     address, so its full exit works as for a registered one.
     """
+    set_fork_in_past(spec, state)
     validator_index = 1
     move_to_reserve(spec, state, validator_index, registered=False)
     state.validator_pq_registrations = spec.ValidatorPQRegistrations(
