@@ -1144,17 +1144,15 @@ too small for a single validator.
 def process_registry_updates(state: BeaconState) -> None:
     current_epoch = get_current_epoch(state)
 
-    # Process activation eligibility and ejections
+    # [Modified in PQ]
+    # Removed activation eligibility updates and normal activations
+    # Process ejections
     for index, validator in enumerate(state.validators):
-        if is_eligible_for_activation_queue(validator):
-            validator.activation_eligibility_epoch = current_epoch + 1
-        elif (
+        if (
             is_active_validator(validator, current_epoch)
             and validator.effective_balance <= EJECTION_BALANCE
         ):
             initiate_validator_exit(state, ValidatorIndex(index))
-        # [Modified in PQ]
-        # Removed activations
 
     # [New in PQ]
     # Fill the seats that exits free from the registered validators of the reserve

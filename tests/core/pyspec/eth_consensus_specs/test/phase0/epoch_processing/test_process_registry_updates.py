@@ -27,6 +27,7 @@ def run_process_registry_updates(spec, state):
 @with_all_phases
 @spec_state_test
 def test_add_to_activation_queue(spec, state):
+    skip_no_activations(spec)
     # move past first two irregular epochs wrt finality
     next_epoch(spec, state)
     next_epoch(spec, state)

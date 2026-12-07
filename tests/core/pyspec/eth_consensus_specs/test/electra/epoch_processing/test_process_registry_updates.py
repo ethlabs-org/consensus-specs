@@ -1,6 +1,7 @@
 from eth_consensus_specs.test.context import spec_state_test, with_electra_and_later
 from eth_consensus_specs.test.helpers.deposits import mock_deposit
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
+from eth_consensus_specs.test.helpers.pq.fork import skip_no_activations
 from eth_consensus_specs.test.helpers.state import next_epoch
 from eth_consensus_specs.test.helpers.withdrawals import (
     set_compounding_withdrawal_credential_with_balance,
@@ -9,6 +10,7 @@ from eth_consensus_specs.test.helpers.withdrawals import (
 
 
 def run_test_activation_queue_eligibility(spec, state, validator_index, balance):
+    skip_no_activations(spec)
     # move past first two irregular epochs wrt finality
     next_epoch(spec, state)
     next_epoch(spec, state)
