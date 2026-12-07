@@ -215,7 +215,8 @@ is activated after the fork. It is paid the attestation reward of an active
 validator that attested, less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it, and base
 rewards follow the curve over the active and inactive sets together. A validator
 stays in the inactive set until its withdrawal address asks for a full exit,
-which makes it withdrawable at once, or a later upgrade changes it.
+which makes it leave the set and become withdrawable at the next epoch, or a
+later upgrade changes it.
 
 Validator deposits stop at the fork. Deposit requests from execution payloads
 after the fork are accepted but not processed, so ETH sent to the deposit
@@ -1504,16 +1505,25 @@ def is_valid_indexed_attestation(
 *[New in PQ:TopN]*
 
 *Note*: The fork moves a validator to the inactive set by making it not yet
-active, so every validator that is not yet active and not exiting is in the
-inactive set, until it exits or is activated into a free place. A validator
-created after the fork is exited at once, so it never joins.
+active, with no exit or withdrawable epoch, so every such validator is in the
+inactive set, until it exits or is activated into a free place. A full exit from
+the inactive set sets both epochs to the next epoch, so a validator leaves the
+set only at an epoch boundary, and the stake the base reward counts does not
+change within an epoch. Every other exit sets a withdrawable epoch later than
+the exit epoch, so a validator that was exited without ever being active, such
+as one that did not register and was pending at the fork, or one created after
+the fork, is never in the set.
 
 ```python
 def is_in_inactive_set(validator: Validator, epoch: Epoch) -> bool:
     """
     Check if ``validator`` is in the inactive set at ``epoch``.
     """
-    return epoch < validator.activation_epoch and validator.exit_epoch == FAR_FUTURE_EPOCH
+    return (
+        epoch < validator.activation_epoch
+        and epoch < validator.exit_epoch
+        and validator.exit_epoch == validator.withdrawable_epoch
+    )
 ```
 
 ### Beacon state accessors
@@ -2783,11 +2793,12 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
         return
     # [New in PQ:TopN]
     # A validator in the inactive set casts no votes and cannot be slashed, so
-    # its full exit consumes no churn and it is withdrawable at once
+    # its full exit consumes no churn and it is withdrawable at the next epoch,
+    # when it leaves the set
     if is_in_inactive_set(validator, get_current_epoch(state)):
         if is_full_exit_request:
-            validator.exit_epoch = get_current_epoch(state)
-            validator.withdrawable_epoch = get_current_epoch(state)
+            validator.exit_epoch = get_current_epoch(state) + 1
+            validator.withdrawable_epoch = get_current_epoch(state) + 1
         return
     if not is_active_validator(validator, get_current_epoch(state)):
         return
