@@ -2019,3 +2019,23 @@ def test_genesis_envelope_is_ignored(spec, tree, monkeypatch, genesis):
     full = replace(node, payload_status=spec.PAYLOAD_STATUS_FULL)
     pending = replace(node, payload_status=spec.PAYLOAD_STATUS_PENDING)
     assert (full in spec.get_node_children(store, pending)) == (not genesis)
+
+
+@pytest.mark.parametrize("fast", [False, True])
+def test_genesis_empty_node_can_be_locked(spec, tree, fast):
+    store, nodes = tree
+    genesis = nodes["F"]
+    assert store.blocks[genesis.root].slot == spec.GENESIS_SLOT
+    slot = int(spec.SLOW_LOCK_WINDOW) + 2
+    if fast:
+        vote(spec, store, genesis, 0, slot=slot, seat_count=spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
+    else:
+        vote(spec, store, genesis, 0, slot=slot)
+        store.saved_confirmations = dict.fromkeys(
+            range(slot + 1 - spec.SLOW_LOCK_WINDOW, slot), genesis
+        )
+    store.time_ms = at_slot(spec, slot + 1) + spec.get_support_cutoff_ms()
+    spec.update_confirmation(store, spec.Slot(slot))
+    # The genesis empty node is locked; its pending node never is
+    assert {lock.node for lock in store.locks} == {genesis}
+    assert {lock.fast for lock in store.locks} == {fast}

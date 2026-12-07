@@ -1128,8 +1128,11 @@ def get_confirmed_head(
 ### New `get_lock_path_candidates`
 
 *Note*: Returns the nodes on the path to `confirmed` within the FG frame,
-excluding genesis and nodes that conflict with the highest live lock. A lock is
-the highest candidate that passes its own test.
+excluding the genesis block's pending node and nodes that conflict with the
+highest live lock. The genesis block's empty node can be locked; its full node
+never exists, since the genesis block has no payload. A lock is the highest
+candidate that passes its own test. This matches
+[the Lean lock path](https://github.com/ethlabs-org/verified-consensus/blob/64d0ea40ac37ec4b3c4d2cc84594c8f51370c4a2/ConsensusLean/Instances/EpbsGoldilocks/Spec/AC.lean#L253-L254).
 
 ```python
 def get_lock_path_candidates(
@@ -1145,16 +1148,19 @@ def get_lock_path_candidates(
         node
         for node in tree
         if is_ancestor(store, confirmed, node)
-        and store.blocks[node.root].slot > GENESIS_SLOT
+        and not (
+            store.blocks[node.root].slot == GENESIS_SLOT
+            and node.payload_status == PAYLOAD_STATUS_PENDING
+        )
         and is_compatible(store, highest_lock_node, node)
     }
 ```
 
 ### New `compute_fast_lock`
 
-*Note*: Selects non-genesis nodes on the path to `confirmed` within the FG frame
-whose confirmation support reaches the fast-lock seat threshold. The highest
-selected node is the fast lock.
+*Note*: Selects lock path candidates on the path to `confirmed` within the FG
+frame whose confirmation support reaches the fast-lock seat threshold. The
+highest selected node is the fast lock.
 
 ```python
 def compute_fast_lock(
@@ -1184,8 +1190,8 @@ def compute_fast_lock(
 
 - Saved confirmations in the FG frame for each of the previous
   `SLOW_LOCK_WINDOW - 1` slots.
-- A non-genesis node in the FG frame that is an ancestor of or equal to both the
-  current candidate and every saved confirmation in that window.
+- A lock path candidate in the FG frame that is an ancestor of or equal to both
+  the current candidate and every saved confirmation in that window.
 
 The highest such node is the slow lock.
 
