@@ -229,11 +229,13 @@ def test_transition_first_committees_finalize(
     state = post_spec.upgrade_to_pq(state)
     assert post_spec.get_committee_count_per_slot(state, fork_epoch) > 1
 
+    previous_others = set()
     for fill_prev_epoch in (False, True, True, True):
         epoch = post_spec.get_current_epoch(state)
         voters = post_spec.get_voting_validator_indices(state, epoch)
         others = set(post_spec.get_active_validator_indices(state, epoch)) - voters
         assert len(voters) * 2 == len(voters) + len(others)
+        pre_balances = [int(balance) for balance in state.balances]
         new_blocks = next_epoch_with_attestations(
             post_spec, state, fill_cur_epoch=True, fill_prev_epoch=fill_prev_epoch
         )
@@ -241,6 +243,11 @@ def test_transition_first_committees_finalize(
         # The epoch's votes come from its voters only
         for index in others:
             assert state.previous_epoch_participation[index] == 0
+        # Those that did not vote in the epoch before are paid for it at the
+        # end of this one
+        for index in previous_others:
+            assert int(state.balances[index]) > pre_balances[index]
+        previous_others = others
 
     current_epoch = post_spec.get_current_epoch(state)
     assert state.current_justified_checkpoint.epoch == current_epoch - 1

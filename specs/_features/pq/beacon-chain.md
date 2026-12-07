@@ -65,8 +65,8 @@
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
-    - [Modified `process_builder_pending_payments`](#modified-process_builder_pending_payments)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
+    - [Modified `process_builder_pending_payments`](#modified-process_builder_pending_payments)
   - [Block processing](#block-processing)
     - [Modified `process_block`](#modified-process_block)
     - [Modified `process_randao`](#modified-process_randao)
@@ -136,10 +136,15 @@ active.
 **Finality.** Justification and finalization follow the same rules, but each
 epoch's target votes are weighed against the stake of that epoch's voters
 instead of the whole active stake. Checkpoints are justified and finalized as
-before, and fork choice, clients and weak subjectivity consume them as before.
-Different epochs have different voters, so two conflicting finalized checkpoints
-need not make any validator slashable: finality is not accountable, and holds
-only while the voters of each epoch are mostly honest.
+before, and fork choice and clients consume them as before. Different epochs
+have different voters, so two conflicting finalized checkpoints need not make
+any validator slashable: finality is not accountable, and holds only while the
+voters of each epoch are mostly honest. The weak subjectivity period is computed
+as before, but no longer gives its guarantee, which rests on slashable stake. A
+validator that does not vote counts as participating, so the inactivity leak
+drains only the voters that miss their votes, at most once in each epoch they
+vote, and cannot restore finality while more than a third of the stake stays
+offline.
 
 **Rewards.** An active validator that does not vote in an epoch counts as having
 every participation flag in that epoch, so it is paid as an attester that voted
@@ -1008,8 +1013,8 @@ def process_epoch(state: BeaconState) -> None:
 *Note*: Each epoch's target votes are weighed against the stake of that epoch's
 voters. The two epochs have different voters, so each side of an epoch's
 comparison in `weigh_justification_and_finalization` is multiplied by the other
-epoch's voting stake, in increments. Each product is at most `2**54`, since an
-epoch has at most `SLOTS_PER_EPOCH * MAX_VALIDATORS_PER_COMMITTEE` voters.
+epoch's voting stake, in increments. Each product is below `2**54`, since the
+total stake is below `2**27` increments.
 
 ```python
 def process_justification_and_finalization(state: BeaconState) -> None:
@@ -1039,29 +1044,6 @@ def process_justification_and_finalization(state: BeaconState) -> None:
         Gwei(previous_target * current_total),
         Gwei(current_target * previous_total),
     )
-```
-
-#### Modified `process_builder_pending_payments`
-
-*[Modified in PQ]*
-
-```python
-def process_builder_pending_payments(state: BeaconState) -> None:
-    """
-    Processes the builder pending payments from the previous epoch.
-    """
-    # [Modified in PQ]
-    start_slot = compute_start_slot_at_epoch(get_previous_epoch(state))
-    for offset, payment in enumerate(state.builder_pending_payments[:SLOTS_PER_EPOCH]):
-        # [Modified in PQ]
-        quorum = get_builder_payment_quorum_threshold(state, Slot(start_slot + offset))
-        if payment.weight >= quorum:
-            state.builder_pending_withdrawals.append(payment.withdrawal)
-
-    old_payments = state.builder_pending_payments[SLOTS_PER_EPOCH:]
-    state.builder_pending_payments[:SLOTS_PER_EPOCH] = old_payments
-    new_payments = [BuilderPendingPayment.empty() for _ in range(SLOTS_PER_EPOCH)]
-    state.builder_pending_payments[SLOTS_PER_EPOCH:] = new_payments
 ```
 
 #### Modified `apply_pending_deposit`
@@ -1104,6 +1086,29 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
         increase_balance(state, validator_index, deposit.amount)
 ```
 
+#### Modified `process_builder_pending_payments`
+
+*[Modified in PQ]*
+
+```python
+def process_builder_pending_payments(state: BeaconState) -> None:
+    """
+    Processes the builder pending payments from the previous epoch.
+    """
+    # [Modified in PQ]
+    start_slot = compute_start_slot_at_epoch(get_previous_epoch(state))
+    for offset, payment in enumerate(state.builder_pending_payments[:SLOTS_PER_EPOCH]):
+        # [Modified in PQ]
+        quorum = get_builder_payment_quorum_threshold(state, Slot(start_slot + offset))
+        if payment.weight >= quorum:
+            state.builder_pending_withdrawals.append(payment.withdrawal)
+
+    old_payments = state.builder_pending_payments[SLOTS_PER_EPOCH:]
+    state.builder_pending_payments[:SLOTS_PER_EPOCH] = old_payments
+    new_payments = [BuilderPendingPayment.empty() for _ in range(SLOTS_PER_EPOCH)]
+    state.builder_pending_payments[SLOTS_PER_EPOCH:] = new_payments
+```
+
 ### Block processing
 
 #### Modified `process_block`
@@ -1111,7 +1116,9 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
 *[Modified in PQ]*
 
 *Note*: Without sync aggregates, the sync committee rewards are no longer
-issued, which lowers issuance by `SYNC_REWARD_WEIGHT / WEIGHT_DENOMINATOR`.
+issued, which lowers issuance by `SYNC_REWARD_WEIGHT / WEIGHT_DENOMINATOR`. A
+proposer is rewarded only for the attestations of voters, so the proposer
+rewards for attestations fall by `1 - 1 / get_committee_count_per_slot`.
 
 ```python
 def process_block(state: BeaconState, block: BeaconBlock) -> None:

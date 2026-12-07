@@ -104,3 +104,35 @@ def test_each_epoch_weighed_against_its_own_voters(spec, state):
     assert state.justification_bits[1]
     assert state.justification_bits[0]
     assert state.current_justified_checkpoint.epoch == current_epoch
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason="needs two committees per slot")
+@spec_state_test
+def test_current_epoch_not_justified_by_two_thirds_of_previous_voters(spec, state):
+    """
+    The current epoch's voters have more stake than the previous epoch's.
+    Current votes worth two thirds of the previous voters' stake, but less than
+    two thirds of the current voters' stake, do not justify the current epoch.
+    """
+    previous_voters, current_voters = prepare_voters(spec, state)
+    for index in current_voters - previous_voters:
+        state.validators[index].effective_balance = 2 * spec.MAX_EFFECTIVE_BALANCE
+
+    def balance(indices):
+        return sum(int(state.validators[index].effective_balance) for index in indices)
+
+    previous_total, current_total = balance(previous_voters), balance(current_voters)
+    participants = []
+    for index in sorted(current_voters):
+        if 3 * balance(participants) >= 2 * previous_total:
+            break
+        participants.append(index)
+    assert 3 * balance(participants) >= 2 * previous_total
+    assert 3 * balance(participants) < 2 * current_total
+    pre_justified = state.current_justified_checkpoint.copy()
+
+    yield from run_justification(spec, state, [], participants)
+
+    assert not state.justification_bits[0]
+    assert state.current_justified_checkpoint == pre_justified

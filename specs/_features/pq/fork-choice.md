@@ -10,6 +10,7 @@
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
 - [Helpers](#helpers)
   - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
+  - [Modified `is_head_weak`](#modified-is_head_weak)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [Modified `payload_timeliness`](#modified-payload_timeliness)
   - [Modified `payload_data_availability`](#modified-payload_data_availability)
@@ -33,7 +34,8 @@ voters, with no change to how it is counted: other validators send no valid
 attestations. A voter's latest message stays until it next votes, but a stale
 message only supports ancestors of the blocks it could tell apart. The proposer
 boost and the reorg thresholds are fractions of the weight of one committee, the
-one that votes in a slot, instead of all the committees of a slot.
+one that votes in a slot, instead of all the committees of a slot, and a weak
+head counts the equivocators of that committee only.
 
 Fast confirmation is not adapted. Its thresholds still count the stake of every
 committee of the slots they span, which the votes of one committee per slot do
@@ -180,6 +182,37 @@ def calculate_committee_fraction(state: BeaconState, committee_percent: Uint64) 
     committees_per_slot = get_committee_count_per_slot(state, get_current_epoch(state))
     committee_weight = total_balance // (Uint64(SLOTS_PER_EPOCH) * committees_per_slot)
     return (committee_weight * committee_percent) // 100
+```
+
+### Modified `is_head_weak`
+
+*[Modified in PQ]*
+
+*Note*: The head's weight counts the equivocators of the committee that votes in
+its slot, the only one whose votes the threshold is a fraction of.
+
+```python
+def is_head_weak(store: Store, head_root: Root) -> bool:
+    # Calculate weight threshold for weak head
+    justified_state = store.checkpoint_states[store.justified_checkpoint]
+    reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
+
+    # Compute head weight including equivocations
+    head_state = store.block_states[head_root]
+    head_block = store.blocks[head_root]
+    head_node = ForkChoiceNode(root=head_root, payload_status=PAYLOAD_STATUS_PENDING)
+    head_weight = get_attestation_score(store, head_node, justified_state)
+    # [Modified in PQ]
+    committee = get_beacon_committee(head_state, head_block.slot, CommitteeIndex(0))
+    head_weight += Gwei(
+        sum(
+            justified_state.validators[index].effective_balance
+            for index in committee
+            if index in store.equivocating_indices
+        )
+    )
+
+    return head_weight < reorg_threshold
 ```
 
 ### Modified `get_forkchoice_store`

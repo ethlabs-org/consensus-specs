@@ -44,3 +44,15 @@ def get_smallest_two_thirds(spec, state, indices):
         chosen.append(index)
         balance += int(state.validators[index].effective_balance)
     return chosen
+
+
+def get_builder_payment_quorum(spec, state, offset=0):
+    """
+    The quorum of the builder payment of the previous epoch's slot at
+    ``offset``: before PQ that of every slot, and from PQ onwards that of the
+    slot's voting committee.
+    """
+    if not is_post_pq(spec):
+        return spec.get_builder_payment_quorum_threshold(state)
+    slot = spec.compute_start_slot_at_epoch(spec.get_previous_epoch(state)) + offset
+    return spec.get_builder_payment_quorum_threshold(state, slot)

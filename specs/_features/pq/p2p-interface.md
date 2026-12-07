@@ -540,8 +540,10 @@ There are no aggregators, so the proposer of the next slot needs the
 `SingleAttestation` of every attester. Every node with attached validators
 subscribes to all `ATTESTATION_SUBNET_COUNT` attestation subnets and sets every
 bit of `attnets`. Only the first committee of each slot votes, so a slot carries
-the votes of one committee. With `MAX_COMMITTEES_PER_SLOT` committees per slot,
-`compute_subnet_for_attestation` puts all of them on subnet `0`.
+the votes of one committee. With `ATTESTATION_SUBNET_COUNT` committees per
+slot, as on mainnet from 262,144 active validators, the committees of each slot
+start at subnet `0`, so `compute_subnet_for_attestation` puts every vote on
+subnet `0`.
 
 ```python
 def validate_beacon_attestation_gossip(

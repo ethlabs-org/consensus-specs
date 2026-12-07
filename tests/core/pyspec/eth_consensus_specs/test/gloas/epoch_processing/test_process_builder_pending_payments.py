@@ -3,6 +3,7 @@ from eth_consensus_specs.test.context import (
     with_gloas_and_later,
 )
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
+from eth_consensus_specs.test.helpers.pq.voting import get_builder_payment_quorum
 from eth_consensus_specs.test.helpers.state import next_epoch
 
 
@@ -59,7 +60,7 @@ def test_process_builder_pending_payments_below_quorum(spec, state):
 
     builder_index = 0
     amount = spec.MIN_ACTIVATION_BALANCE
-    quorum = spec.get_builder_payment_quorum_threshold(state)
+    quorum = get_builder_payment_quorum(spec, state)
     weight = quorum - 1  # Below threshold
 
     # Add pending payment with weight below quorum
@@ -87,7 +88,7 @@ def test_process_builder_pending_payments_equal_quorum(spec, state):
 
     builder_index = 0
     amount = spec.MIN_ACTIVATION_BALANCE
-    quorum = spec.get_builder_payment_quorum_threshold(state)
+    quorum = get_builder_payment_quorum(spec, state)
     weight = quorum  # Equal to threshold
     fee_recipient = b"\x41" * 20
 
@@ -121,7 +122,7 @@ def test_process_builder_pending_payments_above_quorum(spec, state):
 
     builder_index = 0
     amount = spec.MIN_ACTIVATION_BALANCE
-    quorum = spec.get_builder_payment_quorum_threshold(state)
+    quorum = get_builder_payment_quorum(spec, state)
     weight = quorum + 1  # Above threshold
     fee_recipient = b"\x42" * 20
 
@@ -154,7 +155,7 @@ def test_process_builder_pending_payments_multiple_above_quorum(spec, state):
     next_epoch(spec, state)
     next_epoch(spec, state)
 
-    quorum = spec.get_builder_payment_quorum_threshold(state)
+    quorum = get_builder_payment_quorum(spec, state)
     weight = quorum + 1
 
     # Add multiple payments above quorum
@@ -197,7 +198,7 @@ def test_process_builder_pending_payments_mixed_weights(spec, state):
     next_epoch(spec, state)
     next_epoch(spec, state)
 
-    quorum = spec.get_builder_payment_quorum_threshold(state)
+    quorum = get_builder_payment_quorum(spec, state)
 
     # Add payments with different weights ordered least to greatest
     payments_data = [

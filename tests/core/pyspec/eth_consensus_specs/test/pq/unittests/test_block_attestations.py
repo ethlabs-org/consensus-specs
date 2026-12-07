@@ -73,10 +73,10 @@ def test_block_attestations_from_single_attestations(spec, state):
     """
     Single attestations received out of order, from two committees, with two
     votes that differ only in their index and a later repeat with another
-    signature, make one attestation per data, in the order each data was first
-    seen, whose bits follow committee order and whose signatures are the first
-    of each attester, in the order of the bits. The attestations are valid in a
-    block, which credits every attester.
+    signature: those of the second committee, which does not vote, are left
+    out, and the first committee's make one attestation whose bits and
+    signatures follow committee order. It is valid in a block, which credits
+    every attester of the first committee and no one else.
     """
     next_slot(spec, state)
     slot = state.slot
@@ -97,23 +97,20 @@ def test_block_attestations_from_single_attestations(spec, state):
 
     attestations = spec.compute_block_attestations(state, singles)
 
-    assert [attestation.data for attestation in attestations] == [head, other_index]
-    first, second = attestations
-    assert spec.get_committee_indices(first.committee_bits) == [0, 1]
-    assert bits(first.aggregation_bits) == [True] * len(committee_0) + [False] + [True] * (
-        len(committee_1) - 1
-    )
-    assert bytes(first.signature) == concat(committee_0) + concat(committee_1[1:])
-    assert spec.get_committee_indices(second.committee_bits) == [1]
-    assert bits(second.aggregation_bits) == [True] + [False] * (len(committee_1) - 1)
-    assert bytes(second.signature) == concat(other)
+    assert [attestation.data for attestation in attestations] == [head]
+    (attestation,) = attestations
+    assert spec.get_committee_indices(attestation.committee_bits) == [0]
+    assert bits(attestation.aggregation_bits) == [True] * len(committee_0)
+    assert bytes(attestation.signature) == concat(committee_0)
 
     block = build_empty_block_for_next_slot(spec, state)
     block.body.attestations = spec.Attestations(data=attestations)
     state_transition_and_sign_block(spec, state, block)
 
-    for single in committee_0 + committee_1[1:] + other:
+    for single in committee_0:
         assert state.current_epoch_participation[single.attester_index] != 0
+    for single in committee_1:
+        assert state.current_epoch_participation[single.attester_index] == 0
 
 
 @with_phases([PQ])
