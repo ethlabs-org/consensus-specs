@@ -338,8 +338,8 @@ attester for each data, skips one whose attester is not in its committee or
 whose signature does not verify in the block's pre-state, and stops at the
 per-block limits. Gossip checked each signature against the state of the block
 the attestation votes for, which another branch can give other committees or
-public keys. A node that verified the same public key and signing root on the
-topic need not verify again.
+public keys. A node that verified the same signature for the same public key and
+signing root on the topic need not verify it again.
 
 ```python
 def compute_block_attestations(
