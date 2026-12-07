@@ -1201,11 +1201,10 @@ def on_execution_payload_envelope(
 
 ### New `on_payload_attestation_message`
 
-*Note*: Before `PTC_FIRST_VOTE_EPOCH`, a later vote overwrites an earlier one.
-Since `notify_ptc_messages` replays the votes in a block without verifying them
-against those seen on the wire, after a break of BLS a proposer could forge one
-aggregate that flips the timely votes of the previous slot's PTC. From
-`PTC_FIRST_VOTE_EPOCH`, the first vote received for each PTC position counts.
+*Note*: The first vote received for each PTC position counts. Since
+`notify_ptc_messages` replays the votes in a block without verifying them
+against those seen on the wire, letting a later vote overwrite an earlier one
+would let a block replace votes a node already has.
 
 ```python
 def on_payload_attestation_message(
@@ -1255,10 +1254,9 @@ def on_payload_attestation_message(
     payload_timeliness_vote = store.payload_timeliness_vote[data.beacon_block_root]
     payload_data_availability_vote = store.payload_data_availability_vote[data.beacon_block_root]
     for ptc_index in ptc_indices:
-        # Once the first-vote switch is on, a vote never overwrites an earlier one
-        if compute_epoch_at_slot(data.slot) >= PTC_FIRST_VOTE_EPOCH:
-            if payload_timeliness_vote[ptc_index] is not None:
-                continue
+        # A vote never overwrites an earlier one
+        if payload_timeliness_vote[ptc_index] is not None:
+            continue
         payload_timeliness_vote[ptc_index] = data.payload_present
         payload_data_availability_vote[ptc_index] = data.blob_data_available
 ```
