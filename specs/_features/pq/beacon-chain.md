@@ -2804,8 +2804,12 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
     # [New in PQ:TopN]
     # A validator in the inactive set casts no votes and cannot be slashed, so
     # its full exit consumes no churn and it is withdrawable at the next epoch,
-    # when it leaves the set
-    if is_in_inactive_set(validator, get_current_epoch(state)):
+    # when it leaves the set. One already scheduled to fill a place is in the
+    # shuffling of its activation epoch, so it exits as an active validator
+    if (
+        is_in_inactive_set(validator, get_current_epoch(state))
+        and validator.activation_epoch == FAR_FUTURE_EPOCH
+    ):
         if is_full_exit_request:
             validator.exit_epoch = get_current_epoch(state) + 1
             validator.withdrawable_epoch = get_current_epoch(state) + 1
