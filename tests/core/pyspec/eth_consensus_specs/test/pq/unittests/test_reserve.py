@@ -173,6 +173,7 @@ def withdrawal_request(spec, state, index, amount, source_address=ADDRESS):
 @spec_state_test
 def test_reserve_full_exit(spec, state):
     move_to_reserve(spec, state, 1)
+    state.validators[1].activation_eligibility_epoch = state.fork.epoch
     current_epoch = spec.get_current_epoch(state)
     pre_reserve_balance = spec.get_total_reserve_balance(state)
     pre_earliest_exit_epoch = state.earliest_exit_epoch
