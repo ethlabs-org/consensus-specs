@@ -234,7 +234,6 @@ def test_validators_exited_without_being_active_not_in_inactive_set(spec, state)
             assert not spec.is_in_inactive_set(validator, epoch)
 
     # Neither is paid for the epoch before its exit
-    next_epoch(spec, state)
     set_previous_participation(spec, state, set(range(len(state.validators))))
     pre_balances = [int(balance) for balance in state.balances]
     spec.process_inactive_set_rewards(state)
