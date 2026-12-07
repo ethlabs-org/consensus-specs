@@ -38,9 +38,9 @@ def expected_flag_deltas(spec, state, participants):
     The deltas of every flag for the previous epoch, from the rule written out
     independently. A slashed validator loses the penalty on its own balance.
     Every other validator earns the reward on its own balance, seat or not. A
-    seat holder of seat weight ``w`` that misses a flag also loses the reward
-    and the penalty on a base reward of ``w / T`` of all active validators'
-    base rewards.
+    seat holder of seat weight ``w`` that misses a flag also pays
+    ``1 / SEAT_PENALTY_QUOTIENT`` of the penalty on a base reward of ``w / T``
+    of all active validators' base rewards, and nothing for the head flag.
     """
     previous_epoch = spec.get_previous_epoch(state)
     seats = spec.get_seats(state, previous_epoch)
@@ -85,8 +85,8 @@ def expected_flag_deltas(spec, state, participants):
                 continue
             delta += reward
             if weights.get(index, 0) > 0 and index not in attesters:
-                seat_reward, seat_penalty = flag_reward_and_penalty(seat_base, *args)
-                delta -= seat_reward + seat_penalty
+                _, seat_penalty = flag_reward_and_penalty(seat_base, *args)
+                delta -= seat_penalty // int(spec.config.SEAT_PENALTY_QUOTIENT)
         deltas[index] = delta
     return deltas
 
@@ -99,7 +99,6 @@ def attester_rewards(spec, state, indices, participants):
     previous_epoch = spec.get_previous_epoch(state)
     weights = spec.get_seat_weights(state, previous_epoch)
     total = int(spec.get_total_seat_weight(state, previous_epoch))
-    participating = sum(int(weights[index]) for index in participants)
     leak = spec.is_in_inactivity_leak(state)
     return {
         index: sum(
@@ -107,7 +106,7 @@ def attester_rewards(spec, state, indices, participants):
                 int(spec.get_base_reward(state, index)),
                 int(flag_weight),
                 int(spec.WEIGHT_DENOMINATOR),
-                participating,
+                sum(int(weights[i]) for i in flag_participants(participants, flag_index)),
                 total,
                 leak,
                 flag_index == spec.TIMELY_HEAD_FLAG_INDEX,
@@ -116,6 +115,28 @@ def attester_rewards(spec, state, indices, participants):
         )
         for index in indices
     }
+
+
+def seat_charge(spec, state, index, flag_indices):
+    """
+    What a seat holder pays for missing ``flag_indices``:
+    ``1 / SEAT_PENALTY_QUOTIENT`` of the source and target penalties of the
+    stake its seat weight stands for, and nothing for the head flag, written
+    out apart from the spec.
+    """
+    previous_epoch = spec.get_previous_epoch(state)
+    weight = int(spec.get_seat_weights(state, previous_epoch)[index])
+    total = int(spec.get_total_seat_weight(state, previous_epoch))
+    increments = int(spec.get_total_active_balance(state)) // int(spec.EFFECTIVE_BALANCE_INCREMENT)
+    seat_base = int(spec.get_base_reward_per_increment(state)) * increments * weight // total
+    return sum(
+        seat_base
+        * int(spec.PARTICIPATION_FLAG_WEIGHTS[flag_index])
+        // int(spec.WEIGHT_DENOMINATOR)
+        // int(spec.config.SEAT_PENALTY_QUOTIENT)
+        for flag_index in flag_indices
+        if flag_index != spec.TIMELY_HEAD_FLAG_INDEX
+    )
 
 
 def check_deltas(spec, state, participants, inactivity_penalties=None):
@@ -181,8 +202,9 @@ def test_partial_participation_pays_unseated_as_attesters(spec, state):
     """
     With three quarters of the seat weight participating, a validator without a
     seat earns exactly what a participating seat holder with the same balance
-    earns, and more than one that missed its duty: others' absence reaches it
-    only through the participation share in the reward.
+    earns. One that missed its duty earns the same reward and pays the seat
+    charge for source and target. Others' absence reaches a validator only
+    through the participation share in the reward.
     """
     next_epoch(spec, state)
     previous_epoch = spec.get_previous_epoch(state)
@@ -195,11 +217,14 @@ def test_partial_participation_pays_unseated_as_attesters(spec, state):
     absent = [index for index in signers if index not in participants]
     assert len(absent) > 0
     assert len(unseated) > 0
-    rewards = attester_rewards(spec, state, unseated + list(participants), participants)
+    rewards = attester_rewards(spec, state, unseated + list(signers), participants)
     for index in unseated + list(participants):
         assert actual[index] == rewards[index] > 0
+    every_flag = range(len(spec.PARTICIPATION_FLAG_WEIGHTS))
     for index in absent:
-        assert actual[index] < 0
+        charge = seat_charge(spec, state, index, every_flag)
+        assert charge > 0
+        assert actual[index] == rewards[index] - charge
 
 
 @with_phases([PQ])
@@ -210,7 +235,8 @@ def test_first_epoch_of_dynasty_pays_previous_epoch_in_old_seats(spec, state):
     At the end of the first epoch of a dynasty, the epoch before is paid in
     the seats of the dynasty before: a validator that has since left its seats
     and missed its vote is penalized as a seat holder, not paid as a validator
-    without a seat, and an entrant is paid as a validator without a seat.
+    without a seat, and an entrant of the same balance is paid as a validator
+    without a seat, more than the leaver.
     """
     leaver = seat_leaver(spec, state)
     next_epoch(spec, state)
@@ -231,9 +257,13 @@ def test_first_epoch_of_dynasty_pays_previous_epoch_in_old_seats(spec, state):
 
     actual = yield from check_deltas(spec, state, old_signers - {leaver})
 
-    assert actual[leaver] < 0
     for index in entrants:
         assert actual[index] > 0
+    balance = state.validators[leaver].effective_balance
+    peers = [index for index in entrants if state.validators[index].effective_balance == balance]
+    assert len(peers) > 0
+    for index in peers:
+        assert actual[leaver] < actual[index]
 
 
 @with_phases([PQ])
@@ -268,22 +298,24 @@ def test_absent_holder_pays_per_seat_not_per_balance(spec, state):
 
     rewards = attester_rewards(spec, state, absent, participants)
     charge = {index: rewards[index] - actual[index] for index in absent}
-    assert charge[single[0]] > rewards[single[0]]
+    every_flag = range(len(spec.PARTICIPATION_FLAG_WEIGHTS))
+    assert charge[single[0]] == seat_charge(spec, state, single[0], every_flag) > 0
     assert charge[low] == charge[single[0]]
-    # Integer division rounds each of the three flags' parts separately
-    assert abs(charge[double[0]] - 2 * charge[single[0]]) <= 6
+    # Integer division rounds the source and target parts separately
+    assert abs(charge[double[0]] - 2 * charge[single[0]]) <= 4
 
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
-def test_low_participation_issuance_follows_today(spec, state):
+def test_low_participation_issuance_keeps_rewards(spec, state):
     """
-    With a quarter of the seat weight participating, validators without a seat
-    still earn the participating reward, absent seat holders pay for the
-    misses, and the total is what today's rule issues when a quarter of all
-    stake participates: ``p * p - (1 - p)`` of each source and target base
-    reward and ``p * p`` of each head base reward, negative here.
+    With a quarter of the seat weight participating, every unslashed validator
+    still earns the reward at that share, absent holders keep it, and they pay
+    only ``1 / SEAT_PENALTY_QUOTIENT`` of the source and target penalties of the
+    seat weight that missed. The total is ``p`` of each base reward less that
+    part of ``1 - p`` of each source and target base reward: positive here,
+    where today's rule, ``p * p - (1 - p)``, would issue less than nothing.
     """
     next_epoch(spec, state)
     previous_epoch = spec.get_previous_epoch(state)
@@ -299,15 +331,16 @@ def test_low_participation_issuance_follows_today(spec, state):
         assert actual[index] > 0
     increments = int(spec.get_total_active_balance(state)) // int(spec.EFFECTIVE_BALANCE_INCREMENT)
     total_base = int(spec.get_base_reward_per_increment(state)) * increments
-    today = 0
+    quotient = int(spec.config.SEAT_PENALTY_QUOTIENT)
+    expected = 0
     for flag_index, flag_weight in enumerate(spec.PARTICIPATION_FLAG_WEIGHTS):
         flag_base = total_base * int(flag_weight) // int(spec.WEIGHT_DENOMINATOR)
-        today += flag_base * participating * participating // (total * total)
+        expected += flag_base * participating // total
         if flag_index != spec.TIMELY_HEAD_FLAG_INDEX:
-            today -= flag_base * (total - participating) // total
-    assert sum(actual.values()) < 0
+            expected -= flag_base * (total - participating) // total // quotient
+    assert sum(actual.values()) > 0
     # Integer division loses at most a few Gwei per validator and flag
-    assert abs(sum(actual.values()) - today) <= 6 * len(actual)
+    assert abs(sum(actual.values()) - expected) <= 6 * len(actual)
 
 
 @with_phases([PQ])
@@ -377,10 +410,10 @@ def test_slashed_validators_penalized_on_own_balance(spec, state):
 @spec_state_test
 def test_missed_flags_charged_separately(spec, state):
     """
-    An absent seat holder that has only the head flag pays the per-seat charge
-    for source and target but not for head, one that has only source and
-    target pays only the per-seat head reward back, and one that has only
-    source pays the target and head charges.
+    Each holder earns the reward of every flag on its own balance. One that has
+    only the head flag pays the per-seat charge for source and target, one that
+    has only source pays it for target, and one that has source and target but
+    misses head pays nothing beyond that reward.
     """
     next_epoch(spec, state)
     previous_epoch = spec.get_previous_epoch(state)
@@ -395,9 +428,16 @@ def test_missed_flags_charged_separately(spec, state):
 
     actual = yield from check_deltas(spec, state, participants)
 
-    rewards = attester_rewards(spec, state, [no_head], rest)
-    assert actual[head_only] < 0 < actual[no_head] < rewards[no_head]
-    assert actual[source_only] < 0
+    holders = [head_only, no_head, source_only]
+    rewards = attester_rewards(spec, state, holders, participants)
+    source, target = spec.TIMELY_SOURCE_FLAG_INDEX, spec.TIMELY_TARGET_FLAG_INDEX
+    assert actual[no_head] == rewards[no_head]
+    head_only_charge = seat_charge(spec, state, head_only, [source, target])
+    source_only_charge = seat_charge(spec, state, source_only, [target])
+    assert head_only_charge > 0
+    assert source_only_charge > 0
+    assert actual[head_only] == rewards[head_only] - head_only_charge
+    assert actual[source_only] == rewards[source_only] - source_only_charge
 
 
 @with_phases([PQ])

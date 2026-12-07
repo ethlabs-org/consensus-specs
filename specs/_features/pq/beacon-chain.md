@@ -678,6 +678,7 @@ subjectivity period from below whatever leaves.
 | `SEAT_COUNT`                | `Uint64(10000)`        |
 | `SEAT_ROTATION_QUOTIENT`    | `Uint64(2**7)` (= 128) |
 | `SEAT_INACTIVITY_SCORE_CAP` | `Uint64(23170)`        |
+| `SEAT_PENALTY_QUOTIENT`     | `Uint64(2**2)` (= 4)   |
 
 *Note*: `SEAT_COUNT` sets how many signatures a slot carries, about
 `SEAT_COUNT // SLOTS_PER_EPOCH` seats' worth, and fewer distinct signers since a
@@ -2099,20 +2100,24 @@ def process_inactivity_updates(state: BeaconState) -> None:
 *Note*: Participation is measured as a share of the seat weight of the previous
 epoch's dynasty. Every unslashed validator, with or without a seat, earns the
 reward of a validator that has the flag, on its own balance. A seat holder that
-misses the flag gives that reward back and pays the penalty, at a fixed amount
-per unit of seat weight: each unit stands for an equal share of all active
-validators' base rewards, as in the proposer reward of `process_attestation`.
+misses the source or target flag also pays a fixed amount per unit of seat
+weight: `1 / SEAT_PENALTY_QUOTIENT` of the penalty on an equal share of all
+active validators' base rewards, as in the proposer reward of
+`process_attestation`. A missed head flag costs nothing beyond the head reward
+of others' absence, as today.
 
 *Note*: Seats are drawn by effective balance, so a validator's expected seat
-weight is proportional to its balance. In expectation over seat draws, a
-validator that misses a share of its votes therefore earns what it would today
-with the same misses, and issuance at a participation share `p` of seat weight
-is today's at participation `p`. A validator without a seat bears others'
-absence only through `p`, as an attesting validator does today. Charged on its
-own balance instead, a miss would cost only while the validator holds a seat,
-about 1% of the time for 32 ETH on mainnet, so a validator that never votes
-would keep nearly all of its income. A holder whose seat weight the inactivity
-discount has removed is paid as one without a seat.
+weight, and with it the expected charge, is proportional to its balance. A
+validator that never votes therefore gives up the same share of its income
+whatever its balance, but only `1 / SEAT_PENALTY_QUOTIENT` of what today's
+penalty would take, so that a holder offline through a whole tenure of its seat
+loses a small part of its stake even at 32 ETH. Charged on its own balance
+instead, a miss would cost only while the validator holds a seat, about 1% of
+the time for 32 ETH on mainnet, so a small validator that never votes would keep
+nearly all of its income. Issuance is above today's whenever participation is
+below full, since absent holders keep the reward and pay only part of the
+penalty. A holder whose seat weight the inactivity discount has removed is paid
+as one without a seat.
 
 ```python
 def get_flag_index_deltas(
@@ -2155,28 +2160,22 @@ def get_flag_index_deltas(
             continue
         rewards[index] += reward
         # [New in PQ]
-        # A seat holder that missed the flag gives back the reward and pays the
-        # penalty, per unit of seat weight
-        if seat_weights[index] > 0 and index not in unslashed_participating_indices:
+        # A seat holder that missed the flag pays part of the penalty, per unit
+        # of seat weight
+        if (
+            seat_weights[index] > 0
+            and index not in unslashed_participating_indices
+            and flag_index != TIMELY_HEAD_FLAG_INDEX
+        ):
             # `total_base_reward * seat_weights[index] // total_seat_weight`, split
             # so that no product reaches 2**64
             seat_base_reward = (
                 total_base_reward // total_seat_weight * seat_weights[index]
                 + total_base_reward % total_seat_weight * seat_weights[index] // total_seat_weight
             )
-            seat_reward = Gwei(0)
-            if not is_in_inactivity_leak(state):
-                seat_reward = (
-                    seat_base_reward
-                    * weight
-                    // WEIGHT_DENOMINATOR
-                    * participating_seat_weight
-                    // total_seat_weight
-                )
-            seat_penalty = Gwei(0)
-            if flag_index != TIMELY_HEAD_FLAG_INDEX:
-                seat_penalty = seat_base_reward * weight // WEIGHT_DENOMINATOR
-            penalties[index] += seat_reward + seat_penalty
+            penalties[index] += (
+                seat_base_reward * weight // WEIGHT_DENOMINATOR // SEAT_PENALTY_QUOTIENT
+            )
     return rewards, penalties
 ```
 
