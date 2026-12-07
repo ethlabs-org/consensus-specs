@@ -128,6 +128,7 @@
       - [Modified `process_slashings`](#modified-process_slashings)
     - [Effective balances updates](#effective-balances-updates)
       - [Modified `process_effective_balance_updates`](#modified-process_effective_balance_updates)
+      - [New `process_inactive_set_balance_update`](#new-process_inactive_set_balance_update)
     - [Dynasties](#dynasties)
       - [New `is_dynasty_ready_to_advance`](#new-is_dynasty_ready_to_advance)
       - [New `process_dynasty_rotation`](#new-process_dynasty_rotation)
@@ -779,7 +780,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=54, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=55, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -843,6 +844,8 @@ class BeaconState(ProgressiveContainer):
     previous_dynasty_seats: Seats
     # [New in PQ]
     current_dynasty_seats: Seats
+    # [New in PQ]
+    inactive_set_balance: Gwei
 ```
 
 #### `Builder`
@@ -1650,24 +1653,20 @@ def get_inactive_set_indices(state: BeaconState, epoch: Epoch) -> Sequence[Valid
 
 *[New in PQ]*
 
-*Note*: The effective balances in the inactive set do not change, so this total
-changes only when a full exit request takes a validator out of it. Clients can
-keep it rather than recompute it. It counts the inactive set at the current
-epoch, as the total active balance counts the active validators, while rewards
-pay the inactive set of the previous epoch. A validator that leaves drops out of
-both at once, so the two differ only in the fork epoch, when the validators that
-just joined count but are paid as active for the epoch before.
+*Note*: The state records this total once an epoch in
+`state.inactive_set_balance`, see
+[`process_inactive_set_balance_update`](#new-process_inactive_set_balance_update).
 
 ```python
-def get_total_inactive_set_balance(state: BeaconState) -> Gwei:
+def get_total_inactive_set_balance(state: BeaconState, epoch: Epoch) -> Gwei:
     """
     Return the combined effective balance of the validators in the inactive set
-    at the current epoch.
+    at ``epoch``.
     """
     return Gwei(
         sum(
             state.validators[index].effective_balance
-            for index in get_inactive_set_indices(state, get_current_epoch(state))
+            for index in get_inactive_set_indices(state, epoch)
         )
     )
 ```
@@ -1678,7 +1677,8 @@ def get_total_inactive_set_balance(state: BeaconState) -> Gwei:
 
 *Note*: The base reward follows today's curve over the stake of the active and
 inactive sets together. Moving a validator to the inactive set therefore leaves
-every other validator's base reward unchanged.
+every other validator's base reward unchanged. Both totals are fixed within an
+epoch, so the base reward is too.
 
 ```python
 def get_base_reward_per_increment(state: BeaconState) -> Gwei:
@@ -1686,9 +1686,7 @@ def get_base_reward_per_increment(state: BeaconState) -> Gwei:
         EFFECTIVE_BALANCE_INCREMENT
         * BASE_REWARD_FACTOR
         # [Modified in PQ]
-        // integer_squareroot(
-            get_total_active_balance(state) + get_total_inactive_set_balance(state)
-        )
+        // integer_squareroot(get_total_active_balance(state) + state.inactive_set_balance)
     )
 ```
 
@@ -2093,6 +2091,8 @@ def process_epoch(state: BeaconState) -> None:
     process_pending_consolidations(state)
     process_builder_pending_payments(state)
     process_effective_balance_updates(state)
+    # [New in PQ]
+    process_inactive_set_balance_update(state)
     process_slashings_reset(state)
     process_randao_mixes_reset(state)
     process_historical_summaries_update(state)
@@ -2402,6 +2402,21 @@ def process_effective_balance_updates(state: BeaconState) -> None:
             validator.effective_balance = min(
                 balance - balance % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
             )
+```
+
+##### New `process_inactive_set_balance_update`
+
+*[New in PQ]*
+
+*Note*: A full exit request takes a validator out of the inactive set during
+block processing. Its stake still counts in the base reward until the epoch
+ends, as an exiting validator's stake counts in the total active balance until
+its exit epoch, so the base reward does not change within an epoch.
+
+```python
+def process_inactive_set_balance_update(state: BeaconState) -> None:
+    next_epoch = Epoch(get_current_epoch(state) + 1)
+    state.inactive_set_balance = get_total_inactive_set_balance(state, next_epoch)
 ```
 
 #### Dynasties

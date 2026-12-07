@@ -45,11 +45,6 @@ get_beacon_committee = cache_this(
     ),
     _get_beacon_committee.__wrapped__, lru_size=SLOTS_PER_EPOCH * MAX_COMMITTEES_PER_SLOT_PQ * 3)
 
-_get_total_inactive_set_balance = get_total_inactive_set_balance
-get_total_inactive_set_balance = cache_this(
-    lambda state: (state.validators.hash_tree_root(), compute_epoch_at_slot(state.slot)),
-    _get_total_inactive_set_balance, lru_size=10)
-
 _get_attesting_indices = get_attesting_indices
 get_attesting_indices = cache_this(
     lambda state, attestation: (
@@ -57,6 +52,14 @@ get_attesting_indices = cache_this(
         _seat_key(state), attestation.hash_tree_root()
     ),
     _get_attesting_indices.__wrapped__, lru_size=SLOTS_PER_EPOCH * MAX_COMMITTEES_PER_SLOT_PQ * 3)
+
+# The base reward also depends on the inactive set's total
+_get_base_reward = get_base_reward
+get_base_reward = cache_this(
+    lambda state, index, *args: (
+        state.validators.hash_tree_root(), state.slot, state.inactive_set_balance, index, *args
+    ),
+    _get_base_reward.__wrapped__, lru_size=2048)
 """
 
     @classmethod

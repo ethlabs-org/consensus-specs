@@ -460,8 +460,12 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         previous_dynasty_seats=Seats(),
         # [New in PQ]
         current_dynasty_seats=Seats(),
+        # [New in PQ]
+        inactive_set_balance=Gwei(0),
     )
 
+    # [New in PQ]
+    post.inactive_set_balance = get_total_inactive_set_balance(post, epoch)
     # [New in PQ]
     post.current_dynasty_seats = initialize_dynasty_seats(post)
     # [New in PQ]

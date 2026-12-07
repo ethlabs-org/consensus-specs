@@ -140,6 +140,13 @@ def run_fork_test(post_spec, pre_state):
                 == in_inactive_set
             )
 
+    # The inactive set's total is recorded from the fork epoch
+    assert post_state.inactive_set_balance == sum(
+        validator.effective_balance
+        for validator in post_state.validators
+        if post_spec.is_in_inactive_set(validator, post_state.fork.epoch)
+    )
+
     # Each pending deposit for an existing validator names its XMSS public key
     pre_pubkeys = [validator.pubkey for validator in pre_state.validators]
     assert len(post_state.pending_deposits) == len(pre_state.pending_deposits)

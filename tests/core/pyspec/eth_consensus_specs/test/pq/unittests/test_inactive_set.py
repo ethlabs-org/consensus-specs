@@ -3,6 +3,7 @@ from eth_consensus_specs.test.context import (
     with_phases,
     with_presets,
 )
+from eth_consensus_specs.test.helpers.attestations import get_valid_attestation
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, pubkeys, xmss_pubkeys
 from eth_consensus_specs.test.helpers.seats import (
@@ -10,7 +11,7 @@ from eth_consensus_specs.test.helpers.seats import (
     seated_participants_for_share,
     set_participation,
 )
-from eth_consensus_specs.test.helpers.state import next_epoch
+from eth_consensus_specs.test.helpers.state import next_epoch, next_slots
 
 SLOW_MAINNET = "seat draws are slow with the mainnet seat count"
 ADDRESS = b"\x22" * 20
@@ -19,8 +20,9 @@ ADDRESS = b"\x22" * 20
 def move_to_inactive_set(spec, state, index, prefix=None):
     """
     Make the validator at ``index`` look as the fork leaves a validator it
-    moves to the inactive set: keys derived from its BLS public key, an execution withdrawal
-    address, exited at the current epoch and with no withdrawable epoch.
+    moves to the inactive set: keys derived from its BLS public key, an
+    execution withdrawal address, exited at the current epoch and with no
+    withdrawable epoch. Record the inactive set's total as the fork does.
     """
     if prefix is None:
         prefix = spec.COMPOUNDING_WITHDRAWAL_PREFIX
@@ -31,6 +33,9 @@ def move_to_inactive_set(spec, state, index, prefix=None):
     validator.withdrawal_credentials = prefix + b"\x00" * 11 + ADDRESS
     validator.exit_epoch = spec.get_current_epoch(state)
     validator.withdrawable_epoch = spec.FAR_FUTURE_EPOCH
+    state.inactive_set_balance = spec.get_total_inactive_set_balance(
+        state, spec.get_current_epoch(state)
+    )
 
 
 def move_unseated_to_inactive_set(spec, state, count=1):
@@ -509,7 +514,7 @@ def test_base_reward_counts_inactive_set_stake(spec, state):
     inactive_balance = sum(int(state.validators[index].effective_balance) for index in inactive)
     active_balance = int(spec.get_total_active_balance(state))
 
-    assert int(spec.get_total_inactive_set_balance(state)) == inactive_balance
+    assert int(state.inactive_set_balance) == inactive_balance
     assert int(spec.get_base_reward_per_increment(state)) == (
         int(spec.EFFECTIVE_BALANCE_INCREMENT)
         * int(spec.BASE_REWARD_FACTOR)
@@ -523,18 +528,62 @@ def test_base_reward_counts_inactive_set_stake(spec, state):
 @with_phases([PQ])
 @spec_state_test
 def test_base_reward_drops_inactive_set_stake_after_exit(spec, state):
+    """
+    A full exit leaves the base reward unchanged until the epoch ends, then
+    takes the validator's stake out from under the curve.
+    """
     (index,) = move_unseated_to_inactive_set(spec, state)
-    inactive_balance = int(spec.get_total_inactive_set_balance(state))
+    inactive_balance = int(state.inactive_set_balance)
     active_index = get_unseated_indices(spec, state, spec.get_current_epoch(state))[-1]
     base_reward = int(spec.get_base_reward(state, active_index))
 
     spec.process_withdrawal_request(state, full_exit_request(spec, state, index))
 
-    assert int(spec.get_total_inactive_set_balance(state)) == (
+    assert int(state.inactive_set_balance) == inactive_balance
+    assert int(spec.get_base_reward(state, active_index)) == base_reward
+
+    spec.process_inactive_set_balance_update(state)
+
+    assert int(state.inactive_set_balance) == (
         inactive_balance - int(state.validators[index].effective_balance)
     )
     # Less stake under the curve, so every active validator's base reward rises
     assert int(spec.get_base_reward(state, active_index)) > base_reward
+    yield "post", state
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_inactive_set_full_exit_then_attestation_same_epoch(spec, state):
+    """
+    An attestation included after a full exit from the inactive set, in the
+    same epoch, pays the proposer what it would have without the exit, so
+    clients can keep base rewards for the whole epoch.
+    """
+    (index,) = move_unseated_to_inactive_set(spec, state)
+    next_slots(spec, state, 1)
+    attestation = get_valid_attestation(spec, state, slot=state.slot, signed=True)
+    next_slots(spec, state, spec.MIN_ATTESTATION_INCLUSION_DELAY)
+    epoch = spec.get_current_epoch(state)
+    assert spec.compute_epoch_at_slot(attestation.data.slot) == epoch
+    proposer_index = spec.get_beacon_proposer_index(state)
+    without_exit = state.copy()
+    spec.process_attestation(without_exit, attestation, state.latest_block_header.slot)
+    expected = int(without_exit.balances[proposer_index]) - int(state.balances[proposer_index])
+    assert expected > 0
+    base_reward_per_increment = int(spec.get_base_reward_per_increment(state))
+
+    spec.process_withdrawal_request(state, full_exit_request(spec, state, index))
+    assert not spec.is_in_inactive_set(state.validators[index], epoch)
+    proposer_balance = int(state.balances[proposer_index])
+    spec.process_attestation(state, attestation, state.latest_block_header.slot)
+
+    assert int(state.balances[proposer_index]) - proposer_balance == expected
+    assert int(spec.get_base_reward_per_increment(state)) == base_reward_per_increment
+    # The exit does lower the total from the next epoch
+    spec.process_inactive_set_balance_update(state)
+    assert int(spec.get_base_reward_per_increment(state)) != base_reward_per_increment
     yield "post", state
 
 
@@ -544,7 +593,7 @@ def test_inactive_set_total_counts_frozen_effective_balance(spec, state):
     (index,) = move_unseated_to_inactive_set(spec, state)
     state.balances[index] += 100 * spec.EFFECTIVE_BALANCE_INCREMENT
 
-    assert int(spec.get_total_inactive_set_balance(state)) == int(
+    assert int(spec.get_total_inactive_set_balance(state, spec.get_current_epoch(state))) == int(
         state.validators[index].effective_balance
     )
     yield "post", state
@@ -555,11 +604,11 @@ def test_inactive_set_total_counts_frozen_effective_balance(spec, state):
 def test_inactive_set_total_counts_from_exit_epoch(spec, state):
     # A validator due to exit later is still active, not in the inactive set, until then
     (index,) = move_unseated_to_inactive_set(spec, state)
-    state.validators[index].exit_epoch = spec.get_current_epoch(state) + 2
+    current_epoch = spec.get_current_epoch(state)
+    state.validators[index].exit_epoch = current_epoch + 2
 
-    assert int(spec.get_total_inactive_set_balance(state)) == 0
-    state.slot = spec.compute_start_slot_at_epoch(spec.get_current_epoch(state) + 2)
-    assert int(spec.get_total_inactive_set_balance(state)) == int(
+    assert int(spec.get_total_inactive_set_balance(state, current_epoch + 1)) == 0
+    assert int(spec.get_total_inactive_set_balance(state, current_epoch + 2)) == int(
         state.validators[index].effective_balance
     )
     yield "post", state
