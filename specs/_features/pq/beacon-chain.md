@@ -1509,7 +1509,9 @@ validator leaves the set only at an epoch boundary, and the stake the base
 reward counts does not change within an epoch. Every other exit sets a
 withdrawable epoch later than the exit epoch, so a validator that was exited
 without ever being active, such as one that did not register and was pending at
-the fork, or one created after the fork, is never in the set.
+the fork, or one created after the fork, is never in the set. This relies on
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` and
+`UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` being nonzero.
 
 ```python
 def is_in_inactive_set(validator: Validator, epoch: Epoch) -> bool:
