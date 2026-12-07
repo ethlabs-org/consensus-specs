@@ -59,8 +59,8 @@ def get_single_attestations(spec, state, data, committee_index):
 def test_block_attestations_from_single_attestations(spec, state):
     """
     Single attestations received out of order, from two committees, with two
-    votes that differ only in their index and a later repeat with another
-    signature, make one attestation per data, in the order each data was first
+    votes that differ only in their index and a later repeat signed at another
+    leaf, make one attestation per data, in the order each data was first
     seen, whose bits follow committee order and whose proof holds the first
     signature of each attester. The proof is valid in a block, which credits
     every attester.
@@ -75,9 +75,13 @@ def test_block_attestations_from_single_attestations(spec, state):
     committee_1 = get_single_attestations(spec, state, head, spec.CommitteeIndex(1))
     other = get_single_attestations(spec, state, other_index, spec.CommitteeIndex(1))[:1]
     repeat = committee_1[1].copy()
-    repeat.signature = committee_1[2].signature
+    domain = spec.get_domain(state, spec.DOMAIN_BEACON_ATTESTER, head.target.epoch)
+    repeat.signature = spec.xmss_sign(
+        privkeys[repeat.attester_index], 2, spec.compute_signing_root(head, domain)
+    )
+    assert repeat.signature != committee_1[1].signature
     # The later committee first, then the other vote, then the earlier
-    # committee in reverse, then a repeat that would not verify
+    # committee in reverse, then a valid repeat with another signature
     singles = committee_1[1:] + other + committee_0[::-1] + [repeat]
 
     block = build_empty_block_for_next_slot(spec, state)
@@ -93,6 +97,8 @@ def test_block_attestations_from_single_attestations(spec, state):
     assert bits(second.aggregation_bits) == [True] + [False] * (len(committee_1) - 1)
     signature_count = len(committee_0) + len(committee_1) - 1 + 1
     assert len(proof) == signature_count * spec.XMSS_SIGNATURE_SIZE
+    assert bytes(committee_1[1].signature) in bytes(proof)
+    assert bytes(repeat.signature) not in bytes(proof)
 
     block.body.attestations = spec.Attestations(data=attestations)
     block.body.proof = proof
@@ -156,8 +162,16 @@ def test_block_attestations_skip_attester_outside_committee(spec, state):
     committee = get_single_attestations(spec, state, head, spec.CommitteeIndex(0))
     wrong_committee = committee[0].copy()
     wrong_committee.committee_index = spec.CommitteeIndex(1)
-    out_of_range = committee[0].copy()
-    out_of_range.committee_index = spec.CommitteeIndex(committees_per_slot)
+    # A committee index one past the last of the slot reaches into the next
+    # slot's first committee, so take an attester from there
+    next_attester = spec.get_beacon_committee(state, slot + 1, spec.CommitteeIndex(0))[0]
+    out_of_range = spec.SingleAttestation(
+        committee_index=committees_per_slot,
+        attester_index=next_attester,
+        data=head,
+        signature=get_attestation_signature(spec, state, head, privkeys[next_attester]),
+    )
+    assert next_attester in spec.get_beacon_committee(state, slot, committees_per_slot)
 
     with limits(spec, max_signatures=2, max_attestations=1):
         attestations, proof = spec.compute_block_attestations(
@@ -168,3 +182,29 @@ def test_block_attestations_skip_attester_outside_committee(spec, state):
     assert spec.get_committee_indices(attestations[0].committee_bits) == [0]
     assert bits(attestations[0].aggregation_bits) == [True] * 2 + [False] * (len(committee) - 2)
     assert bytes(proof) == bytes(committee[0].signature) + bytes(committee[1].signature)
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason="needs committees of at least three")
+@spec_state_test
+@always_bls
+def test_block_attestations_skip_signature_of_other_key(spec, state):
+    """
+    A single attestation whose signature does not verify against its
+    attester's public key in the state, as when another branch gave the
+    attester another key, is skipped and takes no room.
+    """
+    next_slot(spec, state)
+    head = build_attestation_data(spec, state, state.slot, 0)
+    committee = get_single_attestations(spec, state, head, spec.CommitteeIndex(0))
+    assert len(committee) >= 3
+    other_key = committee[0].copy()
+    other_key.signature = committee[2].signature
+
+    with limits(spec, max_signatures=2, max_attestations=1):
+        attestations, proof = spec.compute_block_attestations(state, [other_key] + committee[1:])
+
+    assert bits(attestations[0].aggregation_bits) == [False, True, True] + [False] * (
+        len(committee) - 3
+    )
+    assert bytes(proof) == bytes(committee[1].signature) + bytes(committee[2].signature)

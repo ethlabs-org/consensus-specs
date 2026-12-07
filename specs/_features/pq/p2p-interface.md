@@ -368,8 +368,8 @@ def validate_beacon_block_gossip(
 *[New in PQ:NoAggregation]*
 
 This topic is used to propagate the `SingleAttestation` of every attester to all
-nodes. Its validation is that of the `beacon_attestation_{subnet_id}` topics
-before PQ, without the subnet check.
+nodes. Its validation is that of EIP-8530's `beacon_attestation_{subnet_id}`
+topics without the subnet check.
 
 Each attester publishes at most one attestation per target epoch, so the topic
 carries about the members of one slot's committees per slot. Every node verifies
