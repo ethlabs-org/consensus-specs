@@ -1,6 +1,5 @@
 from eth_consensus_specs.test.context import (
     always_bls,
-    spec_configured_state_test,
     spec_state_test_with_matching_config,
     with_gloas_and_later,
 )
@@ -252,7 +251,7 @@ def test_on_payload_attestation_message_valid(spec, state):
         assert store.payload_data_availability_vote[block_root][i] is None
     add_payload_vote_checks(store, block_root, test_steps)
 
-    # Re-vote with both fields False
+    # A second vote with both fields False does not overwrite the first
     msg_2 = _build_signed_payload_attestation_message(
         spec,
         block_state,
@@ -264,8 +263,8 @@ def test_on_payload_attestation_message_valid(spec, state):
     yield from add_payload_attestation_message(spec, store, msg_2, test_steps)
 
     for i in voter_positions:
-        assert not store.payload_timeliness_vote[block_root][i]
-        assert not store.payload_data_availability_vote[block_root][i]
+        assert store.payload_timeliness_vote[block_root][i]
+        assert store.payload_data_availability_vote[block_root][i]
     for i in other_positions:
         assert store.payload_timeliness_vote[block_root][i] is None
         assert store.payload_data_availability_vote[block_root][i] is None
@@ -444,33 +443,10 @@ def _run_wire_vote_then_conflicting_block_vote(spec, state):
 
 @with_gloas_and_later
 @spec_state_test_with_matching_config
-def test_on_payload_attestation_message_block_vote_overwrites_wire_vote(spec, state):
-    """
-    Before ``PTC_FIRST_VOTE_EPOCH``, a vote carried by a block overwrites the
-    vote the same PTC member sent on the wire.
-    """
-    store, block_root, positions, test_steps = yield from (
-        _run_wire_vote_then_conflicting_block_vote(spec, state)
-    )
-
-    for i in positions:
-        timely = store.payload_timeliness_vote[block_root][i]
-        available = store.payload_data_availability_vote[block_root][i]
-        assert timely is not None
-        assert not timely
-        assert available is not None
-        assert not available
-
-    add_payload_vote_checks(store, block_root, test_steps)
-    yield "steps", test_steps
-
-
-@with_gloas_and_later
-@spec_configured_state_test({"PTC_FIRST_VOTE_EPOCH": 0}, activate_at_genesis=True)
 def test_on_payload_attestation_message_first_vote_wins(spec, state):
     """
-    From ``PTC_FIRST_VOTE_EPOCH``, a vote carried by a block does not overwrite
-    the vote the same PTC member sent on the wire.
+    A vote carried by a block does not overwrite the vote the same PTC member
+    sent on the wire.
     """
     store, block_root, positions, test_steps = yield from (
         _run_wire_vote_then_conflicting_block_vote(spec, state)
