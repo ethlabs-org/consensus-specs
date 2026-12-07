@@ -10,7 +10,6 @@
     - [Modified `get_node_support_between_slots`](#modified-get_node_support_between_slots)
     - [Modified `compute_committee_weight_between_slots`](#modified-compute_committee_weight_between_slots)
     - [Modified `get_equivocation_score`](#modified-get_equivocation_score)
-    - [Modified `compute_adversarial_weight`](#modified-compute_adversarial_weight)
   - [FFG helpers](#ffg-helpers)
     - [Modified `get_current_target_score`](#modified-get_current_target_score)
     - [Modified `compute_honest_ffg_support_for_current_target`](#modified-compute_honest_ffg_support_for_current_target)
@@ -155,38 +154,6 @@ def get_equivocation_score(
     )
 ```
 
-#### Modified `compute_adversarial_weight`
-
-*[Modified in PQ]*
-
-*Note*: Seat weights are small numbers, so the share is taken after multiplying,
-not before.
-
-```python
-def compute_adversarial_weight(
-    store: Store,
-    balance_source: BeaconState,
-    start_slot: Slot,
-    end_slot: Slot,
-) -> Gwei:
-    """
-    Return maximum possible adversarial weight in the committees of the slots
-    between ``start_slot`` and ``end_slot`` (inclusive of both).
-    """
-    maximum_weight = compute_committee_weight_between_slots(
-        store, balance_source, start_slot, end_slot
-    )
-    # [Modified in PQ]
-    max_adversarial_weight = maximum_weight * CONFIRMATION_BYZANTINE_THRESHOLD // 100
-
-    # Discount total weight of equivocating validators
-    equivocation_score = get_equivocation_score(store, balance_source, start_slot, end_slot)
-    if max_adversarial_weight > equivocation_score:
-        return max_adversarial_weight - equivocation_score
-    else:
-        return Gwei(0)
-```
-
 ### FFG helpers
 
 #### Modified `get_current_target_score`
@@ -252,9 +219,8 @@ def compute_honest_ffg_support_for_current_target(store: Store) -> Gwei:
 
     # Compute remaining honest FFG weight
     remaining_ffg_weight = saturating_sub(total_weight, ffg_weight_till_now)
-    # [Modified in PQ]
     remaining_honest_ffg_weight = (
-        remaining_ffg_weight * (100 - CONFIRMATION_BYZANTINE_THRESHOLD) // 100
+        remaining_ffg_weight // 100 * (100 - CONFIRMATION_BYZANTINE_THRESHOLD)
     )
 
     # Compute potential adversarial weight

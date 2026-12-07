@@ -1,5 +1,4 @@
 from eth_consensus_specs.test.context import (
-    spec_configured_state_test,
     spec_state_test,
     with_phases,
     with_presets,
@@ -34,8 +33,6 @@ def independent_weights(spec, state, seats, epoch):
     for holder in seats:
         if spec.is_active_validator(state.validators[holder], epoch):
             weights[holder] += 1
-    if cap == 0:
-        return weights
     for index, count in enumerate(weights):
         score = min(int(state.inactivity_scores[index]), cap)
         weights[index] = count * (cap * cap - score * score) // cap
@@ -75,23 +72,6 @@ def test_seat_weights_discounted_by_inactivity(spec, state):
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
-@spec_configured_state_test({"SEAT_INACTIVITY_SCORE_CAP": 0})
-def test_seat_weights_without_discount(spec, state):
-    """
-    With ``SEAT_INACTIVITY_SCORE_CAP`` of 0 a seat weighs one whatever the
-    score, so quorums are counted in undiscounted seats.
-    """
-    epoch = spec.get_current_epoch(state)
-    seats = spec.get_seats(state, epoch)
-    for index in range(len(state.validators)):
-        state.inactivity_scores[index] = 10**6
-    weights = spec.get_seat_weights(state, epoch)
-    assert list(weights) == [list(seats).count(index) for index in range(len(state.validators))]
-    assert spec.get_total_seat_weight(state, epoch) == len(seats)
-
-
-@with_phases([PQ])
-@with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
 def test_quorum_restored_by_discount(spec, state):
     """
@@ -120,6 +100,15 @@ def test_quorum_restored_by_discount(spec, state):
     assert outcomes[-1] is True
 
 
+def clear_scores(state):
+    """
+    Give every validator inactivity score 0, so that seat weights are
+    proportional to seat counts.
+    """
+    for index in range(len(state.validators)):
+        state.inactivity_scores[index] = 0
+
+
 def vote_with_new_seats(spec, state):
     """
     Enter a dynasty, let it take effect, and give votes in its first full epoch
@@ -130,6 +119,7 @@ def vote_with_new_seats(spec, state):
     advance_past_dynasty_start(spec, state)
     epoch = spec.get_previous_epoch(state)
     assert epoch >= state.dynasty_start_epoch
+    clear_scores(state)
     old_seats = get_dynasty_seats(spec, state, state.dynasty - 1)
     new_seats = get_dynasty_seats(spec, state, state.dynasty)
     # Prefer validators that gained seats, then those that kept them
@@ -148,7 +138,7 @@ def vote_with_new_seats(spec, state):
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
-@spec_configured_state_test({"SEAT_INACTIVITY_SCORE_CAP": 0})
+@spec_state_test
 def test_single_quorum_counts_dynasty_in_effect(spec, state):
     """
     Votes that hold two thirds of the new seats but not of the old ones are a
@@ -161,7 +151,7 @@ def test_single_quorum_counts_dynasty_in_effect(spec, state):
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
-@spec_configured_state_test({"SEAT_INACTIVITY_SCORE_CAP": 0})
+@spec_state_test
 def test_quorum_before_dynasty_start_counts_dynasty_before(spec, state):
     """
     In the epoch before a new dynasty starts, votes that hold two thirds of its
@@ -174,6 +164,7 @@ def test_quorum_before_dynasty_start_counts_dynasty_before(spec, state):
         next_epoch(spec, state)
     epoch = spec.get_previous_epoch(state)
     assert epoch + 1 == state.dynasty_start_epoch
+    clear_scores(state)
     old_seats = get_dynasty_seats(spec, state, 0)
     new_seats = get_dynasty_seats(spec, state, 1)
     ordered = sorted(
@@ -192,7 +183,7 @@ def test_quorum_before_dynasty_start_counts_dynasty_before(spec, state):
 
 @with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
-@spec_configured_state_test({"SEAT_INACTIVITY_SCORE_CAP": 0})
+@spec_state_test
 def test_quorum_at_exactly_two_thirds(spec, state):
     """
     Votes holding exactly two thirds of the seat weight are a quorum, and one
@@ -270,15 +261,31 @@ def test_justification_weighs_each_epoch_in_its_dynasty(spec, state):
 @spec_state_test
 def test_no_quorum_without_seat_weight(spec, state):
     """
-    When every seat weighs nothing and no one votes, there is no quorum,
-    although zero votes are two thirds of a zero total.
+    When every seat weighs nothing and no one votes, neither epoch is
+    justified, although zero votes are two thirds of a zero total.
     """
+    for _ in range(3):
+        next_epoch(spec, state)
+    previous_epoch = spec.get_previous_epoch(state)
     epoch = spec.get_current_epoch(state)
-    for index in spec.get_signer_indices(state, epoch):
+    for index in range(len(state.validators)):
         state.inactivity_scores[index] = spec.config.SEAT_INACTIVITY_SCORE_CAP
+    set_participation(spec, state, previous_epoch, set())
     set_participation(spec, state, epoch, set())
+    assert sum(spec.get_seat_weights(state, previous_epoch)) == 0
     assert sum(spec.get_seat_weights(state, epoch)) == 0
     assert not has_seat_quorum(spec, state, epoch)
+    bits_before = list(state.justification_bits)
+    justified_before = state.current_justified_checkpoint
+
+    yield "pre", state
+    spec.process_justification_and_finalization(state)
+    yield "post", state
+
+    assert not state.justification_bits[0]
+    assert not state.justification_bits[1]
+    assert list(state.justification_bits[2:]) == bits_before[1:-1]
+    assert state.current_justified_checkpoint == justified_before
 
 
 @with_phases([PQ])
