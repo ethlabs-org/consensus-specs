@@ -2062,12 +2062,14 @@ def process_inactive_set_rewards(state: BeaconState) -> None:
 to be, until its exit epoch. Free places go to the validators in the inactive
 set whose `activation_eligibility_epoch` the fork set to the fork epoch, which
 are the registered ones, once the fork epoch is finalized, largest effective
-balance first and then lowest index. A validator that did not register keeps an
-earlier eligibility epoch: it has no key to sign with. Each is charged to
-consolidation churn, which `compute_weak_subjectivity_period` counts in full, so
-the weak subjectivity period still holds, and its activation epoch is the
-consolidation epoch. Activations stop while consolidations do, when the churn is
-too small for a single validator.
+balance first and then lowest index. As for activations before the fork, a
+validator needs `MIN_ACTIVATION_BALANCE`, so that it is not ejected once active.
+A validator that did not register keeps an earlier eligibility epoch: it has no
+key to sign with. Each is charged to consolidation churn, which
+`compute_weak_subjectivity_period` counts in full, so the weak subjectivity
+period still holds, and its activation epoch is the consolidation epoch.
+Activations stop while consolidations do, when the churn is too small for a
+single validator.
 
 ```python
 def process_registry_updates(state: BeaconState) -> None:
@@ -2100,6 +2102,7 @@ def process_registry_updates(state: BeaconState) -> None:
         if is_eligible_for_activation(state, validator)
         and validator.activation_eligibility_epoch == state.fork.epoch
         and validator.exit_epoch == FAR_FUTURE_EPOCH
+        and validator.effective_balance >= MIN_ACTIVATION_BALANCE
     ]
     candidates.sort(
         key=lambda index: (

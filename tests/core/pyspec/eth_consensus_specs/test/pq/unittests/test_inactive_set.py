@@ -455,6 +455,25 @@ def test_freed_places_go_to_largest_balance_first(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60})
+def test_freed_place_not_filled_below_activation_balance(spec, state):
+    inactive = [1, 2, 3, 4]
+    after_fork_with_inactive_set(spec, state, inactive)
+    # 1 fell below the activation balance
+    below = spec.MIN_ACTIVATION_BALANCE - spec.EFFECTIVE_BALANCE_INCREMENT
+    state.validators[1].effective_balance = below
+    state.balances[1] = below
+    finalize_current_epoch(spec, state)
+    free_places(spec, state, [10])
+
+    spec.process_registry_updates(state)
+
+    assert state.validators[1].activation_epoch == spec.FAR_FUTURE_EPOCH
+    assert state.validators[2].activation_epoch < spec.FAR_FUTURE_EPOCH
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60})
 def test_place_taken_until_exit_epoch(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_inactive_set(spec, state, inactive)
