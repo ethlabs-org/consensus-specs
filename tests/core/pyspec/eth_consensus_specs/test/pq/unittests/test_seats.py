@@ -261,15 +261,31 @@ def test_justification_weighs_each_epoch_in_its_dynasty(spec, state):
 @spec_state_test
 def test_no_quorum_without_seat_weight(spec, state):
     """
-    When every seat weighs nothing and no one votes, there is no quorum,
-    although zero votes are two thirds of a zero total.
+    When every seat weighs nothing and no one votes, neither epoch is
+    justified, although zero votes are two thirds of a zero total.
     """
+    for _ in range(3):
+        next_epoch(spec, state)
+    previous_epoch = spec.get_previous_epoch(state)
     epoch = spec.get_current_epoch(state)
-    for index in spec.get_signer_indices(state, epoch):
+    for index in range(len(state.validators)):
         state.inactivity_scores[index] = spec.config.SEAT_INACTIVITY_SCORE_CAP
+    set_participation(spec, state, previous_epoch, set())
     set_participation(spec, state, epoch, set())
+    assert sum(spec.get_seat_weights(state, previous_epoch)) == 0
     assert sum(spec.get_seat_weights(state, epoch)) == 0
     assert not has_seat_quorum(spec, state, epoch)
+    bits_before = list(state.justification_bits)
+    justified_before = state.current_justified_checkpoint
+
+    yield "pre", state
+    spec.process_justification_and_finalization(state)
+    yield "post", state
+
+    assert not state.justification_bits[0]
+    assert not state.justification_bits[1]
+    assert list(state.justification_bits[2:]) == bits_before[1:-1]
+    assert state.current_justified_checkpoint == justified_before
 
 
 @with_phases([PQ])

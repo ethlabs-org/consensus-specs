@@ -75,7 +75,7 @@ validator sweep refunds its balance after the withdrawability delay.
 The proposer lookahead and the PTC window are kept, so the slots and votes they
 assign to validators that did not register are missed. Each committee in the PTC
 window keeps only its first `PTC_SIZE_PQ` members, which are the members that
-`compute_ptc` selects for the smaller committee.
+Heze's `compute_ptc` selects for the smaller committee.
 
 *TODO*: Prevent registrations from stealing new deposits. A deposit for a new
 validator or builder that is applied after the fork looks for the XMSS public

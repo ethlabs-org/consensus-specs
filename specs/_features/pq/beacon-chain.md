@@ -676,8 +676,9 @@ effect, a single quorum.
 and reaches zero at `SEAT_INACTIVITY_SCORE_CAP`. 23,170 is about `2**14.5`, at
 which a seat loses half its weight after 4,096 epochs of absence in a leak, as
 an effective balance does from the inactivity penalty. A seat at full weight
-weighs `SEAT_INACTIVITY_SCORE_CAP`, so fast confirmation can take percentages of
-seat weight as it does of balances.
+weighs `SEAT_INACTIVITY_SCORE_CAP`, so fast confirmation takes percentages of
+seat weight as it does of balances, rounding each by less than 100 units, under
+half a percent of one seat.
 
 ## Containers
 
