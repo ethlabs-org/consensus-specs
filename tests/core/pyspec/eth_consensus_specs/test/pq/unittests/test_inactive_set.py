@@ -358,6 +358,7 @@ def after_fork_with_inactive_set(spec, state, inactive):
     for _ in range(3):
         next_epoch(spec, state)
     state.fork.epoch = spec.get_current_epoch(state) - 1
+    assert state.fork.epoch == spec.config.PQ_FORK_EPOCH
     for index in inactive:
         move_to_inactive_set(spec, state, index)
         state.validators[index].activation_eligibility_epoch = state.fork.epoch
@@ -404,7 +405,7 @@ def expected_consolidation_epochs(spec, state, balances):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60})
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_unregistered_inactive_validator_never_promoted(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_inactive_set(spec, state, inactive)
@@ -423,7 +424,7 @@ def test_unregistered_inactive_validator_never_promoted(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 59})
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 59, "PQ_FORK_EPOCH": 2})
 def test_freed_places_go_to_largest_balance_first(spec, state):
     inactive = [1, 2, 3, 4, 5]
     after_fork_with_inactive_set(spec, state, inactive)
@@ -453,7 +454,7 @@ def test_freed_places_go_to_largest_balance_first(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60})
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_freed_place_not_filled_below_activation_balance(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_inactive_set(spec, state, inactive)
@@ -472,7 +473,24 @@ def test_freed_place_not_filled_below_activation_balance(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60})
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+def test_scheduled_validator_takes_place(spec, state):
+    inactive = [1, 2, 3, 4]
+    after_fork_with_inactive_set(spec, state, inactive)
+    finalize_current_epoch(spec, state)
+    free_places(spec, state, [10])
+
+    spec.process_registry_updates(state)
+    assert state.validators[1].activation_epoch < spec.FAR_FUTURE_EPOCH
+    # Scheduled but not yet active, it already takes the freed place
+    spec.process_registry_updates(state)
+    for index in inactive[1:]:
+        assert state.validators[index].activation_epoch == spec.FAR_FUTURE_EPOCH
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_place_taken_until_exit_epoch(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_inactive_set(spec, state, inactive)
@@ -497,7 +515,7 @@ def test_place_taken_until_exit_epoch(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60})
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_freed_places_wait_for_finalized_fork_epoch(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_inactive_set(spec, state, inactive)
@@ -521,7 +539,9 @@ def test_freed_places_wait_for_finalized_fork_epoch(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64})
+@spec_configured_state_test(
+    {"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64}
+)
 def test_freed_place_not_filled_without_consolidation_churn(spec, state):
     after_fork_with_inactive_set(spec, state, [1, 2, 3, 4])
     finalize_current_epoch(spec, state)

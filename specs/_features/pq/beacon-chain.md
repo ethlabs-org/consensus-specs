@@ -2062,7 +2062,7 @@ def process_inactive_set_rewards(state: BeaconState) -> None:
 
 *Note*: A place in the active set is taken by a validator that is active or due
 to be, until its exit epoch. Free places go to the validators in the inactive
-set whose `activation_eligibility_epoch` the fork set to the fork epoch, which
+set whose `activation_eligibility_epoch` the fork set to `PQ_FORK_EPOCH`, which
 are the registered ones, once the fork epoch is finalized, largest effective
 balance first and then lowest index. As for activations before the fork, a
 validator needs `MIN_ACTIVATION_BALANCE`, so that it is not ejected once active.
@@ -2102,7 +2102,7 @@ def process_registry_updates(state: BeaconState) -> None:
         index
         for index, validator in enumerate(state.validators)
         if is_eligible_for_activation(state, validator)
-        and validator.activation_eligibility_epoch == state.fork.epoch
+        and validator.activation_eligibility_epoch == PQ_FORK_EPOCH
         and validator.exit_epoch == FAR_FUTURE_EPOCH
         and validator.effective_balance >= MIN_ACTIVATION_BALANCE
     ]
