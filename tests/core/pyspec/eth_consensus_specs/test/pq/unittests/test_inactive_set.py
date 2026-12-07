@@ -133,6 +133,21 @@ def test_inactive_set_unpaid_and_unscored_in_leak(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+def test_inactive_set_unpaid_in_genesis_epoch(spec, state):
+    move_to_inactive_set(spec, state, 1)
+    assert spec.get_current_epoch(state) == spec.GENESIS_EPOCH
+    set_previous_participation(spec, state, set(range(len(state.validators))))
+    for index in range(len(state.validators)):
+        state.current_epoch_participation[index] = state.previous_epoch_participation[index]
+    pre_balance = int(state.balances[1])
+
+    spec.process_inactive_set_rewards(state)
+
+    assert int(state.balances[1]) == pre_balance
+
+
+@with_phases([PQ])
+@spec_state_test
 def test_inactive_set_not_slashable(spec, state):
     epoch = spec.get_current_epoch(state)
     assert spec.is_slashable_validator(state.validators[1], epoch)
