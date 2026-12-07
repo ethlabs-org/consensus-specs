@@ -449,7 +449,6 @@ def test_seat_charge_on_active_stake_only(spec, state):
     weight = int(spec.PARTICIPATION_FLAG_WEIGHTS[flag_index])
     denominator = int(spec.WEIGHT_DENOMINATOR)
     total = int(spec.get_total_seat_weight(state, previous_epoch))
-    participating = sum(int(weights[index]) for index in participants)
     increment = int(spec.EFFECTIVE_BALANCE_INCREMENT)
     active_balance = int(spec.get_total_active_balance(state))
     inactive_balance = int(state.inactive_set_balance)
@@ -462,10 +461,7 @@ def test_seat_charge_on_active_stake_only(spec, state):
 
     def charge(increments):
         seat_base_reward = per_increment * increments * int(weights[missing]) // total
-        return (
-            seat_base_reward * weight // denominator * participating // total
-            + seat_base_reward * weight // denominator
-        )
+        return seat_base_reward * weight // denominator // int(spec.config.SEAT_PENALTY_QUOTIENT)
 
     _, penalties = spec.get_flag_index_deltas(state, flag_index)
 

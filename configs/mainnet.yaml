@@ -176,8 +176,10 @@ X_COMMITTEE_COUNTS: []
 SEAT_COUNT: 10000
 # Each dynasty replaces SEAT_COUNT // SEAT_ROTATION_QUOTIENT seats
 SEAT_ROTATION_QUOTIENT: 128
-# About 2**14.5; a seat weighs nothing at this inactivity score, 0 turns the discount off
+# About 2**14.5; a seat weighs nothing at this inactivity score
 SEAT_INACTIVITY_SCORE_CAP: 23170
+# A seat holder that misses source or target pays 1/4 of the penalty of the stake its seat stands for
+SEAT_PENALTY_QUOTIENT: 4
 # A validator in the inactive set earns the attestation reward less 1/10 of it
 INACTIVE_SET_REWARD_QUOTIENT: 10
 
