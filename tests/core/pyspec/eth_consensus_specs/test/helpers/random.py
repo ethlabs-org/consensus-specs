@@ -13,6 +13,7 @@ from eth_consensus_specs.test.helpers.keys import get_request_pubkey
 from eth_consensus_specs.test.helpers.registry import get_validators
 from eth_consensus_specs.test.helpers.state import next_epoch
 from eth_consensus_specs.test.helpers.withdrawals import (
+    get_withdrawability_delay,
     set_compounding_withdrawal_credential_with_balance,
 )
 
@@ -100,8 +101,8 @@ def exit_random_validators(
         else:
             validator.exit_epoch = exit_epoch
             if withdrawable_epoch is None:
-                validator.withdrawable_epoch = (
-                    validator.exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+                validator.withdrawable_epoch = validator.exit_epoch + get_withdrawability_delay(
+                    spec
                 )
             else:
                 validator.withdrawable_epoch = withdrawable_epoch

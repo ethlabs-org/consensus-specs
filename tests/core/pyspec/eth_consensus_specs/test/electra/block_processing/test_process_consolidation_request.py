@@ -18,6 +18,7 @@ from eth_consensus_specs.test.helpers.keys import (
 )
 from eth_consensus_specs.test.helpers.registry import get_balances, get_validators
 from eth_consensus_specs.test.helpers.withdrawals import (
+    get_withdrawability_delay,
     set_compounding_withdrawal_credential,
     set_compounding_withdrawal_credential_with_balance,
     set_eth1_withdrawal_credential_with_balance,
@@ -1399,8 +1400,7 @@ def run_consolidation_processing(spec, state, consolidation, success=True):
         )
         # Check that the withdrawable_epoch is set correctly
         assert get_validators(spec, state)[source_index].withdrawable_epoch == (
-            get_validators(spec, state)[source_index].exit_epoch
-            + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+            get_validators(spec, state)[source_index].exit_epoch + get_withdrawability_delay(spec)
         )
         # Check that the correct consolidation has been appended
         expected_new_pending_consolidation = spec.PendingConsolidation(
