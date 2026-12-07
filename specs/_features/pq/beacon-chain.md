@@ -209,14 +209,15 @@ and a validator that did not register but was active and not exiting, with an
 execution withdrawal address. The fork makes it not yet active, as a validator
 waiting for activation is. So it keeps its balance, has no duties, cannot be
 slashed and counts in no total of active stake. When exits free places in the
-active set, they go to validators in the inactive set whose withdrawal address
-asked for one with a partial withdrawal request, largest effective balance
-first, at the pace of consolidation churn. No other validator is activated after
-the fork. It is paid the attestation reward of an active validator that
-attested, less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it, and base rewards follow
-the curve over the active and inactive sets together. A validator stays in the
-inactive set until its withdrawal address asks for a full exit, which makes it
-withdrawable at once, or a later upgrade changes it.
+active set, they go to registered validators in the inactive set whose
+withdrawal address asked for one with a consolidation request naming the
+validator as both source and target, largest effective balance first, at the
+pace of consolidation churn. No other validator is activated after the fork. It
+is paid the attestation reward of an active validator that attested, less
+`1 / INACTIVE_SET_REWARD_QUOTIENT` of it, and base rewards follow the curve over
+the active and inactive sets together. A validator stays in the inactive set
+until its withdrawal address asks for a full exit, which makes it withdrawable
+at once, or a later upgrade changes it.
 
 Validator deposits stop at the fork. Deposit requests from execution payloads
 after the fork are accepted but not processed, so ETH sent to the deposit
@@ -2783,14 +2784,11 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
         return
     # [New in PQ:TopN]
     # A validator in the inactive set casts no votes and cannot be slashed, so
-    # its full exit consumes no churn and it is withdrawable at once. A partial
-    # request asks for a place in the active set
+    # its full exit consumes no churn and it is withdrawable at once
     if is_in_inactive_set(validator, get_current_epoch(state)):
         if is_full_exit_request:
             validator.exit_epoch = get_current_epoch(state)
             validator.withdrawable_epoch = get_current_epoch(state)
-        else:
-            validator.activation_eligibility_epoch = get_current_epoch(state)
         return
     if not is_active_validator(validator, get_current_epoch(state)):
         return
@@ -2870,7 +2868,16 @@ def is_valid_switch_to_compounding_request(
 
 ###### Modified `process_consolidation_request`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:TopN]*
+
+*Note*: A consolidation request that names the same validator as source and
+target, from its withdrawal address, is otherwise a no-op for a validator in the
+inactive set. For a registered one it asks for a place in the active set, see
+`process_registry_updates`. It asks only once: the fork sets a registered
+validator's eligibility epoch to the fork epoch, and asking moves it later, so
+an eligibility epoch that is finalized, or a scheduled activation, never
+changes. A validator that did not register keeps an eligibility epoch from
+before the fork, so it cannot ask.
 
 ```python
 def process_consolidation_request(
@@ -2892,6 +2899,19 @@ def process_consolidation_request(
         return
 
     if consolidation_request.source_pubkey == consolidation_request.target_pubkey:
+        # [New in PQ:TopN]
+        # From the withdrawal address of a registered validator in the inactive
+        # set that has not asked yet, it asks for a place in the active set
+        validator_pubkeys = [validator.pubkey for validator in state.validators]
+        request_pubkey = XMSSPubkey(consolidation_request.source_pubkey[16:])
+        if request_pubkey in validator_pubkeys:
+            validator = state.validators[validator_pubkeys.index(request_pubkey)]
+            if (
+                validator.withdrawal_credentials[12:] == consolidation_request.source_address
+                and is_in_inactive_set(validator, get_current_epoch(state))
+                and validator.activation_eligibility_epoch == state.fork.epoch
+            ):
+                validator.activation_eligibility_epoch = get_current_epoch(state)
         return
     if len(state.pending_consolidations) == PENDING_CONSOLIDATIONS_LIMIT:
         return
