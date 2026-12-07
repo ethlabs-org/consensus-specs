@@ -13,6 +13,7 @@
 - [Constants](#constants)
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
+  - [Gwei values](#gwei-values)
   - [Execution](#execution)
 - [Containers](#containers)
   - [New containers](#new-containers)
@@ -25,6 +26,9 @@
     - [`BeaconState`](#beaconstate)
     - [`ExecutionRequests`](#executionrequests)
 - [Helpers](#helpers)
+  - [Misc](#misc)
+    - [Modified `get_max_effective_balance`](#modified-get_max_effective_balance)
+    - [Modified `compute_balance_weighted_selection`](#modified-compute_balance_weighted_selection)
   - [Beacon state mutators](#beacon-state-mutators)
     - [New `remove_validator_pq_registration`](#new-remove_validator_pq_registration)
     - [New `remove_builder_pq_registration`](#new-remove_builder_pq_registration)
@@ -61,6 +65,8 @@ Heze is a consensus-layer upgrade containing a number of features. Including:
   Disallow new `0x00` validators
 - [EIP-8483](https://github.com/ethereum/EIPs/blob/edba685d7f9a99910c0b5bb5d8c99ffd58e9f56d/EIPS/eip-8483.md):
   Post-Quantum Material Registration
+- EIP-XXXX (draft, not yet submitted): Raise the compounding effective balance
+  cap to 8,192 ETH
 
 *Note*: These EIPs are in draft and may change or be removed. Each link above
 points to the specific version targeted by this specification, which may differ
@@ -114,6 +120,12 @@ class BuilderPQRegistrations(ProgressiveList[BuilderPQRegistration]):
 | `BUILDER_PQ_REGISTRATION_REQUEST_TYPE`   | `Bytes1("0x06")` |
 
 ## Presets
+
+### Gwei values
+
+| Name                         | Value                                       |
+| ---------------------------- | ------------------------------------------- |
+| `MAX_EFFECTIVE_BALANCE_HEZE` | `Gwei(2**13 * 10**9)` (= 8,192,000,000,000) |
 
 ### Execution
 
@@ -283,6 +295,71 @@ class ExecutionRequests(ProgressiveContainer):
 ```
 
 ## Helpers
+
+### Misc
+
+#### Modified `get_max_effective_balance`
+
+*Note*: The cap for validators with compounding withdrawal credentials is raised
+from `MAX_EFFECTIVE_BALANCE_ELECTRA` to `MAX_EFFECTIVE_BALANCE_HEZE`. Everything
+that reads the cap through this function follows: effective balance updates,
+consolidations, deposits and the partial withdrawal sweep.
+
+```python
+def get_max_effective_balance(validator: Validator) -> Gwei:
+    """
+    Get max effective balance for ``validator``.
+    """
+    if has_compounding_withdrawal_credential(validator):
+        # [Modified in Heze:EIPXXXX]
+        return MAX_EFFECTIVE_BALANCE_HEZE
+    else:
+        return MIN_ACTIVATION_BALANCE
+```
+
+#### Modified `compute_balance_weighted_selection`
+
+*Note*: Candidates are accepted with probability proportional to their effective
+balance over the new cap, so that a validator at `MAX_EFFECTIVE_BALANCE_HEZE` is
+always accepted. The function samples proposers, the payload timeliness
+committee and sync committees.
+
+```python
+def compute_balance_weighted_selection(
+    state: BeaconState,
+    indices: Sequence[ValidatorIndex],
+    seed: Bytes32,
+    size: Uint64,
+    shuffle_indices: bool,
+) -> Sequence[ValidatorIndex]:
+    """
+    Return ``size`` indices sampled by effective balance, using ``indices``
+    as candidates. If ``shuffle_indices`` is ``True``, candidate indices
+    are themselves sampled from ``indices`` by shuffling it, otherwise
+    ``indices`` is traversed in order. The returned list can contain duplicates.
+    """
+    MAX_RANDOM_VALUE = 2**16 - 1
+    total = Uint64(len(indices))
+    assert total > 0
+    effective_balances = [state.validators[index].effective_balance for index in indices]
+    selected: list[ValidatorIndex] = []
+    i = Uint64(0)
+    while len(selected) < size:
+        offset = i % 16 * 2
+        if offset == 0:
+            random_bytes = sha256(seed + uint_to_bytes(i // 16))
+        next_index = i % total
+        if shuffle_indices:
+            next_index = compute_shuffled_index(next_index, total, seed)
+        weight = effective_balances[next_index] * MAX_RANDOM_VALUE
+        random_value = bytes_to_uint64(random_bytes[offset : offset + 2])
+        # [Modified in Heze:EIPXXXX]
+        threshold = MAX_EFFECTIVE_BALANCE_HEZE * random_value
+        if weight >= threshold:
+            selected.append(indices[next_index])
+        i += 1
+    return selected
+```
 
 ### Beacon state mutators
 
