@@ -657,7 +657,6 @@ the `SLASHINGS_OFF_EPOCH` checks.
 | --------------------------- | ----------------------------- |
 | `SLASHINGS_OFF_EPOCH`       | `Epoch(18446744073709551615)` |
 | `VOLUNTARY_EXITS_OFF_EPOCH` | `Epoch(18446744073709551615)` |
-| `PTC_FIRST_VOTE_EPOCH`      | `Epoch(18446744073709551615)` |
 
 ### Gas limit schedule
 

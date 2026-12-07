@@ -1264,7 +1264,6 @@ def test_invalid_voluntary_exit_voluntary_exits_off(spec, state):
     {
         "SLASHINGS_OFF_EPOCH": 0,
         "VOLUNTARY_EXITS_OFF_EPOCH": 0,
-        "PTC_FIRST_VOTE_EPOCH": 0,
     },
     activate_at_genesis=True,
 )

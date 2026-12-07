@@ -69,7 +69,6 @@ EIP8198_FORK_EPOCH: 18446744073709551615
 # Gloas: off unless set, 2**64 - 1 means never
 SLASHINGS_OFF_EPOCH: 18446744073709551615
 VOLUNTARY_EXITS_OFF_EPOCH: 18446744073709551615
-PTC_FIRST_VOTE_EPOCH: 18446744073709551615
 
 # Time parameters
 # ---------------------------------------------------------------
