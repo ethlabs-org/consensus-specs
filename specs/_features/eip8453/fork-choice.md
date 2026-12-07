@@ -280,11 +280,10 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         return None
     store.locks = locks
 
-    # Current-slot votes name the block without deciding its payload.
+    # Current-slot votes name the block without deciding its payload. An earlier
+    # head keeps its own status, including pending when the walk stopped there.
     if is_proposal:
         head = ForkChoiceNode(root=head.root, payload_status=PAYLOAD_STATUS_PENDING)
-    elif head.payload_status == PAYLOAD_STATUS_PENDING:
-        head = ForkChoiceNode(root=head.root, payload_status=PAYLOAD_STATUS_EMPTY)
     store.prepared_head_vote = (current_slot, head)
     return head
 ```

@@ -407,8 +407,10 @@ First, the validator constructs `head_vote_data`, a
 - Set `head_vote_data.slot = slot`.
 - Set `head_vote_data.beacon_block_root = head.root`.
 - Set `head_vote_data.payload_status = head.payload_status`. The prepared node
-  uses `PAYLOAD_STATUS_PENDING` for a current-slot block, and
-  `PAYLOAD_STATUS_FULL` or `PAYLOAD_STATUS_EMPTY` for an earlier block.
+  uses `PAYLOAD_STATUS_PENDING` for a current-slot block. For an earlier block
+  it keeps the status where the walk ended: `PAYLOAD_STATUS_FULL`,
+  `PAYLOAD_STATUS_EMPTY`, or `PAYLOAD_STATUS_PENDING` when the walk stopped
+  before deciding the payload.
 
 The AC voting procedure applies view merge, AC locks and FG restrictions using
 its voting view.

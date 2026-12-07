@@ -1497,10 +1497,11 @@ def is_head_vote_same_slot(state: BeaconState, data: HeadVoteData) -> bool:
 
 *Note*: The beacon state checks payload status against its retained canonical
 block roots. A canonical block from the vote's own slot requires PENDING; a root
-recorded at an earlier slot requires EMPTY or FULL. Non-canonical roots may name
-same-slot siblings, so their slot is checked by store-aware paths when the block
-is available. Clients should index retained roots by root, recording the
-earliest retained slot for each root, to avoid scanning the history for each
+recorded at an earlier slot may have any status, including PENDING when the
+voter's walk stopped before deciding that block's payload. Non-canonical roots
+may name same-slot siblings, so their slot is checked by store-aware paths when
+the block is available. Clients should index retained roots by root, recording
+the earliest retained slot for each root, to avoid scanning the history for each
 vote.
 
 ```python
@@ -1519,10 +1520,6 @@ def is_head_vote_payload_status_valid(state: BeaconState, data: HeadVoteData) ->
         and is_head_vote_same_slot(state, data)
     ):
         return data.payload_status == PAYLOAD_STATUS_PENDING
-    if data.payload_status == PAYLOAD_STATUS_PENDING:
-        for slot in range(oldest_slot, min(data.slot, state.slot)):
-            if get_block_root_at_slot(state, Slot(slot)) == data.beacon_block_root:
-                return False
     return True
 ```
 

@@ -616,9 +616,8 @@ def test_head_vote_status_uses_canonical_slot_evidence(spec, state, root_kind, s
         signature=spec.get_head_vote_signature(state, data, privkeys[index]),
         proof=proof,
     )
-    valid = root_kind == "sibling" or (root_kind == "same_slot") == (
-        status == spec.PAYLOAD_STATUS_PENDING
-    )
+    # A same-slot block needs pending; an earlier block may have any status
+    valid = root_kind != "same_slot" or status == spec.PAYLOAD_STATUS_PENDING
     # Fork choice admits any payload status; the chain checks it against its history
     assert spec.is_valid_head_vote_opening(state, message)
     assert spec.is_head_vote_payload_status_valid(state, data) == valid

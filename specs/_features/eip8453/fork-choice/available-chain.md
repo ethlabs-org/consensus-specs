@@ -366,9 +366,11 @@ def get_node_receipt_time(store: Store, node: ForkChoiceNode) -> Uint64:
 ### New `get_vote_resolution_time`
 
 *Note*: A vote resolves once its head is received, descends from the finalized
-checkpoint, is no later than the vote, and has the payload status its slot
-requires: *pending* for a block of the vote's slot, *empty* or *full* for an
-earlier one. For unresolved votes `INFINITE_TIME_MS` is returned.
+checkpoint, is no later than the vote, and is *pending* if it is a block of the
+vote's slot. A vote for an earlier block may have any status: *pending* when the
+voter's walk stopped before deciding that block's payload, which supports the
+block and its ancestors but neither payload status. For unresolved votes
+`INFINITE_TIME_MS` is returned.
 
 ```python
 def get_vote_resolution_time(store: Store, vote: ACVote) -> Uint64:
@@ -385,11 +387,11 @@ def get_vote_resolution_time(store: Store, vote: ACVote) -> Uint64:
     ):
         return INFINITE_TIME_MS
 
-    # The head is no later than the vote, and the payload status fits its slot
+    # The head is no later than the vote, and pending if from the vote's slot
     head_slot = store.blocks[block_root].slot
     if head_slot > vote.slot:
         return INFINITE_TIME_MS
-    if (head_slot == vote.slot) != (supported_node.payload_status == PAYLOAD_STATUS_PENDING):
+    if head_slot == vote.slot and supported_node.payload_status != PAYLOAD_STATUS_PENDING:
         return INFINITE_TIME_MS
 
     # A full vote without a received payload has no receipt time and stays unresolved
@@ -994,7 +996,7 @@ def can_support_declared_head(store: Store, tree: Sequence[ForkChoiceNode], vote
     head_slot = store.blocks[head.root].slot
     if head_slot == vote.slot:
         return head.payload_status == PAYLOAD_STATUS_PENDING
-    return head_slot < vote.slot and head.payload_status != PAYLOAD_STATUS_PENDING
+    return head_slot < vote.slot
 ```
 
 ### New `get_merged_head_votes`

@@ -1965,12 +1965,13 @@ def test_resolution_enforces_vote_slot_payload_status(spec, tree, monkeypatch, b
         signature=spec.get_head_vote_signature(state, data, 1),
         proof=spec.VRFProof(data=get_vrf_proof(0, data.slot)),
     )
-    # Any head is admitted. It resolves only if it is no later than the vote and
-    # its payload status fits its slot; a later head stays unresolved.
+    # Any head is admitted. It resolves only if it is no later than the vote and,
+    # for a block of the vote's slot, pending; an earlier block may have any
+    # status. A later head stays unresolved.
     spec.on_head_vote_message(store, message)
     held = held_votes(spec, store, [message])
     assert list(store.head_votes[11]) == held
-    valid = block_slot <= 11 and (block_slot == 11) == (status == spec.PAYLOAD_STATUS_PENDING)
+    valid = block_slot < 11 or (block_slot == 11 and status == spec.PAYLOAD_STATUS_PENDING)
     infinite = spec.INFINITE_TIME_MS
     _, support = spec.get_head_votes_by_cutoff(store, spec.Slot(11), infinite, infinite)
     assert support == (set(held) if valid else set())
@@ -2000,7 +2001,7 @@ def test_vote_resolution_enforces_status_in_both_arrival_orders(
         signature=spec.get_head_vote_signature(state, data, 1),
         proof=spec.VRFProof(data=get_vrf_proof(0, data.slot)),
     )
-    valid = (block_slot == 11) == (status == spec.PAYLOAD_STATUS_PENDING)
+    valid = block_slot < 11 or status == spec.PAYLOAD_STATUS_PENDING
     if not block_first:
         block = store.blocks.pop(root)
         post_state = store.block_states.pop(root)
@@ -2036,3 +2037,24 @@ def test_slow_lock_does_not_require_fast_threshold(spec, tree):
     vote(spec, store, nodes["A"], 0, slot=41)
     spec.update_confirmation(store, spec.Slot(41))
     assert store.locks == {lock(spec, nodes["A"], slot=41, fast=False, expiry=73)}
+
+
+def test_earlier_pending_vote_supports_the_block_but_neither_status(spec, tree):
+    store, nodes = tree
+    store.payloads[nodes["A"].root] = spec.ExecutionPayloadEnvelope()
+    store.payload_receipt_times[nodes["A"].root] = spec.Uint64(0)
+    # A voter whose walk stopped at A before deciding its payload names A pending
+    vote(spec, store, nodes["A"], 0, slot=10)
+    a_pending = replace(nodes["A"], payload_status=spec.PAYLOAD_STATUS_PENDING)
+    vote(spec, store, a_pending, 1, slot=10)
+    infinite = spec.INFINITE_TIME_MS
+    votes, support = spec.get_head_votes_by_cutoff(store, spec.Slot(10), infinite, infinite)
+    # The earlier pending vote resolves
+    assert len(support) == 2
+    slot = spec.Slot(10)
+    # It supports A and its ancestors, but neither of A's payload statuses
+    assert spec.compute_head_walk_score(store, votes, support, slot, a_pending) == 2
+    assert spec.compute_head_walk_score(store, votes, support, slot, nodes["P"]) == 2
+    assert spec.compute_head_walk_score(store, votes, support, slot, nodes["A"]) == 1
+    a_full = replace(nodes["A"], payload_status=spec.PAYLOAD_STATUS_FULL)
+    assert spec.compute_head_walk_score(store, votes, support, slot, a_full) == 0
