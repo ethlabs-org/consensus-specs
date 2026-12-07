@@ -1512,7 +1512,9 @@ set only at an epoch boundary, and the stake the base reward counts does not
 change within an epoch. Every other exit sets a withdrawable epoch later than
 the exit epoch, so a validator that was exited without ever being active, such
 as one that did not register and was pending at the fork, or one created after
-the fork, is never in the set.
+the fork, is never in the set. This relies on
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` and
+`UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` being nonzero.
 
 ```python
 def is_in_inactive_set(validator: Validator, epoch: Epoch) -> bool:
@@ -2060,7 +2062,7 @@ def process_inactive_set_rewards(state: BeaconState) -> None:
 
 *Note*: A place in the active set is taken by a validator that is active or due
 to be, until its exit epoch. Free places go to the validators in the inactive
-set whose `activation_eligibility_epoch` the fork set to the fork epoch, which
+set whose `activation_eligibility_epoch` the fork set to `PQ_FORK_EPOCH`, which
 are the registered ones, once the fork epoch is finalized, largest effective
 balance first and then lowest index. As for activations before the fork, a
 validator needs `MIN_ACTIVATION_BALANCE`, so that it is not ejected once active.
@@ -2100,7 +2102,7 @@ def process_registry_updates(state: BeaconState) -> None:
         index
         for index, validator in enumerate(state.validators)
         if is_eligible_for_activation(state, validator)
-        and validator.activation_eligibility_epoch == state.fork.epoch
+        and validator.activation_eligibility_epoch == PQ_FORK_EPOCH
         and validator.exit_epoch == FAR_FUTURE_EPOCH
         and validator.effective_balance >= MIN_ACTIVATION_BALANCE
     ]
