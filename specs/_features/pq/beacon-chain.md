@@ -78,6 +78,7 @@
     - [Modified `initiate_builder_exit`](#modified-initiate_builder_exit)
     - [New `move_to_active_validator`](#new-move_to_active_validator)
     - [New `move_to_reserve_validator`](#new-move_to_reserve_validator)
+    - [New `replace_smallest_active_validator`](#new-replace_smallest_active_validator)
     - [New `remove_validator_preregistration`](#new-remove_validator_preregistration)
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
@@ -1364,6 +1365,33 @@ def move_to_reserve_validator(state: BeaconState, index: ValidatorIndex, epoch: 
     state.validators[index].activation_eligibility_epoch = epoch
 ```
 
+#### New `replace_smallest_active_validator`
+
+*[New in PQ]*
+
+*Note*: As for refill, no validator enters while consolidations stop, when the
+churn is too small for a single validator.
+
+```python
+def replace_smallest_active_validator(
+    state: BeaconState, index: ValidatorIndex, effective_balance: Gwei
+) -> bool:
+    """
+    Activate the validator at ``index`` in place of the smallest active
+    validator if ``effective_balance`` is larger, and return whether it was.
+    """
+    if get_consolidation_churn_limit(state) <= MIN_ACTIVATION_BALANCE:
+        return False
+    smallest = get_smallest_active_validator_index(state)
+    if smallest is None:
+        return False
+    if effective_balance <= state.validators[smallest].effective_balance:
+        return False
+    move_to_active_validator(state, index, effective_balance)
+    move_to_reserve_validator(state, smallest, state.validators[index].activation_epoch)
+    return True
+```
+
 #### New `remove_validator_preregistration`
 
 *[New in PQ:EIP8205]*
@@ -1530,15 +1558,15 @@ def process_registry_updates(state: BeaconState) -> None:
 
 *Note*: A new validator named by `XMSS_DEPOSIT_PREFIX` replaces the smallest
 active validator if its key is not already registered, it holds at least
-`MIN_ACTIVATION_BALANCE` and its effective balance is larger. As for refill, no
-validator enters while consolidations stop, when the churn is too small for a
-single validator. A deposit carries no signature, so it is not verified; the VRF
-root is the first 32 bytes of its signature field. Every other new validator is
-exited at once, without consuming exit churn since it was never active, and
-becomes withdrawable after `MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs, as
-after any exit, so the validator sweep refunds its deposit. A top-up to a refill
-candidate makes it replace the smallest active validator in the same way when
-its effective balance would be larger.
+`MIN_ACTIVATION_BALANCE` and its effective balance is larger, as
+`replace_smallest_active_validator` decides. A deposit carries no signature, so
+it is not verified; the VRF root is the first 32 bytes of its signature field.
+Every other new validator is exited at once, without consuming exit churn since
+it was never active, and becomes withdrawable after
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs, as after any exit, so the
+validator sweep refunds its deposit. A top-up to a refill candidate makes it
+replace the smallest active validator in the same way when its effective balance
+would be larger.
 
 For a top-up, the effective balance compared and booked is the one the balance
 gives, which can differ from the stored one: hysteresis can leave the stored
@@ -1582,17 +1610,12 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
         registered_pubkeys = [
             registration.pq_data[:32] for registration in state.validator_pq_registrations
         ]
-        smallest = get_smallest_active_validator_index(state)
         if (
             is_xmss_deposit
             and pq_data[:32] not in registered_pubkeys
             and validator.effective_balance >= MIN_ACTIVATION_BALANCE
-            and get_consolidation_churn_limit(state) > MIN_ACTIVATION_BALANCE
-            and smallest is not None
-            and validator.effective_balance > state.validators[smallest].effective_balance
+            and replace_smallest_active_validator(state, index, validator.effective_balance)
         ):
-            move_to_active_validator(state, index, validator.effective_balance)
-            move_to_reserve_validator(state, smallest, validator.activation_epoch)
             # Not in the reserve before its activation epoch
             validator.activation_eligibility_epoch = current_epoch + 1
             state.validator_pq_registrations.append(
@@ -1616,14 +1639,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
             effective_balance = min(
                 balance - balance % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
             )
-            smallest = get_smallest_active_validator_index(state)
-            if (
-                get_consolidation_churn_limit(state) > MIN_ACTIVATION_BALANCE
-                and smallest is not None
-                and effective_balance > state.validators[smallest].effective_balance
-            ):
-                move_to_active_validator(state, validator_index, effective_balance)
-                move_to_reserve_validator(state, smallest, validator.activation_epoch)
+            replace_smallest_active_validator(state, validator_index, effective_balance)
 ```
 
 #### New `process_preregistration_expiry`
