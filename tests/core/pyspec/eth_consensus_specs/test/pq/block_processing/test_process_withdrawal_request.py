@@ -162,3 +162,20 @@ def test_inactive_set_full_exit_from_other_address_ignored(spec, state):
     yield from run_withdrawal_request_processing(spec, state, withdrawal_request)
 
     assert state.validators[validator_index] == pre_validator
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_inactive_set_scheduled_full_exit_ignored(spec, state):
+    validator_index = 1
+    move_to_inactive_set(spec, state, validator_index)
+    # Scheduled to fill a place: it is in the shuffling of its activation epoch
+    state.validators[validator_index].activation_epoch = spec.get_current_epoch(state) + 1
+    pre_validator = state.validators[validator_index].copy()
+    withdrawal_request = prepare_withdrawal_request(
+        spec, state, validator_index, ADDRESS, spec.FULL_EXIT_REQUEST_AMOUNT
+    )
+
+    yield from run_withdrawal_request_processing(spec, state, withdrawal_request)
+
+    assert state.validators[validator_index] == pre_validator

@@ -144,14 +144,46 @@ def test_inactive_set_unpaid_in_leak(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_exited_and_pending_validators_unpaid(spec, state):
+def test_full_exit_paid_for_epoch_before_exit(spec, state):
+    """
+    A validator that fully exited from the inactive set is in it until its
+    exit epoch, so it is paid for the epoch before.
+    """
     move_to_inactive_set(spec, state, 1, registered=False)
-    # Exited from the inactive set, and exited before ever being active
-    for index in (2, 3):
-        move_to_inactive_set(spec, state, index, registered=False)
-        state.validators[index].exit_epoch = spec.get_current_epoch(state)
-        state.validators[index].withdrawable_epoch = spec.get_current_epoch(state)
     next_epoch(spec, state)
+    # Its full exit, processed in the previous epoch, set both epochs to now
+    state.validators[1].exit_epoch = spec.get_current_epoch(state)
+    state.validators[1].withdrawable_epoch = spec.get_current_epoch(state)
+    set_previous_participation(
+        spec, state, set(spec.get_active_validator_indices(state, spec.get_previous_epoch(state)))
+    )
+    pre_balances = [int(balance) for balance in state.balances]
+
+    yield from run_process_inactive_set_rewards(spec, state)
+
+    assert int(state.balances[1]) - pre_balances[1] == expected_reward(spec, state, 1) > 0
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_validators_exited_without_being_active_unpaid(spec, state):
+    """
+    A validator that exited without ever being active, with a withdrawable
+    epoch after its exit epoch, is not in the inactive set even for the epoch
+    before its exit, so it is not paid for it.
+    """
+    move_to_inactive_set(spec, state, 1, registered=False)
+    next_epoch(spec, state)
+    current_epoch = spec.get_current_epoch(state)
+    # 2: did not register and was pending at the fork; 3: created by a deposit
+    # after the fork. Both exit now, with their withdrawability delays
+    for index, delay in (
+        (2, spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY),
+        (3, spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY),
+    ):
+        move_to_inactive_set(spec, state, index, registered=False)
+        state.validators[index].exit_epoch = current_epoch
+        state.validators[index].withdrawable_epoch = current_epoch + delay
     set_previous_participation(
         spec, state, set(spec.get_active_validator_indices(state, spec.get_previous_epoch(state)))
     )
