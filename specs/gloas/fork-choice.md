@@ -53,6 +53,8 @@
     - [Modified `is_head_weak`](#modified-is_head_weak)
     - [Modified `is_parent_strong`](#modified-is_parent_strong)
     - [Modified `get_proposer_head`](#modified-get_proposer_head)
+  - [`on_tick` helpers](#on_tick-helpers)
+    - [Modified `on_tick_per_slot`](#modified-on_tick_per_slot)
   - [`on_attestation` helpers](#on_attestation-helpers)
     - [Modified `validate_on_attestation`](#modified-validate_on_attestation)
     - [Modified `update_latest_messages`](#modified-update_latest_messages)
@@ -62,6 +64,7 @@
     - [Modified `update_proposer_boost_root`](#modified-update_proposer_boost_root)
 - [Handlers](#handlers)
   - [Modified `on_block`](#modified-on_block)
+  - [Modified `on_attester_slashing`](#modified-on_attester_slashing)
   - [New `on_execution_payload_envelope`](#new-on_execution_payload_envelope)
   - [New `on_payload_attestation_message`](#new-on_payload_attestation_message)
 
@@ -908,6 +911,38 @@ def get_proposer_head(store: Store, head_node: ForkChoiceNode, slot: Slot) -> Fo
         return head_node
 ```
 
+### `on_tick` helpers
+
+#### Modified `on_tick_per_slot`
+
+*Note*: From `SLASHINGS_OFF_EPOCH`, the store keeps no equivocating indices, so
+attester slashings received before the switch was on stop removing weight from
+fork choice, the proposer head rule and the fast confirmation rule.
+
+```python
+def on_tick_per_slot(store: Store, time_ms: Uint64) -> None:
+    previous_slot = get_current_slot(store)
+
+    # Update store time
+    store.time_ms = time_ms
+
+    current_slot = get_current_slot(store)
+
+    # If this is a new slot, reset store.proposer_boost_root
+    if current_slot > previous_slot:
+        store.proposer_boost_root = Root()
+
+    # If a new epoch, pull-up justification and finalization from previous epoch
+    if current_slot > previous_slot and compute_slots_since_epoch_start(current_slot) == 0:
+        update_checkpoints(
+            store, store.unrealized_justified_checkpoint, store.unrealized_finalized_checkpoint
+        )
+
+    # [New in Gloas]
+    if get_current_store_epoch(store) >= SLASHINGS_OFF_EPOCH:
+        store.equivocating_indices = set()
+```
+
 ### `on_attestation` helpers
 
 #### Modified `validate_on_attestation`
@@ -1106,6 +1141,37 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
     compute_pulled_up_tip(store, block_root)
 ```
 
+### Modified `on_attester_slashing`
+
+*Note*: From `SLASHINGS_OFF_EPOCH`, attester slashings from blocks or from the
+wire are ignored. An attester slashing does not need to match a committee, so
+after a break of BLS one forged slashing could otherwise remove the weight of up
+to `MAX_VALIDATORS_PER_COMMITTEE * MAX_COMMITTEES_PER_SLOT` validators of the
+attacker's choosing. The check uses the store's current epoch rather than the
+epochs in the slashing, which the attacker would choose.
+
+```python
+def on_attester_slashing(store: Store, attester_slashing: AttesterSlashing) -> None:
+    """
+    Run ``on_attester_slashing`` immediately upon receiving a new attester slashing
+    from either within a block or directly on the wire.
+    """
+    # [New in Gloas]
+    if get_current_store_epoch(store) >= SLASHINGS_OFF_EPOCH:
+        return
+
+    attestation_1 = attester_slashing.attestation_1
+    attestation_2 = attester_slashing.attestation_2
+    assert is_slashable_attestation_data(attestation_1.data, attestation_2.data)
+    state = store.block_states[store.justified_checkpoint.root]
+    assert is_valid_indexed_attestation(state, attestation_1)
+    assert is_valid_indexed_attestation(state, attestation_2)
+
+    indices = set(attestation_1.attesting_indices).intersection(attestation_2.attesting_indices)
+    for index in indices:
+        store.equivocating_indices.add(index)
+```
+
 ### New `on_execution_payload_envelope`
 
 The handler `on_execution_payload_envelope` is called when the node receives a
@@ -1136,6 +1202,12 @@ def on_execution_payload_envelope(
 ```
 
 ### New `on_payload_attestation_message`
+
+*Note*: Before `PTC_FIRST_VOTE_EPOCH`, a later vote overwrites an earlier one.
+Since `notify_ptc_messages` replays the votes in a block without verifying them
+against those seen on the wire, after a break of BLS a proposer could forge one
+aggregate that flips the timely votes of the previous slot's PTC. From
+`PTC_FIRST_VOTE_EPOCH`, the first vote received for each PTC position counts.
 
 ```python
 def on_payload_attestation_message(
@@ -1185,6 +1257,10 @@ def on_payload_attestation_message(
     payload_timeliness_vote = store.payload_timeliness_vote[data.beacon_block_root]
     payload_data_availability_vote = store.payload_data_availability_vote[data.beacon_block_root]
     for ptc_index in ptc_indices:
+        # Once the first-vote switch is on, a vote never overwrites an earlier one
+        if compute_epoch_at_slot(data.slot) >= PTC_FIRST_VOTE_EPOCH:
+            if payload_timeliness_vote[ptc_index] is not None:
+                continue
         payload_timeliness_vote[ptc_index] = data.payload_present
         payload_data_availability_vote[ptc_index] = data.blob_data_available
 ```

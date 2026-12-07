@@ -29,6 +29,8 @@
   - [New `is_bid_compatible_with_head`](#new-is_bid_compatible_with_head)
   - [New `get_max_payload_gas_limit`](#new-get_max_payload_gas_limit)
   - [New `verify_attestation_payload_status`](#new-verify_attestation_payload_status)
+  - [New `is_emergency_switch_on`](#new-is_emergency_switch_on)
+  - [New `verify_block_body_emergency_switches`](#new-verify_block_body_emergency_switches)
   - [New `keccak256`](#new-keccak256)
   - [New `compute_ordered_trie_root`](#new-compute_ordered_trie_root)
   - [New `compute_execution_block_hash`](#new-compute_execution_block_hash)
@@ -37,6 +39,9 @@
     - [Global topics](#global-topics)
       - [Modified `beacon_block`](#modified-beacon_block)
       - [Modified `beacon_aggregate_and_proof`](#modified-beacon_aggregate_and_proof)
+      - [Modified `voluntary_exit`](#modified-voluntary_exit)
+      - [Modified `proposer_slashing`](#modified-proposer_slashing)
+      - [Modified `attester_slashing`](#modified-attester_slashing)
       - [New `execution_payload`](#new-execution_payload)
       - [New `payload_attestation_message`](#new-payload_attestation_message)
       - [New `execution_payload_bid`](#new-execution_payload_bid)
@@ -503,6 +508,49 @@ def verify_attestation_payload_status(
         raise GossipReject("attested payload is invalid")
 ```
 
+### New `is_emergency_switch_on`
+
+```python
+def is_emergency_switch_on(store: Store, switch_epoch: Epoch, current_time_ms: Uint64) -> bool:
+    """
+    Check if the epoch at ``current_time_ms`` is at or after ``switch_epoch``.
+    """
+    if current_time_ms < store.genesis_time_ms:
+        return False
+    current_slot = compute_slot_at_time_ms(store.genesis_time_ms, current_time_ms)
+    return compute_epoch_at_slot(current_slot) >= switch_epoch
+```
+
+### New `verify_block_body_emergency_switches`
+
+*Note*: A block that breaks an
+[emergency switch](./beacon-chain.md#emergency-switches) is invalid, but it is
+ignored rather than rejected, so that peers still running without the switch are
+not penalized for forwarding it.
+
+*Note*: The block still fails `on_block`. Its descendants, and execution payload
+envelopes, payload attestations and attestations for it, then fail the checks
+that require a valid parent or block and are rejected. During activation, nodes
+running without the switch may therefore still be penalized for forwarding those
+messages. Activation needs most of the network to run the switch.
+
+```python
+def verify_block_body_emergency_switches(body: BeaconBlockBody, epoch: Epoch) -> None:
+    """
+    Verify that the block body contains no operation that an emergency switch
+    has turned off at ``epoch``. Raises GossipIgnore on validation failure.
+    """
+    # [IGNORE] The block contains no slashings once slashings are off
+    if epoch >= SLASHINGS_OFF_EPOCH:
+        if len(body.proposer_slashings) != 0 or len(body.attester_slashings) != 0:
+            raise GossipIgnore("slashings are off")
+
+    # [IGNORE] The block contains no voluntary exits once voluntary exits are off
+    if epoch >= VOLUNTARY_EXITS_OFF_EPOCH:
+        if len(body.voluntary_exits) != 0:
+            raise GossipIgnore("voluntary exits are off")
+```
+
 ### New `keccak256`
 
 ```python
@@ -653,6 +701,10 @@ def validate_beacon_block_gossip(
     finalized_slot = compute_start_slot_at_epoch(store.finalized_checkpoint.epoch)
     if block.slot <= finalized_slot:
         raise GossipIgnore("block is not from a slot greater than the latest finalized slot")
+
+    # [New in Gloas]
+    # [IGNORE] The block body is allowed by the emergency switches
+    verify_block_body_emergency_switches(block.body, compute_epoch_at_slot(block.slot))
 
     # [IGNORE] The block's parent has been seen (via gossip or non-gossip sources)
     # (MAY be queued until parent is retrieved)
@@ -858,6 +910,213 @@ def validate_beacon_aggregate_and_proof_gossip(
     if aggregate_cache_key not in seen.aggregate_data_roots:
         seen.aggregate_data_roots[aggregate_cache_key] = set()
     seen.aggregate_data_roots[aggregate_cache_key].add(aggregate_bits)
+```
+
+##### Modified `voluntary_exit`
+
+*Note*: This function is modified to ignore voluntary exits from
+`VOLUNTARY_EXITS_OFF_EPOCH`.
+
+```python
+def validate_voluntary_exit_gossip(
+    seen: Seen,
+    store: Store,
+    signed_voluntary_exit: SignedVoluntaryExit,
+    current_time_ms: Uint64,
+) -> None:
+    """
+    Validate a SignedVoluntaryExit for gossip propagation.
+    Raises GossipIgnore or GossipReject on validation failure.
+    """
+    voluntary_exit = signed_voluntary_exit.message
+    validator_index = voluntary_exit.validator_index
+
+    # [New in Gloas]
+    # [IGNORE] Voluntary exits are not off
+    if is_emergency_switch_on(store, VOLUNTARY_EXITS_OFF_EPOCH, current_time_ms):
+        raise GossipIgnore("voluntary exits are off")
+
+    # [IGNORE] The voluntary exit is the first valid voluntary exit received for the validator
+    if validator_index in seen.voluntary_exit_indices:
+        raise GossipIgnore("already seen voluntary exit for this validator")
+
+    # [IGNORE] The voluntary exit epoch is not in the future
+    if is_future_epoch(store, voluntary_exit.epoch, current_time_ms):
+        raise GossipIgnore("voluntary exit epoch is in the future")
+
+    state = store.block_states[get_head(store).root]
+
+    # [REJECT] The validator index is valid
+    if validator_index >= len(state.validators):
+        raise GossipReject("validator index out of range")
+
+    validator = state.validators[validator_index]
+    current_epoch = get_current_epoch(state)
+
+    # [IGNORE] The validator has not already initiated exit
+    if validator.exit_epoch != FAR_FUTURE_EPOCH:
+        raise GossipIgnore("validator has already initiated exit")
+
+    # [REJECT] The validator is active
+    if not is_active_validator(validator, current_epoch):
+        raise GossipReject("validator is not active")
+
+    # [REJECT] The validator has been active long enough
+    if current_epoch < validator.activation_epoch + SHARD_COMMITTEE_PERIOD:
+        raise GossipReject("validator has not been active long enough")
+
+    # [IGNORE] The validator has no pending partial withdrawals
+    if get_pending_balance_to_withdraw(state, validator_index) != 0:
+        raise GossipIgnore("validator has pending partial withdrawals")
+
+    # [REJECT] The signature is valid
+    domain = compute_domain(
+        DOMAIN_VOLUNTARY_EXIT, CAPELLA_FORK_VERSION, state.genesis_validators_root
+    )
+    signing_root = compute_signing_root(voluntary_exit, domain)
+    if not bls.Verify(validator.pubkey, signing_root, signed_voluntary_exit.signature):
+        raise GossipReject("invalid voluntary exit signature")
+
+    # Mark this voluntary exit as seen
+    seen.voluntary_exit_indices.add(validator_index)
+```
+
+##### Modified `proposer_slashing`
+
+*Note*: This function is modified to ignore proposer slashings from
+`SLASHINGS_OFF_EPOCH`, and takes `current_time_ms` to tell when that epoch
+starts.
+
+```python
+def validate_proposer_slashing_gossip(
+    seen: Seen,
+    store: Store,
+    proposer_slashing: ProposerSlashing,
+    # [New in Gloas]
+    current_time_ms: Uint64,
+) -> None:
+    """
+    Validate a ProposerSlashing for gossip propagation.
+    Raises GossipIgnore or GossipReject on validation failure.
+    """
+    header_1 = proposer_slashing.signed_header_1.message
+    header_2 = proposer_slashing.signed_header_2.message
+    proposer_index = header_1.proposer_index
+
+    # [New in Gloas]
+    # [IGNORE] Slashings are not off
+    if is_emergency_switch_on(store, SLASHINGS_OFF_EPOCH, current_time_ms):
+        raise GossipIgnore("slashings are off")
+
+    # [IGNORE] The proposer slashing is the first valid proposer slashing received for this proposer
+    if proposer_index in seen.proposer_slashing_indices:
+        raise GossipIgnore("already seen proposer slashing for this proposer")
+
+    # [REJECT] The header slots match
+    if header_1.slot != header_2.slot:
+        raise GossipReject("header slots do not match")
+
+    # [REJECT] The header proposer indices match
+    if header_1.proposer_index != header_2.proposer_index:
+        raise GossipReject("header proposer indices do not match")
+
+    # [REJECT] The headers are different
+    if header_1 == header_2:
+        raise GossipReject("headers are not different")
+
+    state = store.block_states[get_head(store).root]
+
+    # [REJECT] The proposer index is a valid validator index
+    if proposer_index >= len(state.validators):
+        raise GossipReject("proposer index out of range")
+
+    # [REJECT] The proposer is slashable
+    proposer = state.validators[proposer_index]
+    if not is_slashable_validator(proposer, get_current_epoch(state)):
+        raise GossipReject("proposer is not slashable")
+
+    # [REJECT] The signatures are valid
+    for signed_header in (proposer_slashing.signed_header_1, proposer_slashing.signed_header_2):
+        domain = get_domain(
+            state, DOMAIN_BEACON_PROPOSER, compute_epoch_at_slot(signed_header.message.slot)
+        )
+        signing_root = compute_signing_root(signed_header.message, domain)
+        if not bls.Verify(proposer.pubkey, signing_root, signed_header.signature):
+            raise GossipReject("invalid proposer slashing signature")
+
+    # Mark this proposer slashing as seen
+    seen.proposer_slashing_indices.add(proposer_index)
+```
+
+##### Modified `attester_slashing`
+
+*Note*: This function is modified to ignore attester slashings from
+`SLASHINGS_OFF_EPOCH`, and takes `current_time_ms` to tell when that epoch
+starts.
+
+```python
+def validate_attester_slashing_gossip(
+    seen: Seen,
+    store: Store,
+    attester_slashing: AttesterSlashing,
+    # [New in Gloas]
+    current_time_ms: Uint64,
+) -> None:
+    """
+    Validate an AttesterSlashing for gossip propagation.
+    Raises GossipIgnore or GossipReject on validation failure.
+    """
+    attestation_1 = attester_slashing.attestation_1
+    attestation_2 = attester_slashing.attestation_2
+
+    # [New in Gloas]
+    # [IGNORE] Slashings are not off
+    if is_emergency_switch_on(store, SLASHINGS_OFF_EPOCH, current_time_ms):
+        raise GossipIgnore("slashings are off")
+
+    attesting_indices_1 = set(attestation_1.attesting_indices)
+    attesting_indices_2 = set(attestation_2.attesting_indices)
+    slashable_indices = attesting_indices_1.intersection(attesting_indices_2)
+
+    # [IGNORE] At least one index in the intersection has not yet been seen
+    new_indices = slashable_indices.difference(seen.attester_slashing_indices)
+    if len(new_indices) == 0:
+        raise GossipIgnore("all attester slashing indices already seen")
+
+    # [REJECT] The attestation data is slashable (double vote or surround vote)
+    if not is_slashable_attestation_data(attestation_1.data, attestation_2.data):
+        raise GossipReject("attestation data is not slashable")
+
+    state = store.block_states[get_head(store).root]
+
+    # [REJECT] All validator indices in the first indexed attestation are valid
+    if any(index >= len(state.validators) for index in attestation_1.attesting_indices):
+        raise GossipReject("validator index out of range in indexed attestation 1")
+
+    # [REJECT] The first indexed attestation has valid properties
+    if not is_valid_indexed_attestation(state, attestation_1):
+        raise GossipReject("invalid indexed attestation 1")
+
+    # [REJECT] All validator indices in the second indexed attestation are valid
+    if any(index >= len(state.validators) for index in attestation_2.attesting_indices):
+        raise GossipReject("validator index out of range in indexed attestation 2")
+
+    # [REJECT] The second indexed attestation has valid properties
+    if not is_valid_indexed_attestation(state, attestation_2):
+        raise GossipReject("invalid indexed attestation 2")
+
+    # [REJECT] At least one validator in the intersection is slashable
+    slashable_any = False
+    current_epoch = get_current_epoch(state)
+    for index in slashable_indices:
+        if is_slashable_validator(state.validators[index], current_epoch):
+            slashable_any = True
+            break
+    if not slashable_any:
+        raise GossipReject("no slashable validators in intersection")
+
+    # Mark these indices as seen
+    seen.attester_slashing_indices.update(slashable_indices)
 ```
 
 ##### New `execution_payload`

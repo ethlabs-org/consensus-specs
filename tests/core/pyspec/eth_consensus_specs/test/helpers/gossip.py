@@ -243,6 +243,18 @@ def run_validate_gossip(spec, **kwargs):
         return "reject", str(e)
 
 
+def get_optional_time(spec, func_name, current_time_ms):
+    """
+    Return ``{"current_time_ms": current_time_ms}`` if the spec's validation
+    function ``func_name`` takes it, else an empty dict. Use it both as kwargs
+    and in the message meta, for topics whose validation function gained the
+    parameter in a later fork.
+    """
+    if "current_time_ms" in inspect.signature(getattr(spec, func_name)).parameters:
+        return {"current_time_ms": int(current_time_ms)}
+    return {}
+
+
 def get_seen(spec):
     """Create an empty Seen object by instantiating each annotated field's container type."""
     return spec.Seen(**{name: get_origin(t)() for name, t in get_type_hints(spec.Seen).items()})
