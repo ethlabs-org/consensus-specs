@@ -2101,8 +2101,8 @@ reward of a validator that has the flag, on its own balance. A seat holder that
 misses the source or target flag also pays a fixed amount per unit of seat
 weight: `1 / SEAT_PENALTY_QUOTIENT` of the penalty on an equal share of all
 active validators' base rewards, as in the proposer reward of
-`process_attestation`. A missed head flag costs nothing beyond the head reward
-of others' absence, as today.
+`process_attestation`. A missed head flag costs nothing: the holder keeps the
+head reward, which falls only with others' absence.
 
 *Note*: Seats are drawn by effective balance, so a validator's expected seat
 weight, and with it the expected charge, is proportional to its balance. A
@@ -2115,7 +2115,7 @@ the time for 32 ETH on mainnet, so a small validator that never votes would keep
 nearly all of its income. Issuance is above today's whenever participation is
 below full, since absent holders keep the reward and pay only part of the
 penalty. A holder whose seat weight the inactivity discount has removed is paid
-as one without a seat.
+flag rewards as one without a seat.
 
 ```python
 def get_flag_index_deltas(

@@ -264,6 +264,9 @@ def test_first_epoch_of_dynasty_pays_previous_epoch_in_old_seats(spec, state):
     assert len(peers) > 0
     for index in peers:
         assert actual[leaver] < actual[index]
+    every_flag = range(len(spec.PARTICIPATION_FLAG_WEIGHTS))
+    rewards = attester_rewards(spec, state, [leaver], old_signers - {leaver})
+    assert actual[leaver] == rewards[leaver] - seat_charge(spec, state, leaver, every_flag)
 
 
 @with_phases([PQ])
