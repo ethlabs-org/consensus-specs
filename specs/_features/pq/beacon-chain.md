@@ -2416,6 +2416,12 @@ block processing. Its stake still counts in the base reward until the epoch
 ends, as an exiting validator's stake counts in the total active balance until
 its exit epoch, so the base reward does not change within an epoch.
 
+*Note*: `state.inactive_set_balance` is derived data: it is the inactive set's
+total at the start of the current epoch, which a client can recompute from the
+registry at the epoch boundary, as clients already keep the total active
+balance. It carries no information of its own, though as a state field it is
+part of the state root.
+
 ```python
 def process_inactive_set_balance_update(state: BeaconState) -> None:
     next_epoch = Epoch(get_current_epoch(state) + 1)
