@@ -19,6 +19,7 @@
       - [New `compute_vrf_proof`](#new-compute_vrf_proof)
     - [XMSS public key](#xmss-public-key)
 - [Validator assignments](#validator-assignments)
+- [Depositing after the upgrade](#depositing-after-the-upgrade)
 - [Beacon chain responsibilities](#beacon-chain-responsibilities)
   - [Block and sidecar proposal](#block-and-sidecar-proposal)
     - [Broadcasting `SignedProposerPreferences`](#broadcasting-signedproposerpreferences)
@@ -201,6 +202,34 @@ A validator attests in an epoch only if `get_committee_assignment` assigns it to
 committee index `0`, the first committee of its slot. In other epochs it has no
 attestation duty and is paid as an attester that voted perfectly. Its proposer
 and payload timeliness committee duties are unchanged.
+
+## Depositing after the upgrade
+
+*[New in PQ]*
+
+A new validator deposits to the deposit contract with `XMSS_DEPOSIT_PREFIX`
+followed by its XMSS public key as the public key, and its VRF root as the first
+32 bytes of the signature, the rest of which is ignored. If its key is not
+registered when the deposit is applied, it registers the key and is activated as
+before; otherwise the validator sweep refunds it and the key cannot be used
+again. Its withdrawal credentials must have the `0x01` or `0x02` prefix, since a
+deposit with `0x00` credentials for a new validator is dropped. The deposit is
+not signed, so another deposit with the same public key that is applied first
+creates the validator with its own withdrawal credentials. A depositor should
+preregister its key, or otherwise send its deposit privately, so that it is not
+copied first.
+
+To protect its deposit, a new validator can first preregister, binding its XMSS
+public key to its withdrawal credentials and VRF root. It signs the binding at a
+new leaf and submits it with the signature to the system contract, which
+verifies the signature and emits a `ValidatorPreregistrationRequest` without it.
+The validator waits until its binding is in `state.validator_preregistrations`,
+then submits its deposit before the binding's `expiry_epoch`. Until then, a
+deposit for the key is discarded unless its withdrawal credentials and VRF root
+match the binding. If the binding is not stored, the key may already be
+registered or in a deposit, so the validator generates a new key and
+preregisters that one instead. Anyone can resubmit an expired binding, so a
+validator that wants different credentials or VRF root uses a new key.
 
 ## Beacon chain responsibilities
 
@@ -389,7 +418,7 @@ still broadcasts its votes, which fork choice uses.
 *[Modified in PQ]*
 
 *Note*: The function `get_execution_requests` is modified to parse the voluntary
-exit requests.
+exit and validator preregistration requests.
 
 ```python
 def get_execution_requests(execution_requests_list: Sequence[bytes]) -> ExecutionRequests:
@@ -402,6 +431,8 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
     builder_pq_registrations = BuilderPQRegistrationRequests()
     # [New in PQ]
     voluntary_exits = VoluntaryExitRequests()
+    # [New in PQ:EIP8205]
+    validator_preregistrations = ValidatorPreregistrationRequests()
 
     request_types = [
         DEPOSIT_REQUEST_TYPE,
@@ -411,6 +442,8 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         BUILDER_EXIT_REQUEST_TYPE,
         VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE,
         BUILDER_PQ_REGISTRATION_REQUEST_TYPE,
+        # [New in PQ:EIP8205]
+        VALIDATOR_PREREGISTRATION_REQUEST_TYPE,
         # [New in PQ]
         VOLUNTARY_EXIT_REQUEST_TYPE,
     ]
@@ -444,6 +477,11 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
             )
         elif request_type == BUILDER_PQ_REGISTRATION_REQUEST_TYPE:
             builder_pq_registrations = ssz_deserialize(BuilderPQRegistrationRequests, request_data)
+        # [New in PQ:EIP8205]
+        elif request_type == VALIDATOR_PREREGISTRATION_REQUEST_TYPE:
+            validator_preregistrations = ssz_deserialize(
+                ValidatorPreregistrationRequests, request_data
+            )
         # [New in PQ]
         elif request_type == VOLUNTARY_EXIT_REQUEST_TYPE:
             voluntary_exits = ssz_deserialize(VoluntaryExitRequests, request_data)
@@ -458,6 +496,8 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         builder_pq_registrations=builder_pq_registrations,
         # [New in PQ]
         voluntary_exits=voluntary_exits,
+        # [New in PQ:EIP8205]
+        validator_preregistrations=validator_preregistrations,
     )
 ```
 

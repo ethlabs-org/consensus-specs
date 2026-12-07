@@ -10,15 +10,6 @@ PQ_FORK_TEST_META_TAGS = {
 }
 
 
-def skip_deposits_ignored(spec):
-    """
-    Skip a test inherited from an earlier fork that expects deposit requests
-    after the PQ fork to be processed. They are ignored.
-    """
-    if is_post_pq(spec):
-        dump_skipping_message("pq: deposit requests after the fork are ignored")
-
-
 def skip_new_validator_exited(spec):
     """
     Skip a test inherited from an earlier fork that expects a deposit applied
@@ -136,6 +127,7 @@ def run_fork_test(post_spec, pre_state):
     ]
     for field in stable_fields:
         assert getattr(pre_state, field) == getattr(post_state, field), field
+    assert len(post_state.validator_preregistrations) == 0
     assert not hasattr(post_state, "current_sync_committee")
     assert not hasattr(post_state, "next_sync_committee")
 
