@@ -256,11 +256,8 @@ def has_payload_vote_margin(votes: Sequence[Boolean | None]) -> bool:
     Return whether the votes in favor exceed those against by more than
     ``PROPOSER_SCORE_BOOST`` percent of ``votes``.
     """
-    score = 0
-    for vote in votes:
-        if vote is not None:
-            score += 1 if vote else -1
-    return score > len(votes) * PROPOSER_SCORE_BOOST // 100
+    margin = sum(1 if vote else -1 for vote in votes if vote is not None)
+    return margin > len(votes) * PROPOSER_SCORE_BOOST // 100
 ```
 
 ### Modified `should_extend_payload`
