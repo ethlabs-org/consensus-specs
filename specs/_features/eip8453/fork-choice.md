@@ -163,9 +163,16 @@ def get_ac_proposal(
 
 *Note*: Unlocks and walks for the voter in `slot` on a copy of the store, so the
 store's locks change only when the vote is cast. Walks the voter's viable
-subtree, falling back to the full FG tree if that subtree is empty; either way,
-it walks into the previous slot's fresh *full* node only under
-[`is_fresh_full_ready`](./fork-choice/available-chain.md#new-is_fresh_full_ready).
+subtree, falling back to the full FG tree if that subtree is empty. If the walk
+starts at a block outside that tree, it may also step into the block's payload
+statuses that are viable in the full FG tree, so it does not stop at the block
+undecided. Either way, it walks into the previous slot's fresh *full* node only
+under
+[`is_fresh_full_ready`](./fork-choice/available-chain.md#new-is_fresh_full_ready),
+or when that full node is in the voter's tree and its empty sibling is not. Then
+the full node is the only status there, and the walk takes it rather than stop.
+So an honest walk never ends at an earlier block's pending node. This matches
+[the Lean walk domain](https://github.com/ethlabs-org/verified-consensus/blob/d6d4bda5209c0f27ebe5e867f544565a40b49bdd/ConsensusLean/Instances/EpbsGoldilocks/Spec/AC.lean#L208-L214).
 The previous slot's payload counts its PTC votes against the proposal's binding,
 with single votes cut off at the view freeze. Returns the head and the unlocked
 locks.
@@ -181,13 +188,32 @@ def prepare_head_vote(
     vote_store = replace(store)
     unlock(vote_store, fg_frame, slot - 1, votes, support_votes)
     voter_tree = get_voter_subtree(vote_store, fg_frame.tree, slot)
-    viable_tree = get_viable_subtree(vote_store, fg_frame, voter_tree)
-    if len(viable_tree) == 0:
-        viable_tree = get_viable_subtree(vote_store, fg_frame, fg_frame.tree)
+    frozen_tree = get_viable_subtree(vote_store, fg_frame, voter_tree)
+    if len(frozen_tree) == 0:
+        frozen_tree = get_viable_subtree(vote_store, fg_frame, fg_frame.tree)
     # [New in EIP8453]
+    # A walk that starts at a block outside the frozen tree may step into the
+    # block's payload statuses that are viable in the full FG tree
+    start = get_highest_live_lock_node(vote_store, fg_frame)
+    start_block = ForkChoiceNode(root=start.root, payload_status=PAYLOAD_STATUS_PENDING)
+    start_nodes = []
+    if start_block not in frozen_tree:
+        start_nodes = [
+            node
+            for node in get_viable_subtree(vote_store, fg_frame, fg_frame.tree)
+            if node.root == start.root and node.payload_status != PAYLOAD_STATUS_PENDING
+        ]
     full_bound_root = get_full_bound_root(store, fg_frame.tree, slot)
     viable_tree = [
-        node for node in viable_tree if is_fresh_full_ready(store, node, slot, full_bound_root)
+        node
+        for node in list(frozen_tree) + start_nodes
+        if is_fresh_full_ready(store, node, slot, full_bound_root)
+        # A frozen full node whose empty sibling is not frozen is the only status
+        or (
+            node in frozen_tree
+            and ForkChoiceNode(root=node.root, payload_status=PAYLOAD_STATUS_EMPTY)
+            not in frozen_tree
+        )
     ]
     view_freeze_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot - 1) + get_view_freeze_ms()
     head = get_head_in_tree(

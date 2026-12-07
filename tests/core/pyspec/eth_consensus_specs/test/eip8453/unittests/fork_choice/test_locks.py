@@ -2058,3 +2058,18 @@ def test_earlier_pending_vote_supports_the_block_but_neither_status(spec, tree):
     assert spec.compute_head_walk_score(store, votes, support, slot, nodes["A"]) == 1
     a_full = replace(nodes["A"], payload_status=spec.PAYLOAD_STATUS_FULL)
     assert spec.compute_head_walk_score(store, votes, support, slot, a_full) == 0
+
+
+def test_walk_from_start_outside_voter_tree_decides_its_payload(spec, tree):
+    store, nodes = tree
+    freeze = at_slot(spec, 10) + spec.get_view_freeze_ms()
+    # The lock's block A1 arrived after the freeze, so it is outside the voter's
+    # tree, while its empty node is viable in the full tree
+    store.block_receipt_times[nodes["A1"].root] = freeze
+    a1_pending = replace(nodes["A1"], payload_status=spec.PAYLOAD_STATUS_PENDING)
+    store.locks = {lock(spec, a1_pending)}
+    store.time_ms = at_slot(spec, 11) + spec.get_head_vote_due_ms()
+    frame = spec.get_fg_frame(store)
+    assert a1_pending not in spec.get_voter_subtree(store, frame.tree, spec.Slot(11))
+    # The walk takes the empty node instead of stopping at the undecided block
+    assert spec.get_ac_vote_head(store) == nodes["A1"]

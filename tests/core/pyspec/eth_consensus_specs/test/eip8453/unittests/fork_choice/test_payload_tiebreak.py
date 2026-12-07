@@ -437,3 +437,54 @@ def test_ptc_vote_of_the_next_dynasty_is_held(spec, monkeypatch, seated_dynasty,
     # A vote seated only under the dynasty after the node's highest is kept
     # for when the block that raises the dynasty arrives
     assert (X_SLOT in store.ptc_votes) == held
+
+
+def test_voter_takes_frozen_full_when_empty_is_not_viable(spec):
+    store, x_root = make_store(spec)
+    freeze = at_slot(spec, X_SLOT) + spec.get_view_freeze_ms()
+    # The payload is verified only after the freeze, and no proposal binds it
+    store.payload_receipt_times[x_root] = freeze
+    store.time_ms = at_slot(spec, SLOT) + 1
+    y_root = add_block(spec, store, "Y", x_root, SLOT, parent_full=True)
+    z_root = add_block(spec, store, "Z", x_root, SLOT, parent_full=True)
+    # Only the two proposals are viable, so X's empty node is not
+    store.max_height = spec.Height(2)
+    for root in [y_root, z_root]:
+        store.block_states[root].target_checkpoint.height = spec.Height(2)
+    store.time_ms = at_slot(spec, SLOT) + spec.get_head_vote_due_ms()
+    frame = spec.get_fg_frame(store)
+    viable = spec.get_viable_subtree(store, frame, frame.tree)
+    full = spec.ForkChoiceNode(root=x_root, payload_status=spec.PAYLOAD_STATUS_FULL)
+    empty = spec.ForkChoiceNode(root=x_root, payload_status=spec.PAYLOAD_STATUS_EMPTY)
+    assert full in viable
+    assert empty not in viable
+    assert not spec.is_fresh_full_ready(store, full, spec.Slot(SLOT), None)
+    # The full node is the only status, so the walk goes through it to a proposal
+    head = spec.get_ac_vote_head(store)
+    assert head.root in (y_root, z_root)
+
+
+def test_frozen_full_exception_reads_the_voter_tree(spec):
+    store, x_root = make_store(spec)
+    freeze = at_slot(spec, X_SLOT) + spec.get_view_freeze_ms()
+    # X and its payload arrive after the freeze. X's empty node is viable in the
+    # full tree but outside the voter's tree, which keeps X only as an ancestor
+    # of the two unbound proposals on its payload.
+    store.block_receipt_times[x_root] = freeze
+    store.payload_receipt_times[x_root] = freeze
+    store.time_ms = at_slot(spec, SLOT) + 1
+    y_root = add_block(spec, store, "Y", x_root, SLOT, parent_full=True)
+    z_root = add_block(spec, store, "Z", x_root, SLOT, parent_full=True)
+    # X and the proposals are viable heads and F is not, so the walk may enter X
+    # without votes
+    store.max_height = spec.Height(2)
+    store.block_states[x_root].target_checkpoint.height = spec.Height(1)
+    for root in [y_root, z_root]:
+        store.block_states[root].target_checkpoint.height = spec.Height(2)
+    store.time_ms = at_slot(spec, SLOT) + spec.get_head_vote_due_ms()
+    frame = spec.get_fg_frame(store)
+    empty = spec.ForkChoiceNode(root=x_root, payload_status=spec.PAYLOAD_STATUS_EMPTY)
+    assert empty in spec.get_viable_subtree(store, frame, frame.tree)
+    assert empty not in spec.get_voter_subtree(store, frame.tree, spec.Slot(SLOT))
+    head = spec.get_ac_vote_head(store)
+    assert head.root in (y_root, z_root)
