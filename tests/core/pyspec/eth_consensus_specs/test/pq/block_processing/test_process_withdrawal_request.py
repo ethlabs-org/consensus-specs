@@ -1,5 +1,6 @@
 from eth_consensus_specs.test.context import spec_state_test, with_phases
 from eth_consensus_specs.test.helpers.constants import PQ
+from eth_consensus_specs.test.helpers.pq.inactive_set import ADDRESS, move_to_inactive_set
 from eth_consensus_specs.test.helpers.withdrawals import (
     set_compounding_withdrawal_credential_with_balance,
     set_eth1_withdrawal_credential_with_balance,
@@ -106,3 +107,58 @@ def test_partial_withdrawal_request(spec, state):
     assert len(state.pending_partial_withdrawals) == 1
     assert state.pending_partial_withdrawals[0].validator_index == validator_index
     assert state.pending_partial_withdrawals[0].amount == amount
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_inactive_set_full_exit_at_next_epoch(spec, state):
+    validator_index = 1
+    move_to_inactive_set(spec, state, validator_index)
+    current_epoch = spec.get_current_epoch(state)
+    pre_earliest_exit_epoch = state.earliest_exit_epoch
+    pre_exit_balance_to_consume = state.exit_balance_to_consume
+    withdrawal_request = prepare_withdrawal_request(
+        spec, state, validator_index, ADDRESS, spec.FULL_EXIT_REQUEST_AMOUNT
+    )
+
+    yield from run_withdrawal_request_processing(spec, state, withdrawal_request)
+
+    validator = state.validators[validator_index]
+    assert validator.exit_epoch == current_epoch + 1
+    assert validator.withdrawable_epoch == current_epoch + 1
+    assert spec.is_in_inactive_set(validator, current_epoch)
+    assert not spec.is_in_inactive_set(validator, current_epoch + 1)
+    assert state.earliest_exit_epoch == pre_earliest_exit_epoch
+    assert state.exit_balance_to_consume == pre_exit_balance_to_consume
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_inactive_set_partial_withdrawal_ignored(spec, state):
+    validator_index = 1
+    move_to_inactive_set(spec, state, validator_index)
+    state.balances[validator_index] += spec.EFFECTIVE_BALANCE_INCREMENT
+    pre_validator = state.validators[validator_index].copy()
+    withdrawal_request = prepare_withdrawal_request(
+        spec, state, validator_index, ADDRESS, spec.EFFECTIVE_BALANCE_INCREMENT
+    )
+
+    yield from run_withdrawal_request_processing(spec, state, withdrawal_request)
+
+    assert state.validators[validator_index] == pre_validator
+    assert len(state.pending_partial_withdrawals) == 0
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_inactive_set_full_exit_from_other_address_ignored(spec, state):
+    validator_index = 1
+    move_to_inactive_set(spec, state, validator_index)
+    pre_validator = state.validators[validator_index].copy()
+    withdrawal_request = prepare_withdrawal_request(
+        spec, state, validator_index, b"\x33" * 20, spec.FULL_EXIT_REQUEST_AMOUNT
+    )
+
+    yield from run_withdrawal_request_processing(spec, state, withdrawal_request)
+
+    assert state.validators[validator_index] == pre_validator

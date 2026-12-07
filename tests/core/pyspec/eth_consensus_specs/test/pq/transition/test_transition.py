@@ -5,6 +5,7 @@ from eth_consensus_specs.test.context import (
     spec_with_config_overrides,
     with_fork_metas,
 )
+from eth_consensus_specs.test.helpers.attestations import next_epoch_with_attestations
 from eth_consensus_specs.test.helpers.block import (
     build_empty_block,
     build_empty_block_for_next_slot,
@@ -178,3 +179,47 @@ def test_transition_full_last_pre_fork_payload_with_voluntary_exit(
 
     yield "blocks", blocks
     yield "post", None
+
+
+@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=2)])
+def test_transition_with_inactive_set(state, fork_epoch, spec, post_spec, pre_tag, post_tag):
+    """
+    Blocks across the fork when some validators with an execution withdrawal
+    address did not register: they join the inactive set and are paid after the
+    fork, while the registered ones attest.
+    """
+    post_spec, _ = spec_with_config_overrides(
+        get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
+    )
+    count = len(state.validators)
+    for index in range(count):
+        state.validators[index].withdrawal_credentials = (
+            spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x22" * 20
+        )
+    yield "pre", state
+
+    fork_slot = spec.compute_start_slot_at_epoch(fork_epoch)
+    blocks = [pre_tag(block) for block in state_transition_across_slots(spec, state, fork_slot - 1)]
+    spec.process_slots(state, fork_slot)
+    # The validators that do not register propose in no slot of the carried
+    # lookahead, so every block after the fork has a proposer with a key
+    unregistered = [index for index in range(count) if index not in state.proposer_lookahead][:3]
+    assert len(unregistered) == 3
+    register_xmss_pubkeys(spec, state, [i for i in range(count) if i not in unregistered])
+    state = post_spec.upgrade_to_pq(state)
+    for index in unregistered:
+        assert post_spec.is_in_inactive_set(state.validators[index], fork_epoch)
+    pre_balances = [int(balance) for balance in state.balances]
+
+    for fill_prev_epoch in (False, True):
+        _, new_blocks, state = next_epoch_with_attestations(
+            post_spec, state, fill_cur_epoch=True, fill_prev_epoch=fill_prev_epoch
+        )
+        blocks += [post_tag(block) for block in new_blocks]
+
+    current_epoch = post_spec.get_current_epoch(state)
+    for index in unregistered:
+        assert post_spec.is_in_inactive_set(state.validators[index], current_epoch)
+        assert int(state.balances[index]) > pre_balances[index]
+    yield "blocks", blocks
+    yield "post", state
