@@ -1524,9 +1524,12 @@ def is_valid_indexed_attestation(
 *[New in PQ]*
 
 *Note*: The fork moves a validator to the inactive set by exiting it without
-setting a withdrawable epoch. `initiate_validator_exit`, `slash_validator`, the
-fork's exit of other unregistered validators and the exit of a validator created
-by a legacy deposit all set one, so no other validator is in this state.
+setting a withdrawable epoch. `initiate_validator_exit`, the fork's exit of
+other unregistered validators and the exit of a validator created by a legacy
+deposit all set one, and so does `slash_validator` for every validator outside
+the inactive set, so no other validator is in this state. A validator in the
+inactive set cannot be slashed, since its XMSS public key is derived from its
+BLS public key and nobody can sign with it.
 
 ```python
 def is_in_inactive_set(validator: Validator, epoch: Epoch) -> bool:

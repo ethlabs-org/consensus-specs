@@ -364,6 +364,8 @@ def test_fork_moves_unregistered_validators_with_execution_address_to_inactive_s
         assert validator.withdrawable_epoch == post_spec.FAR_FUTURE_EPOCH
         assert post_spec.is_in_inactive_set(validator, epoch)
         assert not post_spec.is_active_validator(validator, epoch)
+        assert index not in post_state.current_dynasty_seats
+        assert index not in post_state.previous_dynasty_seats
     for index in (bls, slashed, exiting, pending):
         validator = post_state.validators[index]
         assert validator.withdrawable_epoch != post_spec.FAR_FUTURE_EPOCH

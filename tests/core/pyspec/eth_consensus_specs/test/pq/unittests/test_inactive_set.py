@@ -403,20 +403,73 @@ def test_inactive_set_full_exit(spec, state):
 @with_phases([PQ])
 @spec_state_test
 def test_inactive_set_full_exit_not_postponed_by_seats(spec, state):
-    # Exits of seat holders wait for rotation, but a validator in the inactive
-    # set holds no seat, so its full exit keeps its delay
+    """
+    Exits of seat holders wait for rotation, but one from the inactive set is
+    never postponed: the validator has already exited, so even a seat in the
+    newest dynasty would not make it active again.
+    """
     (index,) = move_unseated_to_inactive_set(spec, state)
     spec.process_withdrawal_request(state, full_exit_request(spec, state, index))
+    exit_epoch = state.validators[index].exit_epoch
     withdrawable_epoch = state.validators[index].withdrawable_epoch
+    state.previous_dynasty_seats[0] = index
+    state.current_dynasty_seats[0] = index
 
-    for _ in range(3):
-        next_epoch(spec, state)
-        current_epoch = spec.get_current_epoch(state)
-        assert index not in spec.get_seats(
-            state, spec.compute_activation_exit_epoch(current_epoch) + 1
+    spec.process_seated_exits(state)
+
+    assert state.validators[index].exit_epoch == exit_epoch
+    assert state.validators[index].withdrawable_epoch == withdrawable_epoch
+    yield "post", state
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_seat_charge_on_active_stake_only(spec, state):
+    """
+    The inactive set's stake raises no seat holder's miss charge: the charge
+    splits the base reward of active increments only, with the per-increment
+    base reward taken over the active and inactive sets together.
+    """
+    move_unseated_to_inactive_set(spec, state, 8)
+    next_epoch(spec, state)
+    previous_epoch = spec.get_previous_epoch(state)
+    participants = seated_participants_for_share(spec, state, previous_epoch, 1, 2)
+    weights = spec.get_seat_weights(state, previous_epoch)
+    missing = next(
+        index
+        for index in spec.get_signer_indices(state, previous_epoch)
+        if index not in participants and weights[index] > 0
+    )
+    set_participation(spec, state, previous_epoch, participants)
+    flag_index = spec.TIMELY_TARGET_FLAG_INDEX
+    weight = int(spec.PARTICIPATION_FLAG_WEIGHTS[flag_index])
+    denominator = int(spec.WEIGHT_DENOMINATOR)
+    total = int(spec.get_total_seat_weight(state, previous_epoch))
+    participating = sum(int(weights[index]) for index in participants)
+    increment = int(spec.EFFECTIVE_BALANCE_INCREMENT)
+    active_balance = int(spec.get_total_active_balance(state))
+    inactive_balance = int(state.inactive_set_balance)
+    assert inactive_balance > 0
+    per_increment = (
+        increment
+        * int(spec.BASE_REWARD_FACTOR)
+        // int(spec.integer_squareroot(active_balance + inactive_balance))
+    )
+
+    def charge(increments):
+        seat_base_reward = per_increment * increments * int(weights[missing]) // total
+        return (
+            seat_base_reward * weight // denominator * participating // total
+            + seat_base_reward * weight // denominator
         )
 
-    assert state.validators[index].withdrawable_epoch == withdrawable_epoch
+    _, penalties = spec.get_flag_index_deltas(state, flag_index)
+
+    assert int(penalties[missing]) == charge(active_balance // increment)
+    assert charge(active_balance // increment) != charge(
+        (active_balance + inactive_balance) // increment
+    )
     yield "post", state
 
 
