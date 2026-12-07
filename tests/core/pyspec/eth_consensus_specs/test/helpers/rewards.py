@@ -8,7 +8,7 @@ from ssz.uint import Uint64
 from eth_consensus_specs.test.helpers.attestations import (
     cached_prepare_state_with_attestations,
 )
-from eth_consensus_specs.test.helpers.forks import is_post_altair, is_post_bellatrix
+from eth_consensus_specs.test.helpers.forks import is_post_altair, is_post_bellatrix, is_post_pq
 from eth_consensus_specs.test.helpers.random import (
     exit_random_validators,
     randomize_state,
@@ -273,6 +273,11 @@ def run_get_inactivity_penalty_deltas(spec, state):
     else:
         matching_attesting_indices = spec.get_unslashed_participating_indices(
             state, spec.TIMELY_TARGET_FLAG_INDEX, spec.get_previous_epoch(state)
+        )
+    if is_post_pq(spec):
+        # Only voters that hit their target are exempt from the inactivity penalty
+        matching_attesting_indices &= spec.get_voting_validator_indices(
+            state, spec.get_previous_epoch(state)
         )
 
     eligible_indices = spec.get_eligible_validator_indices(state)

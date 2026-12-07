@@ -5,9 +5,10 @@ from eth_consensus_specs.test.helpers.forks import is_post_pq
 def skip_non_voters_credited(spec):
     """
     Skip a test inherited from an earlier fork that expects every validator
-    that did not attest to be penalized, or its inactivity score to rise. From
-    PQ onwards only the first committee of each slot votes, and the others
-    count as having every flag.
+    that did not attest to be penalized, or every validator's inactivity score
+    to move by its own attestation. From PQ onwards only the first committee of
+    each slot votes, the others count as having every flag, and their scores
+    are kept.
     """
     if is_post_pq(spec):
         dump_skipping_message("pq: validators that do not vote count as having every flag")

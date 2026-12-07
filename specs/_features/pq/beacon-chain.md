@@ -65,6 +65,8 @@
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
+    - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
+    - [Modified `get_inactivity_penalty_deltas`](#modified-get_inactivity_penalty_deltas)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_builder_pending_payments`](#modified-process_builder_pending_payments)
   - [Block processing](#block-processing)
@@ -140,16 +142,15 @@ before, and fork choice and clients consume them as before. Different epochs
 have different voters, so two conflicting finalized checkpoints need not make
 any validator slashable: finality is not accountable, and holds only while the
 voters of each epoch are mostly honest. The weak subjectivity period is computed
-as before, but no longer gives its guarantee, which rests on slashable stake. A
-validator that does not vote counts as participating, so the inactivity leak
-drains only the voters that miss their votes, at most once in each epoch they
-vote, and cannot restore finality while more than a third of the stake stays
-offline.
+as before, but no longer gives its guarantee, which rests on slashable stake.
 
 **Rewards.** An active validator that does not vote in an epoch counts as having
 every participation flag in that epoch, so it is paid as an attester that voted
-perfectly, and its inactivity score falls as for one. Voters are rewarded and
-penalized as before.
+perfectly. Voters are rewarded and penalized as before. In the inactivity leak,
+a voter's hit or miss counts once for each epoch in which it does not vote, and
+a validator that does not vote keeps its inactivity score and pays its penalty.
+So offline stake is drained at the same pace as before, and the leak restores
+finality as before.
 
 **Deposits.** Validator deposits stop at the upgrade. Deposit requests from
 execution payloads after the upgrade are accepted but not processed, so ETH sent
@@ -836,9 +837,10 @@ def get_voting_validator_indices(state: BeaconState, epoch: Epoch) -> set[Valida
 *[Modified in PQ]*
 
 *Note*: An active validator that does not vote in `epoch` counts as having every
-flag, so rewards, penalties and inactivity scores treat it as an attester that
-voted perfectly. Justification counts only the voters, see
-[`process_justification_and_finalization`](#modified-process_justification_and_finalization).
+flag, so rewards and penalties treat it as an attester that voted perfectly.
+Justification and the inactivity leak count only the voters, see
+[`process_justification_and_finalization`](#modified-process_justification_and_finalization)
+and [`process_inactivity_updates`](#modified-process_inactivity_updates).
 
 ```python
 def get_unslashed_participating_indices(
@@ -1044,6 +1046,81 @@ def process_justification_and_finalization(state: BeaconState) -> None:
         Gwei(previous_target * current_total),
         Gwei(current_target * previous_total),
     )
+```
+
+#### Modified `process_inactivity_updates`
+
+*[Modified in PQ]*
+
+*Note*: A validator votes in one epoch of every `get_committee_count_per_slot`
+on average, so a voter's hit or miss moves its score that many times as much as
+an attestation does today, and the score of a validator that did not vote is
+kept. An offline validator's score then rises by `INACTIVITY_SCORE_BIAS` per
+epoch on average, as before, in steps at its votes, and the inactivity leak
+drains offline stake at the same pace as before. A slashed validator's score
+rises by `INACTIVITY_SCORE_BIAS` in every epoch, as before.
+
+```python
+def process_inactivity_updates(state: BeaconState) -> None:
+    # Skip the genesis epoch as score updates are based on the previous epoch participation
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+
+    # [New in PQ]
+    previous_epoch = get_previous_epoch(state)
+    voting_indices = get_voting_validator_indices(state, previous_epoch)
+    target_indices = get_unslashed_participating_indices(
+        state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
+    )
+    vote_weight = get_committee_count_per_slot(state, previous_epoch)
+    for index in get_eligible_validator_indices(state):
+        # [Modified in PQ]
+        # Increase the inactivity score of slashed validators and of voters that
+        # missed their target, decrease it for voters that hit it, and keep the
+        # score of validators that did not vote
+        if state.validators[index].slashed:
+            state.inactivity_scores[index] += INACTIVITY_SCORE_BIAS
+        elif index in voting_indices and index in target_indices:
+            state.inactivity_scores[index] = saturating_sub(
+                state.inactivity_scores[index], vote_weight
+            )
+        elif index in voting_indices:
+            state.inactivity_scores[index] += INACTIVITY_SCORE_BIAS * vote_weight
+        # Decrease the inactivity score of all eligible validators during a leak-free epoch
+        if not is_in_inactivity_leak(state):
+            state.inactivity_scores[index] = saturating_sub(
+                state.inactivity_scores[index], INACTIVITY_SCORE_RECOVERY_RATE
+            )
+```
+
+#### Modified `get_inactivity_penalty_deltas`
+
+*[Modified in PQ]*
+
+*Note*: Every validator pays the inactivity penalty of its score except the
+voters that hit their target. An online validator that did not vote has a score
+of zero once it has hit its target in its votes, so it pays nothing.
+
+```python
+def get_inactivity_penalty_deltas(state: BeaconState) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
+    """
+    Return the inactivity penalty deltas by considering timely target participation flags and inactivity scores.
+    """
+    rewards = [Gwei(0)] * len(state.validators)
+    penalties = [Gwei(0)] * len(state.validators)
+    previous_epoch = get_previous_epoch(state)
+    # [Modified in PQ]
+    matching_target_indices = get_voting_validator_indices(
+        state, previous_epoch
+    ) & get_unslashed_participating_indices(state, TIMELY_TARGET_FLAG_INDEX, previous_epoch)
+    for index in get_eligible_validator_indices(state):
+        if index not in matching_target_indices:
+            penalty_numerator = (
+                state.validators[index].effective_balance * state.inactivity_scores[index]
+            )
+            penalty_denominator = INACTIVITY_SCORE_BIAS * INACTIVITY_PENALTY_QUOTIENT_BELLATRIX
+            penalties[index] += penalty_numerator // penalty_denominator
+    return rewards, penalties
 ```
 
 #### Modified `apply_pending_deposit`

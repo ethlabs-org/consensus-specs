@@ -124,6 +124,7 @@ def test_inactivity_scores_leaking(spec, state):
 @spec_state_test
 @leaking()
 def test_inactivity_scores_full_participation_leaking(spec, state):
+    skip_non_voters_credited(spec)
     randomize_inactivity_scores(spec, state, rng=Random(5252))
     assert len(set(state.inactivity_scores)) > 1
 

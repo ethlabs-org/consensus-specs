@@ -46,6 +46,10 @@ def _get_unslashed_attesting_indices(spec, state, attestations):
 def validate_resulting_balances(spec, pre_state, post_state, attestations):
     attesting_indices = _get_unslashed_attesting_indices(spec, post_state, attestations)
     current_epoch = spec.get_current_epoch(post_state)
+    if is_post_pq(spec):
+        voting_indices = spec.get_voting_validator_indices(
+            post_state, spec.get_previous_epoch(post_state)
+        )
 
     for index in range(len(pre_state.validators)):
         if not spec.is_active_validator(pre_state.validators[index], current_epoch):
@@ -66,7 +70,11 @@ def validate_resulting_balances(spec, pre_state, post_state, attestations):
             else:
                 assert post_state.balances[index] < pre_state.balances[index]
         elif spec.is_in_inactivity_leak(post_state):
-            if index in attesting_indices:
+            if is_post_pq(spec) and index not in voting_indices:
+                # A validator that did not vote pays only the inactivity
+                # penalty of its score, which may be zero
+                assert post_state.balances[index] <= pre_state.balances[index]
+            elif index in attesting_indices:
                 # If not proposer but participated optimally, should have exactly neutral balance
                 assert post_state.balances[index] == pre_state.balances[index]
             else:
