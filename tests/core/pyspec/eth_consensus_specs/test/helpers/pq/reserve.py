@@ -4,28 +4,28 @@ ADDRESS = b"\x22" * 20
 def move_to_reserve(spec, state, index, registered=True):
     """
     Leave the validator at ``index`` as the fork leaves one that stays but does
-    not sign: an execution withdrawal address, not yet active and not exiting.
-    A registered one is marked to fill freed seats, with its eligibility epoch
-    at the fork epoch; one that did not register keeps an earlier epoch, or
-    none at PQ genesis, so it is never promoted.
+    not sign: active, with an execution withdrawal address and outside the
+    attesting set. One that did not register has no XMSS key, so it is never
+    promoted.
     """
     validator = state.validators[index]
     validator.withdrawal_credentials = spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
-    validator.activation_epoch = spec.FAR_FUTURE_EPOCH
-    validator.exit_epoch = spec.FAR_FUTURE_EPOCH
-    validator.withdrawable_epoch = spec.FAR_FUTURE_EPOCH
-    if registered:
-        validator.activation_eligibility_epoch = state.fork.epoch
-    elif state.fork.epoch > spec.GENESIS_EPOCH:
-        validator.activation_eligibility_epoch = state.fork.epoch - 1
-    else:
-        validator.activation_eligibility_epoch = spec.FAR_FUTURE_EPOCH
+    state.attester_activation_epochs[index] = spec.FAR_FUTURE_EPOCH
+    state.attester_exit_epochs[index] = spec.FAR_FUTURE_EPOCH
+    if not registered:
+        state.validator_pq_registrations = spec.ValidatorPQRegistrations(
+            data=[
+                registration
+                for registration in state.validator_pq_registrations
+                if registration.validator_index != index
+            ]
+        )
 
 
 def set_fork_in_past(spec, state, epochs=3):
     """
     Advance ``epochs`` epochs and make the fork the epoch before the current
-    one, finalized, so that validators marked at the fork can fill seats.
+    one, finalized.
     """
     for _ in range(epochs):
         spec.process_slots(state, state.slot + spec.SLOTS_PER_EPOCH)
@@ -37,7 +37,7 @@ def set_fork_in_past(spec, state, epochs=3):
 def free_places(spec, state, indices):
     """
     Exit the validators at ``indices`` at the current epoch, so that their
-    seats in the active set are free.
+    seats in the attesting set are free.
     """
     current_epoch = spec.get_current_epoch(state)
     for index in indices:

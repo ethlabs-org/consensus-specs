@@ -36,7 +36,7 @@ def promoted(spec, state, indices):
     return [
         index
         for index in indices
-        if state.validators[index].activation_epoch < spec.FAR_FUTURE_EPOCH
+        if state.attester_activation_epochs[index] < spec.FAR_FUTURE_EPOCH
     ]
 
 
@@ -55,9 +55,9 @@ def test_refill_largest_balance_first(spec, state):
 
     # 2 is largest; 3 and 4 tie and the lower index goes
     assert promoted(spec, state, inactive) == [2, 3]
-    assert state.validators[2].activation_epoch <= state.validators[3].activation_epoch
-    assert state.validators[3].activation_epoch > spec.get_current_epoch(state)
-    epoch = state.validators[3].activation_epoch
+    assert state.attester_activation_epochs[2] <= state.attester_activation_epochs[3]
+    assert state.attester_activation_epochs[3] > spec.get_current_epoch(state)
+    epoch = state.attester_activation_epochs[3]
     assert len(spec.get_active_validator_indices(state, epoch)) == CAP
 
 
@@ -96,21 +96,6 @@ def test_refill_skips_unregistered_and_exited(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
-)
-def test_refill_waits_for_finalized_fork_epoch(spec, state):
-    inactive = [1, 2, 3, 4]
-    setup_full_active_set(spec, state, inactive)
-    state.finalized_checkpoint.epoch = state.fork.epoch - 1
-    free_places(spec, state, [10])
-
-    yield from run_process_registry_updates(spec, state)
-
-    assert promoted(spec, state, inactive) == []
-
-
-@with_phases([PQ])
-@spec_configured_state_test(
     {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64},
     activate_at_genesis=True,
 )
@@ -140,7 +125,7 @@ def test_refill_charges_consolidation_churn(spec, state):
 
     yield from run_process_registry_updates(spec, state)
 
-    epochs = [state.validators[index].activation_epoch for index in promoted(spec, state, inactive)]
+    epochs = [state.attester_activation_epochs[index] for index in promoted(spec, state, inactive)]
     assert len(epochs) == 3
     assert epochs[0] < epochs[1] < epochs[2]
     assert state.earliest_consolidation_epoch == epochs[2] > pre_earliest
@@ -155,7 +140,7 @@ def test_refill_counts_scheduled_validators(spec, state):
     setup_full_active_set(spec, state, inactive)
     free_places(spec, state, [10])
     # 1 is already scheduled into the freed seat
-    state.validators[1].activation_epoch = spec.compute_activation_exit_epoch(
+    state.attester_activation_epochs[1] = spec.compute_activation_exit_epoch(
         spec.get_current_epoch(state)
     )
 
@@ -185,26 +170,22 @@ def test_refill_skips_below_activation_balance(spec, state):
 )
 def test_refill_returns_replaced_validator(spec, state):
     """
-    A replaced validator that has left the active set is a refill candidate,
-    and returns marked as the fork marks the registered reserve.
+    A replaced validator that has left the attesting set is a refill candidate.
     """
     inactive = [1, 2, 3, 4]
     setup_full_active_set(spec, state, inactive)
     current_epoch = spec.get_current_epoch(state)
-    # 20 was replaced and left the active set last epoch, and is the largest
-    state.validators[20].activation_eligibility_epoch = current_epoch - 1
+    # 20 was replaced and left the attesting set last epoch, and is the largest
+    state.attester_exit_epochs[20] = current_epoch - 1
     set_balance(spec, state, 20, 64)
-    assert spec.is_replaced_validator(state.validators[20])
-    assert spec.is_reserve_validator(state.validators[20], current_epoch)
-    assert spec.is_refill_candidate(state, state.validators[20])
+    assert spec.is_reserve_validator(state, 20, current_epoch)
+    assert spec.is_refill_candidate(state, 20)
     # Its seat is held by the validator that replaced it
     free_places(spec, state, [10])
-    state.validators[1].activation_epoch = current_epoch - 1
+    state.attester_activation_epochs[1] = current_epoch - 1
 
     yield from run_process_registry_updates(spec, state)
 
-    validator = state.validators[20]
-    assert current_epoch < validator.activation_epoch < spec.FAR_FUTURE_EPOCH
-    assert validator.activation_eligibility_epoch == spec.config.PQ_FORK_EPOCH
-    assert not spec.is_replaced_validator(validator)
+    assert current_epoch < state.attester_activation_epochs[20] < spec.FAR_FUTURE_EPOCH
+    assert state.attester_exit_epochs[20] == spec.FAR_FUTURE_EPOCH
     assert promoted(spec, state, [2, 3, 4]) == []
