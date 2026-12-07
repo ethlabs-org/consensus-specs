@@ -49,7 +49,6 @@
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
     - [New `is_reserve_validator`](#new-is_reserve_validator)
-    - [New `is_scheduled_validator`](#new-is_scheduled_validator)
     - [New `has_seat_validator`](#new-has_seat_validator)
     - [New `is_refill_candidate`](#new-is_refill_candidate)
   - [Beacon state accessors](#beacon-state-accessors)
@@ -726,18 +725,6 @@ def is_reserve_validator(validator: Validator, epoch: Epoch) -> bool:
     return epoch < validator.exit_epoch == validator.withdrawable_epoch
 ```
 
-#### New `is_scheduled_validator`
-
-*[New in PQ]*
-
-```python
-def is_scheduled_validator(validator: Validator, epoch: Epoch) -> bool:
-    """
-    Check if ``validator`` is scheduled to be activated after ``epoch``.
-    """
-    return epoch < validator.activation_epoch < FAR_FUTURE_EPOCH
-```
-
 #### New `has_seat_validator`
 
 *[New in PQ]*
@@ -755,7 +742,7 @@ def has_seat_validator(validator: Validator, epoch: Epoch) -> bool:
     if validator.exit_epoch <= epoch:
         return False
     # An active validator, or one scheduled to fill a seat, holds one
-    return is_active_validator(validator, epoch) or is_scheduled_validator(validator, epoch)
+    return validator.activation_epoch != FAR_FUTURE_EPOCH
 ```
 
 #### New `is_refill_candidate`
@@ -976,7 +963,7 @@ def initiate_reserve_exit(state: BeaconState, index: ValidatorIndex) -> bool:
     current_epoch = get_current_epoch(state)
     if not is_reserve_validator(validator, current_epoch):
         return False
-    if is_scheduled_validator(validator, current_epoch):
+    if has_seat_validator(validator, current_epoch):
         return False
     validator.exit_epoch = current_epoch + 1
     validator.withdrawable_epoch = current_epoch + 1
