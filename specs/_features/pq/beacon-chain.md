@@ -1263,10 +1263,8 @@ def process_randao(state: BeaconState, body: BeaconBlockBody) -> None:
         state.slot,
         body.randao_reveal,
     )
-    # [New in PQ]
-    prev_randao = get_randao_mix(state, epoch)
     # [Modified in PQ]
-    mix = sha256(prev_randao + body.randao_reveal[0] + DOMAIN_RANDAO)
+    mix = xor(get_randao_mix(state, epoch), sha256(body.randao_reveal[0]))
     state.randao_mixes[epoch % EPOCHS_PER_HISTORICAL_VECTOR] = mix
 ```
 

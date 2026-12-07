@@ -28,7 +28,7 @@ def test_randao_reveal_hashes_vrf_secret_into_mix(spec, state):
     yield from run_randao_processing(spec, state, block.body)
 
     secret = block.body.randao_reveal[0]
-    assert spec.get_randao_mix(state, epoch) == spec.sha256(pre_mix + secret + spec.DOMAIN_RANDAO)
+    assert spec.get_randao_mix(state, epoch) == spec.xor(pre_mix, spec.sha256(secret))
 
 
 @with_phases([PQ])
