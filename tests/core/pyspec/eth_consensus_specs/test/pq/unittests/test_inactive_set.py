@@ -24,6 +24,9 @@ def move_to_inactive_set(spec, state, index):
     validator.activation_epoch = spec.FAR_FUTURE_EPOCH
     validator.exit_epoch = spec.FAR_FUTURE_EPOCH
     validator.withdrawable_epoch = spec.FAR_FUTURE_EPOCH
+    # Not marked to fill freed places, as a validator that did not register;
+    # ``after_fork_with_inactive_set`` marks registered ones
+    validator.activation_eligibility_epoch = spec.FAR_FUTURE_EPOCH
 
 
 def set_previous_participation(spec, state, participants):
@@ -140,26 +143,6 @@ def test_inactive_set_not_slashable(spec, state):
     move_to_inactive_set(spec, state, 1)
     assert not spec.is_slashable_validator(state.validators[1], epoch)
     assert not spec.is_slashable_validator(state.validators[1], epoch + 1000)
-
-
-@with_phases([PQ])
-@spec_state_test
-def test_no_activation_without_request(spec, state):
-    # A validator in the inactive set that has not asked for a place, here
-    # eligible since PQ genesis, is never activated although the active set has
-    # room
-    move_to_inactive_set(spec, state, 1)
-    state.validators[1].activation_eligibility_epoch = spec.GENESIS_EPOCH
-    assert state.fork.epoch == spec.GENESIS_EPOCH
-    spec.initiate_validator_exit(state, 3)
-    for _ in range(8):
-        next_epoch(spec, state)
-        state.finalized_checkpoint.epoch = spec.get_previous_epoch(state)
-        spec.process_registry_updates(state)
-
-    validator = state.validators[1]
-    assert validator.activation_epoch == spec.FAR_FUTURE_EPOCH
-    assert spec.is_in_inactive_set(validator, spec.get_current_epoch(state))
 
 
 def withdrawal_request(spec, state, index, amount, source_address=ADDRESS):
@@ -323,8 +306,7 @@ def test_fork_moves_validators_beyond_cap_to_inactive_set(spec, phases, state):
 def after_fork_with_inactive_set(spec, state, inactive):
     """
     Leave the state as some epochs after the fork, with ``inactive`` in the
-    inactive set since the fork, not yet asking for a place, and the active
-    set full.
+    inactive set since the fork, registered, and the active set full.
     """
     for _ in range(3):
         next_epoch(spec, state)
@@ -338,24 +320,7 @@ def after_fork_with_inactive_set(spec, state, inactive):
     )
 
 
-def ask_request(spec, state, index, source_address=ADDRESS):
-    """
-    A consolidation request that names ``index`` as both source and target.
-    """
-    pubkey = spec.XMSS_DEPOSIT_PREFIX + state.validators[index].pubkey
-    return spec.ConsolidationRequest(
-        source_address=source_address, source_pubkey=pubkey, target_pubkey=pubkey
-    )
-
-
-def ask_for_place(spec, state, indices):
-    """
-    Send an asking request from each validator's withdrawal address, and
-    finalize the epoch it is processed in.
-    """
-    for index in indices:
-        spec.process_consolidation_request(state, ask_request(spec, state, index))
-        assert state.validators[index].activation_eligibility_epoch == spec.get_current_epoch(state)
+def finalize_current_epoch(spec, state):
     state.finalized_checkpoint.epoch = spec.get_current_epoch(state)
 
 
@@ -392,74 +357,43 @@ def expected_consolidation_epochs(spec, state, balances):
 
 
 @with_phases([PQ])
-@spec_state_test
-def test_self_consolidation_request_asks_for_place(spec, state):
-    move_to_inactive_set(spec, state, 1)
-    next_epoch(spec, state)
-    state.fork.epoch = spec.get_previous_epoch(state)
-    state.validators[1].activation_eligibility_epoch = state.fork.epoch
-    current_epoch = spec.get_current_epoch(state)
-
-    # From another address, or as a partial withdrawal request, it changes nothing
-    spec.process_consolidation_request(state, ask_request(spec, state, 1, b"\x33" * 20))
-    spec.process_withdrawal_request(state, withdrawal_request(spec, state, 1, 1))
-    assert state.validators[1].activation_eligibility_epoch == state.fork.epoch
-    assert len(state.pending_partial_withdrawals) == 0
-
-    spec.process_consolidation_request(state, ask_request(spec, state, 1))
-
-    validator = state.validators[1]
-    assert validator.activation_eligibility_epoch == current_epoch
-    # It asks only once: a later request leaves the epoch of its first
-    next_epoch(spec, state)
-    spec.process_consolidation_request(state, ask_request(spec, state, 1))
-    validator = state.validators[1]
-    assert validator.activation_eligibility_epoch == current_epoch
-    # It consolidates nothing and stays in the inactive set
-    assert len(state.pending_consolidations) == 0
-    assert spec.is_in_inactive_set(validator, spec.get_current_epoch(state))
-    assert validator.activation_epoch == spec.FAR_FUTURE_EPOCH
-
-
-@with_phases([PQ])
 @spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60})
-def test_unregistered_inactive_validator_cannot_ask(spec, state):
+def test_unregistered_inactive_validator_never_promoted(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_inactive_set(spec, state, inactive)
     # 1 did not register: the fork left its eligibility from before the fork
     state.validators[1].activation_eligibility_epoch = state.fork.epoch - 1
-    spec.process_consolidation_request(state, ask_request(spec, state, 1))
-    assert state.validators[1].activation_eligibility_epoch == state.fork.epoch - 1
-    state.finalized_checkpoint.epoch = spec.get_current_epoch(state)
+    finalize_current_epoch(spec, state)
     free_places(spec, state, [10])
 
     spec.process_registry_updates(state)
 
+    # The place goes to the next registered validator
     assert state.validators[1].activation_epoch == spec.FAR_FUTURE_EPOCH
     assert spec.is_in_inactive_set(state.validators[1], spec.get_current_epoch(state))
+    assert state.validators[2].activation_epoch < spec.FAR_FUTURE_EPOCH
     yield "post", state
 
 
 @with_phases([PQ])
 @spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 59})
-def test_freed_places_go_to_askers_largest_balance_first(spec, state):
+def test_freed_places_go_to_largest_balance_first(spec, state):
     inactive = [1, 2, 3, 4, 5]
     after_fork_with_inactive_set(spec, state, inactive)
     increment = spec.EFFECTIVE_BALANCE_INCREMENT
     for index, balance in ((1, 64), (2, 40), (3, 48), (5, 48)):
         state.validators[index].effective_balance = balance * increment
         state.balances[index] = balance * increment
-    # 1 has the largest balance but does not ask
-    ask_for_place(spec, state, [2, 3, 4, 5])
+    finalize_current_epoch(spec, state)
     free_places(spec, state, [10, 11])
-    # 3 and 5 tie at 48 ETH: the lower index goes first
-    epochs = expected_consolidation_epochs(spec, state, [48 * increment, 48 * increment])
+    # 1 has the largest balance; 3 and 5 tie at 48 ETH and the lower index goes
+    epochs = expected_consolidation_epochs(spec, state, [64 * increment, 48 * increment])
 
     spec.process_registry_updates(state)
 
-    assert state.validators[3].activation_epoch == epochs[0]
-    assert state.validators[5].activation_epoch == epochs[1]
-    for index in (1, 2, 4):
+    assert state.validators[1].activation_epoch == epochs[0]
+    assert state.validators[3].activation_epoch == epochs[1]
+    for index in (2, 4, 5):
         assert state.validators[index].activation_epoch == spec.FAR_FUTURE_EPOCH
     # Each stays in the inactive set, and is paid as such, until it is active
     current_epoch = spec.get_current_epoch(state)
@@ -476,7 +410,7 @@ def test_freed_places_go_to_askers_largest_balance_first(spec, state):
 def test_place_taken_until_exit_epoch(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_inactive_set(spec, state, inactive)
-    ask_for_place(spec, state, inactive)
+    finalize_current_epoch(spec, state)
     current_epoch = spec.get_current_epoch(state)
     # Exiting, but not yet exited: its place is still taken
     state.validators[10].exit_epoch = current_epoch + 1
@@ -498,27 +432,25 @@ def test_place_taken_until_exit_epoch(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60})
-def test_freed_places_wait_for_finalized_request(spec, state):
+def test_freed_places_wait_for_finalized_fork_epoch(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_inactive_set(spec, state, inactive)
-    # 1, 2 and 3 ask; 2 then exits from the inactive set; 4 never asks
-    ask_for_place(spec, state, [1, 2, 3])
+    # 2 exited from the inactive set
     state.validators[2].exit_epoch = spec.get_current_epoch(state)
     state.validators[2].withdrawable_epoch = spec.get_current_epoch(state)
     free_places(spec, state, [10, 11, 12])
-    # The requests are not finalized yet
-    state.finalized_checkpoint.epoch = spec.get_previous_epoch(state)
+    # The fork epoch is not finalized yet
+    state.finalized_checkpoint.epoch = state.fork.epoch - 1
 
     spec.process_registry_updates(state)
     for index in inactive:
         assert state.validators[index].activation_epoch == spec.FAR_FUTURE_EPOCH
 
-    state.finalized_checkpoint.epoch = spec.get_current_epoch(state)
+    state.finalized_checkpoint.epoch = state.fork.epoch
     spec.process_registry_updates(state)
-    for index in (1, 3):
+    for index in (1, 3, 4):
         assert state.validators[index].activation_epoch < spec.FAR_FUTURE_EPOCH
-    for index in (2, 4):
-        assert state.validators[index].activation_epoch == spec.FAR_FUTURE_EPOCH
+    assert state.validators[2].activation_epoch == spec.FAR_FUTURE_EPOCH
     yield "post", state
 
 
@@ -526,7 +458,7 @@ def test_freed_places_wait_for_finalized_request(spec, state):
 @spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64})
 def test_freed_place_not_filled_without_consolidation_churn(spec, state):
     after_fork_with_inactive_set(spec, state, [1, 2, 3, 4])
-    ask_for_place(spec, state, [1])
+    finalize_current_epoch(spec, state)
     free_places(spec, state, [10])
     assert spec.get_consolidation_churn_limit(state) <= spec.MIN_ACTIVATION_BALANCE
 
