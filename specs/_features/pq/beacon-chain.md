@@ -95,6 +95,7 @@
     - [New `get_seat_counts`](#new-get_seat_counts)
     - [New `get_seat_weights`](#new-get_seat_weights)
     - [New `get_total_seat_weight`](#new-get_total_seat_weight)
+    - [Modified `get_unslashed_participating_indices`](#modified-get_unslashed_participating_indices)
     - [New `get_participating_seat_weight`](#new-get_participating_seat_weight)
     - [Modified `get_builder_payment_quorum_threshold`](#modified-get_builder_payment_quorum_threshold)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
@@ -114,11 +115,8 @@
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Justification and finalization](#justification-and-finalization)
       - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
-    - [Inactivity scores](#inactivity-scores)
-      - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
     - [Rewards and penalties](#rewards-and-penalties)
       - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
-      - [Modified `get_inactivity_penalty_deltas`](#modified-get_inactivity_penalty_deltas)
     - [Slashings](#slashings)
       - [Modified `process_slashings`](#modified-process_slashings)
     - [Dynasties](#dynasties)
@@ -678,6 +676,7 @@ subjectivity period from below whatever leaves.
 | `SEAT_COUNT`                | `Uint64(10000)`        |
 | `SEAT_ROTATION_QUOTIENT`    | `Uint64(2**7)` (= 128) |
 | `SEAT_INACTIVITY_SCORE_CAP` | `Uint64(23170)`        |
+| `SEAT_PENALTY_QUOTIENT`     | `Uint64(2**2)` (= 4)   |
 
 *Note*: `SEAT_COUNT` sets how many signatures a slot carries, about
 `SEAT_COUNT // SLOTS_PER_EPOCH` seats' worth, and fewer distinct signers since a
@@ -690,8 +689,10 @@ effect, a single quorum.
 *Note*: A seat's weight falls with the square of its holder's inactivity score
 and reaches zero at `SEAT_INACTIVITY_SCORE_CAP`. 23,170 is about `2**14.5`, at
 which a seat loses half its weight after 4,096 epochs of absence in a leak, as
-an effective balance does from the inactivity penalty. A value of 0 turns the
-discount off.
+an effective balance does from the inactivity penalty. A seat at full weight
+weighs `SEAT_INACTIVITY_SCORE_CAP`, so fast confirmation takes percentages of
+seat weight as it does of balances, rounding each by less than 100 units, under
+half a percent of one seat.
 
 ## Containers
 
@@ -1649,8 +1650,6 @@ def get_seat_weights(state: BeaconState, epoch: Epoch) -> Sequence[Uint64]:
     holds in the dynasty in effect, discounted by its inactivity score.
     """
     seat_counts = get_seat_counts(state, epoch)
-    if SEAT_INACTIVITY_SCORE_CAP == 0:
-        return seat_counts
     seat_weights = [Uint64(0)] * len(state.validators)
     for index in range(len(state.validators)):
         if seat_counts[index] > 0:
@@ -1671,6 +1670,43 @@ def get_total_seat_weight(state: BeaconState, epoch: Epoch) -> Uint64:
     least 1 to avoid divisions by zero.
     """
     return max(Uint64(1), Uint64(sum(get_seat_weights(state, epoch))))
+```
+
+#### Modified `get_unslashed_participating_indices`
+
+*[Modified in PQ]*
+
+*Note*: A validator without a seat at `epoch` has no attestation duty, so it
+counts as having every flag. It holds no seat weight, so justification and the
+flag rewards' participation share are unchanged, while the inherited inactivity
+updates and penalties treat it as a validator that met its duty: its score
+falls, and it pays no inactivity penalty.
+
+```python
+def get_unslashed_participating_indices(
+    state: BeaconState, flag_index: int, epoch: Epoch
+) -> set[ValidatorIndex]:
+    """
+    Return the set of validator indices that are both active and unslashed for
+    the given ``flag_index`` and ``epoch``, counting those without a seat as
+    having the flag.
+    """
+    assert epoch in (get_previous_epoch(state), get_current_epoch(state))
+    if epoch == get_current_epoch(state):
+        epoch_participation = state.current_epoch_participation
+    else:
+        epoch_participation = state.previous_epoch_participation
+    active_validator_indices = get_active_validator_indices(state, epoch)
+    # [New in PQ]
+    signer_indices = set(get_signer_indices(state, epoch))
+    participating_indices = [
+        index
+        for index in active_validator_indices
+        if has_flag(epoch_participation[index], flag_index)
+        # [New in PQ]
+        or index not in signer_indices
+    ]
+    return set(filter(lambda index: not state.validators[index].slashed, participating_indices))
 ```
 
 #### New `get_participating_seat_weight`
@@ -2053,43 +2089,6 @@ def process_justification_and_finalization(state: BeaconState) -> None:
     )
 ```
 
-#### Inactivity scores
-
-##### Modified `process_inactivity_updates`
-
-*[Modified in PQ]*
-
-*Note*: A validator without a seat in the previous epoch had no attestation
-duty, so its score neither grows nor falls for participation, unless it is
-slashed, which counts as missing its duty as before. Every score still recovers
-outside a leak.
-
-```python
-def process_inactivity_updates(state: BeaconState) -> None:
-    # Skip the genesis epoch as score updates are based on the previous epoch participation
-    if get_current_epoch(state) == GENESIS_EPOCH:
-        return
-
-    previous_epoch = get_previous_epoch(state)
-    # [New in PQ]
-    signer_indices = get_signer_indices(state, previous_epoch)
-    for index in get_eligible_validator_indices(state):
-        # [Modified in PQ]
-        if index in signer_indices or state.validators[index].slashed:
-            # Increase the inactivity score of inactive validators
-            if index in get_unslashed_participating_indices(
-                state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
-            ):
-                state.inactivity_scores[index] = saturating_sub(state.inactivity_scores[index], 1)
-            else:
-                state.inactivity_scores[index] += INACTIVITY_SCORE_BIAS
-        # Decrease the inactivity score of all eligible validators during a leak-free epoch
-        if not is_in_inactivity_leak(state):
-            state.inactivity_scores[index] = saturating_sub(
-                state.inactivity_scores[index], INACTIVITY_SCORE_RECOVERY_RATE
-            )
-```
-
 #### Rewards and penalties
 
 ##### Modified `get_flag_index_deltas`
@@ -2099,20 +2098,24 @@ def process_inactivity_updates(state: BeaconState) -> None:
 *Note*: Participation is measured as a share of the seat weight of the previous
 epoch's dynasty. Every unslashed validator, with or without a seat, earns the
 reward of a validator that has the flag, on its own balance. A seat holder that
-misses the flag gives that reward back and pays the penalty, at a fixed amount
-per unit of seat weight: each unit stands for an equal share of all active
-validators' base rewards, as in the proposer reward of `process_attestation`.
+misses the source or target flag also pays a fixed amount per unit of seat
+weight: `1 / SEAT_PENALTY_QUOTIENT` of the penalty on an equal share of all
+active validators' base rewards, as in the proposer reward of
+`process_attestation`. A missed head flag costs nothing: the holder keeps the
+head reward, which falls only with others' absence.
 
 *Note*: Seats are drawn by effective balance, so a validator's expected seat
-weight is proportional to its balance. In expectation over seat draws, a
-validator that misses a share of its votes therefore earns what it would today
-with the same misses, and issuance at a participation share `p` of seat weight
-is today's at participation `p`. A validator without a seat bears others'
-absence only through `p`, as an attesting validator does today. Charged on its
-own balance instead, a miss would cost only while the validator holds a seat,
-about 1% of the time for 32 ETH on mainnet, so a validator that never votes
-would keep nearly all of its income. A holder whose seat weight the inactivity
-discount has removed is paid as one without a seat.
+weight, and with it the expected charge, is proportional to its balance. A
+validator that never votes therefore gives up the same share of its income
+whatever its balance, but only `1 / SEAT_PENALTY_QUOTIENT` of what today's
+penalty would take, so that a holder offline through a whole tenure of its seat
+loses a small part of its stake even at 32 ETH. Charged on its own balance
+instead, a miss would cost only while the validator holds a seat, about 1% of
+the time for 32 ETH on mainnet, so a small validator that never votes would keep
+nearly all of its income. Issuance is above today's whenever participation is
+below full, since absent holders keep the reward and pay only part of the
+penalty. A holder whose seat weight the inactivity discount has removed is paid
+flag rewards as one without a seat.
 
 ```python
 def get_flag_index_deltas(
@@ -2155,58 +2158,22 @@ def get_flag_index_deltas(
             continue
         rewards[index] += reward
         # [New in PQ]
-        # A seat holder that missed the flag gives back the reward and pays the
-        # penalty, per unit of seat weight
-        if seat_weights[index] > 0 and index not in unslashed_participating_indices:
+        # A seat holder that missed the flag pays part of the penalty, per unit
+        # of seat weight
+        if (
+            seat_weights[index] > 0
+            and index not in unslashed_participating_indices
+            and flag_index != TIMELY_HEAD_FLAG_INDEX
+        ):
             # `total_base_reward * seat_weights[index] // total_seat_weight`, split
             # so that no product reaches 2**64
             seat_base_reward = (
                 total_base_reward // total_seat_weight * seat_weights[index]
                 + total_base_reward % total_seat_weight * seat_weights[index] // total_seat_weight
             )
-            seat_reward = Gwei(0)
-            if not is_in_inactivity_leak(state):
-                seat_reward = (
-                    seat_base_reward
-                    * weight
-                    // WEIGHT_DENOMINATOR
-                    * participating_seat_weight
-                    // total_seat_weight
-                )
-            seat_penalty = Gwei(0)
-            if flag_index != TIMELY_HEAD_FLAG_INDEX:
-                seat_penalty = seat_base_reward * weight // WEIGHT_DENOMINATOR
-            penalties[index] += seat_reward + seat_penalty
-    return rewards, penalties
-```
-
-##### Modified `get_inactivity_penalty_deltas`
-
-*[Modified in PQ]*
-
-```python
-def get_inactivity_penalty_deltas(state: BeaconState) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
-    """
-    Return the inactivity penalty deltas by considering timely target participation flags and inactivity scores.
-    """
-    rewards = [Gwei(0)] * len(state.validators)
-    penalties = [Gwei(0)] * len(state.validators)
-    previous_epoch = get_previous_epoch(state)
-    matching_target_indices = get_unslashed_participating_indices(
-        state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
-    )
-    # [New in PQ]
-    signer_indices = get_signer_indices(state, previous_epoch)
-    for index in get_eligible_validator_indices(state):
-        # [Modified in PQ]
-        if (
-            index in signer_indices or state.validators[index].slashed
-        ) and index not in matching_target_indices:
-            penalty_numerator = (
-                state.validators[index].effective_balance * state.inactivity_scores[index]
+            penalties[index] += (
+                seat_base_reward * weight // WEIGHT_DENOMINATOR // SEAT_PENALTY_QUOTIENT
             )
-            penalty_denominator = INACTIVITY_SCORE_BIAS * INACTIVITY_PENALTY_QUOTIENT_BELLATRIX
-            penalties[index] += penalty_numerator // penalty_denominator
     return rewards, penalties
 ```
 
