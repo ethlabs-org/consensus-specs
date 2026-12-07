@@ -41,7 +41,7 @@ def promoted(spec, state, indices):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP})
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2})
 def test_refill_largest_balance_first(spec, state):
     inactive = [1, 2, 3, 4]
     setup_full_active_set(spec, state, inactive)
@@ -60,7 +60,7 @@ def test_refill_largest_balance_first(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP})
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2})
 def test_refill_waits_for_exit_epoch(spec, state):
     inactive = [1, 2, 3, 4]
     setup_full_active_set(spec, state, inactive)
@@ -74,7 +74,7 @@ def test_refill_waits_for_exit_epoch(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP})
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2})
 def test_refill_skips_unregistered_and_exited(spec, state):
     inactive = [1, 2, 3, 4]
     setup_full_active_set(spec, state, inactive, unregistered=[1])
@@ -89,7 +89,7 @@ def test_refill_skips_unregistered_and_exited(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP})
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2})
 def test_refill_waits_for_finalized_fork_epoch(spec, state):
     inactive = [1, 2, 3, 4]
     setup_full_active_set(spec, state, inactive)
@@ -103,7 +103,7 @@ def test_refill_waits_for_finalized_fork_epoch(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64}
+    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64}
 )
 def test_refill_stops_without_consolidation_churn(spec, state):
     inactive = [1, 2, 3, 4]
@@ -117,7 +117,7 @@ def test_refill_stops_without_consolidation_churn(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP})
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2})
 def test_refill_charges_consolidation_churn(spec, state):
     inactive = [1, 2, 3, 4]
     setup_full_active_set(spec, state, inactive)
@@ -133,3 +133,19 @@ def test_refill_charges_consolidation_churn(spec, state):
     assert len(epochs) == 3
     assert epochs[0] < epochs[1] < epochs[2]
     assert state.earliest_consolidation_epoch == epochs[2] > pre_earliest
+
+
+@with_phases([PQ])
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2})
+def test_refill_counts_scheduled_validators(spec, state):
+    inactive = [1, 2, 3, 4]
+    setup_full_active_set(spec, state, inactive)
+    free_places(spec, state, [10])
+    # 1 is already scheduled into the freed place
+    state.validators[1].activation_epoch = spec.compute_activation_exit_epoch(
+        spec.get_current_epoch(state)
+    )
+
+    yield from run_process_registry_updates(spec, state)
+
+    assert promoted(spec, state, inactive) == [1]

@@ -30,6 +30,7 @@ def set_fork_in_past(spec, state, epochs=3):
     for _ in range(epochs):
         spec.process_slots(state, state.slot + spec.SLOTS_PER_EPOCH)
     state.fork.epoch = spec.get_current_epoch(state) - 1
+    assert state.fork.epoch == spec.config.PQ_FORK_EPOCH
     state.finalized_checkpoint.epoch = state.fork.epoch
 
 

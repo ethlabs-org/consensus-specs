@@ -20,7 +20,7 @@ CAP = 60
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP})
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2})
 def test_inactive_set_paid_and_refilled_over_epochs(spec, state):
     """
     Blocks with full attestations over several epochs after the fork: the
