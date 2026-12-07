@@ -330,6 +330,7 @@ def test_balance_threshold_with_exited_validators(spec, state):
     exited validators are incorrectly included in the total active balance
     when weighing justification.
     """
+    skip_with_seats(spec, FFG_IN_BALANCE)
     rng = Random(133333)
     # move past genesis conditions
     for _ in range(3):
