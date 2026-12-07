@@ -14,6 +14,8 @@
   - [New `compute_pending_deposits`](#new-compute_pending_deposits)
   - [New `compute_builder_pending_withdrawals`](#new-compute_builder_pending_withdrawals)
   - [New `compute_builder_pending_payments`](#new-compute_builder_pending_payments)
+  - [New `initialize_dynasty_seats`](#new-initialize_dynasty_seats)
+  - [New `scale_builder_payment_weights`](#new-scale_builder_payment_weights)
 - [Fork to PQ](#fork-to-pq)
   - [Fork trigger](#fork-trigger)
   - [Upgrading the state](#upgrading-the-state)
@@ -304,6 +306,42 @@ def compute_builder_pending_payments(pre: heze.BeaconState) -> BuilderPendingPay
     return BuilderPendingPayments(data=payments)
 ```
 
+### New `initialize_dynasty_seats`
+
+*[New in PQ]*
+
+```python
+def initialize_dynasty_seats(state: BeaconState) -> Seats:
+    """
+    Return the seats of the first dynasty, ``SEAT_COUNT`` seats drawn by
+    effective balance from the validators active at the current epoch. Used to
+    initialize both seat lists in the beacon state at genesis and after forks.
+    """
+    return Seats(data=compute_seat_holders(state, get_current_epoch(state), SEAT_COUNT))
+```
+
+### New `scale_builder_payment_weights`
+
+*[New in PQ]*
+
+*Note*: Before the fork a builder payment's weight is the effective balance of
+its same-slot attesters. After it the weight and the quorum are in seat weight,
+so the fork scales each weight to the same share of the total.
+
+```python
+def scale_builder_payment_weights(state: BeaconState, total_balance: Gwei) -> None:
+    """
+    Scale the weights of the builder pending payments from effective balance,
+    out of ``total_balance``, to seat weight.
+    """
+    total_seat_weight = get_total_seat_weight(state, get_current_epoch(state))
+    balance_per_seat_weight = max(Gwei(1), total_balance // total_seat_weight)
+    for index in range(len(state.builder_pending_payments)):
+        payment = state.builder_pending_payments[index]
+        payment.weight = Gwei(payment.weight // balance_per_seat_weight)
+        state.builder_pending_payments[index] = payment
+```
+
 ## Fork to PQ
 
 ### Fork trigger
@@ -399,7 +437,21 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         builder_preregistrations=BuilderPreregistrations(),
         # [Modified in PQ:NoAggregation]
         # Removed `aggregation_committee_window`
+        # [New in PQ]
+        dynasty=Uint64(0),
+        # [New in PQ]
+        dynasty_start_epoch=epoch,
+        # [New in PQ]
+        previous_dynasty_seats=Seats(),
+        # [New in PQ]
+        current_dynasty_seats=Seats(),
     )
 
+    # [New in PQ]
+    post.current_dynasty_seats = initialize_dynasty_seats(post)
+    # [New in PQ]
+    post.previous_dynasty_seats = post.current_dynasty_seats.copy()
+    # [New in PQ]
+    scale_builder_payment_weights(post, heze.get_total_active_balance(pre))
     return post
 ```

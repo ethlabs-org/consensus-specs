@@ -60,6 +60,7 @@ from eth_consensus_specs.test.helpers.proposer_slashings import (
     get_valid_proposer_slashings,
 )
 from eth_consensus_specs.test.helpers.registry import get_balances, get_validators
+from eth_consensus_specs.test.helpers.seats import REWARDS_PER_VALIDATOR, skip_with_seats
 from eth_consensus_specs.test.helpers.signatures import sign
 from eth_consensus_specs.test.helpers.state import (
     get_balance,
@@ -436,6 +437,7 @@ def test_empty_epoch_transition_large_validator_set(spec, state):
 @with_all_phases
 @spec_state_test
 def test_empty_epoch_transition_not_finalizing(spec, state):
+    skip_with_seats(spec, REWARDS_PER_VALIDATOR)
     if spec.SLOTS_PER_EPOCH > 8:
         return dump_skipping_message(
             "Skip mainnet config for saving time."
@@ -861,6 +863,11 @@ def test_high_proposer_index(spec, state):
     current_epoch = spec.get_current_epoch(state)
     for i in range(len(state.validators) // 3):
         if is_post_fulu(spec) and i in state.proposer_lookahead:
+            continue
+        # Seat holders stay active until rotation replaces their seats
+        if hasattr(spec, "get_signer_indices") and i in spec.get_signer_indices(
+            state, current_epoch + spec.MAX_SEED_LOOKAHEAD + 2
+        ):
             continue
         get_validators(spec, state)[i].exit_epoch = current_epoch
 

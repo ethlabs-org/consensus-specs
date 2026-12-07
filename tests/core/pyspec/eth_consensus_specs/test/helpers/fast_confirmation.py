@@ -36,6 +36,7 @@ from eth_consensus_specs.test.helpers.genesis import (
     get_sample_genesis_execution_payload,
 )
 from eth_consensus_specs.test.helpers.registry import get_validators
+from eth_consensus_specs.test.helpers.seats import FCR_IN_BALANCE, skip_with_seats
 from eth_consensus_specs.test.helpers.state import (
     state_transition_and_sign_block,
     transition_to,
@@ -96,6 +97,9 @@ class FCRTest:
         self.seed = seed
 
     def initialize(self, anchor_state):
+        # The scenarios give every validator a vote of equal weight in each
+        # epoch, which seat weights do not
+        skip_with_seats(self.spec, FCR_IN_BALANCE)
         # Initialization
         test_steps = []
         store, anchor_block = get_genesis_forkchoice_store_and_block(self.spec, anchor_state)

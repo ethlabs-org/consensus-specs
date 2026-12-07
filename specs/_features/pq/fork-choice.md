@@ -13,6 +13,9 @@
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [Modified `payload_timeliness`](#modified-payload_timeliness)
   - [Modified `payload_data_availability`](#modified-payload_data_availability)
+  - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
+  - [Modified `get_attestation_score`](#modified-get_attestation_score)
+  - [Modified `is_head_weak`](#modified-is_head_weak)
 
 <!-- mdformat-toc end -->
 
@@ -23,6 +26,12 @@ This is the modification of the fork-choice accompanying the PQ upgrade.
 Blocks no longer carry payload attestations, so the votes of the payload
 timeliness committee reach fork choice only from the wire. Attestations no
 longer carry a signature, so `on_attestation` no longer checks one.
+
+A latest message weighs its validator's seat weight in the justified checkpoint
+state, and proposer boost and the re-org thresholds are fractions of that
+state's total seat weight. A validator that enters a seat weighs nothing until
+the justified checkpoint reaches its dynasty, and one that leaves keeps its
+weight until then, as a new or exiting validator does with its balance.
 
 *[New in PQ:NoAggregation]*
 
@@ -283,4 +292,85 @@ def payload_data_availability(store: Store, root: Root, available: bool) -> bool
     threshold = len(store.payload_data_availability_vote[root]) // 2
     # [Modified in PQ:EIP8530]
     return sum(vote == available for vote in votes) > threshold
+```
+
+### Modified `calculate_committee_fraction`
+
+*[Modified in PQ]*
+
+```python
+def calculate_committee_fraction(state: BeaconState, committee_percent: Uint64) -> Gwei:
+    # [Modified in PQ]
+    epoch = get_current_epoch(state)
+    seat_weights = get_seat_weights(state, epoch)
+    total_weight = sum(
+        seat_weights[index]
+        for index in get_active_validator_indices(state, epoch)
+        if not state.validators[index].slashed
+    )
+    committee_weight = total_weight // Uint64(SLOTS_PER_EPOCH)
+    return Gwei((committee_weight * committee_percent) // 100)
+```
+
+### Modified `get_attestation_score`
+
+*[Modified in PQ]*
+
+```python
+def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState) -> Gwei:
+    # [New in PQ]
+    epoch = get_current_epoch(state)
+    seat_weights = get_seat_weights(state, epoch)
+    unslashed_and_active_indices = [
+        index
+        for index in get_active_validator_indices(state, epoch)
+        if not state.validators[index].slashed
+    ]
+    return Gwei(
+        sum(
+            # [Modified in PQ]
+            seat_weights[index]
+            for index in unslashed_and_active_indices
+            if (
+                index in store.latest_messages
+                and index not in store.equivocating_indices
+                and is_ancestor(
+                    store, get_supported_node(store, store.latest_messages[index]), node
+                )
+            )
+        )
+    )
+```
+
+### Modified `is_head_weak`
+
+*[Modified in PQ]*
+
+```python
+def is_head_weak(store: Store, head_root: Root) -> bool:
+    # Calculate weight threshold for weak head
+    justified_state = store.checkpoint_states[store.justified_checkpoint]
+    reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
+
+    # Compute head weight including equivocations
+    head_state = store.block_states[head_root]
+    head_block = store.blocks[head_root]
+    epoch = compute_epoch_at_slot(head_block.slot)
+    head_node = ForkChoiceNode(root=head_root, payload_status=PAYLOAD_STATUS_PENDING)
+    head_weight = get_attestation_score(store, head_node, justified_state)
+    # [New in PQ]
+    justified_epoch = get_current_epoch(justified_state)
+    seat_weights = get_seat_weights(justified_state, justified_epoch)
+    for index in range(get_committee_count_per_slot(head_state, epoch)):
+        committee = get_beacon_committee(head_state, head_block.slot, CommitteeIndex(index))
+        head_weight += Gwei(
+            sum(
+                # [Modified in PQ]
+                seat_weights[index]
+                for index in committee
+                if index in store.equivocating_indices
+            )
+        )
+
+    return head_weight < reorg_threshold
 ```

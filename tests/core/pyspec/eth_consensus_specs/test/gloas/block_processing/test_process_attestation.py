@@ -12,6 +12,7 @@ from eth_consensus_specs.test.helpers.attestations import (
 from eth_consensus_specs.test.helpers.block import apply_empty_block
 from eth_consensus_specs.test.helpers.constants import MINIMAL
 from eth_consensus_specs.test.helpers.registry import get_validators
+from eth_consensus_specs.test.helpers.seats import PAYMENT_IN_BALANCE, skip_with_seats
 from eth_consensus_specs.test.helpers.state import (
     next_slots,
     transition_to_slot_via_block,
@@ -253,6 +254,7 @@ def test_builder_payment_weight_tracking(spec, state):
     """
     Test that builder payment weights are tracked correctly for Gloas.
     """
+    skip_with_seats(spec, PAYMENT_IN_BALANCE)
     transition_to_slot_via_block(spec, state, 2)
 
     # Create attestation for slot 0
@@ -310,6 +312,7 @@ def test_builder_payment_weight_no_double_counting(spec, state):
     Test that builder payment weights don't double count when will_set_new_flag is False
     (validator already has all eligible participation flags set).
     """
+    skip_with_seats(spec, PAYMENT_IN_BALANCE)
     transition_to_slot_via_block(spec, state, 2)
 
     # Create first attestation for slot 0 with single validator
@@ -528,6 +531,7 @@ def test_builder_payment_weight_tracking_previous_epoch(spec, state):
     sets flags in ``previous_epoch_participation`` when the attestation's
     target is the previous epoch.
     """
+    skip_with_seats(spec, PAYMENT_IN_BALANCE)
     attestation, attestation_slot = _setup_previous_epoch_same_slot_scenario(spec, state)
     previous_epoch_idx = attestation_slot % spec.SLOTS_PER_EPOCH
     current_epoch_idx = spec.SLOTS_PER_EPOCH + previous_epoch_idx
@@ -614,6 +618,7 @@ def test_builder_payment_weight_accumulates(spec, state):
     Test that builder payment weight accumulates across distinct same-slot
     attesters.
     """
+    skip_with_seats(spec, PAYMENT_IN_BALANCE)
     transition_to_slot_via_block(spec, state, 2)
 
     # Create a same-slot attestation for slot 0 with two distinct attesters

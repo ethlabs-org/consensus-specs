@@ -35,6 +35,8 @@ def get_process_calls(spec):
             else ("process_participation_record_updates")
         ),
         "process_sync_committee_updates",  # altair
+        "process_dynasty_rotation",  # pq
+        "process_seated_exits",  # pq
         "process_proposer_lookahead",  # fulu
         "process_ptc_window",  # gloas
         "process_preregistration_expiry",  # eip8205

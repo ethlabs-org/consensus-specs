@@ -15,6 +15,46 @@ from eth_consensus_specs.utils.ssz.bytes import Bytes16
 """
 
     @classmethod
+    def sundry_functions(cls) -> str:
+        # Committees depend on the seats, so the caches inherited from phase0
+        # are rekeyed on them.
+        return """
+def _seat_key(state):
+    return (
+        state.previous_dynasty_seats.hash_tree_root(),
+        state.current_dynasty_seats.hash_tree_root(),
+        state.dynasty_start_epoch,
+    )
+
+
+_get_signer_indices = get_signer_indices
+get_signer_indices = cache_this(
+    lambda state, epoch: (state.validators.hash_tree_root(), _seat_key(state), epoch),
+    _get_signer_indices, lru_size=SLOTS_PER_EPOCH * 3)
+
+_get_committee_count_per_slot = get_committee_count_per_slot
+get_committee_count_per_slot = cache_this(
+    lambda state, epoch: (state.validators.hash_tree_root(), _seat_key(state), epoch),
+    _get_committee_count_per_slot.__wrapped__, lru_size=SLOTS_PER_EPOCH * 3)
+
+_get_beacon_committee = get_beacon_committee
+get_beacon_committee = cache_this(
+    lambda state, slot, index: (
+        state.validators.hash_tree_root(), state.randao_mixes.hash_tree_root(),
+        _seat_key(state), slot, index
+    ),
+    _get_beacon_committee.__wrapped__, lru_size=SLOTS_PER_EPOCH * MAX_COMMITTEES_PER_SLOT_PQ * 3)
+
+_get_attesting_indices = get_attesting_indices
+get_attesting_indices = cache_this(
+    lambda state, attestation: (
+        state.randao_mixes.hash_tree_root(), state.validators.hash_tree_root(),
+        _seat_key(state), attestation.hash_tree_root()
+    ),
+    _get_attesting_indices.__wrapped__, lru_size=SLOTS_PER_EPOCH * MAX_COMMITTEES_PER_SLOT_PQ * 3)
+"""
+
+    @classmethod
     def deprecate_constants(cls) -> set[str]:
         return {
             "CURRENT_SYNC_COMMITTEE_GINDEX_GLOAS",

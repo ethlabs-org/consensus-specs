@@ -13,6 +13,7 @@ from eth_consensus_specs.test.helpers.attestations import (
 from eth_consensus_specs.test.helpers.block import build_empty_block_for_next_slot
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
 from eth_consensus_specs.test.helpers.keys import privkeys
+from eth_consensus_specs.test.helpers.seats import set_dynasty_seats
 from eth_consensus_specs.test.helpers.state import next_slot, state_transition_and_sign_block
 
 
@@ -33,6 +34,13 @@ def limits(spec, max_signatures, max_attestations):
 
 def bits(bitlist):
     return [bool(bit) for bit in bitlist]
+
+
+def seat_every_validator(spec, state):
+    """
+    Give every validator one seat, so that a slot has two committees.
+    """
+    set_dynasty_seats(spec, state, range(len(state.validators)))
 
 
 def get_single_attestations(spec, state, data, committee_index):
@@ -65,6 +73,7 @@ def test_block_attestations_from_single_attestations(spec, state):
     signature of each attester. The proof is valid in a block, which credits
     every attester.
     """
+    seat_every_validator(spec, state)
     next_slot(spec, state)
     slot = state.slot
     assert spec.get_committee_count_per_slot(state, spec.get_current_epoch(state)) >= 2
@@ -148,6 +157,7 @@ def test_block_attestations_skip_attester_outside_committee(spec, state):
     committee index is out of range, is skipped: it takes no room and does not
     keep out the attester's valid single attestation that follows.
     """
+    seat_every_validator(spec, state)
     next_slot(spec, state)
     slot = state.slot
     committees_per_slot = spec.get_committee_count_per_slot(state, spec.get_current_epoch(state))

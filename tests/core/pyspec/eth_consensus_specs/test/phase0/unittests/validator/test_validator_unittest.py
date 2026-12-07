@@ -26,6 +26,7 @@ from eth_consensus_specs.test.helpers.constants import (
 )
 from eth_consensus_specs.test.helpers.forks import is_post_pq
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, privkeys, pubkeys, xmss_pubkeys
+from eth_consensus_specs.test.helpers.seats import COMMITTEES_OF_ALL, skip_with_seats
 from eth_consensus_specs.test.helpers.state import next_epoch
 from eth_consensus_specs.utils import bls
 
@@ -109,6 +110,7 @@ def test_check_if_validator_active(spec, state):
 @with_all_phases
 @spec_state_test
 def test_get_committee_assignment_current_epoch(spec, state):
+    skip_with_seats(spec, COMMITTEES_OF_ALL)
     epoch = spec.get_current_epoch(state)
     validator_index = len(state.validators) - 1
     run_get_committee_assignment(spec, state, epoch, validator_index, valid=True)
@@ -117,6 +119,7 @@ def test_get_committee_assignment_current_epoch(spec, state):
 @with_all_phases
 @spec_state_test
 def test_get_committee_assignment_next_epoch(spec, state):
+    skip_with_seats(spec, COMMITTEES_OF_ALL)
     epoch = spec.get_current_epoch(state) + 1
     validator_index = len(state.validators) - 1
     run_get_committee_assignment(spec, state, epoch, validator_index, valid=True)

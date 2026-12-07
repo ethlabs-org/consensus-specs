@@ -238,7 +238,11 @@ a legacy deposit, so the validator it creates is exited at once.
 
 *Note*: The body is unchanged, but each slot now has at most
 `X_MAX_COMMITTEE_COUNT_PER_SLOT` committees, so a validator's committee and
-committee index may differ.
+committee index may differ. Committees hold only seat holders, so a validator
+without a seat in the epoch has no assignment and does not attest. It still
+proposes, serves on the payload timeliness committee and is paid, and it should
+check its assignment each epoch, since a new dynasty can give it a seat from
+`state.dynasty_start_epoch`.
 
 <!-- eth_consensus_specs: skip -->
 
@@ -438,6 +442,14 @@ The block body no longer has `voluntary_exits`. To exit, a validator signs its
 exit at a new leaf and submits it with the signature to the system contract,
 which verifies the signature and emits a `VoluntaryExitRequest` without it.
 Anyone can submit a signed exit, not only the validator's withdrawal address.
+
+*Note*: While a validator holds a seat of the newest dynasty, its exit is
+postponed each epoch, so its `exit_epoch` and `withdrawable_epoch` can move
+later than first set, for up to a full turnover of the seats (at most
+`SEAT_ROTATION_QUOTIENT + 1` dynasties) and for as long as finality stalls. The
+validator keeps its duties until it reaches its current `exit_epoch`, and should
+read it again from the state rather than stop at the first one. This applies to
+an exit from an execution layer request and to an ejection too.
 
 ##### Sync committee
 

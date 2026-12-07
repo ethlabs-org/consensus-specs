@@ -237,6 +237,10 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
         state.builder_pending_withdrawals = spec.BuilderPendingWithdrawals()
         state.ptc_window = initialize_ptc_window(spec, state)
 
+    if is_post_pq(spec):
+        state.current_dynasty_seats = spec.initialize_dynasty_seats(state)
+        state.previous_dynasty_seats = state.current_dynasty_seats.copy()
+
     if is_post_fulu(spec):
         # Initialize proposer lookahead list
         state.proposer_lookahead = initialize_proposer_lookahead(spec, state)

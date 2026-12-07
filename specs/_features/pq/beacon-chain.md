@@ -17,7 +17,9 @@
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
   - [New `BuilderPreregistrations`](#new-builderpreregistrations)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
+  - [New `Seats`](#new-seats)
 - [Constants](#constants)
+  - [Domain types](#domain-types)
   - [XMSS](#xmss)
   - [VRF](#vrf)
   - [Deposits](#deposits)
@@ -32,6 +34,7 @@
   - [Misc](#misc-1)
   - [Experimental committee rotation](#experimental-committee-rotation)
   - [Time parameters](#time-parameters)
+  - [Seats](#seats)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
     - [`Attestation`](#attestation)
@@ -76,6 +79,7 @@
     - [New `compute_deposit_pubkey`](#new-compute_deposit_pubkey)
     - [New `compute_vrf_leaf`](#new-compute_vrf_leaf)
     - [New `compute_deposit_vrf_root`](#new-compute_deposit_vrf_root)
+    - [New `compute_seat_holders`](#new-compute_seat_holders)
     - [New `compute_pre_fork_execution_requests_root`](#new-compute_pre_fork_execution_requests_root)
   - [Predicates](#predicates)
     - [New `is_legacy_pubkey`](#new-is_legacy_pubkey)
@@ -86,6 +90,13 @@
     - [Modified `get_attesting_indices`](#modified-get_attesting_indices)
     - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
     - [Modified `get_committee_count_per_slot`](#modified-get_committee_count_per_slot)
+    - [New `get_seats`](#new-get_seats)
+    - [New `get_signer_indices`](#new-get_signer_indices)
+    - [New `get_seat_counts`](#new-get_seat_counts)
+    - [New `get_seat_weights`](#new-get_seat_weights)
+    - [New `get_total_seat_weight`](#new-get_total_seat_weight)
+    - [New `get_participating_seat_weight`](#new-get_participating_seat_weight)
+    - [Modified `get_builder_payment_quorum_threshold`](#modified-get_builder_payment_quorum_threshold)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
     - [New `get_attestation_statements`](#new-get_attestation_statements)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
@@ -101,9 +112,23 @@
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
+    - [Justification and finalization](#justification-and-finalization)
+      - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
+    - [Inactivity scores](#inactivity-scores)
+      - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
+    - [Rewards and penalties](#rewards-and-penalties)
+      - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
+      - [Modified `get_inactivity_penalty_deltas`](#modified-get_inactivity_penalty_deltas)
+    - [Slashings](#slashings)
+      - [Modified `process_slashings`](#modified-process_slashings)
+    - [Dynasties](#dynasties)
+      - [New `is_dynasty_ready_to_advance`](#new-is_dynasty_ready_to_advance)
+      - [New `process_dynasty_rotation`](#new-process_dynasty_rotation)
+      - [New `process_seated_exits`](#new-process_seated_exits)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
+    - [Modified `process_pending_consolidations`](#modified-process_pending_consolidations)
   - [Block processing](#block-processing)
     - [Modified `process_block`](#modified-process_block)
     - [Modified `process_randao`](#modified-process_randao)
@@ -221,6 +246,22 @@ the network. Every validator's `SingleAttestation` goes to one global topic, and
 the proposer builds the block's attestations and their `proof` from the single
 attestations it received. Proving concatenates the signatures, so a block
 includes attestations from the slot before it, as before PQ.
+
+Only a small set of validators signs. The state keeps a list of `SEAT_COUNT`
+seats, each held by a validator drawn by effective balance, so a validator can
+hold several seats. Only seat holders are in beacon committees, and each
+attestation counts once per seat its validator holds, in both justification and
+fork choice. Every active validator is still paid, proposes blocks and serves on
+the payload timeliness committee. A validator that holds no seat earns the
+average reward of a seat.
+
+The seats rotate slowly in dynasties. When a checkpoint from the current dynasty
+or later is finalized, the next dynasty replaces
+`SEAT_COUNT // SEAT_ROTATION_QUOTIENT` seats, the next ones in round-robin
+order, and takes effect at `compute_activation_exit_epoch`, the epoch at which
+an activation would. The committees of an epoch whose shuffling is already fixed
+therefore never change. Each seat weighs less as its holder's inactivity score
+grows, so a finality stall heals although no dynasty starts during it.
 
 *Note*: This specification is built upon [Heze](../../heze/beacon-chain.md).
 
@@ -363,7 +404,26 @@ class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
     """
 ```
 
+### New `Seats`
+
+*[New in PQ]*
+
+```python
+class Seats(ProgressiveList[ValidatorIndex]):
+    """
+    The holder of each seat of a dynasty, in seat order.
+    """
+```
+
 ## Constants
+
+### Domain types
+
+*[New in PQ]*
+
+| Name          | Value                      |
+| ------------- | -------------------------- |
+| `DOMAIN_SEAT` | `DomainType("0x0F000000")` |
 
 ### XMSS
 
@@ -596,6 +656,30 @@ configuration hashes solely for rotation.
 | ---------------------------------------------- | ------------------------- |
 | `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**14)` (= 16,384) |
 
+### Seats
+
+*[New in PQ]*
+
+| Name                        | Value                  |
+| --------------------------- | ---------------------- |
+| `SEAT_COUNT`                | `Uint64(10000)`        |
+| `SEAT_ROTATION_QUOTIENT`    | `Uint64(2**7)` (= 128) |
+| `SEAT_INACTIVITY_SCORE_CAP` | `Uint64(23170)`        |
+
+*Note*: `SEAT_COUNT` sets how many signatures a slot carries, about
+`SEAT_COUNT // SLOTS_PER_EPOCH` seats' worth, and fewer distinct signers since a
+validator can hold several seats. Each dynasty replaces
+`SEAT_COUNT // SEAT_ROTATION_QUOTIENT` seats, at least one.
+
+*Note*: Justification needs two thirds of the seat weight of the dynasty in
+effect, a single quorum.
+
+*Note*: A seat's weight falls with the square of its holder's inactivity score
+and reaches zero at `SEAT_INACTIVITY_SCORE_CAP`. 23,170 is about `2**14.5`, at
+which a seat loses half its weight after 4,096 epochs of absence in a leak, as
+an effective balance does from the inactivity penalty. A value of 0 turns the
+discount off.
+
 ## Containers
 
 ### Modified containers
@@ -649,7 +733,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=54, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -705,6 +789,14 @@ class BeaconState(ProgressiveContainer):
     builder_preregistrations: BuilderPreregistrations
     # [Modified in PQ:NoAggregation]
     # Removed `aggregation_committee_window`
+    # [New in PQ]
+    dynasty: Uint64
+    # [New in PQ]
+    dynasty_start_epoch: Epoch
+    # [New in PQ]
+    previous_dynasty_seats: Seats
+    # [New in PQ]
+    current_dynasty_seats: Seats
 ```
 
 #### `Builder`
@@ -1128,12 +1220,9 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
     """
     epoch = compute_epoch_at_slot(slot)
     seed = sha256(get_seed(state, epoch, DOMAIN_PTC_ATTESTER) + uint_to_bytes(slot))
-    indices: list[ValidatorIndex] = []
-    # Concatenate all committees for this slot in order
-    committees_per_slot = get_committee_count_per_slot(state, epoch)
-    for i in range(committees_per_slot):
-        committee = get_beacon_committee(state, slot, CommitteeIndex(i))
-        indices.extend(committee)
+    # [Modified in PQ]
+    # Drawn from every active validator, since committees hold only seat holders
+    indices = get_active_validator_indices(state, epoch)
     return PayloadTimelinessCommittee(
         data=compute_balance_weighted_selection(
             state,
@@ -1141,7 +1230,8 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
             seed,
             # [Modified in PQ:EIP8530]
             size=PTC_SIZE_PQ,
-            shuffle_indices=False,
+            # [Modified in PQ]
+            shuffle_indices=True,
         )
     )
 ```
@@ -1212,6 +1302,43 @@ def compute_deposit_vrf_root(deposit: PendingDeposit) -> Root:
     if is_legacy_pubkey(deposit.pubkey):
         return compute_legacy_vrf_root(deposit.pubkey)
     return Root(deposit.signature[:32])
+```
+
+#### New `compute_seat_holders`
+
+*[New in PQ]*
+
+*Note*: The seed mixes in the RANDAO of the current epoch, as the proposer
+lookahead does. In a rotation the seats it draws take effect at `start_epoch`,
+`MAX_SEED_LOOKAHEAD + 1` epochs later. It also mixes in the dynasty, so two
+dynasties drawn with the same RANDAO, such as the fork's and the next one on a
+chain without blocks, draw different holders.
+
+```python
+def compute_seat_holders(
+    state: BeaconState, start_epoch: Epoch, count: Uint64
+) -> Sequence[ValidatorIndex]:
+    """
+    Return the holders of ``count`` new seats of dynasty ``state.dynasty``,
+    each drawn by effective balance from the unslashed validators active at
+    ``start_epoch``, or none if there is no such validator. The returned list
+    can contain duplicates.
+    """
+    candidates = [
+        index
+        for index in get_active_validator_indices(state, start_epoch)
+        if not state.validators[index].slashed
+        # Holders stay until their seats rotate out, so an exiting validator is
+        # not drawn into a new seat
+        and state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
+    ]
+    if len(candidates) == 0:
+        return []
+    epoch = Epoch(get_current_epoch(state) + MIN_SEED_LOOKAHEAD + 1)
+    seed = sha256(get_seed(state, epoch, DOMAIN_SEAT) + uint_to_bytes(state.dynasty))
+    return compute_balance_weighted_selection(
+        state, candidates, seed, size=count, shuffle_indices=True
+    )
 ```
 
 #### New `compute_pre_fork_execution_requests_root`
@@ -1384,11 +1511,10 @@ def get_attesting_indices(state: BeaconState, attestation: Attestation) -> set[V
 
 *[Modified in PQ:EIP8530]*
 
-*Note*: The body is unchanged. Committee count comes from the queried epoch's
-rotation stage when enabled, or from the static cap otherwise. Do not use the
-state's current epoch in place of the slot's epoch.
-
-<!-- eth_consensus_specs: skip -->
+*Note*: Committee count comes from the queried epoch's rotation stage when
+enabled, or from the static cap otherwise. Do not use the state's current epoch
+in place of the slot's epoch. Committees shuffle the seat holders of the epoch,
+each listed once however many seats it holds.
 
 ```python
 def get_beacon_committee(
@@ -1403,7 +1529,8 @@ def get_beacon_committee(
     # [Modified in PQ:EIP8530]
     committees_per_slot = get_committee_count_per_slot(state, epoch)
     return compute_committee(
-        indices=get_active_validator_indices(state, epoch),
+        # [Modified in PQ]
+        indices=get_signer_indices(state, epoch),
         seed=get_seed(state, epoch, DOMAIN_BEACON_ATTESTER),
         index=Uint64(slot % SLOTS_PER_EPOCH) * committees_per_slot + index,
         count=committees_per_slot * Uint64(SLOTS_PER_EPOCH),
@@ -1428,11 +1555,147 @@ def get_committee_count_per_slot(state: BeaconState, epoch: Epoch) -> Uint64:
         min(
             # [Modified in PQ:EIP8530]
             X_MAX_COMMITTEE_COUNT_PER_SLOT,
-            Uint64(len(get_active_validator_indices(state, epoch)))
+            # [Modified in PQ]
+            Uint64(len(get_signer_indices(state, epoch)))
             // Uint64(SLOTS_PER_EPOCH)
             // TARGET_COMMITTEE_SIZE,
         ),
     )
+```
+
+#### New `get_seats`
+
+*[New in PQ]*
+
+*Note*: A dynasty takes effect at `state.dynasty_start_epoch`, so before it the
+dynasty before is in effect. A new dynasty is entered only once a checkpoint at
+or after `state.dynasty_start_epoch` is finalized, so the previous epoch is
+never older than the dynasty before, and the two stored lists suffice. The state
+does not keep the start of the dynasty before, so for an epoch before it the
+result is that dynasty rather than an older one. Consensus never asks for such
+an epoch.
+
+```python
+def get_seats(state: BeaconState, epoch: Epoch) -> Seats:
+    """
+    Return the seats of the dynasty in effect at ``epoch``.
+    """
+    if epoch < state.dynasty_start_epoch:
+        # At the fork, the dynasty before is the fork's own dynasty
+        return state.previous_dynasty_seats
+    return state.current_dynasty_seats
+```
+
+#### New `get_signer_indices`
+
+*[New in PQ]*
+
+```python
+def get_signer_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+    """
+    Return the sorted indices of the validators active at ``epoch`` that hold
+    a seat of the dynasty in effect at ``epoch``.
+    """
+    seat_counts = get_seat_counts(state, epoch)
+    return [ValidatorIndex(index) for index, count in enumerate(seat_counts) if count > 0]
+```
+
+#### New `get_seat_counts`
+
+*[New in PQ]*
+
+```python
+def get_seat_counts(state: BeaconState, epoch: Epoch) -> Sequence[Uint64]:
+    """
+    Return the number of seats of the dynasty in effect at ``epoch`` that each
+    validator holds, counting only holders active at ``epoch``.
+    """
+    seat_counts = [Uint64(0)] * len(state.validators)
+    for index in get_seats(state, epoch):
+        if is_active_validator(state.validators[index], epoch):
+            seat_counts[index] += 1
+    return seat_counts
+```
+
+#### New `get_seat_weights`
+
+*[New in PQ]*
+
+*Note*: As in EIP-8453's `get_dynasty_validator_weight`, a seat weighs
+`SEAT_INACTIVITY_SCORE_CAP**2 - inactivity_score**2`, here divided by
+`SEAT_INACTIVITY_SCORE_CAP` so that a seat weighs at most
+`SEAT_INACTIVITY_SCORE_CAP`. In a leak, the inactivity score of a seat holder
+that misses its target grows by `INACTIVITY_SCORE_BIAS` each epoch. Its seats
+then lose weight, so the others reach two thirds and finality resumes, as the
+inactivity leak brings it back today by lowering balances.
+
+```python
+def get_seat_weights(state: BeaconState, epoch: Epoch) -> Sequence[Uint64]:
+    """
+    Return the weight of each validator at ``epoch``: the number of seats it
+    holds in the dynasty in effect, discounted by its inactivity score.
+    """
+    seat_counts = get_seat_counts(state, epoch)
+    if SEAT_INACTIVITY_SCORE_CAP == 0:
+        return seat_counts
+    seat_weights = [Uint64(0)] * len(state.validators)
+    for index in range(len(state.validators)):
+        if seat_counts[index] > 0:
+            score = min(state.inactivity_scores[index], SEAT_INACTIVITY_SCORE_CAP)
+            discounted = SEAT_INACTIVITY_SCORE_CAP * SEAT_INACTIVITY_SCORE_CAP - score * score
+            seat_weights[index] = seat_counts[index] * discounted // SEAT_INACTIVITY_SCORE_CAP
+    return seat_weights
+```
+
+#### New `get_total_seat_weight`
+
+*[New in PQ]*
+
+```python
+def get_total_seat_weight(state: BeaconState, epoch: Epoch) -> Uint64:
+    """
+    Return the total seat weight of the dynasty in effect at ``epoch``, at
+    least 1 to avoid divisions by zero.
+    """
+    return max(Uint64(1), Uint64(sum(get_seat_weights(state, epoch))))
+```
+
+#### New `get_participating_seat_weight`
+
+*[New in PQ]*
+
+```python
+def get_participating_seat_weight(state: BeaconState, flag_index: int, epoch: Epoch) -> Uint64:
+    """
+    Return the seat weight at ``epoch`` of the unslashed validators that have
+    the flag ``flag_index`` for ``epoch``.
+    """
+    seat_weights = get_seat_weights(state, epoch)
+    participating_indices = get_unslashed_participating_indices(state, flag_index, epoch)
+    return Uint64(sum(seat_weights[index] for index in participating_indices))
+```
+
+#### Modified `get_builder_payment_quorum_threshold`
+
+*[Modified in PQ]*
+
+*Note*: Builder payments are processed for the previous epoch, so the quorum is
+measured in that epoch's seat weight, the unit in which `process_attestation`
+adds to `payment.weight`.
+
+```python
+def get_builder_payment_quorum_threshold(state: BeaconState) -> Gwei:
+    """
+    Calculate the quorum threshold for builder payments.
+    """
+    # [Modified in PQ]
+    per_slot_weight = get_total_seat_weight(state, get_previous_epoch(state)) // Uint64(
+        SLOTS_PER_EPOCH
+    )
+    quorum = per_slot_weight * BUILDER_PAYMENT_THRESHOLD_NUMERATOR
+    # [New in PQ]
+    # A payment needs at least one vote, however small the seat weight
+    return max(Gwei(1), Gwei(quorum // BUILDER_PAYMENT_THRESHOLD_DENOMINATOR))
 ```
 
 #### Modified `get_indexed_attestation`
@@ -1702,12 +1965,327 @@ def process_epoch(state: BeaconState) -> None:
     process_participation_flag_updates(state)
     # [Modified in PQ:EIP8530]
     # Removed `process_sync_committee_updates`
+    # [New in PQ]
+    process_dynasty_rotation(state)
+    # [New in PQ]
+    process_seated_exits(state)
     process_proposer_lookahead(state)
     process_ptc_window(state)
     # [Modified in PQ:NoAggregation]
     # Removed `process_aggregation_committee_window`
     # [New in PQ:EIP8205]
     process_preregistration_expiry(state)
+```
+
+#### Justification and finalization
+
+##### Modified `process_justification_and_finalization`
+
+*[Modified in PQ]*
+
+*Note*: The previous and the current epoch are each measured in the seat weight
+of the dynasty in effect at that epoch. The two differ when a dynasty takes
+effect at the current epoch. `weigh_justification_and_finalization` compares
+both epochs with one total, so each epoch's weights are multiplied by the other
+epoch's total, which keeps both comparisons exact. The products stay below
+`2**62` while a dynasty's seats weigh less than `2**31`, about eight times the
+mainnet maximum.
+
+*Note*: A new dynasty needs a finalized checkpoint at or after the start of the
+current one, which is later than any checkpoint two forked branches share. So
+before either branch finalizes a checkpoint of its own, each enters at most one
+dynasty after the fork, replacing the same seats, and the seat lists that judge
+the two branches' votes differ in at most
+`max(1, SEAT_COUNT // SEAT_ROTATION_QUOTIENT)` positions. Two conflicting
+finalized checkpoints then make validators holding at least
+`1/3 - 1/SEAT_ROTATION_QUOTIENT` of the seats slashable (for `SEAT_COUNT` at
+least `SEAT_ROTATION_QUOTIENT`). Exits do not lower the bound, since
+`process_seated_exits` keeps every unslashed holder active while a seat list
+that holds it counts, and a slashed holder is slashable anyway. The bound counts
+seats, not stake. It is exact for weights without the inactivity discount. With
+the discount, scores can differ between branches, so a quorum on one branch can
+count fewer seats than two thirds, which is the safety cost the inactivity leak
+already has. Even with equal scores, after a leak that lowered the seat weight
+of a dynasty to a share `w` of its full weight, the entrants of the next dynasty
+weigh `1/SEAT_ROTATION_QUOTIENT` against `w`, and two quorums in consecutive
+dynasties need not overlap once `w` is at most `2/SEAT_ROTATION_QUOTIENT`.
+
+```python
+def process_justification_and_finalization(state: BeaconState) -> None:
+    # Initial FFG checkpoint values have a `0x00` stub for `root`.
+    # Skip FFG updates in the first two epochs to avoid corner cases that might result in modifying this stub.
+    if get_current_epoch(state) <= GENESIS_EPOCH + 1:
+        return
+    # [Modified in PQ]
+    previous_epoch = get_previous_epoch(state)
+    current_epoch = get_current_epoch(state)
+    previous_total_weight = get_total_seat_weight(state, previous_epoch)
+    current_total_weight = get_total_seat_weight(state, current_epoch)
+    previous_target_weight = get_participating_seat_weight(
+        state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
+    )
+    current_target_weight = get_participating_seat_weight(
+        state, TIMELY_TARGET_FLAG_INDEX, current_epoch
+    )
+    weigh_justification_and_finalization(
+        state,
+        Gwei(previous_total_weight * current_total_weight),
+        Gwei(previous_target_weight * current_total_weight),
+        Gwei(current_target_weight * previous_total_weight),
+    )
+```
+
+#### Inactivity scores
+
+##### Modified `process_inactivity_updates`
+
+*[Modified in PQ]*
+
+*Note*: A validator without a seat in the previous epoch had no attestation
+duty, so its score neither grows nor falls for participation, unless it is
+slashed, which counts as missing its duty as before. Every score still recovers
+outside a leak.
+
+```python
+def process_inactivity_updates(state: BeaconState) -> None:
+    # Skip the genesis epoch as score updates are based on the previous epoch participation
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+
+    previous_epoch = get_previous_epoch(state)
+    # [New in PQ]
+    signer_indices = get_signer_indices(state, previous_epoch)
+    for index in get_eligible_validator_indices(state):
+        # [Modified in PQ]
+        if index in signer_indices or state.validators[index].slashed:
+            # Increase the inactivity score of inactive validators
+            if index in get_unslashed_participating_indices(
+                state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
+            ):
+                state.inactivity_scores[index] = saturating_sub(state.inactivity_scores[index], 1)
+            else:
+                state.inactivity_scores[index] += INACTIVITY_SCORE_BIAS
+        # Decrease the inactivity score of all eligible validators during a leak-free epoch
+        if not is_in_inactivity_leak(state):
+            state.inactivity_scores[index] = saturating_sub(
+                state.inactivity_scores[index], INACTIVITY_SCORE_RECOVERY_RATE
+            )
+```
+
+#### Rewards and penalties
+
+##### Modified `get_flag_index_deltas`
+
+*[Modified in PQ]*
+
+*Note*: Participation is measured as a share of the seat weight of the previous
+epoch's dynasty. A seat holder is rewarded and penalized on its own flags, as
+before. A validator without a seat, which could not attest, earns the average
+net reward of a seat, `p * reward - (1 - p) * penalty` where `p` is the share of
+seat weight that has the flag, and is not penalized when that is negative.
+Issuance therefore stays on the curve of the whole active balance, and a seat
+holder that misses its duty earns less than a validator without a seat.
+
+```python
+def get_flag_index_deltas(
+    state: BeaconState, flag_index: int
+) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
+    """
+    Return the deltas for a given ``flag_index`` by scanning through the participation flags.
+    """
+    rewards = [Gwei(0)] * len(state.validators)
+    penalties = [Gwei(0)] * len(state.validators)
+    previous_epoch = get_previous_epoch(state)
+    unslashed_participating_indices = get_unslashed_participating_indices(
+        state, flag_index, previous_epoch
+    )
+    weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
+    # [New in PQ]
+    signer_indices = get_signer_indices(state, previous_epoch)
+    total_seat_weight = get_total_seat_weight(state, previous_epoch)
+    participating_seat_weight = get_participating_seat_weight(state, flag_index, previous_epoch)
+    for index in get_eligible_validator_indices(state):
+        base_reward = get_base_reward(state, index)
+        # [Modified in PQ]
+        reward = Gwei(0)
+        if not is_in_inactivity_leak(state):
+            reward = (
+                base_reward
+                * weight
+                // WEIGHT_DENOMINATOR
+                * participating_seat_weight
+                // total_seat_weight
+            )
+        penalty = Gwei(0)
+        if flag_index != TIMELY_HEAD_FLAG_INDEX:
+            penalty = base_reward * weight // WEIGHT_DENOMINATOR
+        # [Modified in PQ]
+        if index in signer_indices or state.validators[index].slashed:
+            if index in unslashed_participating_indices:
+                rewards[index] += reward
+            else:
+                penalties[index] += penalty
+        else:
+            # [New in PQ]
+            average_reward = reward * participating_seat_weight // total_seat_weight
+            average_penalty = (
+                penalty * (total_seat_weight - participating_seat_weight) // total_seat_weight
+            )
+            if average_reward > average_penalty:
+                rewards[index] += average_reward - average_penalty
+    return rewards, penalties
+```
+
+##### Modified `get_inactivity_penalty_deltas`
+
+*[Modified in PQ]*
+
+```python
+def get_inactivity_penalty_deltas(state: BeaconState) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
+    """
+    Return the inactivity penalty deltas by considering timely target participation flags and inactivity scores.
+    """
+    rewards = [Gwei(0)] * len(state.validators)
+    penalties = [Gwei(0)] * len(state.validators)
+    previous_epoch = get_previous_epoch(state)
+    matching_target_indices = get_unslashed_participating_indices(
+        state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
+    )
+    # [New in PQ]
+    signer_indices = get_signer_indices(state, previous_epoch)
+    for index in get_eligible_validator_indices(state):
+        # [Modified in PQ]
+        if (
+            index in signer_indices or state.validators[index].slashed
+        ) and index not in matching_target_indices:
+            penalty_numerator = (
+                state.validators[index].effective_balance * state.inactivity_scores[index]
+            )
+            penalty_denominator = INACTIVITY_SCORE_BIAS * INACTIVITY_PENALTY_QUOTIENT_BELLATRIX
+            penalties[index] += penalty_numerator // penalty_denominator
+    return rewards, penalties
+```
+
+#### Slashings
+
+##### Modified `process_slashings`
+
+*[Modified in PQ]*
+
+*Note*: The correlation penalty is measured against the effective balance of the
+validators that hold a seat, so that slashing a third of the seat holders'
+balance burns all of it, as slashing a third of all stake does without seats. A
+third of the seats is about a third of that balance only when seats are spread
+in proportion to it, so seats held by low-balance validators weigh less here.
+
+```python
+def process_slashings(state: BeaconState) -> None:
+    epoch = get_current_epoch(state)
+    # [Modified in PQ]
+    total_balance = get_total_balance(state, set(get_signer_indices(state, epoch)))
+    adjusted_total_slashing_balance = min(
+        Gwei(sum(state.slashings)) * PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX, total_balance
+    )
+    increment = (
+        EFFECTIVE_BALANCE_INCREMENT  # Factored out from total balance to avoid Uint64 overflow
+    )
+    penalty_per_effective_balance_increment = adjusted_total_slashing_balance // (
+        total_balance // increment
+    )
+    for index, validator in enumerate(state.validators):
+        if (
+            validator.slashed
+            and epoch + EPOCHS_PER_SLASHINGS_VECTOR // 2 == validator.withdrawable_epoch
+        ):
+            effective_balance_increments = validator.effective_balance // increment
+            penalty = penalty_per_effective_balance_increment * effective_balance_increments
+            decrease_balance(state, ValidatorIndex(index), penalty)
+```
+
+#### Dynasties
+
+##### New `is_dynasty_ready_to_advance`
+
+*[New in PQ]*
+
+*Note*: This is EIP-8453's condition at epoch granularity: the current dynasty
+is in effect, and a checkpoint from it or later is finalized. A checkpoint
+finalizes at most once per epoch, so at most one dynasty waits to take effect.
+
+```python
+def is_dynasty_ready_to_advance(state: BeaconState) -> bool:
+    return state.finalized_checkpoint.epoch >= state.dynasty_start_epoch
+```
+
+##### New `process_dynasty_rotation`
+
+*[New in PQ]*
+
+*Note*: The next dynasty replaces the next
+`SEAT_COUNT // SEAT_ROTATION_QUOTIENT` seats in round-robin order, so each seat
+keeps its holder for at least `SEAT_ROTATION_QUOTIENT` dynasties. It takes
+effect at the epoch at which an activation made now would, after every epoch
+whose committees are already fixed. It runs after
+`process_justification_and_finalization`, so the epoch that finalizes is counted
+under the seats it had. A chain without seats, because no validator was a
+candidate at the fork, never justifies a checkpoint and so never gets here.
+
+```python
+def process_dynasty_rotation(state: BeaconState) -> None:
+    if not is_dynasty_ready_to_advance(state):
+        return
+    seats = list(state.current_dynasty_seats)
+    start_epoch = compute_activation_exit_epoch(get_current_epoch(state))
+    seats_per_step = max(Uint64(1), Uint64(len(seats)) // SEAT_ROTATION_QUOTIENT)
+    first_seat = state.dynasty * seats_per_step % len(seats)
+    state.dynasty += 1
+    entrants = compute_seat_holders(state, start_epoch, seats_per_step)
+    for offset, holder in enumerate(entrants):
+        seats[(first_seat + offset) % len(seats)] = holder
+    state.previous_dynasty_seats = state.current_dynasty_seats
+    state.current_dynasty_seats = Seats(data=seats)
+    state.dynasty_start_epoch = start_epoch
+```
+
+##### New `process_seated_exits`
+
+*[New in PQ]*
+
+*Note*: A seat holder that leaves would shrink the quorum of its dynasty, so a
+quorum on another branch could overlap it in fewer seats than the one rotation
+step that the quorum intersection allows for. Each epoch, the exit of every
+unslashed holder of a seat of the newest dynasty is therefore pushed to just
+past the epoch at which a dynasty entered next epoch would start, with its
+withdrawable epoch moved by as much. A holder is still active while any seat
+list that holds it counts, on every branch, however its exit was initiated, and
+it exits once rotation takes its seats. A slashed holder exits as before, since
+its offense counts against it on every branch.
+
+*Note*: The exit churn was charged when the exit was initiated, and
+`earliest_exit_epoch` and `exit_balance_to_consume` are not touched here. A
+postponed exit takes effect later without being charged again, so more balance
+can exit in an epoch than the churn allows, by at most the holders of the
+`SEAT_COUNT // SEAT_ROTATION_QUOTIENT` seats that a dynasty replaces. Those
+holders are in no seat list that counts.
+
+```python
+def process_seated_exits(state: BeaconState) -> None:
+    """
+    Postpone the exits of the unslashed holders of seats of the newest dynasty.
+    """
+    current_epoch = get_current_epoch(state)
+    exit_epoch = compute_activation_exit_epoch(current_epoch) + 1
+    for index in set(get_seats(state, exit_epoch)):
+        validator = state.validators[index]
+        if validator.slashed or validator.exit_epoch >= exit_epoch:
+            continue
+        # A validator that has already exited is never made active again
+        if validator.exit_epoch <= current_epoch:
+            continue
+        # Keep the withdrawability delay set when the exit was initiated
+        shift = exit_epoch - validator.exit_epoch
+        validator.exit_epoch += shift
+        validator.withdrawable_epoch += shift
 ```
 
 #### New `process_preregistration_expiry`
@@ -1847,6 +2425,42 @@ def process_pending_deposits(state: BeaconState) -> None:
         state.deposit_balance_to_consume = available_for_processing - processed_amount
     else:
         state.deposit_balance_to_consume = Gwei(0)
+```
+
+#### Modified `process_pending_consolidations`
+
+*[Modified in PQ]*
+
+*Note*: `process_seated_exits` can push a source's withdrawable epoch past those
+of sources queued after it. A source that is not yet withdrawable is therefore
+kept in the queue, as `process_pending_deposits` keeps deposits to exited
+validators, so the consolidations after it go on.
+
+```python
+def process_pending_consolidations(state: BeaconState) -> None:
+    next_epoch = get_current_epoch(state) + 1
+    # [New in PQ]
+    consolidations_to_postpone = []
+    for pending_consolidation in state.pending_consolidations:
+        source_validator = state.validators[pending_consolidation.source_index]
+        if source_validator.slashed:
+            continue
+        if source_validator.withdrawable_epoch > next_epoch:
+            # [Modified in PQ]
+            consolidations_to_postpone.append(pending_consolidation)
+            continue
+
+        # Calculate the consolidated balance
+        source_effective_balance = min(
+            state.balances[pending_consolidation.source_index], source_validator.effective_balance
+        )
+
+        # Move active balance to target. Excess balance is withdrawable.
+        decrease_balance(state, pending_consolidation.source_index, source_effective_balance)
+        increase_balance(state, pending_consolidation.target_index, source_effective_balance)
+
+    # [Modified in PQ]
+    state.pending_consolidations = PendingConsolidations(data=consolidations_to_postpone)
 ```
 
 ### Block processing
@@ -2110,6 +2724,12 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
 *Note*: An attestation no longer carries a signature, so `process_stark`
 verifies the signatures of all attestations in the block instead.
 
+*Note*: Each seat stands for an equal share of the whole active balance, so the
+proposer is rewarded for an attester in proportion to the seats it holds in the
+dynasty in effect, and the proposer rewards of an epoch with full participation
+match those of every active validator attesting. A same-slot attester adds its
+seat weight in the dynasty in effect to the builder's payment.
+
 ```python
 def process_attestation(
     state: BeaconState,
@@ -2150,17 +2770,27 @@ def process_attestation(
         epoch_participation = state.previous_epoch_participation
         payment = state.builder_pending_payments[data.slot % SLOTS_PER_EPOCH]
 
+    # [New in PQ]
+    seat_counts = get_seat_counts(state, data.target.epoch)
+    seat_weights = get_seat_weights(state, data.target.epoch)
+    total_seats = max(Uint64(1), Uint64(sum(seat_counts)))
+    active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
+    total_base_reward = get_base_reward_per_increment(state) * active_increments
+
     proposer_reward_numerator = 0
     for index in get_attesting_indices(state, attestation):
         had_no_participation = epoch_participation[index] == 0b0000_0000
         will_set_new_flag = False
+        # [New in PQ]
+        seat_base_reward = total_base_reward * seat_counts[index] // total_seats
 
         for flag_index, weight in enumerate(PARTICIPATION_FLAG_WEIGHTS):
             if flag_index in participation_flag_indices and not has_flag(
                 epoch_participation[index], flag_index
             ):
                 epoch_participation[index] = add_flag(epoch_participation[index], flag_index)
-                proposer_reward_numerator += get_base_reward(state, index) * weight
+                # [Modified in PQ]
+                proposer_reward_numerator += seat_base_reward * weight
                 will_set_new_flag = True
 
         if (
@@ -2169,7 +2799,8 @@ def process_attestation(
             and is_attestation_same_slot(state, data)
             and payment.withdrawal.amount > 0
         ):
-            payment.weight += state.validators[index].effective_balance
+            # [Modified in PQ]
+            payment.weight += seat_weights[index]
 
     proposer_reward_denominator = (
         (WEIGHT_DENOMINATOR - PROPOSER_WEIGHT) * WEIGHT_DENOMINATOR // PROPOSER_WEIGHT
