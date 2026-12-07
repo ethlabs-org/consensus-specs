@@ -2031,11 +2031,16 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 
 *Note*: A validator in the inactive set is paid each flag's reward of an active
 validator that attested in the previous epoch, on its own effective balance,
-less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it. It is paid nothing in a leak and
-never penalized.
+less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it. It is paid nothing in a leak or
+in the genesis epoch, and never penalized. A flag's participating balance is
+`get_total_balance`, which is at least `EFFECTIVE_BALANCE_INCREMENT` even when
+nobody attested.
 
 ```python
 def process_inactive_set_rewards(state: BeaconState) -> None:
+    # No rewards are paid in the genesis epoch, as in `process_rewards_and_penalties`
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
     if is_in_inactivity_leak(state):
         return
     previous_epoch = get_previous_epoch(state)
