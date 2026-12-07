@@ -208,12 +208,19 @@ execution withdrawal address. The fork makes it not yet active, as a validator
 waiting for activation is. So it keeps its balance, has no duties, cannot be
 slashed and counts in no total of active stake. When exits free places in the
 active set, they go to the registered validators in the inactive set, largest
-effective balance first, at the pace of consolidation churn. No other validator
-is activated after the fork. It is paid the attestation reward of an active
-validator that attested, less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it, and base
-rewards follow the curve over the active and inactive sets together. A validator
-stays in the inactive set until its withdrawal address asks for a full exit,
-which makes it withdrawable at once, or a later upgrade changes it.
+effective balance first, at the pace of consolidation churn. While consolidation
+churn is to spare and the chain is not in an inactivity leak, the active set
+also rotates: the validators active the longest swap places with the registered
+validators that have waited the longest in the inactive set. A validator rotated
+out exits as any validator does and stays slashable until the withdrawability
+delay ends, then returns to the inactive set instead of being withdrawn, and
+waits behind the validators already there. No other validator is activated after
+the fork. A validator in the inactive set is paid the attestation reward of an
+active validator that attested, less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it,
+and base rewards follow the curve over the active and inactive sets together. A
+validator stays in the inactive set until it is activated into a place, its
+withdrawal address asks for a full exit, which makes it withdrawable at once, or
+a later upgrade changes it.
 
 Validator deposits stop at the fork. Deposit requests from execution payloads
 after the fork are accepted but not processed, so ETH sent to the deposit
@@ -1460,7 +1467,10 @@ def is_valid_indexed_attestation(
 *Note*: The fork moves a validator to the inactive set by making it not yet
 active, so every validator that is not yet active and not exiting is in the
 inactive set, until it exits or is activated into a free place. A validator
-created after the fork is exited at once, so it never joins.
+created after the fork is exited at once, so it never joins. A validator rotated
+out of the active set is exited until its withdrawability delay ends, then made
+not yet active again, so it joins only once it can no longer be slashed for what
+it signed.
 
 ```python
 def is_in_inactive_set(validator: Validator, epoch: Epoch) -> bool:
@@ -2000,18 +2010,33 @@ def process_inactive_set_rewards(state: BeaconState) -> None:
 
 #### Modified `process_registry_updates`
 
-*[Modified in PQ:TopN]*
+*[Modified in PQ:TopN:Rotation]*
 
 *Note*: A place in the active set is taken by a validator that is active or due
 to be, until its exit epoch. Free places go to the validators in the inactive
-set whose `activation_eligibility_epoch` the fork set to the fork epoch, which
-are the registered ones, once the fork epoch is finalized, largest effective
-balance first and then lowest index. A validator that did not register keeps an
-earlier eligibility epoch: it has no key to sign with. Each is charged to
-consolidation churn, which `compute_weak_subjectivity_period` counts in full, so
-the weak subjectivity period still holds, and its activation epoch is the
+set whose `activation_eligibility_epoch` is the fork epoch or later, which are
+the registered ones, once that epoch is finalized: earliest eligibility first,
+then largest effective balance, then lowest index. The fork sets the eligibility
+of the registered ones to the fork epoch. A validator that did not register
+keeps an earlier eligibility epoch: it has no key to sign with. Each is charged
+to consolidation churn, which `compute_weak_subjectivity_period` counts in full,
+so the weak subjectivity period still holds, and its activation epoch is the
 consolidation epoch. Activations stop while consolidations do, when the churn is
 too small for a single validator.
+
+*Note*: Rotation swaps the active validator activated earliest, among those
+whose activation is finalized and that are not exiting, with the first validator
+still waiting, while the consolidation queue has no backlog. A swap is charged
+to consolidation churn as a consolidation of the larger of the two balances is,
+since one validator's stake leaves the active set and another's joins it, and
+both take effect at the epoch it returns, so the active set keeps its size. The
+validator rotated out exits as any validator does and can be slashed until it is
+withdrawable. Its eligibility epoch becomes the finalized epoch, which is later
+than its activation epoch, as no other validator's is. That marks it to return
+to the inactive set in the epoch before it would become withdrawable, unless it
+was slashed, and places it behind the validators already waiting. Rotation
+pauses in an inactivity leak, so a stall does not bring validators that may be
+offline into the active set.
 
 ```python
 def process_registry_updates(state: BeaconState) -> None:
@@ -2029,6 +2054,19 @@ def process_registry_updates(state: BeaconState) -> None:
         # [Modified in PQ:TopN]
         # Removed activations
 
+    # [New in PQ:Rotation]
+    # A validator rotated out returns to the inactive set in the epoch before
+    # it would become withdrawable
+    for validator in state.validators:
+        if (
+            validator.activation_epoch < validator.activation_eligibility_epoch
+            and validator.withdrawable_epoch == current_epoch + 1
+            and not validator.slashed
+        ):
+            validator.activation_epoch = FAR_FUTURE_EPOCH
+            validator.exit_epoch = FAR_FUTURE_EPOCH
+            validator.withdrawable_epoch = FAR_FUTURE_EPOCH
+
     # [New in PQ:TopN]
     # Fill the places that exits free from the registered inactive set
     if get_consolidation_churn_limit(state) <= MIN_ACTIVATION_BALANCE:
@@ -2042,19 +2080,52 @@ def process_registry_updates(state: BeaconState) -> None:
         index
         for index, validator in enumerate(state.validators)
         if is_eligible_for_activation(state, validator)
-        and validator.activation_eligibility_epoch == state.fork.epoch
+        # [Modified in PQ:Rotation]
+        and validator.activation_eligibility_epoch >= state.fork.epoch
         and validator.exit_epoch == FAR_FUTURE_EPOCH
     ]
     candidates.sort(
         key=lambda index: (
+            # [New in PQ:Rotation]
+            state.validators[index].activation_eligibility_epoch,
             MAX_EFFECTIVE_BALANCE_ELECTRA - state.validators[index].effective_balance,
             index,
         )
     )
-    for index in candidates[: MAX_ACTIVE_VALIDATORS - min(places_taken, MAX_ACTIVE_VALIDATORS)]:
+    # [Modified in PQ:Rotation]
+    places_free = MAX_ACTIVE_VALIDATORS - min(places_taken, MAX_ACTIVE_VALIDATORS)
+    for index in candidates[:places_free]:
         state.validators[index].activation_epoch = compute_consolidation_epoch_and_update_churn(
             state, state.validators[index].effective_balance
         )
+
+    # [New in PQ:Rotation]
+    # While consolidation churn is to spare and the chain is not leaking, the
+    # longest-serving validators swap places with the validators still waiting
+    if is_in_inactivity_leak(state):
+        return
+    serving = sorted(
+        [
+            index
+            for index, validator in enumerate(state.validators)
+            if is_active_validator(validator, current_epoch)
+            and validator.exit_epoch == FAR_FUTURE_EPOCH
+            and validator.activation_epoch < state.finalized_checkpoint.epoch
+        ],
+        key=lambda index: (state.validators[index].activation_epoch, index),
+    )
+    for leaving, entering in zip(serving, candidates[places_free:], strict=False):
+        if state.earliest_consolidation_epoch > compute_activation_exit_epoch(current_epoch):
+            break
+        leaver = state.validators[leaving]
+        entrant = state.validators[entering]
+        epoch = compute_consolidation_epoch_and_update_churn(
+            state, max(leaver.effective_balance, entrant.effective_balance)
+        )
+        leaver.activation_eligibility_epoch = state.finalized_checkpoint.epoch
+        leaver.exit_epoch = epoch
+        leaver.withdrawable_epoch = epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        entrant.activation_epoch = epoch
 ```
 
 #### Modified `apply_pending_deposit`

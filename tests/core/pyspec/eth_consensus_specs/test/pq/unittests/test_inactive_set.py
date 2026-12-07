@@ -315,13 +315,18 @@ def after_fork_with_inactive_set(spec, state, inactive):
         move_to_inactive_set(spec, state, index)
         state.validators[index].activation_eligibility_epoch = state.fork.epoch
     current_epoch = spec.get_current_epoch(state)
+    # Active since the fork, so none rotates out before a later epoch is
+    # finalized
+    for index in spec.get_active_validator_indices(state, current_epoch):
+        state.validators[index].activation_epoch = state.fork.epoch
     assert len(spec.get_active_validator_indices(state, current_epoch)) == int(
         spec.config.MAX_ACTIVE_VALIDATORS
     )
 
 
 def finalize_current_epoch(spec, state):
-    state.finalized_checkpoint.epoch = spec.get_current_epoch(state)
+    # The latest epoch that epoch processing can have finalized
+    state.finalized_checkpoint.epoch = spec.get_previous_epoch(state)
 
 
 def free_places(spec, state, indices):
@@ -422,7 +427,8 @@ def test_place_taken_until_exit_epoch(spec, state):
 
     state.finalized_checkpoint.epoch = spec.get_previous_epoch(state)
     next_epoch(spec, state)
-    state.finalized_checkpoint.epoch = spec.get_previous_epoch(state)
+    # Only the fork epoch is finalized, so no validator rotates out yet
+    state.finalized_checkpoint.epoch = state.fork.epoch
     spec.process_registry_updates(state)
     assert state.validators[1].activation_epoch < spec.FAR_FUTURE_EPOCH
     for index in inactive[1:]:
