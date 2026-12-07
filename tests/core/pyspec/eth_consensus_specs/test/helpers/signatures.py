@@ -3,7 +3,8 @@ from eth_consensus_specs.test.helpers.keys import xmss_privkey_of_builder_privke
 from eth_consensus_specs.utils import bls, xmss
 
 # The leaf at which tests sign every XMSS message. Verification accepts a
-# signature at any leaf, and signing at a single leaf keeps real signing fast.
+# signature at any leaf but leaf 0, and signing at a single leaf keeps real
+# signing fast.
 XMSS_TEST_LEAF_INDEX = 1
 
 

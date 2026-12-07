@@ -7,6 +7,7 @@
 - [Introduction](#introduction)
 - [Configs](#configs)
 - [Helpers](#helpers)
+  - [New `merge_validators_sharing_keys`](#new-merge_validators_sharing_keys)
   - [New `compute_validators`](#new-compute_validators)
 - [Fork to PQ](#fork-to-pq)
   - [Fork trigger](#fork-trigger)
@@ -32,6 +33,11 @@ epoch, so `process_slashings` still applies its slashing penalty before the
 sweep. A validator with `0x00` withdrawal credentials has no withdrawal address,
 so its balance stays locked until a later upgrade adds a quantum-safe way to set
 one.
+
+Validators with the same withdrawal credentials that registered the same XMSS
+public key are first merged into one of them, with no churn, see
+[`merge_validators_sharing_keys`](#new-merge_validators_sharing_keys). Every
+signing key then belongs to one validator.
 
 The registered validators that are active at the upgrade stay active up to
 `MAX_ACTIVE_VALIDATORS`, by effective balance, ties broken by the lower index.
@@ -83,32 +89,97 @@ Warning: this configuration is not definitive.
 
 ## Helpers
 
+### New `merge_validators_sharing_keys`
+
+*[New in PQ]*
+
+*Note*: Heze lets validators with the same withdrawal credentials register the
+same XMSS public key, so they belong to one owner. No two validators sign with
+the same key after the upgrade, since each signs at its own leaves. The
+validators that registered the same key are merged into one of them, the target,
+which is the lowest index among them that is active, or among all of them if
+none is. The target takes their balances, its effective balance is set from its
+new balance up to `MAX_EFFECTIVE_BALANCE_PQ`, and the sweep withdraws the rest.
+The others are exited with no balance and no churn, and lose their
+registrations. Consolidations and partial withdrawals queued to them move to the
+target. A deposit for one of them is applied to it, and the sweep returns it.
+
+```python
+def merge_validators_sharing_keys(state: BeaconState) -> None:
+    """
+    Merge the validators that registered the same XMSS public key into one of
+    them.
+    """
+    epoch = get_current_epoch(state)
+    indices_by_pubkey: dict[XMSSPubkey, list[ValidatorIndex]] = {}
+    for registration in state.validator_pq_registrations:
+        pubkey = XMSSPubkey(registration.pq_data[:32])
+        indices_by_pubkey.setdefault(pubkey, []).append(registration.validator_index)
+
+    target_of: dict[ValidatorIndex, ValidatorIndex] = {}
+    for indices in indices_by_pubkey.values():
+        if len(indices) == 1:
+            continue
+        target = min(
+            indices,
+            key=lambda index: (not is_active_validator(state.validators[index], epoch), index),
+        )
+        for index in indices:
+            if index == target:
+                continue
+            increase_balance(state, target, state.balances[index])
+            state.balances[index] = Gwei(0)
+            source = state.validators[index]
+            source.effective_balance = Gwei(0)
+            source.exit_epoch = epoch
+            source.withdrawable_epoch = epoch
+            target_of[index] = target
+        balance = state.balances[target]
+        state.validators[target].effective_balance = min(
+            balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
+        )
+
+    state.validator_pq_registrations = ValidatorPQRegistrations(
+        data=[
+            registration
+            for registration in state.validator_pq_registrations
+            if registration.validator_index not in target_of
+        ]
+    )
+    for consolidation in state.pending_consolidations:
+        if consolidation.target_index in target_of:
+            consolidation.target_index = target_of[consolidation.target_index]
+    for withdrawal in state.pending_partial_withdrawals:
+        if withdrawal.validator_index in target_of:
+            withdrawal.validator_index = target_of[withdrawal.validator_index]
+```
+
 ### New `compute_validators`
 
 *[New in PQ]*
 
 ```python
-def compute_validators(pre: heze.BeaconState) -> Validators:
+def compute_validators(state: BeaconState) -> Validators:
     """
     Return the validators, with those that stay but do not sign moved to the
     reserve, and the other validators that did not register exited.
     """
-    epoch = heze.get_current_epoch(pre)
+    epoch = get_current_epoch(state)
     # A registered validator is not exiting or slashed and has compounding
     # withdrawal credentials, since Heze removes the registration on an exit
-    registered = {registration.validator_index for registration in pre.validator_pq_registrations}
+    registered = {registration.validator_index for registration in state.validator_pq_registrations}
     # The registered validators that are active sign, up to the cap, largest
     # effective balance first and ties by lowest index
     ranked = sorted(
-        [index for index in registered if heze.is_active_validator(pre.validators[index], epoch)],
+        [index for index in registered if is_active_validator(state.validators[index], epoch)],
         key=lambda index: (
-            MAX_EFFECTIVE_BALANCE_ELECTRA - pre.validators[index].effective_balance,
+            MAX_EFFECTIVE_BALANCE_PQ - state.validators[index].effective_balance,
             index,
         ),
     )
     signers = set(ranked[:MAX_ACTIVE_VALIDATORS])
     validators = Validators()
-    for index, validator in enumerate(pre.validators):
+    for index, validator in enumerate(state.validators):
         validator = validator.copy()
         if ValidatorIndex(index) in signers:
             pass
@@ -117,9 +188,9 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             validator.activation_eligibility_epoch = epoch
             validator.activation_epoch = FAR_FUTURE_EPOCH
         elif (
-            heze.is_active_validator(validator, epoch)
+            is_active_validator(validator, epoch)
             and validator.exit_epoch == FAR_FUTURE_EPOCH
-            and heze.has_execution_withdrawal_credential(validator)
+            and has_execution_withdrawal_credential(validator)
         ):
             # Reserve, never activated
             validator.activation_epoch = FAR_FUTURE_EPOCH
@@ -165,8 +236,7 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         block_roots=pre.block_roots,
         state_roots=pre.state_roots,
         historical_roots=pre.historical_roots,
-        # [Modified in PQ]
-        validators=compute_validators(pre),
+        validators=pre.validators,
         balances=pre.balances,
         randao_mixes=pre.randao_mixes,
         slashings=pre.slashings,
@@ -211,6 +281,11 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         # [New in PQ:EIP8205]
         validator_preregistrations=ValidatorPreregistrations(),
     )
+
+    # [New in PQ]
+    merge_validators_sharing_keys(post)
+    # [New in PQ]
+    post.validators = compute_validators(post)
 
     # [New in PQ]
     # The proposers of the upgrade epoch and the next are drawn from the signers

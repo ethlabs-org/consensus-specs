@@ -21,6 +21,7 @@
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
   - [Misc](#misc)
+  - [Gwei values](#gwei-values)
   - [Max operations per block](#max-operations-per-block)
   - [Execution](#execution)
 - [Configs](#configs)
@@ -49,6 +50,7 @@
     - [New `xmss_verify`](#new-xmss_verify)
   - [Misc](#misc-1)
     - [Modified `compute_ptc`](#modified-compute_ptc)
+    - [Modified `compute_balance_weighted_selection`](#modified-compute_balance_weighted_selection)
     - [New `compute_vrf_leaf`](#new-compute_vrf_leaf)
   - [Predicates](#predicates)
     - [New `is_replaced_validator`](#new-is_replaced_validator)
@@ -361,6 +363,19 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | Name          | Value                  |
 | ------------- | ---------------------- |
 | `PTC_SIZE_PQ` | `Uint64(2**7)` (= 128) |
+
+### Gwei values
+
+*[New in PQ]*
+
+| Name                       | Value                                       |
+| -------------------------- | ------------------------------------------- |
+| `MAX_EFFECTIVE_BALANCE_PQ` | `Gwei(2**13 * 10**9)` (= 8,192,000,000,000) |
+
+*Note*: Only a validator that the upgrade merges above
+`MAX_EFFECTIVE_BALANCE_ELECTRA` has `MAX_EFFECTIVE_BALANCE_PQ` as its maximum
+effective balance, see
+[`get_max_effective_balance`](#modified-get_max_effective_balance).
 
 ### Max operations per block
 
@@ -704,12 +719,20 @@ def xmss_sign(privkey: Bytes32, leaf_index: Uint64, message: Bytes32) -> XMSSSig
 
 *[New in PQ]*
 
+*Note*: The first 4 bytes of a signature are the index of its leaf,
+little-endian. Leaf 0 holds the proofs of possession of the EIP-8483
+registrations, and a key registered for several validators has signed one at
+leaf 0 for each, which lets anyone forge signatures at that leaf. No signature
+at leaf 0 is accepted.
+
 ```python
 def xmss_verify(pubkey: XMSSPubkey, message: Bytes32, signature: XMSSSignature) -> bool:
     """
     Return ``True`` only if ``signature`` is a signature of ``message`` by
-    ``pubkey`` at the leaf that ``signature`` carries.
+    ``pubkey`` at the leaf that ``signature`` carries, other than leaf 0.
     """
+    if signature[0:4] == Bytes4():
+        return False
     return xmss.Verify(pubkey, message, signature)
 ```
 
@@ -742,6 +765,47 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
             shuffle_indices=False,
         )
     )
+```
+
+#### Modified `compute_balance_weighted_selection`
+
+*[Modified in PQ]*
+
+```python
+def compute_balance_weighted_selection(
+    state: BeaconState,
+    indices: Sequence[ValidatorIndex],
+    seed: Bytes32,
+    size: Uint64,
+    shuffle_indices: bool,
+) -> Sequence[ValidatorIndex]:
+    """
+    Return ``size`` indices sampled by effective balance, using ``indices``
+    as candidates. If ``shuffle_indices`` is ``True``, candidate indices
+    are themselves sampled from ``indices`` by shuffling it, otherwise
+    ``indices`` is traversed in order. The returned list can contain duplicates.
+    """
+    MAX_RANDOM_VALUE = 2**16 - 1
+    total = Uint64(len(indices))
+    assert total > 0
+    effective_balances = [state.validators[index].effective_balance for index in indices]
+    selected: list[ValidatorIndex] = []
+    i = Uint64(0)
+    while len(selected) < size:
+        offset = i % 16 * 2
+        if offset == 0:
+            random_bytes = sha256(seed + uint_to_bytes(i // 16))
+        next_index = i % total
+        if shuffle_indices:
+            next_index = compute_shuffled_index(next_index, total, seed)
+        weight = effective_balances[next_index] * MAX_RANDOM_VALUE
+        random_value = bytes_to_uint64(random_bytes[offset : offset + 2])
+        # [Modified in PQ]
+        threshold = MAX_EFFECTIVE_BALANCE_PQ * random_value
+        if weight >= threshold:
+            selected.append(indices[next_index])
+        i += 1
+    return selected
 ```
 
 #### New `compute_vrf_leaf`
@@ -823,6 +887,13 @@ def is_active_validator(validator: Validator, epoch: Epoch) -> bool:
 scheduled, or of a replaced validator, does not grow, so the sweep withdraws a
 top-up that does not make it enter, and its rewards.
 
+*Note*: A compounding validator whose effective balance is above
+`MAX_EFFECTIVE_BALANCE_ELECTRA`, which only a merge at the upgrade gives, can
+grow to `MAX_EFFECTIVE_BALANCE_PQ`. Every other compounding validator keeps
+`MAX_EFFECTIVE_BALANCE_ELECTRA`, so the sweep still withdraws its balance above
+it. A merged validator whose effective balance falls to
+`MAX_EFFECTIVE_BALANCE_ELECTRA` keeps that maximum from then on.
+
 ```python
 def get_max_effective_balance(validator: Validator) -> Gwei:
     """
@@ -834,6 +905,12 @@ def get_max_effective_balance(validator: Validator) -> Gwei:
     # [New in PQ]
     if is_replaced_validator(validator) and validator.exit_epoch == FAR_FUTURE_EPOCH:
         return validator.effective_balance
+    # [New in PQ]
+    if (
+        has_compounding_withdrawal_credential(validator)
+        and validator.effective_balance > MAX_EFFECTIVE_BALANCE_ELECTRA
+    ):
+        return MAX_EFFECTIVE_BALANCE_PQ
     if has_compounding_withdrawal_credential(validator):
         return MAX_EFFECTIVE_BALANCE_ELECTRA
     else:
@@ -1495,7 +1572,7 @@ def process_registry_updates(state: BeaconState) -> None:
     ]
     candidates.sort(
         key=lambda index: (
-            MAX_EFFECTIVE_BALANCE_ELECTRA - state.validators[index].effective_balance,
+            MAX_EFFECTIVE_BALANCE_PQ - state.validators[index].effective_balance,
             index,
         )
     )
@@ -1546,11 +1623,12 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
         if not is_refill_candidate(state, validator):
             return
         balance = state.balances[validator_index]
-        max_effective_balance = (
-            MAX_EFFECTIVE_BALANCE_ELECTRA
-            if has_compounding_withdrawal_credential(validator)
-            else MIN_ACTIVATION_BALANCE
-        )
+        if not has_compounding_withdrawal_credential(validator):
+            max_effective_balance = MIN_ACTIVATION_BALANCE
+        elif validator.effective_balance > MAX_EFFECTIVE_BALANCE_ELECTRA:
+            max_effective_balance = MAX_EFFECTIVE_BALANCE_PQ
+        else:
+            max_effective_balance = MAX_EFFECTIVE_BALANCE_ELECTRA
         effective_balance = min(
             balance - balance % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
         )

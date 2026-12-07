@@ -578,3 +578,8 @@ SHOULD therefore sign each message at a new leaf, and record that the leaf is
 used before releasing the signature. Like the slashing protection database, this
 record must survive restarts and move with the key. It covers every message the
 key signs, including its preregistration and its voluntary exit.
+
+Leaf 0 holds the proofs of possession of the key's EIP-8483 registrations, one
+for each validator it was registered for, so it is never used for anything else,
+and no signature at leaf 0 is accepted. The system contracts that verify
+voluntary exits and preregistrations reject it as well.
