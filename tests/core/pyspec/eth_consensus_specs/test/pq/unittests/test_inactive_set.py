@@ -195,22 +195,70 @@ def test_inactive_set_full_exit(spec, state):
     )
 
     validator = state.validators[1]
-    # It casts no votes, so it is withdrawable at once
-    assert validator.exit_epoch == current_epoch
-    assert validator.withdrawable_epoch == current_epoch
-    assert spec.is_fully_withdrawable_validator(validator, state.balances[1], current_epoch)
-    assert not spec.is_in_inactive_set(validator, current_epoch)
-    assert not spec.is_active_validator(validator, current_epoch)
-    assert spec.get_total_inactive_set_balance(state) == (
-        pre_inactive_set_balance - validator.effective_balance
-    )
+    # It casts no votes, so it leaves the set and is withdrawable at the next
+    # epoch; within this one, the set and the base reward do not change
+    assert validator.exit_epoch == current_epoch + 1
+    assert validator.withdrawable_epoch == current_epoch + 1
+    assert spec.is_in_inactive_set(validator, current_epoch)
+    assert spec.get_total_inactive_set_balance(state) == pre_inactive_set_balance
+    assert not spec.is_fully_withdrawable_validator(validator, state.balances[1], current_epoch)
+    assert not spec.is_in_inactive_set(validator, current_epoch + 1)
+    assert not spec.is_active_validator(validator, current_epoch + 1)
+    assert spec.is_fully_withdrawable_validator(validator, state.balances[1], current_epoch + 1)
     # No exit churn was consumed
     assert state.earliest_exit_epoch == pre_earliest_exit_epoch
     assert state.exit_balance_to_consume == pre_exit_balance_to_consume
-    # It is not paid any more
+    # It is paid for the epoch of its exit, and not after
+    next_epoch(spec, state)
+    assert spec.get_total_inactive_set_balance(state) == (
+        pre_inactive_set_balance - validator.effective_balance
+    )
+    set_previous_participation(spec, state, set(range(len(state.validators))))
+    assert process_rewards(spec, state)[1] > 0
     next_epoch(spec, state)
     set_previous_participation(spec, state, set(range(len(state.validators))))
     assert process_rewards(spec, state)[1] == 0
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_validators_exited_without_being_active_not_in_inactive_set(spec, state):
+    # Two epochs in, so that an epoch before the exits exists
+    next_epoch(spec, state)
+    next_epoch(spec, state)
+    current_epoch = spec.get_current_epoch(state)
+    # Pending at the fork without a registration: the fork exits it with the
+    # unregistered delay
+    pending = state.validators[1]
+    pending.activation_epoch = spec.FAR_FUTURE_EPOCH
+    pending.exit_epoch = current_epoch
+    pending.withdrawable_epoch = (
+        current_epoch + spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
+    # Created by a deposit after the fork: exited at once
+    index = len(state.validators)
+    spec.apply_pending_deposit(
+        state,
+        spec.PendingDeposit(
+            pubkey=spec.Bytes48(spec.XMSS_DEPOSIT_PREFIX + b"\x77" * 32),
+            withdrawal_credentials=spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS,
+            amount=spec.MIN_ACTIVATION_BALANCE,
+            signature=spec.Bytes96(),
+            slot=state.slot,
+        ),
+    )
+    for validator in (state.validators[1], state.validators[index]):
+        assert validator.exit_epoch == current_epoch
+        for epoch in (current_epoch - 1, current_epoch, current_epoch + 1):
+            assert not spec.is_in_inactive_set(validator, epoch)
+
+    # Neither is paid for the epoch before its exit
+    next_epoch(spec, state)
+    set_previous_participation(spec, state, set(range(len(state.validators))))
+    pre_balances = [int(balance) for balance in state.balances]
+    spec.process_inactive_set_rewards(state)
+    for i in (1, index):
+        assert int(state.balances[i]) == pre_balances[i]
 
 
 @with_phases([PQ])
