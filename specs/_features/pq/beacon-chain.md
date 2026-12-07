@@ -2031,11 +2031,16 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 
 *Note*: A validator in the inactive set is paid each flag's reward of an active
 validator that attested in the previous epoch, on its own effective balance,
-less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it. It is paid nothing in a leak and
-never penalized.
+less `1 / INACTIVE_SET_REWARD_QUOTIENT` of it. It is paid nothing in a leak or
+in the genesis epoch, and never penalized. A flag's participating balance is
+`get_total_balance`, which is at least `EFFECTIVE_BALANCE_INCREMENT` even when
+nobody attested.
 
 ```python
 def process_inactive_set_rewards(state: BeaconState) -> None:
+    # No rewards are paid in the genesis epoch, as in `process_rewards_and_penalties`
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
     if is_in_inactivity_leak(state):
         return
     previous_epoch = get_previous_epoch(state)
@@ -2799,8 +2804,12 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
     # [New in PQ:TopN]
     # A validator in the inactive set casts no votes and cannot be slashed, so
     # its full exit consumes no churn and it is withdrawable at the next epoch,
-    # when it leaves the set
-    if is_in_inactive_set(validator, get_current_epoch(state)):
+    # when it leaves the set. One already scheduled to fill a place is in the
+    # shuffling of its activation epoch, so it exits as an active validator
+    if (
+        is_in_inactive_set(validator, get_current_epoch(state))
+        and validator.activation_epoch == FAR_FUTURE_EPOCH
+    ):
         if is_full_exit_request:
             validator.exit_epoch = get_current_epoch(state) + 1
             validator.withdrawable_epoch = get_current_epoch(state) + 1

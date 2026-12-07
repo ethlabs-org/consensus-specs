@@ -137,6 +137,21 @@ def test_inactive_set_unpaid_and_unscored_in_leak(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+def test_inactive_set_unpaid_in_genesis_epoch(spec, state):
+    move_to_inactive_set(spec, state, 1)
+    assert spec.get_current_epoch(state) == spec.GENESIS_EPOCH
+    set_previous_participation(spec, state, set(range(len(state.validators))))
+    for index in range(len(state.validators)):
+        state.current_epoch_participation[index] = state.previous_epoch_participation[index]
+    pre_balance = int(state.balances[1])
+
+    spec.process_inactive_set_rewards(state)
+
+    assert int(state.balances[1]) == pre_balance
+
+
+@with_phases([PQ])
+@spec_state_test
 def test_inactive_set_not_slashable(spec, state):
     epoch = spec.get_current_epoch(state)
     assert spec.is_slashable_validator(state.validators[1], epoch)
@@ -486,6 +501,33 @@ def test_scheduled_validator_takes_place(spec, state):
     spec.process_registry_updates(state)
     for index in inactive[1:]:
         assert state.validators[index].activation_epoch == spec.FAR_FUTURE_EPOCH
+    yield "post", state
+
+
+@with_phases([PQ])
+@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+def test_scheduled_validator_full_exit_ignored(spec, state):
+    inactive = [1, 2, 3, 4]
+    after_fork_with_inactive_set(spec, state, inactive)
+    finalize_current_epoch(spec, state)
+    free_places(spec, state, [10])
+    spec.process_registry_updates(state)
+    activation_epoch = state.validators[1].activation_epoch
+    assert activation_epoch < spec.FAR_FUTURE_EPOCH
+    state.finalized_checkpoint.epoch = spec.get_previous_epoch(state)
+    # In the epoch before its activation, whose shuffling already includes it
+    while spec.get_current_epoch(state) < activation_epoch - 1:
+        next_epoch(spec, state)
+    assert spec.is_in_inactive_set(state.validators[1], spec.get_current_epoch(state))
+    pre_validator = state.validators[1].copy()
+
+    spec.process_withdrawal_request(
+        state, withdrawal_request(spec, state, 1, spec.FULL_EXIT_REQUEST_AMOUNT)
+    )
+
+    assert state.validators[1] == pre_validator
+    next_epoch(spec, state)
+    assert spec.is_active_validator(state.validators[1], spec.get_current_epoch(state))
     yield "post", state
 
 
