@@ -1,7 +1,11 @@
 from eth_consensus_specs.test.context import (
     always_bls,
+    spec_configured_state_test,
     spec_state_test_with_matching_config,
     with_gloas_and_later,
+)
+from eth_consensus_specs.test.gloas.block_processing.test_process_payload_attestation import (
+    prepare_signed_payload_attestation,
 )
 from eth_consensus_specs.test.helpers.block import (
     build_empty_block_for_next_slot,
@@ -394,6 +398,87 @@ def test_on_payload_attestation_message_from_block(spec, state):
         else:
             assert store.payload_timeliness_vote[block_root][i] is None
             assert store.payload_data_availability_vote[block_root][i] is None
+
+    add_payload_vote_checks(store, block_root, test_steps)
+    yield "steps", test_steps
+
+
+def _run_wire_vote_then_conflicting_block_vote(spec, state):
+    """
+    Deliver timely and available votes from three PTC members on the wire, then
+    a block whose ``PayloadAttestation`` from the same members says the payload
+    was neither present nor available. Return the store, the attested block
+    root and the PTC positions of the voters.
+    """
+    store, block_root, block_state, ptc, test_steps = yield from _setup_test(spec, state)
+    voters = list(dict.fromkeys(ptc))[:3]
+
+    for validator_index in voters:
+        ptc_message = _build_signed_payload_attestation_message(
+            spec,
+            block_state,
+            block_root,
+            validator_index,
+            payload_present=True,
+            blob_data_available=True,
+        )
+        yield from add_payload_attestation_message(spec, store, ptc_message, test_steps)
+
+    aggregate = prepare_signed_payload_attestation(
+        spec,
+        block_state,
+        slot=block_state.slot,
+        beacon_block_root=block_root,
+        payload_present=False,
+        blob_data_available=False,
+        attesting_indices=voters,
+    )
+    block = build_empty_block_for_next_slot(spec, state)
+    block.body.payload_attestations.append(aggregate)
+    signed_block = state_transition_and_sign_block(spec, state, block)
+    yield from tick_and_add_block(spec, store, signed_block, test_steps)
+
+    positions = [i for i, validator_index in enumerate(ptc) if validator_index in voters]
+    return store, block_root, positions, test_steps
+
+
+@with_gloas_and_later
+@spec_state_test_with_matching_config
+def test_on_payload_attestation_message_block_vote_overwrites_wire_vote(spec, state):
+    """
+    Before ``PTC_FIRST_VOTE_EPOCH``, a vote carried by a block overwrites the
+    vote the same PTC member sent on the wire.
+    """
+    store, block_root, positions, test_steps = yield from (
+        _run_wire_vote_then_conflicting_block_vote(spec, state)
+    )
+
+    for i in positions:
+        timely = store.payload_timeliness_vote[block_root][i]
+        available = store.payload_data_availability_vote[block_root][i]
+        assert timely is not None
+        assert not timely
+        assert available is not None
+        assert not available
+
+    add_payload_vote_checks(store, block_root, test_steps)
+    yield "steps", test_steps
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"PTC_FIRST_VOTE_EPOCH": 0}, activate_at_genesis=True)
+def test_on_payload_attestation_message_first_vote_wins(spec, state):
+    """
+    From ``PTC_FIRST_VOTE_EPOCH``, a vote carried by a block does not overwrite
+    the vote the same PTC member sent on the wire.
+    """
+    store, block_root, positions, test_steps = yield from (
+        _run_wire_vote_then_conflicting_block_vote(spec, state)
+    )
+
+    for i in positions:
+        assert store.payload_timeliness_vote[block_root][i]
+        assert store.payload_data_availability_vote[block_root][i]
 
     add_payload_vote_checks(store, block_root, test_steps)
     yield "steps", test_steps

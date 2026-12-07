@@ -64,6 +64,13 @@ EIP7805_FORK_EPOCH: 18446744073709551615
 EIP8198_FORK_VERSION: 0xe8198001
 EIP8198_FORK_EPOCH: 18446744073709551615
 
+# Emergency switches
+# ---------------------------------------------------------------
+# Gloas: off unless set, 2**64 - 1 means never
+SLASHINGS_OFF_EPOCH: 18446744073709551615
+VOLUNTARY_EXITS_OFF_EPOCH: 18446744073709551615
+PTC_FIRST_VOTE_EPOCH: 18446744073709551615
+
 # Time parameters
 # ---------------------------------------------------------------
 # [customized] 6000 milliseconds
