@@ -8,6 +8,7 @@ from eth_consensus_specs.test.helpers.execution_payload import (
     get_execution_payload_header,
 )
 from eth_consensus_specs.test.helpers.forks import (
+    get_compounding_max_effective_balance,
     get_fork_version,
     get_previous_fork_version,
     is_post_altair,
@@ -53,7 +54,7 @@ def build_mock_validator(spec, i: int, balance: int):
         else:
             # insecurely use pubkey as withdrawal key as well
             withdrawal_credentials = spec.BLS_WITHDRAWAL_PREFIX + spec.sha256(withdrawal_pubkey)[1:]
-        max_effective_balance = spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+        max_effective_balance = get_compounding_max_effective_balance(spec)
     else:
         # insecurely use pubkey as withdrawal key as well
         withdrawal_credentials = spec.BLS_WITHDRAWAL_PREFIX + spec.sha256(withdrawal_pubkey)[1:]

@@ -1,9 +1,15 @@
 import random
 
 from eth_consensus_specs.test.context import (
+    default_activation_threshold,
+    default_balances_with_gloas_draws,
+    single_phase,
     spec_state_test,
+    spec_test,
     with_all_phases_from_to,
     with_altair_and_later,
+    with_custom_state,
+    with_matching_spec_config,
     with_presets,
 )
 from eth_consensus_specs.test.helpers.attestations import (
@@ -482,7 +488,12 @@ def test_discard_equivocations_on_attester_slashing(spec, state):
 
 
 @with_altair_and_later
-@spec_state_test
+@spec_test
+@with_custom_state(
+    balances_fn=default_balances_with_gloas_draws, threshold_fn=default_activation_threshold
+)
+@with_matching_spec_config()
+@single_phase
 @with_presets([MINIMAL], reason="too slow")
 def test_discard_equivocations_slashed_validator_censoring(spec, state):
     # Check that the store does not count LMD votes from validators that are slashed in the justified state

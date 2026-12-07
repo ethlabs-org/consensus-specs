@@ -1,7 +1,13 @@
 from eth_consensus_specs.test.context import (
     always_bls,
+    default_activation_threshold,
+    default_balances_with_gloas_draws,
+    single_phase,
     spec_state_test,
+    spec_test,
     with_altair_and_later,
+    with_custom_state,
+    with_matching_spec_config,
     with_presets,
 )
 from eth_consensus_specs.test.helpers.block import build_empty_block
@@ -245,7 +251,12 @@ def test_gossip_sync_committee_contribution_and_proof__valid_at_period_boundary(
 
 
 @with_altair_and_later
-@spec_state_test
+@spec_test
+@with_custom_state(
+    balances_fn=default_balances_with_gloas_draws, threshold_fn=default_activation_threshold
+)
+@with_matching_spec_config()
+@single_phase
 @always_bls
 @with_presets([MINIMAL])
 def test_gossip_sync_committee_contribution_and_proof__missed_period_boundary_slot(spec, state):

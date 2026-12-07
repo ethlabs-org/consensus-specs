@@ -1,6 +1,7 @@
 import pytest
 
 from eth_consensus_specs.test.helpers.forks import (
+    get_compounding_max_effective_balance,
     is_post_electra,
     is_post_fulu,
     is_post_gloas,
@@ -58,7 +59,7 @@ def set_eth1_withdrawal_credential_with_balance(
 def set_validator_partially_withdrawable(spec, state, index, excess_balance=1000000000):
     validator = state.validators[index]
     if is_post_electra(spec) and spec.has_compounding_withdrawal_credential(validator):
-        validator.effective_balance = spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+        validator.effective_balance = get_compounding_max_effective_balance(spec)
         state.balances[index] = validator.effective_balance + excess_balance
     else:
         set_eth1_withdrawal_credential_with_balance(
@@ -149,13 +150,14 @@ def set_compounding_withdrawal_credential_with_balance(
     set_compounding_withdrawal_credential(spec, state, index, address)
 
     if balance is None and effective_balance is None:
-        balance = spec.MAX_EFFECTIVE_BALANCE_ELECTRA
-        effective_balance = spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+        balance = get_compounding_max_effective_balance(spec)
+        effective_balance = get_compounding_max_effective_balance(spec)
     elif balance is None:
         balance = effective_balance
     elif effective_balance is None:
         effective_balance = min(
-            balance - balance % spec.EFFECTIVE_BALANCE_INCREMENT, spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+            balance - balance % spec.EFFECTIVE_BALANCE_INCREMENT,
+            get_compounding_max_effective_balance(spec),
         )
 
     state.validators[index].effective_balance = effective_balance
@@ -330,7 +332,7 @@ def prepare_process_withdrawals(
         full_withdrawal_indices: List of validator indices to set up as fully withdrawable
         partial_withdrawal_indices: List of validator indices to set up as partially withdrawable
         compounding_indices: List of validator indices to set up with compounding credentials (0x02).
-                            By default, balance is set to MAX_EFFECTIVE_BALANCE_ELECTRA + 1_000_000_000
+                            By default, balance is set to the compounding max effective balance + 1_000_000_000
                             unless compounding_excess_balances is specified.
         builder_withdrawal_amounts: Single amount or dict[BuilderIndex, Gwei] for builder pending withdrawals
                                     (default: 1 ETH for each)
@@ -345,7 +347,7 @@ def prepare_process_withdrawals(
         partial_excess_balances: Single amount or dict[ValidatorIndex, Gwei] for partial withdrawals
                                  (default: 1_000_000_000 for each)
         compounding_excess_balances: Single amount or dict[ValidatorIndex, Gwei] for compounding validators
-                                     excess above MAX_EFFECTIVE_BALANCE_ELECTRA (default: 1_000_000_000)
+                                     excess above the compounding max effective balance (default: 1_000_000_000)
         pending_partial_withdrawable_offsets: Single offset or dict[ValidatorIndex, int] for pending partial
                                              withdrawals (default: 0, i.e., withdrawable immediately)
         full_withdrawable_offsets: Single offset or dict[ValidatorIndex, int] for full withdrawals
@@ -460,7 +462,7 @@ def prepare_process_withdrawals(
                 spec,
                 state,
                 validator_index,
-                balance=spec.MAX_EFFECTIVE_BALANCE_ELECTRA + excess_balance,
+                balance=get_compounding_max_effective_balance(spec) + excess_balance,
             )
 
     # Set up builder pending withdrawals (Gloas+)

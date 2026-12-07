@@ -3,7 +3,10 @@ from eth_consensus_specs.test.helpers.epoch_processing import (
     run_epoch_processing_to,
     run_process_slots_up_to_epoch_boundary,
 )
-from eth_consensus_specs.test.helpers.forks import is_post_electra
+from eth_consensus_specs.test.helpers.forks import (
+    get_compounding_max_effective_balance,
+    is_post_electra,
+)
 from eth_consensus_specs.test.helpers.withdrawals import (
     set_compounding_withdrawal_credential,
 )
@@ -25,7 +28,7 @@ def run_test_effective_balance_hysteresis(spec, state, with_compounding_credenti
     )
     # Set some edge cases for balances
     max = (
-        spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+        get_compounding_max_effective_balance(spec)
         if with_compounding_credentials
         else spec.MAX_EFFECTIVE_BALANCE
     )

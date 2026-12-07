@@ -7,7 +7,10 @@ from eth_consensus_specs.test.context import (
 from eth_consensus_specs.test.helpers.execution_payload import (
     build_empty_execution_payload,
 )
-from eth_consensus_specs.test.helpers.forks import is_post_gloas
+from eth_consensus_specs.test.helpers.forks import (
+    get_compounding_max_effective_balance,
+    is_post_gloas,
+)
 from eth_consensus_specs.test.helpers.state import (
     next_slot,
 )
@@ -52,7 +55,9 @@ def test_success_mixed_fully_and_partial_withdrawable_compounding(spec, state):
 def test_success_no_max_effective_balance_compounding(spec, state):
     validator_index = len(state.validators) // 2
     # To be partially withdrawable, the validator's effective balance must be maxed out
-    effective_balance = spec.MAX_EFFECTIVE_BALANCE_ELECTRA - spec.EFFECTIVE_BALANCE_INCREMENT
+    effective_balance = (
+        get_compounding_max_effective_balance(spec) - spec.EFFECTIVE_BALANCE_INCREMENT
+    )
     set_compounding_withdrawal_credential_with_balance(
         spec, state, validator_index, effective_balance
     )
@@ -76,7 +81,7 @@ def test_success_no_max_effective_balance_compounding(spec, state):
 def test_success_no_excess_balance_compounding(spec, state):
     validator_index = len(state.validators) // 2
     # To be partially withdrawable, the validator needs an excess balance
-    effective_balance = spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+    effective_balance = get_compounding_max_effective_balance(spec)
     set_compounding_withdrawal_credential_with_balance(
         spec, state, validator_index, effective_balance
     )
@@ -100,8 +105,10 @@ def test_success_no_excess_balance_compounding(spec, state):
 def test_success_excess_balance_but_no_max_effective_balance_compounding(spec, state):
     validator_index = len(state.validators) // 2
     # To be partially withdrawable, the validator needs both a maxed out effective balance and an excess balance
-    effective_balance = spec.MAX_EFFECTIVE_BALANCE_ELECTRA - spec.EFFECTIVE_BALANCE_INCREMENT
-    balance = spec.MAX_EFFECTIVE_BALANCE_ELECTRA + spec.EFFECTIVE_BALANCE_INCREMENT
+    effective_balance = (
+        get_compounding_max_effective_balance(spec) - spec.EFFECTIVE_BALANCE_INCREMENT
+    )
+    balance = get_compounding_max_effective_balance(spec) + spec.EFFECTIVE_BALANCE_INCREMENT
     set_compounding_withdrawal_credential_with_balance(
         spec, state, validator_index, effective_balance, balance
     )
@@ -389,7 +396,7 @@ def test_pending_withdrawals_with_ineffective_sweep_on_top(spec, state):
         spec,
         state,
         validator_index,
-        effective_balance=spec.MAX_EFFECTIVE_BALANCE_ELECTRA,
+        effective_balance=get_compounding_max_effective_balance(spec),
     )
 
     # Check that validator is partially withdrawable before pending withdrawal is processed
@@ -432,7 +439,7 @@ def test_pending_withdrawals_with_ineffective_sweep_on_top_2(spec, state):
         spec,
         state,
         validator_index,
-        effective_balance=spec.MAX_EFFECTIVE_BALANCE_ELECTRA,
+        effective_balance=get_compounding_max_effective_balance(spec),
         amount=spec.EFFECTIVE_BALANCE_INCREMENT // 2,
     )
 
@@ -440,14 +447,14 @@ def test_pending_withdrawals_with_ineffective_sweep_on_top_2(spec, state):
         spec,
         state,
         validator_index,
-        effective_balance=spec.MAX_EFFECTIVE_BALANCE_ELECTRA,
+        effective_balance=get_compounding_max_effective_balance(spec),
         amount=spec.EFFECTIVE_BALANCE_INCREMENT,
     )
 
     # Set excess balance in a way that validator
     # becomes not partially withdrawable only after the second pending withdrawal is processed
     state.balances[validator_index] = (
-        spec.MAX_EFFECTIVE_BALANCE_ELECTRA + spec.EFFECTIVE_BALANCE_INCREMENT
+        get_compounding_max_effective_balance(spec) + spec.EFFECTIVE_BALANCE_INCREMENT
     )
     assert spec.is_partially_withdrawable_validator(
         state.validators[validator_index],
@@ -488,7 +495,7 @@ def test_pending_withdrawals_with_effective_sweep_on_top(spec, state):
         spec,
         state,
         validator_index,
-        effective_balance=spec.MAX_EFFECTIVE_BALANCE_ELECTRA,
+        effective_balance=get_compounding_max_effective_balance(spec),
         amount=spec.EFFECTIVE_BALANCE_INCREMENT // 2,
     )
 
@@ -496,14 +503,14 @@ def test_pending_withdrawals_with_effective_sweep_on_top(spec, state):
         spec,
         state,
         validator_index,
-        effective_balance=spec.MAX_EFFECTIVE_BALANCE_ELECTRA,
+        effective_balance=get_compounding_max_effective_balance(spec),
         amount=spec.EFFECTIVE_BALANCE_INCREMENT,
     )
 
     # Set excess balance to requested amount times three,
     # so the validator is partially withdrawable after pending withdrawal is processed
     state.balances[validator_index] = (
-        spec.MAX_EFFECTIVE_BALANCE_ELECTRA + spec.EFFECTIVE_BALANCE_INCREMENT * 2
+        get_compounding_max_effective_balance(spec) + spec.EFFECTIVE_BALANCE_INCREMENT * 2
     )
     assert spec.is_partially_withdrawable_validator(
         state.validators[validator_index],
@@ -544,7 +551,7 @@ def test_pending_withdrawals_with_sweep_different_validator(spec, state):
         spec,
         state,
         validator_index_0,
-        effective_balance=spec.MAX_EFFECTIVE_BALANCE_ELECTRA,
+        effective_balance=get_compounding_max_effective_balance(spec),
         amount=spec.EFFECTIVE_BALANCE_INCREMENT,
     )
 
@@ -553,8 +560,8 @@ def test_pending_withdrawals_with_sweep_different_validator(spec, state):
         spec,
         state,
         validator_index_1,
-        effective_balance=spec.MAX_EFFECTIVE_BALANCE_ELECTRA,
-        balance=(spec.MAX_EFFECTIVE_BALANCE_ELECTRA + spec.EFFECTIVE_BALANCE_INCREMENT),
+        effective_balance=get_compounding_max_effective_balance(spec),
+        balance=(get_compounding_max_effective_balance(spec) + spec.EFFECTIVE_BALANCE_INCREMENT),
     )
 
     assert spec.is_partially_withdrawable_validator(
@@ -690,7 +697,7 @@ def test_partially_withdrawable_validator_compounding_max_plus_one(spec, state):
     """Test compounding validator with balance just above MAX_EFFECTIVE_BALANCE_ELECTRA"""
     validator_index = 0
     set_compounding_withdrawal_credential_with_balance(
-        spec, state, validator_index, balance=spec.MAX_EFFECTIVE_BALANCE_ELECTRA + 1
+        spec, state, validator_index, balance=get_compounding_max_effective_balance(spec) + 1
     )
     assert spec.is_partially_withdrawable_validator(
         state.validators[validator_index], state.balances[validator_index]
@@ -749,8 +756,9 @@ def test_partially_withdrawable_validator_compounding_max_minus_one(spec, state)
         spec,
         state,
         validator_index,
-        effective_balance=spec.MAX_EFFECTIVE_BALANCE_ELECTRA - spec.EFFECTIVE_BALANCE_INCREMENT,
-        balance=spec.MAX_EFFECTIVE_BALANCE_ELECTRA - 1,
+        effective_balance=get_compounding_max_effective_balance(spec)
+        - spec.EFFECTIVE_BALANCE_INCREMENT,
+        balance=get_compounding_max_effective_balance(spec) - 1,
     )
     assert not spec.is_partially_withdrawable_validator(
         state.validators[validator_index], state.balances[validator_index]

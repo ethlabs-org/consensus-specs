@@ -8,7 +8,10 @@ from eth_consensus_specs.test.helpers.block import (
     sign_block,
     transition_unsigned_block,
 )
-from eth_consensus_specs.test.helpers.forks import is_post_altair
+from eth_consensus_specs.test.helpers.forks import (
+    get_compounding_max_effective_balance,
+    is_post_altair,
+)
 from eth_consensus_specs.test.helpers.keys import privkeys
 from eth_consensus_specs.test.helpers.voluntary_exits import get_unslashed_exited_validators
 from eth_consensus_specs.utils import bls
@@ -289,9 +292,9 @@ def electra_compute_proposer_index_and_threshold(
         # [Modified in Electra:EIP7251]
         if (
             effective_balance * MAX_RANDOM_VALUE
-            >= spec.MAX_EFFECTIVE_BALANCE_ELECTRA * random_value
+            >= get_compounding_max_effective_balance(spec) * random_value
         ):
             return candidate_index, (
-                spec.MAX_EFFECTIVE_BALANCE_ELECTRA * random_value
+                get_compounding_max_effective_balance(spec) * random_value
             ) // MAX_RANDOM_VALUE
         i += 1

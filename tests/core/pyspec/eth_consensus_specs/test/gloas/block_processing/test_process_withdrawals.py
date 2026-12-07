@@ -5,6 +5,7 @@ from eth_consensus_specs.test.context import (
     with_gloas_and_later,
 )
 from eth_consensus_specs.test.helpers.builders import add_builder_to_registry
+from eth_consensus_specs.test.helpers.forks import get_compounding_max_effective_balance
 from eth_consensus_specs.test.helpers.withdrawals import (
     assert_process_withdrawals,
     prepare_process_withdrawals,
@@ -459,7 +460,7 @@ def test_compounding_validator_partial_withdrawal(spec, state):
         state,
         pre_state,
         withdrawal_count=1,
-        balances={validator_index: spec.MAX_EFFECTIVE_BALANCE_ELECTRA},
+        balances={validator_index: get_compounding_max_effective_balance(spec)},
         withdrawal_index_delta=1,
     )
 

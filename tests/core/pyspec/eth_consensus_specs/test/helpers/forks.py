@@ -64,6 +64,15 @@ def is_post_heze(spec):
     return is_post_fork(spec.fork, HEZE)
 
 
+def get_compounding_max_effective_balance(spec):
+    """
+    Return the max effective balance of a validator with compounding credentials.
+    """
+    if is_post_heze(spec):
+        return spec.MAX_EFFECTIVE_BALANCE_HEZE
+    return spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+
+
 def is_post_eip7805(spec):
     return is_post_fork(spec.fork, EIP7805)
 

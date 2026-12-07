@@ -33,7 +33,12 @@ from .helpers.constants import (
     PHASE0,
     POST_FORK_OF,
 )
-from .helpers.forks import is_post_electra, is_post_fork, is_post_gloas
+from .helpers.forks import (
+    get_compounding_max_effective_balance,
+    is_post_electra,
+    is_post_fork,
+    is_post_gloas,
+)
 from .helpers.genesis import create_genesis_state
 from .helpers.specs import (
     spec_targets,
@@ -150,7 +155,22 @@ def default_balances_electra(spec: Spec):
         return default_balances(spec)
 
     num_validators = spec.Uint64(spec.SLOTS_PER_EPOCH * 8)
-    return [spec.MAX_EFFECTIVE_BALANCE_ELECTRA] * num_validators
+    return [get_compounding_max_effective_balance(spec)] * num_validators
+
+
+def default_balances_with_gloas_draws(spec: Spec):
+    """
+    Helper method to create the default balances, scaled from Heze on by the
+    raised compounding cap, so that balance-weighted draws (proposers, sync
+    committees, PTC) select the same validators as with the default balances in
+    Gloas. Before Heze it returns the default balances.
+    Usage: `@with_custom_state(balances_fn=default_balances_with_gloas_draws, ...)`
+    """
+    balances = default_balances(spec)
+    if not is_post_fork(spec.fork, HEZE):
+        return balances
+    scale = spec.MAX_EFFECTIVE_BALANCE_HEZE // spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+    return [balance * scale for balance in balances]
 
 
 def get_max_activation_churn_limit(spec: Spec):
@@ -279,7 +299,8 @@ def misc_balances_electra(spec: Spec):
 
     num_validators = spec.Uint64(spec.SLOTS_PER_EPOCH * 8)
     balances = [
-        spec.MAX_EFFECTIVE_BALANCE_ELECTRA * 2 * i // num_validators for i in range(num_validators)
+        get_compounding_max_effective_balance(spec) * 2 * i // num_validators
+        for i in range(num_validators)
     ]
     rng = Random(1234)
     rng.shuffle(balances)

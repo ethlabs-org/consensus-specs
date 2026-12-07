@@ -7,7 +7,10 @@ from eth_consensus_specs.test.helpers.deposits import (
     prepare_pending_deposit,
     run_pending_deposit_applying,
 )
-from eth_consensus_specs.test.helpers.forks import is_post_gloas
+from eth_consensus_specs.test.helpers.forks import (
+    get_compounding_max_effective_balance,
+    is_post_gloas,
+)
 from eth_consensus_specs.test.helpers.state import next_epoch_via_block
 from eth_consensus_specs.test.helpers.withdrawals import (
     set_parent_block_full,
@@ -100,7 +103,7 @@ def test_apply_pending_deposit_compounding_withdrawal_credentials_under_max(spec
         + b"\x59" * 20  # a 20-byte eth1 address
     )
     # effective balance will be 1 EFFECTIVE_BALANCE_INCREMENT smaller because of this small decrement
-    amount = spec.MAX_EFFECTIVE_BALANCE_ELECTRA - 1
+    amount = get_compounding_max_effective_balance(spec) - 1
     pending_deposit = prepare_pending_deposit(
         spec,
         validator_index,
@@ -123,7 +126,7 @@ def test_apply_pending_deposit_compounding_withdrawal_credentials_max(spec, stat
         + b"\x59" * 20  # a 20-byte eth1 address
     )
     # effective balance will be exactly the same as balance
-    amount = spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+    amount = get_compounding_max_effective_balance(spec)
     pending_deposit = prepare_pending_deposit(
         spec,
         validator_index,
@@ -146,7 +149,7 @@ def test_apply_pending_deposit_compounding_withdrawal_credentials_over_max(spec,
         + b"\x59" * 20  # a 20-byte eth1 address
     )
     # just 1 over the limit, effective balance should be set MAX_EFFECTIVE_BALANCE_ELECTRA during processing
-    amount = spec.MAX_EFFECTIVE_BALANCE_ELECTRA + 1
+    amount = get_compounding_max_effective_balance(spec) + 1
     pending_deposit = prepare_pending_deposit(
         spec,
         validator_index,
@@ -172,7 +175,7 @@ def test_apply_pending_deposit_compounding_withdrawal_credentials_over_max_next_
     )
     # set deposit amount to the next effective balance increment over the limit
     # the validator's effective balance should be set to MAX_EFFECTIVE_BALANCE_ELECTRA
-    amount = spec.MAX_EFFECTIVE_BALANCE_ELECTRA + spec.EFFECTIVE_BALANCE_INCREMENT
+    amount = get_compounding_max_effective_balance(spec) + spec.EFFECTIVE_BALANCE_INCREMENT
     pending_deposit = prepare_pending_deposit(
         spec,
         validator_index,
@@ -184,7 +187,9 @@ def test_apply_pending_deposit_compounding_withdrawal_credentials_over_max_next_
     yield from run_pending_deposit_applying(spec, state, pending_deposit, validator_index)
 
     # check validator's effective balance
-    assert state.validators[validator_index].effective_balance == spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+    assert state.validators[
+        validator_index
+    ].effective_balance == get_compounding_max_effective_balance(spec)
 
 
 @with_electra_and_later
@@ -302,17 +307,21 @@ def test_apply_pending_deposit_top_up__max_effective_balance_compounding(spec, s
         + b"\x00" * 11  # specified 0s
         + b"\x59" * 20  # a 20-byte eth1 address
     )
-    amount = spec.MAX_EFFECTIVE_BALANCE_ELECTRA // 4
+    amount = get_compounding_max_effective_balance(spec) // 4
     pending_deposit = prepare_pending_deposit(spec, validator_index, amount, signed=True)
 
-    state.balances[validator_index] = spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+    state.balances[validator_index] = get_compounding_max_effective_balance(spec)
     state.validators[validator_index].withdrawal_credentials = withdrawal_credentials
-    state.validators[validator_index].effective_balance = spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+    state.validators[validator_index].effective_balance = get_compounding_max_effective_balance(
+        spec
+    )
 
     yield from run_pending_deposit_applying(spec, state, pending_deposit, validator_index)
 
-    assert state.balances[validator_index] == spec.MAX_EFFECTIVE_BALANCE_ELECTRA + amount
-    assert state.validators[validator_index].effective_balance == spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+    assert state.balances[validator_index] == get_compounding_max_effective_balance(spec) + amount
+    assert state.validators[
+        validator_index
+    ].effective_balance == get_compounding_max_effective_balance(spec)
 
 
 @with_electra_and_later
