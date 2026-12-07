@@ -66,8 +66,8 @@ The proposer lookahead and the PTC window are kept, so the slots and votes they
 assign to validators that did not register are missed. Each committee in the PTC
 window keeps only its first `PTC_SIZE_PQ` members, which are the members that
 `compute_ptc` selects for the smaller committee. A registered validator in the
-reserve still has its key, so it may propose in the slots the lookahead gives it
-in the upgrade epoch and the next.
+reserve still has its key, so it proposes in the slots the lookahead gives it,
+as it does in later epochs.
 
 ## Configs
 
