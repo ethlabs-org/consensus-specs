@@ -12,6 +12,9 @@ from eth_consensus_specs.test.helpers.seats import (
     set_participation,
 )
 from eth_consensus_specs.test.helpers.state import next_epoch, next_slots
+from eth_consensus_specs.test.pq.block_processing.test_process_attestation_seats import (
+    get_expected_proposer_reward_and_payment_weight,
+)
 
 SLOW_MAINNET = "seat draws are slow with the mainnet seat count"
 ADDRESS = b"\x22" * 20
@@ -474,6 +477,21 @@ def test_seat_charge_on_active_stake_only(spec, state):
 
 
 @with_phases([PQ])
+@with_presets([MINIMAL], reason=SLOW_MAINNET)
+@spec_state_test
+def test_seat_holders_never_drawn_from_inactive_set(spec, state):
+    for index in range(1, len(state.validators)):
+        move_to_inactive_set(spec, state, index)
+
+    holders = spec.compute_seat_holders(
+        state, spec.get_current_epoch(state), spec.config.SEAT_COUNT
+    )
+
+    assert set(holders) == {0}
+    yield "post", state
+
+
+@with_phases([PQ])
 @spec_state_test
 def test_inactive_set_full_exit_twice_ignored(spec, state):
     (index,) = move_unseated_to_inactive_set(spec, state)
@@ -606,6 +624,21 @@ def test_base_reward_drops_inactive_set_stake_after_exit(spec, state):
 
 
 @with_phases([PQ])
+@spec_state_test
+def test_epoch_transition_records_inactive_set_exit(spec, state):
+    (index,) = move_unseated_to_inactive_set(spec, state)
+    inactive_balance = int(state.inactive_set_balance)
+    spec.process_withdrawal_request(state, full_exit_request(spec, state, index))
+
+    next_epoch(spec, state)
+
+    assert int(state.inactive_set_balance) == (
+        inactive_balance - int(state.validators[index].effective_balance)
+    )
+    yield "post", state
+
+
+@with_phases([PQ])
 @with_presets([MINIMAL], reason=SLOW_MAINNET)
 @spec_state_test
 def test_inactive_set_full_exit_then_attestation_same_epoch(spec, state):
@@ -621,10 +654,14 @@ def test_inactive_set_full_exit_then_attestation_same_epoch(spec, state):
     epoch = spec.get_current_epoch(state)
     assert spec.compute_epoch_at_slot(attestation.data.slot) == epoch
     proposer_index = spec.get_beacon_proposer_index(state)
+    # Written out from the rule, on active increments only
+    expected_reward, _ = get_expected_proposer_reward_and_payment_weight(
+        spec, state, attestation, spec.get_seats(state, epoch)
+    )
     without_exit = state.copy()
     spec.process_attestation(without_exit, attestation, state.latest_block_header.slot)
     expected = int(without_exit.balances[proposer_index]) - int(state.balances[proposer_index])
-    assert expected > 0
+    assert expected == expected_reward > 0
     base_reward_per_increment = int(spec.get_base_reward_per_increment(state))
 
     spec.process_withdrawal_request(state, full_exit_request(spec, state, index))

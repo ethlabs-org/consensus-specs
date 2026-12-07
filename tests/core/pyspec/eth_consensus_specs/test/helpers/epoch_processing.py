@@ -20,6 +20,7 @@ def get_process_calls(spec):
         "process_pending_consolidations",  # electra
         "process_builder_pending_payments",  # gloas
         "process_effective_balance_updates",
+        "process_inactive_set_balance_update",  # pq
         "process_slashings_reset",
         "process_randao_mixes_reset",
         # Capella replaced `process_historical_roots_update` with `process_historical_summaries_update`
