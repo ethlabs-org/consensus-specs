@@ -235,7 +235,7 @@ def run_fork_test(post_spec, pre_state):
             else:
                 assert post_validator.withdrawable_epoch == min(
                     pre_validator.withdrawable_epoch,
-                    fork_epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY,
+                    fork_epoch + post_spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY,
                 )
 
     # The signers are the whole active set after the fork

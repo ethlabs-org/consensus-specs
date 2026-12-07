@@ -21,7 +21,6 @@
   - [Max operations per block](#max-operations-per-block)
   - [Execution](#execution)
 - [Configs](#configs)
-  - [Time parameters](#time-parameters)
   - [Active set](#active-set)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
@@ -303,14 +302,6 @@ room for several distinct votes per slot in such a block.
 | `MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD` | `Uint64(2**4)` (= 16) |
 
 ## Configs
-
-### Time parameters
-
-*[New in PQ]*
-
-| Name                                           | Value                     |
-| ---------------------------------------------- | ------------------------- |
-| `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**14)` (= 16,384) |
 
 ### Active set
 
@@ -708,8 +699,7 @@ within an epoch. Every other exit sets a withdrawable epoch later than the exit
 epoch, so a validator that was exited without ever being active, such as one
 that did not register and was pending at the upgrade, or one created after the
 upgrade, is never in the reserve. This relies on
-`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` and
-`UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` being nonzero.
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` being nonzero.
 
 ```python
 def is_reserve_validator(validator: Validator, epoch: Epoch) -> bool:

@@ -229,9 +229,7 @@ def test_validators_exited_without_being_active_not_in_reserve(spec, state):
     pending = state.validators[1]
     pending.activation_epoch = spec.FAR_FUTURE_EPOCH
     pending.exit_epoch = current_epoch
-    pending.withdrawable_epoch = (
-        current_epoch + spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
-    )
+    pending.withdrawable_epoch = current_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
     # Created by a deposit after the fork: exited at once
     index = len(state.validators)
     spec.apply_pending_deposit(

@@ -183,7 +183,7 @@ def test_validators_exited_without_being_active_unpaid(spec, state):
     # 2: did not register and was pending at the fork; 3: created by a deposit
     # after the fork. Both exit now, with their withdrawability delays
     for index, delay in (
-        (2, spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY),
+        (2, spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY),
         (3, spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY),
     ):
         move_to_reserve(spec, state, index, registered=False)

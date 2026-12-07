@@ -25,13 +25,12 @@ builders keep their indices and their BLS public keys, which name them in
 execution layer requests.
 
 A validator that did not register has no key to sign with. It is exited at the
-upgrade and becomes withdrawable `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`
-epochs later, unless it was already due to become withdrawable sooner, or it
-joins the reserve as described below. A slashed validator keeps its withdrawable
-epoch, so `process_slashings` still applies its slashing penalty before the
-sweep. A validator with `0x00` withdrawal credentials has no withdrawal address,
-so its balance stays locked until a later upgrade adds a quantum-safe way to set
-one.
+upgrade and becomes withdrawable `MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs
+later, unless it was already due to become withdrawable sooner, or it joins the
+reserve as described below. A slashed validator keeps its withdrawable epoch, so
+`process_slashings` still applies its slashing penalty before the sweep. A
+validator with `0x00` withdrawal credentials has no withdrawal address, so its
+balance stays locked until a later upgrade adds a quantum-safe way to set one.
 
 The registered validators that are active at the upgrade stay active up to
 `MAX_ACTIVE_VALIDATORS`, by effective balance, ties broken by the lower index.
@@ -127,7 +126,7 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             if not validator.slashed:
                 validator.withdrawable_epoch = min(
                     validator.withdrawable_epoch,
-                    Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY),
+                    Epoch(epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY),
                 )
         validators.append(validator)
     return validators

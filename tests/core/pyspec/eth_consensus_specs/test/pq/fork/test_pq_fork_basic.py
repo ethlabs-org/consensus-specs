@@ -142,7 +142,7 @@ def test_fork_no_registrations(spec, phases, state):
         else:
             assert validator.exit_epoch == epoch
             assert validator.withdrawable_epoch == (
-                epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+                epoch + post_spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
             )
         assert post_spec.get_validator_xmss_pubkey(post_state, index) == post_spec.XMSSPubkey()
 
@@ -209,12 +209,11 @@ def test_fork_exiting_validator_not_registered(spec, phases, state):
     pre_withdrawable_epoch = state.validators[exiting_index].withdrawable_epoch
     post_state = yield from run_fork_test(phases[PQ], state)
 
-    # The validator was already due to become withdrawable before the delay ends
     validator = post_state.validators[exiting_index]
     assert validator.exit_epoch == post_state.fork.epoch
-    assert validator.withdrawable_epoch == pre_withdrawable_epoch
-    assert validator.withdrawable_epoch < (
-        post_state.fork.epoch + phases[PQ].config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    assert validator.withdrawable_epoch == min(
+        pre_withdrawable_epoch,
+        post_state.fork.epoch + phases[PQ].config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY,
     )
 
 
