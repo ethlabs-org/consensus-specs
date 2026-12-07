@@ -170,7 +170,7 @@ X_COMMITTEE_COUNTS: []
 SEAT_COUNT: 64
 # [customized] Each dynasty replaces SEAT_COUNT // SEAT_ROTATION_QUOTIENT seats
 SEAT_ROTATION_QUOTIENT: 8
-# About 2**14.5; a seat weighs nothing at this inactivity score, 0 turns the discount off
+# About 2**14.5; a seat weighs nothing at this inactivity score
 SEAT_INACTIVITY_SCORE_CAP: 23170
 
 # Fork choice
