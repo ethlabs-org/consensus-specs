@@ -395,7 +395,10 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
 
 ### Modified `on_execution_payload_envelope`
 
-*Note*: This function is modified to record payload receipt time.
+*Note*: This function is modified to record payload receipt time, and to ignore
+an envelope for the genesis block, which has no payload, so the walk always
+takes the genesis block's empty node. This matches
+[the Lean `receive`](https://github.com/ethlabs-org/verified-consensus/blob/61845a0afe701c8d3f5d3b76272dc15360b0070f/ConsensusLean/Instances/EpbsGoldilocks/Spec/AC.lean#L273-L274).
 
 ```python
 def on_execution_payload_envelope(
@@ -407,6 +410,11 @@ def on_execution_payload_envelope(
     envelope = signed_envelope.message
     # The corresponding beacon block root needs to be known
     assert envelope.beacon_block_root in store.block_states
+
+    # [New in EIP8453]
+    # The genesis block has no payload
+    if store.blocks[envelope.beacon_block_root].slot == GENESIS_SLOT:
+        return
 
     # Check if blob data is available
     # If not, this payload MAY be queued and subsequently considered when blob data becomes available

@@ -2000,3 +2000,22 @@ def test_slow_lock_does_not_require_fast_threshold(spec, tree):
     vote(spec, store, nodes["A"], 0, slot=41)
     spec.update_confirmation(store, spec.Slot(41))
     assert store.locks == {lock(spec, nodes["A"], slot=41, fast=False, expiry=73)}
+
+
+@pytest.mark.parametrize("genesis", [False, True])
+def test_genesis_envelope_is_ignored(spec, tree, monkeypatch, genesis):
+    store, nodes = tree
+    node = nodes["A"]
+    if genesis:
+        store.blocks[node.root].slot = spec.GENESIS_SLOT
+    envelope = spec.SignedExecutionPayloadEnvelope(
+        message=spec.ExecutionPayloadEnvelope(beacon_block_root=node.root)
+    )
+    # Even an envelope that passes every other check
+    monkeypatch.setattr(spec, "is_data_available", lambda root: True)
+    monkeypatch.setattr(spec, "verify_execution_payload_envelope", lambda *args: None)
+    spec.on_execution_payload_envelope(store, envelope)
+    assert spec.is_payload_verified(store, node.root) == (not genesis)
+    full = replace(node, payload_status=spec.PAYLOAD_STATUS_FULL)
+    pending = replace(node, payload_status=spec.PAYLOAD_STATUS_PENDING)
+    assert (full in spec.get_node_children(store, pending)) == (not genesis)
