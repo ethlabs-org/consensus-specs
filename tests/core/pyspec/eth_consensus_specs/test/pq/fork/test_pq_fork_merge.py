@@ -160,3 +160,30 @@ def test_fork_merge_target_is_active(spec, phases, state):
     assert post_state.balances[2] == 0
     assert post_state.validators[2].exit_epoch == epoch
     assert post_spec.get_validator_xmss_pubkey(post_state, 2) == post_spec.XMSSPubkey()
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_merge_eth1_target_becomes_compounding(spec, phases, state):
+    set_compounding_credentials(spec, state)
+    for index in (4, 6, 8):
+        state.validators[index].withdrawal_credentials = (
+            spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+        )
+    register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i not in (6, 8)])
+    register_shared_key(spec, state, 6, 4)
+    register_shared_key(spec, state, 8, 4)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    target = post_state.validators[4]
+    assert post_spec.has_compounding_withdrawal_credential(target)
+    assert target.withdrawal_credentials[1:] == state.validators[4].withdrawal_credentials[1:]
+    # It keeps the merged stake, which the default cap allows
+    assert post_state.balances[4] == 96 * ETH
+    assert target.effective_balance == 96 * ETH
+    assert post_spec.get_max_effective_balance(target) == 2048 * ETH
+    assert not post_spec.is_partially_withdrawable_validator(target, post_state.balances[4])

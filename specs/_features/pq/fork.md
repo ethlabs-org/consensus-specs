@@ -114,8 +114,12 @@ and the proposers are drawn by the merged stake. The sweep withdraws any balance
 above its effective balance. The others are exited at the upgrade with no
 balance and no churn, and lose their registrations, so each key belongs to one
 validator. Consolidations into them and partial withdrawals from them move to
-the target. No exiting or slashed validator is registered, so none is merged. A
-deposit for a merged validator is applied to it, and the sweep returns it.
+the target. A target with `0x01` credentials takes `0x02` credentials, with the
+same address: its owner asked for the merge by registering one key for several
+validators, and a `0x01` target would otherwise sweep the merged stake above
+`MIN_ACTIVATION_BALANCE`. No exiting or slashed validator is registered, so none
+is merged. A deposit for a merged validator is applied to it, and the sweep
+returns it.
 
 ```python
 def merge_validators_sharing_keys(pre: heze.BeaconState) -> None:
@@ -149,6 +153,11 @@ def merge_validators_sharing_keys(pre: heze.BeaconState) -> None:
             target_of[index] = target
         balance = pre.balances[target]
         target_validator = pre.validators[target]
+        # A merged `0x01` target becomes compounding, so it keeps the merged stake
+        if has_eth1_withdrawal_credential(target_validator):
+            target_validator.withdrawal_credentials = Bytes32(
+                COMPOUNDING_WITHDRAWAL_PREFIX + target_validator.withdrawal_credentials[1:]
+            )
         target_validator.effective_balance = min(
             balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
         )

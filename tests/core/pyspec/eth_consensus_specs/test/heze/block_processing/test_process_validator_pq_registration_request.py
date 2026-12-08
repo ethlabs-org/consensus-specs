@@ -174,21 +174,6 @@ def test_process_validator_pq_registration_request__eth1_withdrawal_credentials(
 
 @with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
-def test_process_validator_pq_registration_request__eth1_credentials_cannot_share_key(spec, state):
-    for index in (0, 1):
-        state.validators[index].withdrawal_credentials = (
-            spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x11" * 20
-        )
-    spec.process_validator_pq_registration_request(
-        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 64)
-    )
-    request = prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 32 + b"\x33" * 32)
-
-    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
-
-
-@with_all_phases_from_except(HEZE, [PQ])
-@spec_state_test
 def test_process_validator_pq_registration_request__wrong_source_address(spec, state):
     set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
     request = prepare_validator_pq_registration_request(
