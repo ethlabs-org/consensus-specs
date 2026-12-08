@@ -11,6 +11,7 @@ from eth_consensus_specs.test.helpers.forks import (
     is_post_electra,
     is_post_fulu,
     is_post_heze,
+    is_post_pq,
 )
 from eth_consensus_specs.test.helpers.keys import (
     builder_pubkey_to_privkey,
@@ -563,8 +564,13 @@ def run_pending_deposit_applying(spec, state, pending_deposit, validator_index, 
             # Top-ups don't add validators
             assert len(state.validators) == pre_validator_count
             assert len(state.balances) == pre_validator_count
-            # Top-ups do not change effective balance
-            assert state.validators[validator_index].effective_balance == pre_effective_balance
+            # Top-ups do not change effective balance, except in PQ one that
+            # takes the balance above the limit, which the test checks
+            if not (
+                is_post_pq(spec)
+                and get_balance(state, validator_index) > spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+            ):
+                assert state.validators[validator_index].effective_balance == pre_effective_balance
         else:
             # new validator is added
             assert len(state.validators) == pre_validator_count + 1
