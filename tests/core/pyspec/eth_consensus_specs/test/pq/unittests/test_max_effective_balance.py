@@ -127,6 +127,40 @@ def test_minimum_top_up_crosses_to_pq_cap(spec, state):
 
 
 @with_phases([PQ])
+@spec_state_test
+def test_top_up_raises_by_at_most_its_amount(spec, state):
+    """
+    Balance left above the cap from earlier, which the sweep has not yet
+    withdrawn, does not enter with a small top-up.
+    """
+    set_compounding(spec, state, 0, 2048)
+    state.balances[0] = eth(spec, 2148)
+
+    top_up(spec, state, 0, 1)
+
+    assert state.balances[0] == eth(spec, 2149)
+    assert state.validators[0].effective_balance == eth(spec, 2049)
+    assert spec.get_max_effective_balance(state.validators[0]) == spec.MAX_EFFECTIVE_BALANCE_PQ
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_top_up_never_lowers_effective_balance(spec, state):
+    """
+    A validator above the Electra cap whose balance dipped just below its
+    effective balance keeps it on a small top-up, as hysteresis would.
+    """
+    set_compounding(spec, state, 0, 4000)
+    state.balances[0] = eth(spec, 4000) - spec.EFFECTIVE_BALANCE_INCREMENT // 10
+
+    spec.apply_pending_deposit(
+        state, prepare_pending_deposit(spec, 0, spec.EFFECTIVE_BALANCE_INCREMENT // 20)
+    )
+
+    assert state.validators[0].effective_balance == eth(spec, 4000)
+
+
+@with_phases([PQ])
 @spec_configured_state_test(
     {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )

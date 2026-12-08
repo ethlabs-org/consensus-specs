@@ -1547,29 +1547,35 @@ def replace_smallest_active_validator(
 
 *[New in PQ]*
 
-*Note*: A deposit or a consolidation that takes the balance of a validator with
-compounding withdrawal credentials above `MAX_EFFECTIVE_BALANCE_ELECTRA` raises
-its effective balance at once, without hysteresis, so that it has the cap
-`MAX_EFFECTIVE_BALANCE_PQ` from then on. The effective balance of a validator in
+*Note*: A deposit or a consolidation that takes the effective balance of a
+validator with compounding withdrawal credentials above
+`MAX_EFFECTIVE_BALANCE_ELECTRA` raises it at once, so that it has the cap
+`MAX_EFFECTIVE_BALANCE_PQ` from then on. The effective balance rises by at most
+the amount just added, so a balance left from earlier top-ups, which deposit
+churn charged then, does not enter with it, and it never falls here, so
+hysteresis still governs any decrease. The effective balance of a validator in
 the reserve with no activation scheduled, or of a replaced validator, does not
 grow, so it does not cross.
 
 ```python
-def raise_to_pq_cap(state: BeaconState, index: ValidatorIndex) -> None:
+def raise_to_pq_cap(state: BeaconState, index: ValidatorIndex, amount: Gwei) -> None:
     """
-    Raise the effective balance of the validator at ``index`` above
-    ``MAX_EFFECTIVE_BALANCE_ELECTRA`` if its balance is above it.
+    Raise the effective balance of the validator at ``index``, by at most
+    ``amount``, above ``MAX_EFFECTIVE_BALANCE_ELECTRA`` if its balance allows.
     """
     validator = state.validators[index]
     if is_unscheduled_reserve_validator(validator) or is_replaced_validator(validator):
         return
     if not has_compounding_withdrawal_credential(validator):
         return
-    balance = state.balances[index]
-    if balance > MAX_EFFECTIVE_BALANCE_ELECTRA:
-        validator.effective_balance = min(
-            balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
-        )
+    # At most the amount just added, and at most the PQ cap
+    balance = min(state.balances[index], validator.effective_balance + amount)
+    effective_balance = min(
+        balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
+    )
+    # Only raised, and only above the Electra cap
+    if effective_balance > max(validator.effective_balance, MAX_EFFECTIVE_BALANCE_ELECTRA):
+        validator.effective_balance = effective_balance
 ```
 
 #### New `remove_validator_preregistration`
@@ -1868,7 +1874,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
         validator_index = ValidatorIndex(validator_pubkeys.index(deposit.pubkey))
         increase_balance(state, validator_index, deposit.amount)
         # [New in PQ]
-        raise_to_pq_cap(state, validator_index)
+        raise_to_pq_cap(state, validator_index, deposit.amount)
         # [New in PQ]
         validator = state.validators[validator_index]
         if not is_refill_candidate(state, validator):
@@ -1953,7 +1959,7 @@ def process_pending_consolidations(state: BeaconState) -> None:
         decrease_balance(state, pending_consolidation.source_index, source_effective_balance)
         increase_balance(state, pending_consolidation.target_index, source_effective_balance)
         # [New in PQ]
-        raise_to_pq_cap(state, pending_consolidation.target_index)
+        raise_to_pq_cap(state, pending_consolidation.target_index, source_effective_balance)
         next_pending_consolidation += 1
 
     state.pending_consolidations = state.pending_consolidations[next_pending_consolidation:]
