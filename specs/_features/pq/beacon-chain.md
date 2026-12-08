@@ -794,12 +794,20 @@ def xmss_sign(privkey: Bytes32, leaf_index: Uint64, message: Bytes32) -> XMSSSig
 
 *[New in PQ]*
 
+*Note*: Leaf 0 holds the proofs of possession of the EIP-8483 registrations, and
+a key that the upgrade merged signed one at leaf 0 for each validator it was
+registered for, which lets anyone forge signatures at that leaf. No signature at
+leaf 0 is accepted.
+
 ```python
 def xmss_verify(pubkey: XMSSPubkey, message: Bytes32, signature: XMSSSignature) -> bool:
     """
     Return ``True`` only if ``signature`` is a signature of ``message`` by
-    ``pubkey`` at the leaf that ``signature`` carries.
+    ``pubkey`` at the leaf that ``signature`` carries, other than leaf 0.
     """
+    # [New in PQ]
+    if xmss.LeafIndex(signature) == 0:
+        return False
     return xmss.Verify(pubkey, message, signature)
 ```
 
