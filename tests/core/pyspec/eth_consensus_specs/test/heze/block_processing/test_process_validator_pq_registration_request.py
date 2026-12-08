@@ -8,6 +8,19 @@ def set_compounding_withdrawal_address(spec, state, validator_index, address):
     )
 
 
+def set_eth1_withdrawal_address(spec, state, validator_index, address):
+    state.validators[validator_index].withdrawal_credentials = (
+        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + address
+    )
+
+
+def get_registrations(state):
+    return [
+        (registration.validator_index, registration.pq_data)
+        for registration in state.validator_pq_registrations
+    ]
+
+
 def prepare_validator_pq_registration_request(
     spec, state, validator_index, pq_data, source_address=None
 ):
@@ -306,3 +319,98 @@ def test_process_validator_pq_registration_request__pq_data_registered_by_builde
     yield from run_validator_pq_registration_request_processing(spec, state, request)
 
     assert len(state.validator_pq_registrations) == 1
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__first_part_registered_with_same_credentials(
+    spec, state
+):
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    set_compounding_withdrawal_address(spec, state, 1, b"\x11" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 64)
+    )
+    request = prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 32 + b"\x33" * 32)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+    assert get_registrations(state) == [(0, b"\x22" * 64), (1, b"\x22" * 32 + b"\x33" * 32)]
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__eth1_credentials_cannot_share_key(spec, state):
+    set_eth1_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    set_eth1_withdrawal_address(spec, state, 1, b"\x11" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 64)
+    )
+    request = prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 32 + b"\x33" * 32)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__eth1_holder_same_address_compounding(
+    spec, state
+):
+    # The same address, but `0x01` and `0x02` credentials are different owners here
+    set_eth1_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    set_compounding_withdrawal_address(spec, state, 1, b"\x11" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 64)
+    )
+    request = prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 32 + b"\x33" * 32)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__eth1_holder_switched_to_compounding(
+    spec, state
+):
+    set_eth1_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    set_compounding_withdrawal_address(spec, state, 1, b"\x11" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 64)
+    )
+    spec.switch_to_compounding_validator(state, 0)
+    request = prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 32 + b"\x33" * 32)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+    assert get_registrations(state) == [(0, b"\x22" * 64), (1, b"\x22" * 32 + b"\x33" * 32)]
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__eth1_overwrites_second_part(spec, state):
+    set_eth1_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 64)
+    )
+    # Same first part, different second part
+    request = prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 32 + b"\x33" * 32)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+    assert get_registrations(state) == [(0, b"\x22" * 32 + b"\x33" * 32)]
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__key_free_after_holder_exits(spec, state):
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    set_compounding_withdrawal_address(spec, state, 1, b"\x44" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 64)
+    )
+    spec.initiate_validator_exit(state, 0)
+    request = prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 64)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+    assert get_registrations(state) == [(1, b"\x22" * 64)]

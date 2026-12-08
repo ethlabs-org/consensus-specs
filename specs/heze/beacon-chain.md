@@ -208,9 +208,11 @@ class BeaconBlockBody(ProgressiveContainer):
 #### `BeaconState`
 
 *Note*: This specification gives the PQ material in `validator_pq_registrations`
-and `builder_pq_registrations` no meaning beyond requiring its first 32 bytes to
-be unique. A later fork that migrates to post-quantum signatures will define how
-it is used. These fields are temporary and will be removed after that migration.
+and `builder_pq_registrations` no meaning beyond requiring the first 32 bytes of
+validator PQ data to be unique across validators with different withdrawal
+credentials, and builder PQ data to be unique. A later fork that migrates to
+post-quantum signatures will define how it is used. These fields are temporary
+and will be removed after that migration.
 
 ```python
 class BeaconState(ProgressiveContainer):
@@ -596,14 +598,19 @@ def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequen
 credentials cannot register, and must switch to `0x01` or `0x02` credentials
 before registering. Pending and active validators can register PQ material, as
 long as the request comes from their withdrawal address and the first 32 bytes
-of its PQ data are not registered by another validator. Exited validators cannot
-register.
+of its PQ data are not registered by another validator, unless both validators
+have the same `0x02` credentials. Exited validators cannot register.
 
-*Note*: The first 32 bytes of the PQ data are intended for a PQ public key.
-Before accepting a request, the predeploy contract checks a proof of possession
-over them. Because these bytes must be unique, this prevents someone from
-front-running a request by registering the same public key first, which would
-prevent that request from being accepted.
+*Note*: The first 32 bytes of the PQ data are intended for a PQ public key. The
+proof of possession that the predeploy contract checks binds the key to the
+validator's BLS public key, so only the holder of the PQ secret key can register
+it. Once registered, the key cannot be registered for a validator with other
+withdrawal credentials. Validators with the same `0x02` credentials can register
+the same key, which a later fork may use to merge them, so all validators with
+the same credentials are treated as one owner. Register a shared key for one of
+them first, and for the others only once that registration is processed: its
+proofs of possession are all at leaf 0, and two of them can be used to forge
+another.
 
 ```python
 def process_validator_pq_registration_request(
@@ -627,11 +634,16 @@ def process_validator_pq_registration_request(
     if validator.withdrawal_credentials[12:] != request.source_address:
         return
 
-    # Verify the first 32 bytes of the PQ data are not already registered
+    # Verify the first 32 bytes of the PQ data are not already registered, except
+    # by a validator with the same compounding withdrawal credentials
     for registration in state.validator_pq_registrations:
         if registration.validator_index == validator_index:
             continue
-        if registration.pq_data[:32] == request.pq_data[:32]:
+        registered_validator = state.validators[registration.validator_index]
+        if registration.pq_data[:32] == request.pq_data[:32] and not (
+            has_compounding_withdrawal_credential(validator)
+            and registered_validator.withdrawal_credentials == validator.withdrawal_credentials
+        ):
             return
 
     # Overwrite an existing registration for this validator
