@@ -149,7 +149,7 @@ def compute_attester_records(pre: heze.BeaconState) -> AttesterRecords:
     ranked = sorted(
         [index for index in registered if heze.is_active_validator(pre.validators[index], epoch)],
         key=lambda index: (
-            MAX_EFFECTIVE_BALANCE_ELECTRA - pre.validators[index].effective_balance,
+            MAX_EFFECTIVE_BALANCE_PQ - pre.validators[index].effective_balance,
             index,
         ),
     )
