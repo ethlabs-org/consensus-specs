@@ -160,11 +160,12 @@ def test_process_parent_execution_payload__deposit_and_pq_registration(spec, sta
 @spec_state_test
 def test_process_parent_execution_payload__pq_registrations_with_same_pq_data(spec, state):
     """
-    Test that when two validators register the same PQ data in one payload,
-    the earlier request is accepted and the later one is ignored.
+    Test that when two validators with different withdrawal credentials
+    register the same PQ data in one payload, the earlier request is accepted
+    and the later one is ignored.
     """
     skip_pq_registrations_ignored(spec)
-    set_compounding_withdrawal_credential(spec, state, 0)
+    set_compounding_withdrawal_credential(spec, state, 0, address=b"\x44" * 20)
     set_compounding_withdrawal_credential(spec, state, 1)
     requests = spec.ExecutionRequests(
         validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
@@ -177,6 +178,31 @@ def test_process_parent_execution_payload__pq_registrations_with_same_pq_data(sp
 
     assert [registration.validator_index for registration in state.validator_pq_registrations] == [
         1
+    ]
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_parent_execution_payload__pq_registrations_sharing_key(spec, state):
+    """
+    Test that two validators with the same compounding withdrawal credentials
+    can both register the same key in one payload.
+    """
+    skip_pq_registrations_ignored(spec)
+    set_compounding_withdrawal_credential(spec, state, 0)
+    set_compounding_withdrawal_credential(spec, state, 1)
+    requests = spec.ExecutionRequests(
+        validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
+            prepare_validator_pq_registration_request(spec, state, 1, b"\x33" * 64),
+            prepare_validator_pq_registration_request(spec, state, 0, b"\x33" * 32 + b"\x44" * 32),
+        ),
+    )
+
+    yield from run_parent_execution_requests_processing(spec, state, requests)
+
+    assert [registration.validator_index for registration in state.validator_pq_registrations] == [
+        1,
+        0,
     ]
 
 
