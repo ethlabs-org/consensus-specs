@@ -120,14 +120,3 @@ def test_late_registration_exiting_validator(spec, state):
     yield from run_registration(
         spec, state, prepare_request(spec, state, INDEX, unused_pq_data(spec, state)), valid=False
     )
-
-
-@with_phases([PQ])
-@spec_state_test
-def test_late_registration_after_deadline(spec, state):
-    move_to_reserve(spec, state, INDEX, registered=False)
-    request = prepare_request(spec, state, INDEX, unused_pq_data(spec, state))
-    state.slot = spec.compute_start_slot_at_epoch(
-        spec.config.PQ_FORK_EPOCH + spec.config.LATE_REGISTRATION_EPOCHS
-    )
-    yield from run_registration(spec, state, request, valid=False)

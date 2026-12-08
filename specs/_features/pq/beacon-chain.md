@@ -146,10 +146,11 @@ From the upgrade on, every signature that a validator or builder makes is an
 XMSS signature, verified against its registered key. A validator or builder that
 did not register has no XMSS key, so it cannot sign. The BLS public key stays in
 the registry as the name of a validator or builder, so execution layer requests
-keep their formats. For `LATE_REGISTRATION_EPOCHS` after the upgrade, an active
-validator that did not register can still register, with a key that no validator
-holds; it can propose or take a seat once the epoch after its registration is
-finalized. Builders no longer register, and no validator changes its key.
+keep their formats. An active validator that did not register can still register
+after the upgrade, with a key that no validator holds, until a later upgrade
+removes registrations; it can propose or take a seat once the epoch after its
+registration is finalized. Builders no longer register, and no validator changes
+its key.
 
 **RANDAO.** XMSS signatures are not unique, so a proposer could grind a
 signature-based RANDAO reveal. A validator's registration therefore also holds
@@ -454,7 +455,6 @@ room for several distinct votes per slot in such a block.
 | Name                                           | Value                     |
 | ---------------------------------------------- | ------------------------- |
 | `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**14)` (= 16,384) |
-| `LATE_REGISTRATION_EPOCHS`                     | `Epoch(2**14)` (= 16,384) |
 
 ### Active set
 
@@ -1763,6 +1763,14 @@ genesis epoch, and never penalized. A flag's participating balance is
 `get_total_balance`, which is at least `EFFECTIVE_BALANCE_INCREMENT` even when
 nobody attested.
 
+*Note*: A validator of the reserve that did not register is paid this share too,
+until a later upgrade ends it together with registrations. It is its only pay: a
+validator that did not register never proposes, see
+[`get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices), so it
+earns no proposer reward for attestations or slashings, no execution layer fees
+and no builder payments, and the reserve earns no inclusion or sync committee
+reward.
+
 ```python
 def process_reserve_rewards(state: BeaconState) -> None:
     # No rewards are paid in the genesis epoch, as in `process_rewards_and_penalties`
@@ -2582,27 +2590,29 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
 
 *[Modified in PQ]*
 
-*Note*: For `LATE_REGISTRATION_EPOCHS` after the upgrade, an active validator
-that did not register and is not exiting can register, from its withdrawal
-address, as in Heze. Its key must be held by no validator, preregistration or
-pending deposit, so no key is shared after the upgrade, and a registered
-validator cannot change its key or VRF root, which would let it grind RANDAO.
-Its activation eligibility epoch moves to the next epoch, which affects no
-active validator except through the finality checks of
+*Note*: An active validator that did not register and is not exiting can
+register, from its withdrawal address, as in Heze, until a later upgrade removes
+registrations. Its key must be held by no validator, preregistration or pending
+deposit, so no key is shared after the upgrade, and a registered validator
+cannot change its key or VRF root, which would let it grind RANDAO. Its
+activation eligibility epoch moves to the next epoch, which affects no active
+validator except through the finality checks of
 [`is_refill_candidate`](#new-is_refill_candidate) and
 [`get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices): it can
 take a seat or propose only once the registration is finalized. Otherwise its
 owner could register different keys on two branches and equivocate across them
 with neither key slashable on the other branch.
 
+*Note*: Registrations have no deadline, which is an accepted risk: whoever
+controls a withdrawal address, including someone who breaks its ECDSA key, can
+attach a key of their own to an unregistered validator and so gain attesting
+weight through refill, not only withdraw its balance.
+
 ```python
 def process_validator_pq_registration_request(
     state: BeaconState, request: ValidatorPQRegistrationRequest
 ) -> None:
     current_epoch = get_current_epoch(state)
-    # [New in PQ]
-    if current_epoch >= PQ_FORK_EPOCH + LATE_REGISTRATION_EPOCHS:
-        return
     validator_pubkeys = [validator.pubkey for validator in state.validators]
     if request.validator_pubkey not in validator_pubkeys:
         return
