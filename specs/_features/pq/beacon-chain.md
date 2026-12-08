@@ -124,6 +124,8 @@
       - [Modified `process_proposer_slashing`](#modified-process_proposer_slashing)
       - [Deposit requests](#deposit-requests)
         - [Modified `process_deposit_request`](#modified-process_deposit_request)
+      - [Validator PQ registration requests](#validator-pq-registration-requests)
+        - [Modified `process_validator_pq_registration_request`](#modified-process_validator_pq_registration_request)
       - [Validator preregistration requests](#validator-preregistration-requests)
         - [New `process_validator_preregistration_request`](#new-process_validator_preregistration_request)
       - [Voluntary exit requests](#voluntary-exit-requests)
@@ -144,7 +146,10 @@ From the upgrade on, every signature that a validator or builder makes is an
 XMSS signature, verified against its registered key. A validator or builder that
 did not register has no XMSS key, so it cannot sign. The BLS public key stays in
 the registry as the name of a validator or builder, so execution layer requests
-keep their formats. Registrations are no longer processed after the upgrade.
+keep their formats. For `LATE_REGISTRATION_EPOCHS` after the upgrade, an active
+validator that did not register can still register, with a key that no validator
+holds; it can propose or take a seat once the epoch after its registration is
+finalized. Builders no longer register, and no validator changes its key.
 
 **RANDAO.** XMSS signatures are not unique, so a proposer could grind a
 signature-based RANDAO reveal. A validator's registration therefore also holds
@@ -449,6 +454,7 @@ room for several distinct votes per slot in such a block.
 | Name                                           | Value                     |
 | ---------------------------------------------- | ------------------------- |
 | `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**14)` (= 16,384) |
+| `LATE_REGISTRATION_EPOCHS`                     | `Epoch(2**14)` (= 16,384) |
 
 ### Active set
 
@@ -1293,6 +1299,9 @@ def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerInd
         if is_active_validator(validator, epoch)
         and ValidatorIndex(index) in registered
         and not validator.slashed
+        # [New in PQ]
+        # A late registration proposes once it is finalized
+        and validator.activation_eligibility_epoch <= state.finalized_checkpoint.epoch
     ]
     seed = get_seed(state, epoch, DOMAIN_BEACON_PROPOSER)
     return compute_proposer_indices(state, epoch, seed, indices)
@@ -2205,11 +2214,11 @@ execution requests, updates payload availability, and updates the latest block
 hash. It is called by `process_parent_execution_payload` during block processing
 and by the validator during block production before computing withdrawals.
 
-*Note*: PQ registration requests are no longer processed, even those of a full
-parent from before the upgrade, so the XMSS public keys of validators from
-before the upgrade are those registered in the state that the upgrade starts
-from. They are still part of the payload's execution requests, whose root the
-bid commits to.
+*Note*: Builder PQ registration requests are no longer processed, even those of
+a full parent from before the upgrade. They are still part of the payload's
+execution requests, whose root the bid commits to. Validator PQ registration
+requests are processed as late registrations, see
+[`process_validator_pq_registration_request`](#modified-process_validator_pq_registration_request).
 
 ```python
 def apply_parent_execution_payload(
@@ -2269,8 +2278,7 @@ def apply_parent_execution_payload(
     for_ops(requests.consolidations, process_consolidation_request)
     for_ops(requests.builder_deposits, process_builder_deposit_request)
     for_ops(requests.builder_exits, process_builder_exit_request)
-    # [Modified in PQ]
-    # Removed `process_validator_pq_registration_request`
+    for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
     # [Modified in PQ]
     # Removed `process_builder_pq_registration_request`
     # [New in PQ:EIP8205]
@@ -2558,6 +2566,81 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
             slot=state.slot,
         )
     )
+```
+
+##### Validator PQ registration requests
+
+###### Modified `process_validator_pq_registration_request`
+
+*[Modified in PQ]*
+
+*Note*: For `LATE_REGISTRATION_EPOCHS` after the upgrade, an active validator
+that did not register and is not exiting can register, from its withdrawal
+address, as in Heze. Its key must be held by no validator, preregistration or
+pending deposit, so no key is shared after the upgrade, and a registered
+validator cannot change its key or VRF root, which would let it grind RANDAO.
+Its activation eligibility epoch moves to the next epoch, which affects no
+active validator except through the finality checks of
+[`is_refill_candidate`](#new-is_refill_candidate) and
+[`get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices): it can
+take a seat or propose only once the registration is finalized. Otherwise its
+owner could register different keys on two branches and equivocate across them
+with neither key slashable on the other branch.
+
+```python
+def process_validator_pq_registration_request(
+    state: BeaconState, request: ValidatorPQRegistrationRequest
+) -> None:
+    current_epoch = get_current_epoch(state)
+    # [New in PQ]
+    if current_epoch >= PQ_FORK_EPOCH + LATE_REGISTRATION_EPOCHS:
+        return
+    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    if request.validator_pubkey not in validator_pubkeys:
+        return
+    validator_index = ValidatorIndex(validator_pubkeys.index(request.validator_pubkey))
+    validator = state.validators[validator_index]
+
+    # [Modified in PQ]
+    # Verify the validator is active, not exiting and not registered
+    if not is_active_validator(validator, current_epoch):
+        return
+    if validator.exit_epoch != FAR_FUTURE_EPOCH:
+        return
+    if is_registered_validator(state, validator_index):
+        return
+
+    # Verify the validator has compounding withdrawal credentials
+    if not has_compounding_withdrawal_credential(validator):
+        return
+
+    # Verify the request comes from the validator's withdrawal address
+    if validator.withdrawal_credentials[12:] != request.source_address:
+        return
+
+    # [Modified in PQ]
+    # Verify no validator, preregistration or pending deposit holds the key
+    pubkey = XMSSPubkey(request.pq_data[:32])
+    for registration in state.validator_pq_registrations:
+        if registration.pq_data[:32] == pubkey:
+            return
+    if get_validator_preregistration(state, pubkey) is not None:
+        return
+    deposit_pubkey = BLSPubkey(XMSS_DEPOSIT_PREFIX + pubkey)
+    if deposit_pubkey in validator_pubkeys:
+        return
+    if deposit_pubkey in [deposit.pubkey for deposit in state.pending_deposits]:
+        return
+
+    state.validator_pq_registrations.append(
+        ValidatorPQRegistration(
+            validator_index=validator_index,
+            pq_data=request.pq_data,
+        )
+    )
+    # [New in PQ]
+    # It can take a seat or propose once the registration is finalized
+    validator.activation_eligibility_epoch = current_epoch + 1
 ```
 
 ##### Validator preregistration requests
