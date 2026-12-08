@@ -21,6 +21,7 @@
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
   - [Misc](#misc)
+  - [Gwei values](#gwei-values)
   - [Max operations per block](#max-operations-per-block)
   - [Execution](#execution)
 - [Configs](#configs)
@@ -48,6 +49,7 @@
     - [New `xmss_sign`](#new-xmss_sign)
     - [New `xmss_verify`](#new-xmss_verify)
   - [Misc](#misc-1)
+    - [Modified `compute_balance_weighted_selection`](#modified-compute_balance_weighted_selection)
     - [Modified `compute_ptc`](#modified-compute_ptc)
     - [New `compute_vrf_leaf`](#new-compute_vrf_leaf)
   - [Predicates](#predicates)
@@ -81,6 +83,7 @@
     - [Modified `initiate_builder_exit`](#modified-initiate_builder_exit)
     - [New `move_to_active_validator`](#new-move_to_active_validator)
     - [New `replace_smallest_active_validator`](#new-replace_smallest_active_validator)
+    - [New `raise_to_pq_cap`](#new-raise_to_pq_cap)
     - [New `remove_validator_preregistration`](#new-remove_validator_preregistration)
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
@@ -90,7 +93,9 @@
     - [Modified `process_registry_updates`](#modified-process_registry_updates)
     - [New `process_seat_updates`](#new-process_seat_updates)
     - [New `exit_unseated_entrants`](#new-exit_unseated_entrants)
+    - [Modified `get_validator_from_deposit`](#modified-get_validator_from_deposit)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
+    - [Modified `process_pending_consolidations`](#modified-process_pending_consolidations)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
   - [Block processing](#block-processing)
     - [Modified `process_block`](#modified-process_block)
@@ -205,6 +210,14 @@ it emits carries none. While the binding is active, a deposit for the key is
 discarded unless it matches the binding, and the deposit that matches consumes
 it. Builders do not preregister, since a builder created after the upgrade
 cannot bid.
+
+**Effective balance.** With fewer seats, a validator can hold up to
+`MAX_EFFECTIVE_BALANCE_PQ` once its effective balance is above
+`MAX_EFFECTIVE_BALANCE_ELECTRA`. A validator with compounding withdrawal
+credentials crosses it when a deposit or a consolidation takes its balance above
+`MAX_EFFECTIVE_BALANCE_ELECTRA`, unless its effective balance does not grow. A
+validator whose effective balance falls back to `MAX_EFFECTIVE_BALANCE_ELECTRA`
+or below has the lower cap again.
 
 **Removed.** Sync committees are removed, since their aggregate signatures are
 BLS signatures, and with them the light client protocol, which this upgrade does
@@ -370,6 +383,18 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | Name          | Value                  |
 | ------------- | ---------------------- |
 | `PTC_SIZE_PQ` | `Uint64(2**7)` (= 128) |
+
+### Gwei values
+
+*[New in PQ]*
+
+| Name                       | Value                                       |
+| -------------------------- | ------------------------------------------- |
+| `MAX_EFFECTIVE_BALANCE_PQ` | `Gwei(2**13 * 10**9)` (= 8,192,000,000,000) |
+
+*Note*: Only a validator with compounding withdrawal credentials whose effective
+balance is above `MAX_EFFECTIVE_BALANCE_ELECTRA` has the higher cap. Every other
+validator keeps the cap it had, so its sweep is unchanged.
 
 ### Max operations per block
 
@@ -725,6 +750,51 @@ def xmss_verify(pubkey: XMSSPubkey, message: Bytes32, signature: XMSSSignature) 
 
 ### Misc
 
+#### Modified `compute_balance_weighted_selection`
+
+*[Modified in PQ]*
+
+*Note*: Proposers and the payload timeliness committee are drawn in proportion
+to effective balances up to `MAX_EFFECTIVE_BALANCE_PQ`, so the expected number
+of draws to select one is four times larger than before.
+
+```python
+def compute_balance_weighted_selection(
+    state: BeaconState,
+    indices: Sequence[ValidatorIndex],
+    seed: Bytes32,
+    size: Uint64,
+    shuffle_indices: bool,
+) -> Sequence[ValidatorIndex]:
+    """
+    Return ``size`` indices sampled by effective balance, using ``indices``
+    as candidates. If ``shuffle_indices`` is ``True``, candidate indices
+    are themselves sampled from ``indices`` by shuffling it, otherwise
+    ``indices`` is traversed in order. The returned list can contain duplicates.
+    """
+    MAX_RANDOM_VALUE = 2**16 - 1
+    total = Uint64(len(indices))
+    assert total > 0
+    effective_balances = [state.validators[index].effective_balance for index in indices]
+    selected: list[ValidatorIndex] = []
+    i = Uint64(0)
+    while len(selected) < size:
+        offset = i % 16 * 2
+        if offset == 0:
+            random_bytes = sha256(seed + uint_to_bytes(i // 16))
+        next_index = i % total
+        if shuffle_indices:
+            next_index = compute_shuffled_index(next_index, total, seed)
+        weight = effective_balances[next_index] * MAX_RANDOM_VALUE
+        random_value = bytes_to_uint64(random_bytes[offset : offset + 2])
+        # [Modified in PQ]
+        threshold = MAX_EFFECTIVE_BALANCE_PQ * random_value
+        if weight >= threshold:
+            selected.append(indices[next_index])
+        i += 1
+    return selected
+```
+
 #### Modified `compute_ptc`
 
 *[Modified in PQ]*
@@ -833,6 +903,10 @@ def is_active_validator(validator: Validator, epoch: Epoch) -> bool:
 scheduled, or of a replaced validator, does not grow, so the sweep withdraws a
 top-up that does not make it enter, and its rewards.
 
+*Note*: An effective balance crosses above `MAX_EFFECTIVE_BALANCE_ELECTRA` only
+in `raise_to_pq_cap` and `get_validator_from_deposit`, and loses the higher cap
+once it falls back to it or below.
+
 ```python
 def get_max_effective_balance(validator: Validator) -> Gwei:
     """
@@ -845,6 +919,9 @@ def get_max_effective_balance(validator: Validator) -> Gwei:
     if is_replaced_validator(validator) and validator.exit_epoch == FAR_FUTURE_EPOCH:
         return validator.effective_balance
     if has_compounding_withdrawal_credential(validator):
+        # [Modified in PQ]
+        if validator.effective_balance > MAX_EFFECTIVE_BALANCE_ELECTRA:
+            return MAX_EFFECTIVE_BALANCE_PQ
         return MAX_EFFECTIVE_BALANCE_ELECTRA
     else:
         return MIN_ACTIVATION_BALANCE
@@ -1235,7 +1312,7 @@ def get_top_seat_candidates(state: BeaconState) -> Sequence[ValidatorIndex]:
     ]
     candidates.sort(
         key=lambda index: (
-            MAX_EFFECTIVE_BALANCE_ELECTRA - state.validators[index].effective_balance,
+            MAX_EFFECTIVE_BALANCE_PQ - state.validators[index].effective_balance,
             not has_seat_validator(state.validators[index], epoch),
             index,
         )
@@ -1466,6 +1543,35 @@ def replace_smallest_active_validator(
     return True
 ```
 
+#### New `raise_to_pq_cap`
+
+*[New in PQ]*
+
+*Note*: A deposit or a consolidation that takes the balance of a validator with
+compounding withdrawal credentials above `MAX_EFFECTIVE_BALANCE_ELECTRA` raises
+its effective balance at once, without hysteresis, so that it has the cap
+`MAX_EFFECTIVE_BALANCE_PQ` from then on. The effective balance of a validator in
+the reserve with no activation scheduled, or of a replaced validator, does not
+grow, so it does not cross.
+
+```python
+def raise_to_pq_cap(state: BeaconState, index: ValidatorIndex) -> None:
+    """
+    Raise the effective balance of the validator at ``index`` above
+    ``MAX_EFFECTIVE_BALANCE_ELECTRA`` if its balance is above it.
+    """
+    validator = state.validators[index]
+    if is_unscheduled_reserve_validator(validator) or is_replaced_validator(validator):
+        return
+    if not has_compounding_withdrawal_credential(validator):
+        return
+    balance = state.balances[index]
+    if balance > MAX_EFFECTIVE_BALANCE_ELECTRA:
+        validator.effective_balance = min(
+            balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
+        )
+```
+
 #### New `remove_validator_preregistration`
 
 *[New in PQ:EIP8205]*
@@ -1683,6 +1789,40 @@ def exit_unseated_entrants(state: BeaconState) -> None:
             validator.withdrawable_epoch = epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
 ```
 
+#### Modified `get_validator_from_deposit`
+
+*[Modified in PQ]*
+
+*Note*: A new validator with compounding withdrawal credentials whose deposit is
+above `MAX_EFFECTIVE_BALANCE_ELECTRA` starts with the cap
+`MAX_EFFECTIVE_BALANCE_PQ`.
+
+```python
+def get_validator_from_deposit(
+    pubkey: BLSPubkey, withdrawal_credentials: Bytes32, amount: Gwei
+) -> Validator:
+    validator = Validator(
+        pubkey=pubkey,
+        withdrawal_credentials=withdrawal_credentials,
+        effective_balance=Gwei(0),
+        slashed=Boolean(False),
+        activation_eligibility_epoch=FAR_FUTURE_EPOCH,
+        activation_epoch=FAR_FUTURE_EPOCH,
+        exit_epoch=FAR_FUTURE_EPOCH,
+        withdrawable_epoch=FAR_FUTURE_EPOCH,
+    )
+
+    max_effective_balance = get_max_effective_balance(validator)
+    # [New in PQ]
+    if has_compounding_withdrawal_credential(validator):
+        max_effective_balance = MAX_EFFECTIVE_BALANCE_PQ
+    validator.effective_balance = min(
+        amount - amount % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
+    )
+
+    return validator
+```
+
 #### Modified `apply_pending_deposit`
 
 *[Modified in PQ]*
@@ -1709,6 +1849,13 @@ deposit churn, and rewards and hysteresis, which are not charged for any
 validator. The replaced validator's effective balance does not grow, so the
 stake that leaves is less than the booked amount.
 
+A top-up to a validator whose effective balance grows can take it above
+`MAX_EFFECTIVE_BALANCE_ELECTRA`. A refill candidate's effective balance does not
+grow, so its cap in the comparison is the one `get_max_effective_balance` gives
+it once it is activated, which depends on its stored effective balance: a top-up
+does not take it above `MAX_EFFECTIVE_BALANCE_ELECTRA`, and the booked amount
+has the cap that the effective balance update applies to it.
+
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
     """
@@ -1721,15 +1868,17 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
         validator_index = ValidatorIndex(validator_pubkeys.index(deposit.pubkey))
         increase_balance(state, validator_index, deposit.amount)
         # [New in PQ]
+        raise_to_pq_cap(state, validator_index)
+        # [New in PQ]
         validator = state.validators[validator_index]
         if not is_refill_candidate(state, validator):
             return
         balance = state.balances[validator_index]
-        max_effective_balance = (
-            MAX_EFFECTIVE_BALANCE_ELECTRA
-            if has_compounding_withdrawal_credential(validator)
-            else MIN_ACTIVATION_BALANCE
-        )
+        max_effective_balance = MIN_ACTIVATION_BALANCE
+        if has_compounding_withdrawal_credential(validator):
+            max_effective_balance = MAX_EFFECTIVE_BALANCE_ELECTRA
+            if validator.effective_balance > MAX_EFFECTIVE_BALANCE_ELECTRA:
+                max_effective_balance = MAX_EFFECTIVE_BALANCE_PQ
         effective_balance = min(
             balance - balance % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
         )
@@ -1772,6 +1921,42 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
     # Every other new validator is exited at once
     validator.exit_epoch = current_epoch
     validator.withdrawable_epoch = current_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+```
+
+#### Modified `process_pending_consolidations`
+
+*[Modified in PQ]*
+
+*Note*: A consolidation can take the target above
+`MAX_EFFECTIVE_BALANCE_ELECTRA`. A target in the reserve, which a consolidation
+requested before the upgrade can have, or a replaced target does not cross, so
+the sweep withdraws its excess.
+
+```python
+def process_pending_consolidations(state: BeaconState) -> None:
+    next_epoch = get_current_epoch(state) + 1
+    next_pending_consolidation = 0
+    for pending_consolidation in state.pending_consolidations:
+        source_validator = state.validators[pending_consolidation.source_index]
+        if source_validator.slashed:
+            next_pending_consolidation += 1
+            continue
+        if source_validator.withdrawable_epoch > next_epoch:
+            break
+
+        # Calculate the consolidated balance
+        source_effective_balance = min(
+            state.balances[pending_consolidation.source_index], source_validator.effective_balance
+        )
+
+        # Move active balance to target. Excess balance is withdrawable.
+        decrease_balance(state, pending_consolidation.source_index, source_effective_balance)
+        increase_balance(state, pending_consolidation.target_index, source_effective_balance)
+        # [New in PQ]
+        raise_to_pq_cap(state, pending_consolidation.target_index)
+        next_pending_consolidation += 1
+
+    state.pending_consolidations = state.pending_consolidations[next_pending_consolidation:]
 ```
 
 #### New `process_preregistration_expiry`

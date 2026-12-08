@@ -7,7 +7,7 @@ from eth_consensus_specs.test.helpers.deposits import (
     prepare_pending_deposit,
     run_pending_deposit_applying,
 )
-from eth_consensus_specs.test.helpers.forks import is_post_gloas
+from eth_consensus_specs.test.helpers.forks import is_post_gloas, is_post_pq
 from eth_consensus_specs.test.helpers.state import next_epoch_via_block
 from eth_consensus_specs.test.helpers.withdrawals import (
     set_parent_block_full,
@@ -184,7 +184,14 @@ def test_apply_pending_deposit_compounding_withdrawal_credentials_over_max_next_
     yield from run_pending_deposit_applying(spec, state, pending_deposit, validator_index)
 
     # check validator's effective balance
-    assert state.validators[validator_index].effective_balance == spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+    if is_post_pq(spec):
+        # A compounding deposit above the limit starts above it, up to the PQ cap
+        assert state.validators[validator_index].effective_balance == amount
+    else:
+        assert (
+            state.validators[validator_index].effective_balance
+            == spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+        )
 
 
 @with_electra_and_later
@@ -312,7 +319,17 @@ def test_apply_pending_deposit_top_up__max_effective_balance_compounding(spec, s
     yield from run_pending_deposit_applying(spec, state, pending_deposit, validator_index)
 
     assert state.balances[validator_index] == spec.MAX_EFFECTIVE_BALANCE_ELECTRA + amount
-    assert state.validators[validator_index].effective_balance == spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+    if is_post_pq(spec):
+        # A top-up above the limit raises the effective balance above it
+        assert (
+            state.validators[validator_index].effective_balance
+            == spec.MAX_EFFECTIVE_BALANCE_ELECTRA + amount
+        )
+    else:
+        assert (
+            state.validators[validator_index].effective_balance
+            == spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+        )
 
 
 @with_electra_and_later

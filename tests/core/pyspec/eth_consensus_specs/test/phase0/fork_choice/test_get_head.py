@@ -497,17 +497,23 @@ def test_discard_equivocations_slashed_validator_censoring(spec, state):
     assert state.current_justified_checkpoint.epoch == store.justified_checkpoint.epoch == 0
     assert state.finalized_checkpoint.epoch == store.finalized_checkpoint.epoch == 0
 
-    # We will slash all validators voting at the 2nd slot of epoch 0
+    # We will slash all validators voting at the first slot of epoch 0 after
+    # the current one whose proposer is not among them
     current_slot = spec.get_current_slot(store)
-    eqv_slot = current_slot + 1
-    eqv_epoch = spec.compute_epoch_at_slot(eqv_slot)
-    assert eqv_slot % spec.SLOTS_PER_EPOCH == 1
-    assert eqv_epoch == 0
-    slashed_validators = []
-    comm_count = spec.get_committee_count_per_slot(state, eqv_epoch)
-    for comm_index in range(comm_count):
-        comm = spec.get_beacon_committee(state, eqv_slot, comm_index)
-        slashed_validators += comm
+    eqv_slot = current_slot
+    while True:
+        eqv_slot += 1
+        eqv_epoch = spec.compute_epoch_at_slot(eqv_slot)
+        assert eqv_epoch == 0
+        slashed_validators = []
+        comm_count = spec.get_committee_count_per_slot(state, eqv_epoch)
+        for comm_index in range(comm_count):
+            comm = spec.get_beacon_committee(state, eqv_slot, comm_index)
+            slashed_validators += comm
+        proposer_state = state.copy()
+        spec.process_slots(proposer_state, eqv_slot)
+        if spec.get_beacon_proposer_index(proposer_state) not in slashed_validators:
+            break
     assert len(slashed_validators) > 0
 
     # Slash those validators in the state

@@ -49,6 +49,16 @@ def test_reserve_paid_and_refilled_over_epochs(spec, state):
     free_places(spec, state, [10, 11])
     # Advance to the start of an epoch for the attestation helper
     spec.process_slots(state, state.slot + spec.SLOTS_PER_EPOCH - state.slot % spec.SLOTS_PER_EPOCH)
+    # Draw the proposers again, as the fork does, so that none of them is the
+    # validator that did not register
+    epoch = spec.get_current_epoch(state)
+    state.proposer_lookahead = spec.ProposerLookahead(
+        data=[
+            proposer_index
+            for i in range(spec.MIN_SEED_LOOKAHEAD + 1)
+            for proposer_index in spec.get_beacon_proposer_indices(state, epoch + i)
+        ]
+    )
     pre_balances = [int(balance) for balance in state.balances]
 
     yield "pre", state
