@@ -147,7 +147,7 @@ def merge_validators_sharing_keys(pre: heze.BeaconState) -> None:
             target_of[index] = target
         balance = pre.balances[target]
         pre.validators[target].effective_balance = min(
-            balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_ELECTRA
+            balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
         )
 
     pre.validator_pq_registrations = heze.ValidatorPQRegistrations(
@@ -222,7 +222,7 @@ def compute_attester_records(pre: heze.BeaconState) -> AttesterRecords:
     ranked = sorted(
         [index for index in registered if heze.is_active_validator(pre.validators[index], epoch)],
         key=lambda index: (
-            MAX_EFFECTIVE_BALANCE_ELECTRA - pre.validators[index].effective_balance,
+            MAX_EFFECTIVE_BALANCE_PQ - pre.validators[index].effective_balance,
             index,
         ),
     )

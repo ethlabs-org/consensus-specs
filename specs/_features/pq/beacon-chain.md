@@ -22,6 +22,7 @@
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
   - [Misc](#misc)
+  - [Gwei values](#gwei-values)
   - [Max operations per block](#max-operations-per-block)
   - [Execution](#execution)
 - [Configs](#configs)
@@ -50,11 +51,13 @@
     - [New `xmss_sign`](#new-xmss_sign)
     - [New `xmss_verify`](#new-xmss_verify)
   - [Misc](#misc-1)
+    - [Modified `compute_balance_weighted_selection`](#modified-compute_balance_weighted_selection)
     - [Modified `compute_ptc`](#modified-compute_ptc)
     - [New `compute_vrf_leaf`](#new-compute_vrf_leaf)
   - [Predicates](#predicates)
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
+    - [Modified `get_max_effective_balance`](#modified-get_max_effective_balance)
     - [New `is_attesting_validator`](#new-is_attesting_validator)
     - [New `is_reserve_validator`](#new-is_reserve_validator)
     - [New `is_registered_validator`](#new-is_registered_validator)
@@ -392,6 +395,19 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | Name          | Value                  |
 | ------------- | ---------------------- |
 | `PTC_SIZE_PQ` | `Uint64(2**7)` (= 128) |
+
+### Gwei values
+
+*[New in PQ]*
+
+| Name                       | Value                                       |
+| -------------------------- | ------------------------------------------- |
+| `MAX_EFFECTIVE_BALANCE_PQ` | `Gwei(2**13 * 10**9)` (= 8,192,000,000,000) |
+
+*Note*: Only a validator that the upgrade merges above
+`MAX_EFFECTIVE_BALANCE_ELECTRA` has `MAX_EFFECTIVE_BALANCE_PQ` as its maximum
+effective balance, see
+[`get_max_effective_balance`](#modified-get_max_effective_balance).
 
 ### Max operations per block
 
@@ -783,6 +799,50 @@ def xmss_verify(pubkey: XMSSPubkey, message: Bytes32, signature: XMSSSignature) 
 
 ### Misc
 
+#### Modified `compute_balance_weighted_selection`
+
+*[Modified in PQ]*
+
+*Note*: Proposers and the payload timeliness committee are drawn in proportion
+to effective balances up to `MAX_EFFECTIVE_BALANCE_PQ`.
+
+```python
+def compute_balance_weighted_selection(
+    state: BeaconState,
+    indices: Sequence[ValidatorIndex],
+    seed: Bytes32,
+    size: Uint64,
+    shuffle_indices: bool,
+) -> Sequence[ValidatorIndex]:
+    """
+    Return ``size`` indices sampled by effective balance, using ``indices``
+    as candidates. If ``shuffle_indices`` is ``True``, candidate indices
+    are themselves sampled from ``indices`` by shuffling it, otherwise
+    ``indices`` is traversed in order. The returned list can contain duplicates.
+    """
+    MAX_RANDOM_VALUE = 2**16 - 1
+    total = Uint64(len(indices))
+    assert total > 0
+    effective_balances = [state.validators[index].effective_balance for index in indices]
+    selected: list[ValidatorIndex] = []
+    i = Uint64(0)
+    while len(selected) < size:
+        offset = i % 16 * 2
+        if offset == 0:
+            random_bytes = sha256(seed + uint_to_bytes(i // 16))
+        next_index = i % total
+        if shuffle_indices:
+            next_index = compute_shuffled_index(next_index, total, seed)
+        weight = effective_balances[next_index] * MAX_RANDOM_VALUE
+        random_value = bytes_to_uint64(random_bytes[offset : offset + 2])
+        # [Modified in PQ]
+        threshold = MAX_EFFECTIVE_BALANCE_PQ * random_value
+        if weight >= threshold:
+            selected.append(indices[next_index])
+        i += 1
+    return selected
+```
+
 #### Modified `compute_ptc`
 
 *[Modified in PQ]*
@@ -887,6 +947,30 @@ def is_valid_indexed_attestation(
         if not xmss_verify(get_validator_xmss_pubkey(state, index), signing_root, signature):
             return False
     return True
+```
+
+#### Modified `get_max_effective_balance`
+
+*[Modified in PQ]*
+
+*Note*: Only the merge at the upgrade takes an effective balance above
+`MAX_EFFECTIVE_BALANCE_ELECTRA`. Every other compounding validator keeps
+`MAX_EFFECTIVE_BALANCE_ELECTRA`, so the sweep still withdraws its balance above
+it. A merged validator whose effective balance falls to
+`MAX_EFFECTIVE_BALANCE_ELECTRA` keeps that maximum from then on.
+
+```python
+def get_max_effective_balance(validator: Validator) -> Gwei:
+    """
+    Get max effective balance for ``validator``.
+    """
+    if has_compounding_withdrawal_credential(validator):
+        # [New in PQ]
+        if validator.effective_balance > MAX_EFFECTIVE_BALANCE_ELECTRA:
+            return MAX_EFFECTIVE_BALANCE_PQ
+        return MAX_EFFECTIVE_BALANCE_ELECTRA
+    else:
+        return MIN_ACTIVATION_BALANCE
 ```
 
 #### New `is_attesting_validator`
@@ -1304,7 +1388,7 @@ def get_top_seat_candidates(state: BeaconState) -> Sequence[ValidatorIndex]:
     ]
     candidates.sort(
         key=lambda index: (
-            MAX_EFFECTIVE_BALANCE_ELECTRA - state.validators[index].effective_balance,
+            MAX_EFFECTIVE_BALANCE_PQ - state.validators[index].effective_balance,
             index not in holders,
             index,
         )
