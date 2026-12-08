@@ -18,13 +18,7 @@ def _time(spec, store):
     return get_optional_time(spec, "validate_attester_slashing_gossip", store.time_ms)
 
 
-@with_gloas_and_later
-@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 0}, activate_at_genesis=True)
-def test_gossip_attester_slashing__ignore_slashings_off(spec, state):
-    """
-    A valid attester slashing is ignored once slashings are off, whichever
-    validators it names.
-    """
+def _run_attester_slashing_gossip(spec, state, expected):
     yield "topic", "meta", "attester_slashing"
     yield "state", state
 
@@ -42,18 +36,31 @@ def test_gossip_attester_slashing__ignore_slashings_off(spec, state):
         attester_slashing=attester_slashing,
         **_time(spec, store),
     )
-    assert result == "ignore"
-    assert reason == "slashings are off"
+    assert result == expected
+    message = {**_time(spec, store), "message": get_filename(attester_slashing), "expected": result}
+    if reason is not None:
+        assert reason == "slashing exceeds the slashing limit"
+        message["reason"] = reason
 
-    yield (
-        "messages",
-        "meta",
-        [
-            {
-                **_time(spec, store),
-                "message": get_filename(attester_slashing),
-                "expected": "ignore",
-                "reason": reason,
-            }
-        ],
-    )
+    yield "messages", "meta", [message]
+
+
+@with_gloas_and_later
+@spec_configured_state_test(
+    {"SLASHING_LIMIT_EPOCH": 0, "SLASHING_BALANCE_LIMIT": 32 * 10**9}, activate_at_genesis=True
+)
+def test_gossip_attester_slashing__ignore_over_slashing_limit(spec, state):
+    """
+    Once the slashing limit applies, an attester slashing whose intersection
+    holds more than the limit is ignored: no block can include it.
+    """
+    yield from _run_attester_slashing_gossip(spec, state, "ignore")
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SLASHING_LIMIT_EPOCH": 0}, activate_at_genesis=True)
+def test_gossip_attester_slashing__valid_within_slashing_limit(spec, state):
+    """
+    Once the slashing limit applies, an attester slashing within it is valid.
+    """
+    yield from _run_attester_slashing_gossip(spec, state, "valid")

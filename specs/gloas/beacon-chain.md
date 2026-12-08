@@ -107,6 +107,7 @@
     - [Modified `get_attestation_participation_flag_indices`](#modified-get_attestation_participation_flag_indices)
     - [New `get_ptc`](#new-get_ptc)
     - [New `get_indexed_payload_attestation`](#new-get_indexed_payload_attestation)
+    - [New `get_attester_slashing_balance`](#new-get_attester_slashing_balance)
     - [New `get_builder_payment_quorum_threshold`](#new-get_builder_payment_quorum_threshold)
     - [New `get_activation_churn_limit`](#new-get_activation_churn_limit)
     - [New `get_exit_churn_limit`](#new-get_exit_churn_limit)
@@ -702,12 +703,12 @@ same `Withdrawal` container can be used for validators and builders.
 
 ### Emergency switches
 
-*Note*: These switches let the network turn off operations whose BLS signatures
-could be forged after a break of BLS, without a new fork version. Each switch is
-off until its epoch, which defaults to `FAR_FUTURE_EPOCH`, so setting an epoch
-is a configuration change. Once on, the switches in the state transition only
-make blocks invalid that were valid before, so blocks built under them stay
-valid for nodes that run without them.
+*Note*: These switches let the network limit or turn off operations whose BLS
+signatures could be forged after a break of BLS, without a new fork version.
+Each switch is off until its epoch, which defaults to `FAR_FUTURE_EPOCH`, so
+setting an epoch is a configuration change. Once on, the switches in the state
+transition only make blocks invalid that were valid before, so blocks built
+under them stay valid for nodes that run without them.
 
 *Note*: A switch epoch MUST be set only to an epoch that has not started when
 the value is published, and with enough of the stake running it by then: earlier
@@ -715,13 +716,21 @@ blocks may legitimately contain the operations it turns off, and nodes that miss
 the change stay on the same network without noticing. With
 `VOLUNTARY_EXITS_OFF_EPOCH` on, validators with BLS withdrawal credentials can
 exit only after a BLS to execution change, through an execution-layer withdrawal
-request. A later upgrade that brings back slashing with new evidence must remove
-the `SLASHINGS_OFF_EPOCH` checks.
+request. A later upgrade that slashes on new evidence must remove the
+`SLASHING_LIMIT_EPOCH` checks.
 
-| Name                        | Value                         |
-| --------------------------- | ----------------------------- |
-| `SLASHINGS_OFF_EPOCH`       | `Epoch(18446744073709551615)` |
-| `VOLUNTARY_EXITS_OFF_EPOCH` | `Epoch(18446744073709551615)` |
+*Note*: From `SLASHING_LIMIT_EPOCH`, the validators slashed in an epoch may hold
+at most `SLASHING_BALANCE_LIMIT` of effective balance. Slashing is atomic, so
+evidence that would slash more than that can never be included. Forging evidence
+after a break of BLS takes one break per signer set, so each break removes at
+most `SLASHING_BALANCE_LIMIT`, about what stealing one validator's key gives,
+and never more than that per epoch.
+
+| Name                        | Value                                       |
+| --------------------------- | ------------------------------------------- |
+| `SLASHING_LIMIT_EPOCH`      | `Epoch(18446744073709551615)`               |
+| `SLASHING_BALANCE_LIMIT`    | `Gwei(2**11 * 10**9)` (= 2,048,000,000,000) |
+| `VOLUNTARY_EXITS_OFF_EPOCH` | `Epoch(18446744073709551615)`               |
 
 ### Gas limit schedule
 
@@ -1489,6 +1498,26 @@ def get_indexed_payload_attestation(
         attesting_indices=PayloadTimelinessCommitteeIndices(data=sorted(attesting_indices)),
         data=payload_attestation.data,
         signature=payload_attestation.signature,
+    )
+```
+
+#### New `get_attester_slashing_balance`
+
+```python
+def get_attester_slashing_balance(state: BeaconState, attester_slashing: AttesterSlashing) -> Gwei:
+    """
+    Return the total effective balance of the validators that ``attester_slashing``
+    would slash in ``state``.
+    """
+    indices = set(attester_slashing.attestation_1.attesting_indices).intersection(
+        attester_slashing.attestation_2.attesting_indices
+    )
+    return Gwei(
+        sum(
+            state.validators[index].effective_balance
+            for index in indices
+            if is_slashable_validator(state.validators[index], get_current_epoch(state))
+        )
     )
 ```
 
@@ -2283,9 +2312,9 @@ def process_execution_payload_bid(
 the parent block's slot to `process_attestation`, and removes calls to
 `process_deposit_request`, `process_withdrawal_request`, and
 `process_consolidation_request`. It also requires the operations that an
-[emergency switch](#emergency-switches) has turned off to be absent.
-Execution-layer withdrawal requests, which exit validators without a BLS
-signature, are not affected.
+[emergency switch](#emergency-switches) has turned off to be absent, and the
+slashings to stay within the limit. Execution-layer withdrawal requests, which
+exit validators without a BLS signature, are not affected.
 
 ```python
 def process_operations(
@@ -2301,15 +2330,15 @@ def process_operations(
 
     # [New in Gloas]
     epoch = get_current_epoch(state)
-    if epoch >= SLASHINGS_OFF_EPOCH:
-        assert len(body.proposer_slashings) == 0
-        assert len(body.attester_slashings) == 0
     if epoch >= VOLUNTARY_EXITS_OFF_EPOCH:
         assert len(body.voluntary_exits) == 0
 
     # [Modified in Gloas:EIP7732]
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)
+    # [New in Gloas]
+    if epoch >= SLASHING_LIMIT_EPOCH:
+        assert state.slashings[epoch % EPOCHS_PER_SLASHINGS_VECTOR] <= SLASHING_BALANCE_LIMIT
     # [Modified in Gloas:EIP7732]
     for_ops(body.attestations, process_attestation, parent_slot)
     for_ops(body.voluntary_exits, process_voluntary_exit)

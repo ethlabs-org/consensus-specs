@@ -41,25 +41,40 @@ def _run_proposer_slashing_gossip_in_epoch(spec, state, epoch, expected):
     assert result == expected
     message = {**_time(spec, store), "message": get_filename(proposer_slashing), "expected": result}
     if reason is not None:
-        assert reason == "slashings are off"
+        assert reason == "slashing exceeds the slashing limit"
         message["reason"] = reason
 
     yield "messages", "meta", [message]
 
 
 @with_gloas_and_later
-@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 2}, activate_at_genesis=True)
-def test_gossip_proposer_slashing__valid_before_slashings_off(spec, state):
+@spec_configured_state_test(
+    {"SLASHING_LIMIT_EPOCH": 2, "SLASHING_BALANCE_LIMIT": 16 * 10**9}, activate_at_genesis=True
+)
+def test_gossip_proposer_slashing__valid_before_slashing_limit(spec, state):
     """
-    A proposer slashing is valid in the epoch before ``SLASHINGS_OFF_EPOCH``.
+    A proposer slashing over the limit is valid in the epoch before
+    ``SLASHING_LIMIT_EPOCH``.
     """
     yield from _run_proposer_slashing_gossip_in_epoch(spec, state, 1, "valid")
 
 
 @with_gloas_and_later
-@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 2}, activate_at_genesis=True)
-def test_gossip_proposer_slashing__ignore_slashings_off(spec, state):
+@spec_configured_state_test(
+    {"SLASHING_LIMIT_EPOCH": 2, "SLASHING_BALANCE_LIMIT": 16 * 10**9}, activate_at_genesis=True
+)
+def test_gossip_proposer_slashing__ignore_over_slashing_limit(spec, state):
     """
-    A valid proposer slashing is ignored from ``SLASHINGS_OFF_EPOCH``.
+    From ``SLASHING_LIMIT_EPOCH``, a proposer slashing that would slash more than
+    the limit is ignored.
     """
     yield from _run_proposer_slashing_gossip_in_epoch(spec, state, 2, "ignore")
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SLASHING_LIMIT_EPOCH": 2}, activate_at_genesis=True)
+def test_gossip_proposer_slashing__valid_within_slashing_limit(spec, state):
+    """
+    From ``SLASHING_LIMIT_EPOCH``, a proposer slashing within the limit is valid.
+    """
+    yield from _run_proposer_slashing_gossip_in_epoch(spec, state, 2, "valid")

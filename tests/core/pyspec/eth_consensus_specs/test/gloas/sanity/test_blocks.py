@@ -1018,51 +1018,96 @@ def test_builder_payment_weight_no_double_counting_target_equivocation(spec, sta
 #
 
 
+ONE_VALIDATOR_LIMIT = 32 * 10**9
+
+
+def _check_slashings_alone_are_valid(spec, state, block):
+    """
+    Check that each slashing in ``block`` processes on its own, so only the
+    slashing limit can make the block invalid.
+    """
+    check_state = state.copy()
+    spec.process_slots(check_state, block.slot)
+    for proposer_slashing in block.body.proposer_slashings:
+        spec.process_proposer_slashing(check_state.copy(), proposer_slashing)
+    for attester_slashing in block.body.attester_slashings:
+        spec.process_attester_slashing(check_state.copy(), attester_slashing)
+
+
 @with_gloas_and_later
-@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 1}, activate_at_genesis=True)
-def test_proposer_slashing_in_epoch_before_slashings_off(spec, state):
+@spec_configured_state_test({"SLASHING_LIMIT_EPOCH": 0}, activate_at_genesis=True)
+def test_slashings_within_slashing_limit(spec, state):
     """
-    A proposer slashing in the last slot before ``SLASHINGS_OFF_EPOCH`` is
-    still processed.
+    Once the slashing limit applies, slashings that together stay within it
+    are processed as usual.
     """
-    proposer_slashing = get_valid_proposer_slashings(spec, state, 1)[0]
-    slashed_index = proposer_slashing.signed_header_1.message.proposer_index
-    next_slots(spec, state, spec.SLOTS_PER_EPOCH - 2)
+    proposer_slashings = get_valid_proposer_slashings(spec, state, 2)
+    slashed = [p.signed_header_1.message.proposer_index for p in proposer_slashings]
+    assert (
+        sum(state.validators[i].effective_balance for i in slashed)
+        <= spec.config.SLASHING_BALANCE_LIMIT
+    )
 
     yield "pre", state
 
     block = build_empty_block_for_next_slot(spec, state)
-    assert spec.compute_epoch_at_slot(block.slot) + 1 == spec.config.SLASHINGS_OFF_EPOCH
-    block.body.proposer_slashings = spec.ProposerSlashings(data=[proposer_slashing])
+    block.body.proposer_slashings = spec.ProposerSlashings(data=proposer_slashings)
     signed_block = state_transition_and_sign_block(spec, state, block)
 
     yield "blocks", [signed_block]
     yield "post", state
 
-    assert state.validators[slashed_index].slashed
+    assert all(state.validators[i].slashed for i in slashed)
 
 
 @with_gloas_and_later
-@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 1}, activate_at_genesis=True)
-def test_invalid_proposer_slashing_at_slashings_off_epoch(spec, state):
+@spec_configured_state_test(
+    {"SLASHING_LIMIT_EPOCH": 1, "SLASHING_BALANCE_LIMIT": ONE_VALIDATOR_LIMIT},
+    activate_at_genesis=True,
+)
+def test_slashings_over_limit_in_epoch_before_slashing_limit(spec, state):
     """
-    From the first slot of ``SLASHINGS_OFF_EPOCH``, a block with a proposer
-    slashing is invalid, although the slashing itself is still valid.
+    In the last slot before ``SLASHING_LIMIT_EPOCH``, slashings over the limit
+    are still processed.
     """
-    proposer_slashing = get_valid_proposer_slashings(spec, state, 1)[0]
+    proposer_slashings = get_valid_proposer_slashings(spec, state, 2)
+    next_slots(spec, state, spec.SLOTS_PER_EPOCH - 2)
+
+    yield "pre", state
+
+    block = build_empty_block_for_next_slot(spec, state)
+    assert spec.compute_epoch_at_slot(block.slot) + 1 == spec.config.SLASHING_LIMIT_EPOCH
+    block.body.proposer_slashings = spec.ProposerSlashings(data=proposer_slashings)
+    signed_block = state_transition_and_sign_block(spec, state, block)
+
+    yield "blocks", [signed_block]
+    yield "post", state
+
+    assert all(
+        state.validators[p.signed_header_1.message.proposer_index].slashed
+        for p in proposer_slashings
+    )
+
+
+@with_gloas_and_later
+@spec_configured_state_test(
+    {"SLASHING_LIMIT_EPOCH": 1, "SLASHING_BALANCE_LIMIT": ONE_VALIDATOR_LIMIT},
+    activate_at_genesis=True,
+)
+def test_invalid_slashings_over_limit_at_slashing_limit_epoch(spec, state):
+    """
+    From the first slot of ``SLASHING_LIMIT_EPOCH``, a block whose slashings
+    exceed the limit is invalid, although each slashing is valid.
+    """
+    proposer_slashings = get_valid_proposer_slashings(spec, state, 2)
     next_slots(spec, state, spec.SLOTS_PER_EPOCH - 1)
 
     yield "pre", state
 
     block = build_empty_block_for_next_slot(spec, state)
-    assert spec.compute_epoch_at_slot(block.slot) == spec.config.SLASHINGS_OFF_EPOCH
-    block.body.proposer_slashings = spec.ProposerSlashings(data=[proposer_slashing])
-
-    # Only the switch makes the block invalid
-    check_state = state.copy()
-    spec.process_slots(check_state, block.slot)
-    spec.process_proposer_slashing(check_state, proposer_slashing)
-
+    assert spec.compute_epoch_at_slot(block.slot) == spec.config.SLASHING_LIMIT_EPOCH
+    block.body.proposer_slashings = spec.ProposerSlashings(data=proposer_slashings)
+    _check_slashings_alone_are_valid(spec, state, block)
     signed_block = state_transition_and_sign_block(spec, state, block, expect_fail=True)
 
     yield "blocks", [signed_block]
@@ -1070,28 +1115,89 @@ def test_invalid_proposer_slashing_at_slashings_off_epoch(spec, state):
 
 
 @with_gloas_and_later
-@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 0}, activate_at_genesis=True)
-def test_invalid_attester_slashing_slashings_off(spec, state):
+@spec_configured_state_test(
+    {"SLASHING_LIMIT_EPOCH": 0, "SLASHING_BALANCE_LIMIT": 2 * ONE_VALIDATOR_LIMIT},
+    activate_at_genesis=True,
+)
+def test_invalid_attester_slashing_over_slashing_limit(spec, state):
     """
-    Once slashings are off, a block with an attester slashing is invalid,
-    although the slashing itself is still valid.
+    An attester slashing whose intersection holds more than the limit can never
+    be included, however few slashings the block carries.
     """
     attester_slashing = get_valid_attester_slashing(spec, state, signed_1=True, signed_2=True)
+    assert spec.get_attester_slashing_balance(state, attester_slashing) > (
+        spec.config.SLASHING_BALANCE_LIMIT
+    )
 
     yield "pre", state
 
     block = build_empty_block_for_next_slot(spec, state)
     block.body.attester_slashings = spec.AttesterSlashings(data=[attester_slashing])
-
-    # Only the switch makes the block invalid
-    check_state = state.copy()
-    spec.process_slots(check_state, block.slot)
-    spec.process_attester_slashing(check_state, attester_slashing)
-
+    _check_slashings_alone_are_valid(spec, state, block)
     signed_block = state_transition_and_sign_block(spec, state, block, expect_fail=True)
 
     yield "blocks", [signed_block]
     yield "post", None
+
+
+@with_gloas_and_later
+@spec_configured_state_test(
+    {"SLASHING_LIMIT_EPOCH": 0, "SLASHING_BALANCE_LIMIT": ONE_VALIDATOR_LIMIT},
+    activate_at_genesis=True,
+)
+def test_invalid_second_slashing_in_epoch_over_slashing_limit(spec, state):
+    """
+    The limit is per epoch: once one slashing used it, a later block in the same
+    epoch cannot slash again.
+    """
+    proposer_slashings = get_valid_proposer_slashings(spec, state, 2)
+
+    yield "pre", state
+
+    block_1 = build_empty_block_for_next_slot(spec, state)
+    block_1.body.proposer_slashings = spec.ProposerSlashings(data=proposer_slashings[:1])
+    signed_block_1 = state_transition_and_sign_block(spec, state, block_1)
+
+    block_2 = build_empty_block_for_next_slot(spec, state)
+    assert spec.compute_epoch_at_slot(block_2.slot) == spec.compute_epoch_at_slot(block_1.slot)
+    block_2.body.proposer_slashings = spec.ProposerSlashings(data=proposer_slashings[1:])
+    _check_slashings_alone_are_valid(spec, state, block_2)
+    signed_block_2 = state_transition_and_sign_block(spec, state, block_2, expect_fail=True)
+
+    yield "blocks", [signed_block_1, signed_block_2]
+    yield "post", None
+
+
+@with_gloas_and_later
+@spec_configured_state_test(
+    {"SLASHING_LIMIT_EPOCH": 0, "SLASHING_BALANCE_LIMIT": ONE_VALIDATOR_LIMIT},
+    activate_at_genesis=True,
+)
+def test_slashing_limit_resets_each_epoch(spec, state):
+    """
+    A slashing in the next epoch is within that epoch's limit again.
+    """
+    proposer_slashings = get_valid_proposer_slashings(spec, state, 2)
+
+    yield "pre", state
+
+    block_1 = build_empty_block_for_next_slot(spec, state)
+    block_1.body.proposer_slashings = spec.ProposerSlashings(data=proposer_slashings[:1])
+    signed_block_1 = state_transition_and_sign_block(spec, state, block_1)
+
+    next_slots(spec, state, spec.SLOTS_PER_EPOCH - 1)
+    block_2 = build_empty_block_for_next_slot(spec, state)
+    assert spec.compute_epoch_at_slot(block_2.slot) == spec.compute_epoch_at_slot(block_1.slot) + 1
+    block_2.body.proposer_slashings = spec.ProposerSlashings(data=proposer_slashings[1:])
+    signed_block_2 = state_transition_and_sign_block(spec, state, block_2)
+
+    yield "blocks", [signed_block_1, signed_block_2]
+    yield "post", state
+
+    assert all(
+        state.validators[p.signed_header_1.message.proposer_index].slashed
+        for p in proposer_slashings
+    )
 
 
 @with_gloas_and_later
@@ -1126,7 +1232,7 @@ def test_invalid_voluntary_exit_voluntary_exits_off(spec, state):
 @with_gloas_and_later
 @spec_configured_state_test(
     {
-        "SLASHINGS_OFF_EPOCH": 0,
+        "SLASHING_LIMIT_EPOCH": 0,
         "VOLUNTARY_EXITS_OFF_EPOCH": 0,
     },
     activate_at_genesis=True,

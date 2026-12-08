@@ -4,9 +4,6 @@ from eth_consensus_specs.test.context import (
     with_all_phases_from_to,
     with_gloas_and_later,
 )
-from eth_consensus_specs.test.helpers.attester_slashings import (
-    get_valid_attester_slashing,
-)
 from eth_consensus_specs.test.helpers.block import (
     build_empty_block_for_next_slot,
     sign_block,
@@ -25,9 +22,6 @@ from eth_consensus_specs.test.helpers.gossip import (
     run_validate_gossip,
     setup_store_with_failed_block,
     wrap_genesis_block,
-)
-from eth_consensus_specs.test.helpers.proposer_slashings import (
-    get_valid_proposer_slashing,
 )
 from eth_consensus_specs.test.helpers.voluntary_exits import prepare_signed_exits
 
@@ -631,39 +625,6 @@ def _run_block_with_switched_off_operation(spec, state, add_operation, reason):
                 "reason": reason,
             }
         ],
-    )
-
-
-@with_gloas_and_later
-@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 0}, activate_at_genesis=True)
-def test_gossip_beacon_block__ignore_proposer_slashing_slashings_off(spec, state):
-    """
-    A block with a proposer slashing is ignored once slashings are off, so
-    peers without the switch are not penalized for forwarding it.
-    """
-    proposer_slashing = get_valid_proposer_slashing(spec, state, signed_1=True, signed_2=True)
-
-    def add_operation(block):
-        block.body.proposer_slashings = spec.ProposerSlashings(data=[proposer_slashing])
-
-    yield from _run_block_with_switched_off_operation(
-        spec, state, add_operation, "slashings are off"
-    )
-
-
-@with_gloas_and_later
-@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 0}, activate_at_genesis=True)
-def test_gossip_beacon_block__ignore_attester_slashing_slashings_off(spec, state):
-    """
-    A block with an attester slashing is ignored once slashings are off.
-    """
-    attester_slashing = get_valid_attester_slashing(spec, state, signed_1=True, signed_2=True)
-
-    def add_operation(block):
-        block.body.attester_slashings = spec.AttesterSlashings(data=[attester_slashing])
-
-    yield from _run_block_with_switched_off_operation(
-        spec, state, add_operation, "slashings are off"
     )
 
 
