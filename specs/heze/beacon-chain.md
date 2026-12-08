@@ -624,20 +624,21 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
 
 ###### New `process_validator_pq_registration_request`
 
-*Note*: Invalid requests are ignored. Validators with `0x00` or `0x01`
-withdrawal credentials cannot register, and must switch to `0x02` credentials
-before registering. Pending and active validators can register PQ material, as
-long as the request comes from their withdrawal address and the first 32 bytes
-of its PQ data are not already registered for a validator with other withdrawal
-credentials. Exited validators cannot register.
+*Note*: Invalid requests are ignored. Validators with `0x00` withdrawal
+credentials cannot register. Pending and active validators with `0x01` or `0x02`
+credentials can register PQ material, as long as the request comes from their
+withdrawal address and the first 32 bytes of its PQ data are not already
+registered, except by a validator with the same `0x02` credentials. Exited
+validators cannot register.
 
 *Note*: The first 32 bytes of the PQ data are intended for a PQ public key.
 Before accepting a request, the predeploy contract checks a proof of possession
 over them. Because a validator with other withdrawal credentials cannot register
 these bytes once they are registered, this prevents someone from front-running a
 request by registering the same public key first, which would prevent that
-request from being accepted. Validators with the same withdrawal credentials can
-register the same public key, which a later fork may use to merge them.
+request from being accepted. Validators with the same `0x02` withdrawal
+credentials can register the same public key, which a later fork may use to
+merge them.
 
 ```python
 def process_validator_pq_registration_request(
@@ -653,21 +654,21 @@ def process_validator_pq_registration_request(
     if validator.exit_epoch != FAR_FUTURE_EPOCH:
         return
 
-    # Verify the validator has compounding withdrawal credentials
-    if not has_compounding_withdrawal_credential(validator):
+    # Verify the validator has execution withdrawal credentials
+    if not has_execution_withdrawal_credential(validator):
         return
 
     # Verify the request comes from the validator's withdrawal address
     if validator.withdrawal_credentials[12:] != request.source_address:
         return
 
-    # Verify the first 32 bytes of the PQ data are not already registered for a
-    # validator with other withdrawal credentials
+    # Verify the first 32 bytes of the PQ data are not already registered,
+    # except by a validator with the same compounding withdrawal credentials
     for registration in state.validator_pq_registrations:
         registered_validator = state.validators[registration.validator_index]
-        if (
-            registration.pq_data[:32] == request.pq_data[:32]
-            and registered_validator.withdrawal_credentials != validator.withdrawal_credentials
+        if registration.pq_data[:32] == request.pq_data[:32] and not (
+            has_compounding_withdrawal_credential(validator)
+            and registered_validator.withdrawal_credentials == validator.withdrawal_credentials
         ):
             return
 
