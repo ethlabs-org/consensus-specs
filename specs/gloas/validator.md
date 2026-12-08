@@ -199,11 +199,12 @@ from which `state` is derived.
 
 *Note*: Once an [emergency switch](./beacon-chain.md#emergency-switches) is on
 at `get_current_epoch(state)`, the block MUST NOT include the operations it
-turns off: no `proposer_slashings` or `attester_slashings` from
-`SLASHINGS_OFF_EPOCH`, and no `voluntary_exits` from
-`VOLUNTARY_EXITS_OFF_EPOCH`. Validators keep their slashing protection: the
-switches stop the network from acting on evidence, they do not make equivocating
-honest.
+turns off or limits: no `voluntary_exits` from `VOLUNTARY_EXITS_OFF_EPOCH`, and
+from `SLASHING_LIMIT_EPOCH` only as many slashings as keep
+`state.slashings[get_current_epoch(state) % EPOCHS_PER_SLASHINGS_VECTOR]` within
+`SLASHING_BALANCE_LIMIT`. Validators keep their slashing protection: the
+switches limit what the network does with evidence, they do not make
+equivocating honest.
 
 ##### Signed execution payload bid
 

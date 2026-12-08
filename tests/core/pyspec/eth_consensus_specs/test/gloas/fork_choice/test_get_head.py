@@ -182,11 +182,14 @@ def _run_attestation_then_attester_slashing(spec, state, test_steps):
 
 
 @with_gloas_and_later
-@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 0}, activate_at_genesis=True)
-def test_attester_slashing_ignored_when_slashings_off(spec, state):
+@spec_configured_state_test(
+    {"SLASHING_LIMIT_EPOCH": 0, "SLASHING_BALANCE_LIMIT": 32 * 10**9}, activate_at_genesis=True
+)
+def test_attester_slashing_over_limit_ignored(spec, state):
     """
-    Once slashings are off, an attester slashing does not remove the weight of
-    the validators it names, so the head does not change.
+    Once the slashing limit applies, an attester slashing over the limit does
+    not remove the weight of the validators it names, so the head does not
+    change.
     """
     test_steps = []
     store, block_1_root, _ = yield from _run_attestation_then_attester_slashing(
@@ -200,25 +203,48 @@ def test_attester_slashing_ignored_when_slashings_off(spec, state):
 
 
 @with_gloas_and_later
-@spec_configured_state_test({"SLASHINGS_OFF_EPOCH": 1}, activate_at_genesis=True)
-def test_equivocations_cleared_at_slashings_off_epoch(spec, state):
+@spec_configured_state_test({"SLASHING_LIMIT_EPOCH": 0}, activate_at_genesis=True)
+def test_attester_slashing_within_limit_applied(spec, state):
     """
-    An attester slashing received before ``SLASHINGS_OFF_EPOCH`` removes the
-    weight of its validators until the switch turns on, then their latest
-    votes count again.
+    Once the slashing limit applies, an attester slashing within the limit still
+    removes the weight of the validators it names.
+    """
+    test_steps = []
+    store, _, block_2_root = yield from _run_attestation_then_attester_slashing(
+        spec, state, test_steps
+    )
+
+    justified_state = store.block_states[store.justified_checkpoint.root]
+    assert (
+        sum(justified_state.validators[i].effective_balance for i in store.equivocating_indices)
+        <= spec.config.SLASHING_BALANCE_LIMIT
+    )
+    assert len(store.equivocating_indices) > 0
+    check_head_against_root(spec, store, block_2_root)
+    output_head_check(spec, store, test_steps)
+    yield "steps", test_steps
+
+
+@with_gloas_and_later
+@spec_configured_state_test({"SLASHING_LIMIT_EPOCH": 1}, activate_at_genesis=True)
+def test_equivocations_cleared_at_slashing_limit_epoch(spec, state):
+    """
+    An attester slashing received before ``SLASHING_LIMIT_EPOCH`` removes the
+    weight of its validators until the limit applies, then their latest votes
+    count again.
     """
     test_steps = []
     store, block_1_root, block_2_root = yield from _run_attestation_then_attester_slashing(
         spec, state, test_steps
     )
 
-    # Before the switch, the slashing discards the attesters' votes
+    # Before the limit applies, the slashing discards the attesters' votes
     assert len(store.equivocating_indices) > 0
     check_head_against_root(spec, store, block_2_root)
     output_head_check(spec, store, test_steps)
 
-    # At the first slot of the switch epoch, the equivocating indices are dropped
-    switch_slot = spec.compute_start_slot_at_epoch(spec.config.SLASHINGS_OFF_EPOCH)
+    # At the first slot of the limit epoch, the equivocating indices are dropped
+    switch_slot = spec.compute_start_slot_at_epoch(spec.config.SLASHING_LIMIT_EPOCH)
     time_ms = spec.compute_time_at_slot_ms(store.genesis_time_ms, switch_slot)
     on_tick_and_append_step(spec, store, time_ms, test_steps)
 

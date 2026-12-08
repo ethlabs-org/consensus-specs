@@ -613,14 +613,13 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
     assert len(body.payload_attestations) <= MAX_PAYLOAD_ATTESTATIONS
 
     epoch = get_current_epoch(state)
-    if epoch >= SLASHINGS_OFF_EPOCH:
-        assert len(body.proposer_slashings) == 0
-        assert len(body.attester_slashings) == 0
     if epoch >= VOLUNTARY_EXITS_OFF_EPOCH:
         assert len(body.voluntary_exits) == 0
 
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)
+    if epoch >= SLASHING_LIMIT_EPOCH:
+        assert state.slashings[epoch % EPOCHS_PER_SLASHINGS_VECTOR] <= SLASHING_BALANCE_LIMIT
     for_ops(body.attestations, process_attestation, parent_slot)
     for_ops(body.voluntary_exits, process_voluntary_exit)
     for_ops(body.bls_to_execution_changes, process_bls_to_execution_change)

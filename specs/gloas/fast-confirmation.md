@@ -18,17 +18,18 @@
 This is the modification of the fast confirmation rule specification
 accompanying Gloas.
 
-*Note*: From `SLASHINGS_OFF_EPOCH`, `store.equivocating_indices` stays empty
-(see `on_tick_per_slot` and `on_attester_slashing` in the
-[fork choice](./fork-choice.md)). `get_equivocation_score` then returns zero, so
-`compute_adversarial_weight` no longer discounts equivocators, and their first
-votes count towards support. The rule is unchanged, but its
-`CONFIRMATION_BYZANTINE_THRESHOLD` must then cover every key the attacker holds,
-including broken ones. It also assumes that the attacker cannot break the
-aggregate key of a whole slot's committees within that slot's lookahead: such a
-key forges the votes of every member of the slot, offline ones included, which
-can exceed the threshold for that slot. If breaks may be that fast, confirmed
-blocks should not be relied on beyond finality.
+*Note*: From `SLASHING_LIMIT_EPOCH`, `store.equivocating_indices` only grows by
+attester slashings within `SLASHING_BALANCE_LIMIT` (see `on_tick_per_slot` and
+`on_attester_slashing` in the [fork choice](./fork-choice.md)). Forged
+equivocators shrink the adversarial weight that `compute_adversarial_weight`
+assumes by at most `SLASHING_BALANCE_LIMIT` per break of BLS. The rule is
+unchanged, but its `CONFIRMATION_BYZANTINE_THRESHOLD` must then cover every key
+the attacker holds, including broken ones, plus the stake of forged
+equivocators. It also assumes that the attacker cannot break the aggregate key
+of a whole slot's committees within that slot's lookahead: such a key forges the
+votes of every member of the slot, offline ones included, which can exceed the
+threshold for that slot. If breaks may be that fast, confirmed blocks should not
+be relied on beyond finality.
 
 ## Fast Confirmation Rule
 

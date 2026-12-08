@@ -591,11 +591,6 @@ def verify_block_body_emergency_switches(body: BeaconBlockBody, epoch: Epoch) ->
     Verify that the block body contains no operation that an emergency switch
     has turned off at ``epoch``. Raises GossipIgnore on validation failure.
     """
-    # [IGNORE] The block contains no slashings once slashings are off
-    if epoch >= SLASHINGS_OFF_EPOCH:
-        if len(body.proposer_slashings) != 0 or len(body.attester_slashings) != 0:
-            raise GossipIgnore("slashings are off")
-
     # [IGNORE] The block contains no voluntary exits once voluntary exits are off
     if epoch >= VOLUNTARY_EXITS_OFF_EPOCH:
         if len(body.voluntary_exits) != 0:
@@ -1069,9 +1064,9 @@ def validate_voluntary_exit_gossip(
 
 ##### Modified `proposer_slashing`
 
-*Note*: This function is modified to ignore proposer slashings from
-`SLASHINGS_OFF_EPOCH`, and takes `current_time_ms` to tell when that epoch
-starts.
+*Note*: This function is modified to ignore, from `SLASHING_LIMIT_EPOCH`,
+proposer slashings that would slash more than `SLASHING_BALANCE_LIMIT`, and
+takes `current_time_ms` to tell when that epoch starts.
 
 ```python
 def validate_proposer_slashing_gossip(
@@ -1088,11 +1083,6 @@ def validate_proposer_slashing_gossip(
     header_1 = proposer_slashing.signed_header_1.message
     header_2 = proposer_slashing.signed_header_2.message
     proposer_index = header_1.proposer_index
-
-    # [New in Gloas]
-    # [IGNORE] Slashings are not off
-    if is_emergency_switch_on(store, SLASHINGS_OFF_EPOCH, current_time_ms):
-        raise GossipIgnore("slashings are off")
 
     # [IGNORE] The proposer slashing is the first valid proposer slashing received for this proposer
     if proposer_index in seen.proposer_slashing_indices:
@@ -1121,6 +1111,12 @@ def validate_proposer_slashing_gossip(
     if not is_slashable_validator(proposer, get_current_epoch(state)):
         raise GossipReject("proposer is not slashable")
 
+    # [New in Gloas]
+    # [IGNORE] The slashing is within the slashing limit
+    if is_emergency_switch_on(store, SLASHING_LIMIT_EPOCH, current_time_ms):
+        if proposer.effective_balance > SLASHING_BALANCE_LIMIT:
+            raise GossipIgnore("slashing exceeds the slashing limit")
+
     # [REJECT] The signatures are valid
     for signed_header in (proposer_slashing.signed_header_1, proposer_slashing.signed_header_2):
         domain = get_domain(
@@ -1136,9 +1132,9 @@ def validate_proposer_slashing_gossip(
 
 ##### Modified `attester_slashing`
 
-*Note*: This function is modified to ignore attester slashings from
-`SLASHINGS_OFF_EPOCH`, and takes `current_time_ms` to tell when that epoch
-starts.
+*Note*: This function is modified to ignore, from `SLASHING_LIMIT_EPOCH`,
+attester slashings that would slash more than `SLASHING_BALANCE_LIMIT`, and
+takes `current_time_ms` to tell when that epoch starts.
 
 ```python
 def validate_attester_slashing_gossip(
@@ -1154,11 +1150,6 @@ def validate_attester_slashing_gossip(
     """
     attestation_1 = attester_slashing.attestation_1
     attestation_2 = attester_slashing.attestation_2
-
-    # [New in Gloas]
-    # [IGNORE] Slashings are not off
-    if is_emergency_switch_on(store, SLASHINGS_OFF_EPOCH, current_time_ms):
-        raise GossipIgnore("slashings are off")
 
     attesting_indices_1 = set(attestation_1.attesting_indices)
     attesting_indices_2 = set(attestation_2.attesting_indices)
@@ -1200,6 +1191,12 @@ def validate_attester_slashing_gossip(
             break
     if not slashable_any:
         raise GossipReject("no slashable validators in intersection")
+
+    # [New in Gloas]
+    # [IGNORE] The slashing is within the slashing limit
+    if is_emergency_switch_on(store, SLASHING_LIMIT_EPOCH, current_time_ms):
+        if get_attester_slashing_balance(state, attester_slashing) > SLASHING_BALANCE_LIMIT:
+            raise GossipIgnore("slashing exceeds the slashing limit")
 
     # Mark these indices as seen
     seen.attester_slashing_indices.update(slashable_indices)
