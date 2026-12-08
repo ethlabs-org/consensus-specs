@@ -194,11 +194,12 @@ def test_process_parent_execution_payload__deposit_and_pq_registration(spec, sta
 @spec_state_test
 def test_process_parent_execution_payload__pq_registrations_with_same_pq_data(spec, state):
     """
-    Test that when two validators register the same PQ data in one payload,
-    the earlier request is accepted and the later one is ignored.
+    Test that when two validators with different withdrawal credentials
+    register the same PQ data in one payload, the earlier request is accepted
+    and the later one is ignored.
     """
     skip_pq_registrations_ignored(spec)
-    set_compounding_withdrawal_credential(spec, state, 0)
+    set_compounding_withdrawal_credential(spec, state, 0, address=b"\x44" * 20)
     set_compounding_withdrawal_credential(spec, state, 1)
     requests = spec.ExecutionRequests(
         validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
