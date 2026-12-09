@@ -113,12 +113,12 @@ def Sign(SK, leaf_index, message):
     return _secret_key(_sk_to_seed(SK)).sign(bytes(message), int(leaf_index))
 
 
-@only_with_xmss(alt_return=2**32 - 1)
+@only_with_xmss(alt_return=2**31 - 1)
 def LeafIndex(signature):
     """
     The index of the leaf that ``signature`` was made at, its first 4 bytes
-    little-endian. When XMSS is inactive, the last leaf is returned, so that no
-    leaf is rejected.
+    little-endian. When XMSS is inactive, the last leaf a signature may use is
+    returned, so that no leaf is rejected.
     """
     return int.from_bytes(bytes(signature)[:4], "little")
 
