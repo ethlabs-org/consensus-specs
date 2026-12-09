@@ -16,7 +16,7 @@
   - [New `upgrade_state_for_fork_choice`](#new-upgrade_state_for_fork_choice)
   - [New `upgrade_store_states`](#new-upgrade_store_states)
   - [Modified `update_checkpoints`](#modified-update_checkpoints)
-  - [Modified `store_target_checkpoint_state`](#modified-store_target_checkpoint_state)
+  - [Modified `compute_shuffling_lookahead_start_slot`](#modified-compute_shuffling_lookahead_start_slot)
   - [Modified `validate_on_attestation`](#modified-validate_on_attestation)
   - [Modified `payload_timeliness`](#modified-payload_timeliness)
   - [Modified `payload_data_availability`](#modified-payload_data_availability)
@@ -51,17 +51,18 @@ upgrade, so that a block from before the upgrade, or its payload envelope, that
 arrives later, such as when a node syncs across the upgrade, is still processed
 by Heze.
 
-An upgraded checkpoint state of an epoch before the upgrade seats the registered
-validators of that epoch. So until the justified checkpoint reaches the upgrade
-epoch, fork choice weighs the votes of the attesting set formed from the
-registrations up to the justified epoch, not from those up to the upgrade. The
-two sets differ by the validators that the registrations in between move into or
-out of the seats, and that can be all of them: seats are not limited by churn,
-and the registrations of one epoch, up to 1,024 a payload, can replace the whole
-attesting set. Votes of validators seated only at the upgrade then weigh
-nothing, and proposer boost alone can decide the head. An upgrade that activates
-only once an epoch shortly before it is finalized limits the difference to the
-registrations of those last epochs.
+A checkpoint state of an epoch before the upgrade is the state of its block
+processed to the upgrade and upgraded there, as the block state is. It seats the
+validators registered in that block's state. So until the justified checkpoint
+reaches the upgrade epoch, fork choice weighs the votes of the attesting set
+formed from the registrations up to the justified block, not from those up to
+the upgrade. The two sets differ by the validators that the registrations in
+between move into or out of the seats, and that can be all of them: seats are
+not limited by churn, and the registrations of one epoch, up to 1,024 a payload,
+can replace the whole attesting set. Votes of validators seated only at the
+upgrade then weigh nothing, and proposer boost alone can decide the head. An
+upgrade that activates only once an epoch shortly before it is finalized limits
+the difference to the registrations of those last epochs.
 
 ## Handlers
 
@@ -139,7 +140,7 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
         heze_block = heze.SignedBeaconBlock.decode_bytes(signed_block.encode_bytes())
         heze.state_transition(pre, heze_block, validate_result=True)
         store.pre_upgrade_block_states[block_root] = pre
-        state = upgrade_state_for_fork_choice(pre, PQ_FORK_EPOCH)
+        state = upgrade_state_for_fork_choice(pre)
     else:
         # Make a copy of the state to avoid mutability issues
         state = store.block_states[block.parent_root].copy()
@@ -343,17 +344,16 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
 
 *[New in PQ]*
 
-*Note*: A Heze state is processed by Heze up to the start of `epoch`, or of the
-upgrade epoch if that is earlier, as a node processes slots across the upgrade,
-and upgraded there.
+*Note*: A Heze state is processed by Heze up to the start of the upgrade epoch,
+as a node processes slots across the upgrade, and upgraded there.
 
 ```python
-def upgrade_state_for_fork_choice(pre: heze.BeaconState, epoch: Epoch) -> BeaconState:
+def upgrade_state_for_fork_choice(pre: heze.BeaconState) -> BeaconState:
     """
-    Return the upgrade of ``pre``, a state from before the upgrade, in ``epoch``.
+    Return the upgrade of ``pre``, a state from before the upgrade.
     """
     state = pre.copy()
-    slot = compute_start_slot_at_epoch(min(epoch, PQ_FORK_EPOCH))
+    slot = compute_start_slot_at_epoch(PQ_FORK_EPOCH)
     if state.slot < slot:
         heze.process_slots(state, slot)
     return upgrade_to_pq(state)
@@ -364,11 +364,12 @@ def upgrade_state_for_fork_choice(pre: heze.BeaconState, epoch: Epoch) -> Beacon
 *[New in PQ]*
 
 *Note*: The store holds a state from before the upgrade, a Heze state, as it is,
-so it is decoded as one. A checkpoint state of an epoch before the upgrade is
-upgraded in its own epoch. A block state from before the upgrade is kept in
-`pre_upgrade_block_states` and upgraded in the upgrade epoch, so a block built
-on it, its committees and the attester slashings verified against it use the
-attesting set of the upgrade.
+so it is decoded as one, and upgraded in the upgrade epoch. A block state from
+before the upgrade is also kept in `pre_upgrade_block_states`. So a checkpoint
+state of an epoch before the upgrade is the upgraded state of its block, as
+`store_target_checkpoint_state` computes it from then on, and a block built on a
+block state, its committees and the attester slashings verified against it use
+the attesting set of the upgrade.
 
 ```python
 def upgrade_store_states(store: Store) -> None:
@@ -378,14 +379,12 @@ def upgrade_store_states(store: Store) -> None:
     for checkpoint, state in store.checkpoint_states.items():
         if state.fork.current_version != PQ_FORK_VERSION:
             pre = heze.BeaconState.decode_bytes(state.encode_bytes())
-            store.checkpoint_states[checkpoint] = upgrade_state_for_fork_choice(
-                pre, checkpoint.epoch
-            )
+            store.checkpoint_states[checkpoint] = upgrade_state_for_fork_choice(pre)
     for root, state in store.block_states.items():
         if state.fork.current_version != PQ_FORK_VERSION:
             pre = heze.BeaconState.decode_bytes(state.encode_bytes())
             store.pre_upgrade_block_states[root] = pre
-            store.block_states[root] = upgrade_state_for_fork_choice(pre, PQ_FORK_EPOCH)
+            store.block_states[root] = upgrade_state_for_fork_choice(pre)
 ```
 
 ### Modified `update_checkpoints`
@@ -412,24 +411,22 @@ def update_checkpoints(
         store.finalized_checkpoint = finalized_checkpoint
 ```
 
-### Modified `store_target_checkpoint_state`
+### Modified `compute_shuffling_lookahead_start_slot`
 
 *[Modified in PQ]*
 
+*Note*: The upgrade draws the proposers and the attesting set of its epoch again
+from the state at its start, so they depend on the blocks of the epoch before.
+Their shuffling dependent block is therefore the last block before the upgrade,
+as it is for the epoch after.
+
 ```python
-def store_target_checkpoint_state(store: Store, target: Checkpoint) -> None:
-    # Store target checkpoint state if not yet seen
-    if target not in store.checkpoint_states:
-        # [New in PQ]
-        if target.epoch < PQ_FORK_EPOCH and target.root in store.pre_upgrade_block_states:
-            store.checkpoint_states[target] = upgrade_state_for_fork_choice(
-                store.pre_upgrade_block_states[target.root], target.epoch
-            )
-            return
-        base_state = store.block_states[target.root].copy()
-        if base_state.slot < compute_start_slot_at_epoch(target.epoch):
-            process_slots(base_state, compute_start_slot_at_epoch(target.epoch))
-        store.checkpoint_states[target] = base_state
+def compute_shuffling_lookahead_start_slot(epoch: Epoch) -> Slot:
+    # [New in PQ]
+    if epoch == PQ_FORK_EPOCH and PQ_FORK_EPOCH != GENESIS_EPOCH:
+        return compute_start_slot_at_epoch(epoch)
+    lookahead_epoch = saturating_sub(epoch, MIN_SEED_LOOKAHEAD)
+    return compute_start_slot_at_epoch(lookahead_epoch)
 ```
 
 ### Modified `validate_on_attestation`
