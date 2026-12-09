@@ -604,13 +604,13 @@ have the same `0x02` credentials. Exited validators cannot register.
 *Note*: The first 32 bytes of the PQ data are intended for a PQ public key. The
 proof of possession that the predeploy contract checks binds the key to the
 validator's BLS public key, so only the holder of the PQ secret key can register
-it. Once registered, the key cannot be registered for a validator with other
-withdrawal credentials. Validators with the same `0x02` credentials can register
-the same key, which a later fork may use to merge them, so all validators with
-the same credentials are treated as one owner. Register a shared key for one of
-them first, and for the others only once that registration is processed: its
-proofs of possession are all at leaf 0, and two of them can be used to forge
-another.
+it, unless the key has signed two proofs of possession (see below). Once
+registered, the key cannot be registered for a validator with other withdrawal
+credentials. Validators with the same `0x02` credentials can register the same
+key, which a later fork may use to merge them, so all validators with the same
+credentials are treated as one owner. Register a shared key for one of them
+first, and for the others only once that registration is processed: its proofs
+of possession are all at leaf 0, and two of them can be used to forge another.
 
 ```python
 def process_validator_pq_registration_request(
