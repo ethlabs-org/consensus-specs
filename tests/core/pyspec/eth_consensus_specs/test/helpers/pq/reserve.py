@@ -2,6 +2,10 @@ from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_pubkeys
 
 ADDRESS = b"\x22" * 20
 
+# Tests of the core and the reserve that assume no registered validator of the
+# reserve attests turn the orbit off
+NO_ORBIT = {"ORBIT_SIZE": 0}
+
 
 def get_attester_activation_epoch(spec, state, index):
     """

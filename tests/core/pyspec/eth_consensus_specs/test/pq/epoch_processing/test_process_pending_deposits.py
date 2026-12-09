@@ -12,6 +12,7 @@ from eth_consensus_specs.test.helpers.pq.reserve import (
     get_attester_activation_epoch,
     get_attester_exit_epoch,
     move_to_reserve,
+    NO_ORBIT,
     prepare_xmss_deposit,
     set_fork_in_past,
 )
@@ -277,7 +278,7 @@ def test_xmss_deposit_registered_key_exited(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_top_up_to_refill_candidate_replaces_smallest(spec, state):
     """
@@ -302,7 +303,7 @@ def test_top_up_to_refill_candidate_replaces_smallest(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_top_up_to_refill_candidate_frozen_below_smallest(spec, state):
     """
@@ -334,7 +335,7 @@ def test_top_up_to_refill_candidate_frozen_below_smallest(spec, state):
 @with_phases([PQ])
 @with_presets([MINIMAL], reason="a refill needs consolidation churn above 32 ETH")
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_split_top_ups_to_refill_candidate_book_final_balance(spec, state):
     """

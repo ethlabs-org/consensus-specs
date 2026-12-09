@@ -1,9 +1,14 @@
-from eth_consensus_specs.test.context import spec_state_test, with_phases
+from eth_consensus_specs.test.context import (
+    spec_configured_state_test,
+    spec_state_test,
+    with_phases,
+)
 from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.helpers.keys import pubkeys, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.reserve import (
     ADDRESS,
     move_to_reserve,
+    NO_ORBIT,
     set_attester_record,
 )
 from eth_consensus_specs.test.helpers.withdrawals import (
@@ -135,7 +140,7 @@ def assert_exit_with_churn(spec, pre_state, state, validator_index):
 
 
 @with_phases([PQ])
-@spec_state_test
+@spec_configured_state_test(NO_ORBIT)
 def test_reserve_full_exit_with_churn(spec, state):
     age_past_shard_committee_period(spec, state)
     validator_index = 1
@@ -174,7 +179,7 @@ def test_reserve_unregistered_full_exit_with_churn(spec, state):
 
 
 @with_phases([PQ])
-@spec_state_test
+@spec_configured_state_test(NO_ORBIT)
 def test_reserve_partial_withdrawal(spec, state):
     """
     A validator in the reserve is active, so its partial withdrawal is queued
@@ -201,7 +206,7 @@ def test_reserve_partial_withdrawal(spec, state):
 
 
 @with_phases([PQ])
-@spec_state_test
+@spec_configured_state_test(NO_ORBIT)
 def test_reserve_full_exit_from_other_address_ignored(spec, state):
     validator_index = 1
     move_to_reserve(spec, state, validator_index)
@@ -216,7 +221,7 @@ def test_reserve_full_exit_from_other_address_ignored(spec, state):
 
 
 @with_phases([PQ])
-@spec_state_test
+@spec_configured_state_test(NO_ORBIT)
 def test_reserve_scheduled_full_exit_with_churn(spec, state):
     """
     A validator of the reserve scheduled to fill a seat can attest before it

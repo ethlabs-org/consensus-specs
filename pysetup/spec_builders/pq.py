@@ -18,10 +18,19 @@ from eth_consensus_specs.utils.ssz.bytes import Bytes16
     def sundry_functions(cls) -> str:
         return """
 def _registry_key(state):
+    # The orbit depends on the registrations, the seed of its epoch and the fork epoch
     return (
         state.validators.hash_tree_root(),
         state.attester_records.hash_tree_root(),
+        state.validator_pq_registrations.hash_tree_root(),
+        state.randao_mixes.hash_tree_root(),
+        state.fork.epoch,
     )
+
+_get_orbit_indices = get_orbit_indices
+get_orbit_indices = cache_this(
+    lambda state, epoch: (_registry_key(state), epoch),
+    _get_orbit_indices, lru_size=SLOTS_PER_EPOCH * 3)
 
 _get_total_reserve_balance = get_total_reserve_balance
 get_total_reserve_balance = cache_this(

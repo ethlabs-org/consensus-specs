@@ -17,6 +17,7 @@
   - [Modified `PayloadTimelinessCommittee`](#modified-payloadtimelinesscommittee)
 - [Constants](#constants)
   - [XMSS](#xmss)
+  - [Domain types](#domain-types)
   - [VRF](#vrf)
   - [Deposits](#deposits)
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
@@ -55,6 +56,7 @@
   - [Predicates](#predicates)
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
+    - [New `is_core_validator`](#new-is_core_validator)
     - [New `is_attesting_validator`](#new-is_attesting_validator)
     - [New `is_reserve_validator`](#new-is_reserve_validator)
     - [New `is_registered_validator`](#new-is_registered_validator)
@@ -68,6 +70,8 @@
     - [New `get_attester_indices`](#new-get_attester_indices)
     - [New `get_attester_record`](#new-get_attester_record)
     - [Modified `get_active_validator_indices`](#modified-get_active_validator_indices)
+    - [New `get_orbit_candidate_indices`](#new-get_orbit_candidate_indices)
+    - [New `get_orbit_indices`](#new-get_orbit_indices)
     - [Modified `get_eligible_validator_indices`](#modified-get_eligible_validator_indices)
     - [New `get_reserve_validator_indices`](#new-get_reserve_validator_indices)
     - [New `get_total_reserve_balance`](#new-get_total_reserve_balance)
@@ -91,6 +95,7 @@
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
+    - [Modified `process_rewards_and_penalties`](#modified-process_rewards_and_penalties)
     - [New `process_reserve_rewards`](#new-process_reserve_rewards)
     - [Modified `process_registry_updates`](#modified-process_registry_updates)
     - [New `prune_attester_records`](#new-prune_attester_records)
@@ -162,26 +167,33 @@ its attester slashings. There are no aggregators: the proposer builds the
 attestations of its block from the single attestations it receives.
 
 **Attesting set.** Only the validators of the attesting set attest, which bounds
-the signatures a slot needs. It has `MAX_ACTIVE_VALIDATORS` seats. The state
-holds an attester record for each validator that holds a seat or is handing one
-over: the epoch at which it joins the attesting set and the epoch at which it
-leaves it. A validator attests while it is active and between those two epochs.
-Everything that weighs votes, and every churn limit, counts only the attesting
-set; only the base reward counts all active stake (see
-`get_active_validator_indices`). An active validator outside the attesting set
-is in the reserve. At the upgrade, the registered validators with the largest
-effective balances form the attesting set, up to the cap. Every other validator
-that stays is in the reserve: a registered validator beyond the cap or not yet
-active, and a validator that did not register but was active and not exiting,
-with an execution withdrawal address. A validator in the reserve is otherwise
-active as before: a registered one proposes, any can be slashed, and each exits,
-withdraws and consolidates as an active validator does. Its effective balance
-does not rise. Each epoch the seats go to the registered validators with the
-largest effective balances, in the attesting set or in the reserve, at the pace
-of consolidation churn: a validator in the reserve takes a seat that an exit
-frees, or that of a smaller attesting validator, which joins the reserve. Other
-validators enter only by deposit, as described below. A validator in the reserve
-is paid the attestation reward of a validator that attested, less
+the signatures a slot needs. It is the core and the orbit. The core has
+`MAX_ACTIVE_VALIDATORS` seats. The state holds an attester record for each
+validator that holds a seat or is handing one over: the epoch at which it joins
+the attesting set and the epoch at which it leaves it. A validator attests while
+it is active and between those two epochs. Everything that weighs votes, and
+every churn limit, counts only the attesting set; only the base reward counts
+all active stake (see `get_active_validator_indices`). An active validator
+outside the attesting set is in the reserve. At the upgrade, the registered
+validators with the largest effective balances form the attesting set, up to the
+cap. Every other validator that stays is in the reserve: a registered validator
+beyond the cap or not yet active, and a validator that did not register but was
+active and not exiting, with an execution withdrawal address. A validator in the
+reserve is otherwise active as before: a registered one proposes, any can be
+slashed, and each exits, withdraws and consolidates as an active validator does.
+Its effective balance does not rise. Each epoch the seats go to the registered
+validators with the largest effective balances, in the attesting set or in the
+reserve, at the pace of consolidation churn: a validator in the reserve takes a
+seat that an exit frees, or that of a smaller attesting validator, which joins
+the reserve. Other validators enter only by deposit, as described below. Each
+epoch, the orbit is `ORBIT_SIZE` registered validators of the reserve drawn
+uniformly, whatever their effective balance. They attest that epoch as the core
+does, and their votes count at their own effective balance. A registered
+validator outside the core is paid only for the epochs it is drawn: its flag
+rewards and penalties of such an epoch are scaled by the number of validators it
+was drawn from over `ORBIT_SIZE`, so that in expectation it is paid as an
+attester. A validator in the reserve that did not register is paid the
+attestation reward of a validator that attested, less
 `1 / RESERVE_REWARD_QUOTIENT` of it.
 
 **Deposits.** Deposits continue, but a new validator enters only by winning a
@@ -353,6 +365,14 @@ that system contracts verify: the proof of possession of an EIP-8483
 registration at leaf 0, preregistrations and voluntary exits. The value must
 match the range those contracts use.
 
+### Domain types
+
+*[New in PQ]*
+
+| Name           | Value                      |
+| -------------- | -------------------------- |
+| `DOMAIN_ORBIT` | `DomainType("0x12000000")` |
+
 ### VRF
 
 *[New in PQ]*
@@ -405,12 +425,13 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | -------------------------------------- | ------------------------- |
 | `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**10)` (= 1,024) |
 
-*Note*: `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` is two slots of a full active
-set, `2 * MAX_ACTIVE_VALIDATORS // SLOTS_PER_EPOCH` on mainnet, so a block after
-a missed slot carries both slots' attestations. It bounds the attestation
-signatures of a block, those of attester slashings included, to about 2.35 MiB,
-however votes split across heads. `MAX_ATTESTATIONS_ELECTRA` attestations leave
-room for several distinct votes per slot in such a block.
+*Note*: `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` is at least two slots of a full
+attesting set, `2 * (MAX_ACTIVE_VALIDATORS + ORBIT_SIZE) // SLOTS_PER_EPOCH` on
+mainnet, so a block after a missed slot carries both slots' attestations. It
+bounds the attestation signatures of a block, those of attester slashings
+included, to about 2.35 MiB, however votes split across heads.
+`MAX_ATTESTATIONS_ELECTRA` attestations leave room for several distinct votes
+per slot in such a block.
 
 ### Execution
 
@@ -442,15 +463,17 @@ room for several distinct votes per slot in such a block.
 
 *[New in PQ]*
 
-| Name                      | Value                      |
-| ------------------------- | -------------------------- |
-| `MAX_ACTIVE_VALIDATORS`   | `Uint64(2**14)` (= 16,384) |
-| `RESERVE_REWARD_QUOTIENT` | `Uint64(10)`               |
+| Name                      | Value                     |
+| ------------------------- | ------------------------- |
+| `MAX_ACTIVE_VALIDATORS`   | `Uint64(6144)`            |
+| `ORBIT_SIZE`              | `Uint64(2**11)` (= 2,048) |
+| `RESERVE_REWARD_QUOTIENT` | `Uint64(10)`              |
 
-*Note*: A validator in the reserve earns the attestation reward of a validator
-that attested, less `1 / RESERVE_REWARD_QUOTIENT` of it, 9/10 of it with 10.
-Holding a seat adds the rest. Proposer rewards and execution layer fees go to
-the registered validators of the reserve and the attesting set alike.
+*Note*: A validator in the reserve that did not register earns the attestation
+reward of a validator that attested, less `1 / RESERVE_REWARD_QUOTIENT` of it,
+9/10 of it with 10. A registered one earns only in the epochs it is in the
+orbit. Proposer rewards and execution layer fees go to the registered validators
+of the reserve and the attesting set alike.
 
 ## Containers
 
@@ -567,12 +590,12 @@ and none for any other validator. Records that no longer attest at the previous
 epoch are pruned at the start of `process_registry_updates`, before any seat is
 written, so that a state can still compute the committees of the epoch before
 its previous one, which fast confirmation reads. At most `MAX_ACTIVE_VALIDATORS`
-validators hold a seat, and at most `MAX_ACTIVE_VALIDATORS` attest at any epoch:
-a validator takes a free seat at a consolidation epoch, which is no earlier than
-any epoch at which a validator hands its seat over, since those are earlier
-consolidation epochs. Records are written only in epoch processing, and after
-pruning a record that began by the previous epoch attests at it. Every other
-record begins later and either holds a seat, or held one when the previous
+validators hold a seat, and at most `MAX_ACTIVE_VALIDATORS` are in the core at
+any epoch: a validator takes a free seat at a consolidation epoch, which is no
+earlier than any epoch at which a validator hands its seat over, since those are
+earlier consolidation epochs. Records are written only in epoch processing, and
+after pruning a record that began by the previous epoch attests at it. Every
+other record begins later and either holds a seat, or held one when the previous
 epoch's processing ended and its validator exits at the current epoch. There are
 at most `MAX_ACTIVE_VALIDATORS` of each kind, so at most
 `3 * MAX_ACTIVE_VALIDATORS` in all. This assumes that every consolidation epoch
@@ -907,14 +930,14 @@ def is_valid_indexed_attestation(
     return True
 ```
 
-#### New `is_attesting_validator`
+#### New `is_core_validator`
 
 *[New in PQ]*
 
 ```python
-def is_attesting_validator(state: BeaconState, index: ValidatorIndex, epoch: Epoch) -> bool:
+def is_core_validator(state: BeaconState, index: ValidatorIndex, epoch: Epoch) -> bool:
     """
-    Check if the validator at ``index`` is in the attesting set at ``epoch``.
+    Check if the validator at ``index`` is in the core at ``epoch``.
     """
     if index not in get_attester_indices(state):
         return False
@@ -925,13 +948,28 @@ def is_attesting_validator(state: BeaconState, index: ValidatorIndex, epoch: Epo
     )
 ```
 
+#### New `is_attesting_validator`
+
+*[New in PQ]*
+
+```python
+def is_attesting_validator(state: BeaconState, index: ValidatorIndex, epoch: Epoch) -> bool:
+    """
+    Check if the validator at ``index`` is in the attesting set at ``epoch``.
+    """
+    return is_core_validator(state, index, epoch) or index in get_orbit_indices(state, epoch)
+```
+
 #### New `is_reserve_validator`
 
 *[New in PQ]*
 
 *Note*: Every exit epoch and every attester record epoch is set for a later
 epoch, so a validator joins or leaves the reserve only at an epoch boundary, and
-the stake the base reward counts does not change within an epoch.
+the stake the base reward counts does not change within an epoch. A validator
+drawn into the orbit is not in the reserve at that epoch, so stake consolidated
+into it at that epoch does not raise its effective balance and is withdrawn by
+the sweep, as for a validator that is handing its seat over.
 
 ```python
 def is_reserve_validator(state: BeaconState, index: ValidatorIndex, epoch: Epoch) -> bool:
@@ -1139,16 +1177,82 @@ reserve adds its effective balance to `state.slashings` as any other, so it
 raises the proportional penalty of every validator slashed in the same period,
 measured against the stake of the attesting set.
 
+The orbit is part of the attesting set for its epoch, so its votes count
+wherever the core's do, at their own effective balance. It is redrawn each epoch
+without churn. Conflicting finality across epochs therefore makes at least a
+third of the attesting stake slashable less the stake of the orbit, which is at
+most `ORBIT_SIZE` times the effective balance of the smallest core validator,
+and about 0.2% of the attesting stake when the core holds the large validators.
+Fork choice weighs a latest message by whether its validator attests at the
+epoch of the balance source, so a vote of the orbit counts there only if its
+validator is also in the orbit of that epoch. This is accepted for its weight.
+
 ```python
 def get_active_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
     """
     Return the sequence of attesting validator indices at ``epoch``.
     """
     # [Modified in PQ]
-    return sorted(
+    core = [
         record.validator_index
         for record in state.attester_records
-        if is_attesting_validator(state, record.validator_index, epoch)
+        if is_core_validator(state, record.validator_index, epoch)
+    ]
+    return sorted(core + list(get_orbit_indices(state, epoch)))
+```
+
+#### New `get_orbit_candidate_indices`
+
+*[New in PQ]*
+
+*Note*: The candidates at an epoch are fixed once its shuffling is: a validator
+joins or leaves the core, and is activated or exits, only at an epoch set
+`compute_activation_exit_epoch` ahead or later, and a validator registers only
+by deposit, before it is activated. There is no orbit before the upgrade, which
+leaves the epoch before it to Heze, as for the core.
+
+```python
+def get_orbit_candidate_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+    """
+    Return the registered validators of the reserve at ``epoch``, which the
+    orbit is drawn from.
+    """
+    # No validator attests before the upgrade
+    if epoch < state.fork.epoch:
+        return []
+    registered = {registration.validator_index for registration in state.validator_pq_registrations}
+    core = {
+        record.validator_index
+        for record in state.attester_records
+        if record.attester_activation_epoch <= epoch < record.attester_exit_epoch
+    }
+    return [
+        index
+        for index in sorted(registered - core)
+        if is_active_validator(state.validators[index], epoch)
+    ]
+```
+
+#### New `get_orbit_indices`
+
+*[New in PQ]*
+
+*Note*: Each candidate is drawn with the same probability, whatever its
+effective balance. The seed is fixed `MIN_SEED_LOOKAHEAD + 1` epochs ahead, as
+for committees, so the orbit of an epoch is known when its shuffling is.
+
+```python
+def get_orbit_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+    """
+    Return the validators of the orbit at ``epoch``, drawn uniformly without
+    replacement from the candidates.
+    """
+    candidates = get_orbit_candidate_indices(state, epoch)
+    seed = get_seed(state, epoch, DOMAIN_ORBIT)
+    size = min(ORBIT_SIZE, len(candidates))
+    return sorted(
+        candidates[compute_shuffled_index(Uint64(i), Uint64(len(candidates)), seed)]
+        for i in range(size)
     )
 ```
 
@@ -1622,14 +1726,54 @@ def process_epoch(state: BeaconState) -> None:
     process_preregistration_expiry(state)
 ```
 
+#### Modified `process_rewards_and_penalties`
+
+*[Modified in PQ]*
+
+*Note*: A validator of the orbit is one of `len(candidates)` validators that
+could have been drawn, so its flag rewards and penalties are scaled by
+`len(candidates) / len(orbit)`. In expectation a registered validator outside
+the core is then paid and penalized as an attester for the same record. Its
+inactivity penalty is not scaled: it heals a stall at the rate it always has. A
+validator outside the core gains or loses inactivity score only in the epochs it
+is in the orbit.
+
+```python
+def process_rewards_and_penalties(state: BeaconState) -> None:
+    # No rewards are applied at the end of `GENESIS_EPOCH` because rewards are for work done in the previous epoch
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+
+    # [New in PQ]
+    previous_epoch = get_previous_epoch(state)
+    orbit = get_orbit_indices(state, previous_epoch)
+    candidate_count = len(get_orbit_candidate_indices(state, previous_epoch))
+
+    flag_deltas = []
+    for flag_index in range(len(PARTICIPATION_FLAG_WEIGHTS)):
+        rewards, penalties = get_flag_index_deltas(state, flag_index)
+        rewards, penalties = list(rewards), list(penalties)
+        # [New in PQ]
+        for index in orbit:
+            rewards[index] = Gwei(rewards[index] * candidate_count // len(orbit))
+            penalties[index] = Gwei(penalties[index] * candidate_count // len(orbit))
+        flag_deltas.append((rewards, penalties))
+
+    deltas = flag_deltas + [get_inactivity_penalty_deltas(state)]
+    for rewards, penalties in deltas:
+        for index in range(len(state.validators)):
+            increase_balance(state, ValidatorIndex(index), rewards[index])
+            decrease_balance(state, ValidatorIndex(index), penalties[index])
+```
+
 #### New `process_reserve_rewards`
 
 *[New in PQ]*
 
-*Note*: A validator in the reserve is paid each flag's reward of a validator
-that attested in the previous epoch, on its own effective balance, less
-`1 / RESERVE_REWARD_QUOTIENT` of it. It is paid nothing in a leak or in the
-genesis epoch, and never penalized. A flag's participating balance is
+*Note*: A validator in the reserve that did not register is paid each flag's
+reward of a validator that attested in the previous epoch, on its own effective
+balance, less `1 / RESERVE_REWARD_QUOTIENT` of it. It is paid nothing in a leak
+or in the genesis epoch, and never penalized. A flag's participating balance is
 `get_total_balance`, which is at least `EFFECTIVE_BALANCE_INCREMENT` even when
 nobody attested.
 
@@ -1649,9 +1793,13 @@ def process_reserve_rewards(state: BeaconState) -> None:
         // EFFECTIVE_BALANCE_INCREMENT
         for flag_index in range(len(PARTICIPATION_FLAG_WEIGHTS))
     ]
+    registered = {registration.validator_index for registration in state.validator_pq_registrations}
     for index in get_reserve_validator_indices(state, previous_epoch):
         # A slashed validator is paid nothing
         if state.validators[index].slashed:
+            continue
+        # A registered validator is paid in the orbit instead
+        if index in registered:
             continue
         base_reward = get_base_reward(state, index)
         reward = Gwei(0)
@@ -1762,14 +1910,14 @@ def process_seat_updates(state: BeaconState) -> None:
     top = get_top_seat_candidates(state)
     newcomers = [index for index in top if index not in holders]
     free_seats = MAX_ACTIVE_VALIDATORS - min(len(holders), MAX_ACTIVE_VALIDATORS)
-    # Attesting, non-exiting holders outside the top set, smallest first
+    # Non-exiting holders in the core outside the top set, smallest first
     displaced = sorted(
         [
             index
             for index in holders
             if index not in top
             and state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
-            and is_attesting_validator(state, index, epoch)
+            and is_core_validator(state, index, epoch)
         ],
         key=lambda index: (
             state.validators[index].effective_balance,

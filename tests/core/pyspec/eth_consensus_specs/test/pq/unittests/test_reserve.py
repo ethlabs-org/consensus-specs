@@ -13,6 +13,7 @@ from eth_consensus_specs.test.helpers.pq.reserve import (
     get_attester_activation_epoch,
     get_attester_exit_epoch,
     move_to_reserve,
+    NO_ORBIT,
     set_attester_record,
 )
 from eth_consensus_specs.test.helpers.state import next_epoch
@@ -329,7 +330,7 @@ def test_previous_epoch_votes_of_reserve_do_not_count(spec, state):
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @spec_test
-@with_config_overrides({"MAX_ACTIVE_VALIDATORS": 6})
+@with_config_overrides({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 6})
 @with_state
 def test_fork_moves_validators_beyond_cap_to_reserve(spec, phases, state):
     increment = spec.EFFECTIVE_BALANCE_INCREMENT
@@ -413,7 +414,7 @@ def expected_consolidation_epochs(spec, state, balances):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_unregistered_inactive_validator_never_promoted(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_reserve(spec, state, inactive)
@@ -431,7 +432,7 @@ def test_unregistered_inactive_validator_never_promoted(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 59, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 59, "PQ_FORK_EPOCH": 2})
 def test_freed_places_go_to_largest_balance_first(spec, state):
     inactive = [1, 2, 3, 4, 5]
     after_fork_with_reserve(spec, state, inactive)
@@ -459,13 +460,13 @@ def test_freed_places_go_to_largest_balance_first(spec, state):
     assert spec.is_reserve_validator(state, 3, current_epoch)
     assert not spec.is_reserve_validator(state, 3, epochs[1])
     assert spec.is_attesting_validator(state, 3, epochs[1])
-    assert len(spec.get_active_validator_indices(state, epochs[1])) == 59
+    assert len(spec.get_active_validator_indices(state, spec.Epoch(epochs[1]))) == 59
     assert state.earliest_consolidation_epoch == epochs[1]
     yield "post", state
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_freed_place_not_filled_below_activation_balance(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_reserve(spec, state, inactive)
@@ -483,7 +484,7 @@ def test_freed_place_not_filled_below_activation_balance(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_scheduled_validator_takes_place(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_reserve(spec, state, inactive)
@@ -499,7 +500,7 @@ def test_scheduled_validator_takes_place(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_scheduled_validator_exit_consumes_churn(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_reserve(spec, state, inactive)
@@ -522,7 +523,7 @@ def test_scheduled_validator_exit_consumes_churn(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_place_taken_until_exit_epoch(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_reserve(spec, state, inactive)
@@ -544,7 +545,7 @@ def test_place_taken_until_exit_epoch(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_replaced_validator_competes_again_once_its_record_is_pruned(spec, state):
     after_fork_with_reserve(spec, state, [1, 2, 3, 4])
     # 20 was replaced and hands its seat over at the next epoch, and holds the
@@ -585,7 +586,12 @@ def test_replaced_validator_competes_again_once_its_record_is_pruned(spec, state
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64}
+    {
+        **NO_ORBIT,
+        "MAX_ACTIVE_VALIDATORS": 60,
+        "PQ_FORK_EPOCH": 2,
+        "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64,
+    }
 )
 def test_freed_place_not_filled_without_consolidation_churn(spec, state):
     after_fork_with_reserve(spec, state, [1, 2, 3, 4])
@@ -599,7 +605,7 @@ def test_freed_place_not_filled_without_consolidation_churn(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_proposers_drawn_from_registered_active_validators(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_reserve(spec, state, inactive)
@@ -618,7 +624,7 @@ def test_proposers_drawn_from_registered_active_validators(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_proposers_unchanged_by_seat_changes(spec, state):
     inactive = [1, 2, 3, 4]
     after_fork_with_reserve(spec, state, inactive)
@@ -635,7 +641,7 @@ def test_proposers_unchanged_by_seat_changes(spec, state):
 
 
 @with_phases([PQ])
-@spec_state_test
+@spec_configured_state_test(NO_ORBIT)
 def test_reserve_balance_above_effective_balance_swept(spec, state):
     """
     The sweep withdraws the balance of a validator in the reserve above its
@@ -660,7 +666,7 @@ def test_reserve_balance_above_effective_balance_swept(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_seat_booked_for_balance_above_frozen_effective_balance(spec, state):
     """
     A validator of the reserve whose balance is far above its frozen effective
@@ -683,7 +689,7 @@ def test_seat_booked_for_balance_above_frozen_effective_balance(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({"MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 60, "PQ_FORK_EPOCH": 2})
 def test_prune_keeps_committees_of_previous_epoch(spec, state):
     """
     Pruning keeps the records that attested at the previous epoch, so that a
@@ -705,7 +711,7 @@ def test_prune_keeps_committees_of_previous_epoch(spec, state):
 
 
 @with_phases([PQ])
-@spec_state_test
+@spec_configured_state_test(NO_ORBIT)
 def test_consolidation_within_reserve_raises_target_effective_balance(spec, state):
     """
     A consolidation between two validators of the reserve raises the frozen
@@ -731,7 +737,7 @@ def test_consolidation_within_reserve_raises_target_effective_balance(spec, stat
 
 
 @with_phases([PQ])
-@spec_state_test
+@spec_configured_state_test(NO_ORBIT)
 def test_consolidation_into_handing_over_target_is_swept(spec, state):
     """
     A consolidation into a validator that is handing its seat over, and still

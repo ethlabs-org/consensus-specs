@@ -8,6 +8,7 @@ from eth_consensus_specs.test.helpers.pq.reserve import (
     get_attester_activation_epoch,
     get_attester_exit_epoch,
     move_to_reserve,
+    NO_ORBIT,
     set_attester_record,
     set_fork_in_past,
 )
@@ -55,7 +56,7 @@ def replaced(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_refill_largest_balance_first(spec, state):
     """
@@ -86,7 +87,7 @@ def test_refill_largest_balance_first(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_refill_waits_for_exit_epoch(spec, state):
     inactive = [1, 2, 3, 4]
@@ -102,7 +103,7 @@ def test_refill_waits_for_exit_epoch(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_refill_skips_unregistered_and_exited(spec, state):
     inactive = [1, 2, 3, 4]
@@ -119,7 +120,7 @@ def test_refill_skips_unregistered_and_exited(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_refill_waits_for_finalized_eligibility(spec, state):
     """
@@ -141,7 +142,12 @@ def test_refill_waits_for_finalized_eligibility(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64},
+    {
+        **NO_ORBIT,
+        "MAX_ACTIVE_VALIDATORS": CAP,
+        "PQ_FORK_EPOCH": 2,
+        "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64,
+    },
     activate_at_genesis=True,
 )
 def test_refill_stops_without_consolidation_churn(spec, state):
@@ -157,7 +163,7 @@ def test_refill_stops_without_consolidation_churn(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_refill_charges_consolidation_churn(spec, state):
     """
@@ -187,7 +193,7 @@ def test_refill_charges_consolidation_churn(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_refill_counts_scheduled_validators(spec, state):
     inactive = [1, 2, 3, 4]
@@ -205,7 +211,7 @@ def test_refill_counts_scheduled_validators(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_refill_skips_below_activation_balance(spec, state):
     inactive = [1, 2, 3, 4]
@@ -220,7 +226,7 @@ def test_refill_skips_below_activation_balance(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_refill_returns_replaced_validator(spec, state):
     """
@@ -250,7 +256,7 @@ def test_refill_returns_replaced_validator(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_larger_reserve_validator_replaces_smallest(spec, state):
     """
@@ -302,7 +308,7 @@ def test_tie_keeps_holder(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_exiting_holder_keeps_seat(spec, state):
     """
