@@ -23,21 +23,18 @@ def upgrade_checkpoint_states(post_spec, store):
     """
     for checkpoint, checkpoint_state in store.checkpoint_states.items():
         if checkpoint_state.fork.current_version != post_spec.config.PQ_FORK_VERSION:
-            store.checkpoint_states[checkpoint] = post_spec.upgrade_to_pq(checkpoint_state.copy())
+            store.checkpoint_states[checkpoint] = post_spec.upgrade_state_for_fork_choice(
+                checkpoint_state
+            )
 
 
 def compute_target_checkpoint_state(spec, post_spec, block_state, target_epoch):
     """
     A target checkpoint state from a block state from before the upgrade:
-    processed by Heze up to the upgrade or the target, upgraded there, then
-    processed by PQ up to the target.
+    processed by Heze up to the upgrade, upgraded there, then processed by PQ
+    up to the target if it is later.
     """
-    state = block_state.copy()
-    upgrade_epoch = min(target_epoch, post_spec.config.PQ_FORK_EPOCH)
-    upgrade_slot = spec.compute_start_slot_at_epoch(upgrade_epoch)
-    if state.slot < upgrade_slot:
-        spec.process_slots(state, upgrade_slot)
-    state = post_spec.upgrade_to_pq(state)
+    state = post_spec.upgrade_state_for_fork_choice(block_state)
     target_slot = post_spec.compute_start_slot_at_epoch(target_epoch)
     if state.slot < target_slot:
         post_spec.process_slots(state, target_slot)
@@ -98,9 +95,10 @@ def test_fork_choice_weighs_upgraded_justified_state(spec, phases, state):
 def test_target_checkpoint_states_across_the_upgrade(spec, phases, state):
     """
     Checkpoint states computed from a block state from before the upgrade, for
-    epochs before, at and after the upgrade epoch, all have the attesting set
-    the upgrade forms in their epoch. Attestations with a target before the
-    upgrade epoch are ignored, so only targets from it on need committees.
+    epochs before, at and after the upgrade epoch, are at the upgrade epoch or
+    later and have the attesting set the upgrade forms. Attestations with a
+    target before the upgrade epoch are ignored, so only targets from it on
+    need committees.
     """
     post_spec = phases[PQ]
     store, root = setup_heze_store(spec, state)
@@ -109,7 +107,9 @@ def test_target_checkpoint_states_across_the_upgrade(spec, phases, state):
     for target_epoch in (1, FORK_EPOCH, FORK_EPOCH + 1):
         target_state = compute_target_checkpoint_state(spec, post_spec, block_state, target_epoch)
         assert target_state.fork.current_version == post_spec.config.PQ_FORK_VERSION
-        attesting = post_spec.get_active_validator_indices(target_state, target_epoch)
+        epoch = post_spec.get_current_epoch(target_state)
+        assert epoch == max(target_epoch, FORK_EPOCH)
+        attesting = post_spec.get_active_validator_indices(target_state, epoch)
         assert len(attesting) == CAP
         if target_epoch >= FORK_EPOCH:
             slot = post_spec.compute_start_slot_at_epoch(target_epoch)
@@ -133,13 +133,11 @@ def upgrade_block_state(spec, post_spec, block_state):
 @spec_test
 @with_config_overrides({**NO_ORBIT, "CORE_SIZE": CAP, "PQ_FORK_EPOCH": FORK_EPOCH})
 @with_state
-def test_pre_upgrade_target_state_has_third_committees(spec, phases, state):
+def test_pre_upgrade_target_state_is_upgraded_block_state(spec, phases, state):
     """
-    A checkpoint state of the epoch before the upgrade, upgraded in its own
-    epoch, seats the attesting set from that epoch, so its committees for that
-    epoch are neither Heze's nor the empty ones of the upgraded chain. This is
-    why the PQ fork choice ignores attestations whose target is before the
-    upgrade; the ignore rule itself is stated in prose and not tested here.
+    A checkpoint state of the epoch before the upgrade is the state of its
+    block upgraded at the upgrade epoch, so it has no committees for its own
+    epoch, which no vote with that target could use.
     """
     post_spec = phases[PQ]
     store, root = setup_heze_store(spec, state)
@@ -147,17 +145,11 @@ def test_pre_upgrade_target_state_has_third_committees(spec, phases, state):
     target_epoch = FORK_EPOCH - 1
     slot = spec.compute_start_slot_at_epoch(target_epoch)
 
-    heze_state = block_state.copy()
-    spec.process_slots(heze_state, slot)
-    heze_committee = list(spec.get_beacon_committee(heze_state, slot, 0))
     target_state = compute_target_checkpoint_state(spec, post_spec, block_state, target_epoch)
-    upgraded_committee = list(post_spec.get_beacon_committee(target_state, slot, 0))
     chain_state = upgrade_block_state(spec, post_spec, block_state)
-    chain_committee = list(post_spec.get_beacon_committee(chain_state, slot, 0))
 
-    assert len(chain_committee) == 0
-    assert len(upgraded_committee) > 0
-    assert upgraded_committee != heze_committee
+    assert target_state.hash_tree_root() == chain_state.hash_tree_root()
+    assert len(post_spec.get_beacon_committee(target_state, slot, 0)) == 0
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
