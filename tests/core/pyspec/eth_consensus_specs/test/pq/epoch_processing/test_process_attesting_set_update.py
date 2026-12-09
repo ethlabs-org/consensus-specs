@@ -423,3 +423,69 @@ def test_leak_banks_at_most_max_effective_balance(spec, state):
     assert outside[1] in core
     assert len(core) == CAP - 1
     yield "post", None
+
+
+@with_phases([PQ])
+@spec_configured_state_test({**NO_ORBIT, **CHURN, "CORE_SIZE": CAP})
+def test_entry_budget_reads_total_after_effective_balance_updates(spec, state):
+    """
+    The entry budget reads the total active balance after this epoch's
+    effective balance updates, which raise it here, so an entrant that the
+    total at the start of epoch processing would not cover enters. A client
+    that takes the total from a cache filled at the start of the epoch keeps
+    it out.
+    """
+    next_epoch(spec, state)
+    outside = list(range(CAP, len(state.validators)))
+    outside_core(spec, state, outside)
+    compounding = spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 31
+    churn = int(spec.get_core_entry_churn_limit(state))
+    entrant = outside[0]
+    state.validators[entrant].withdrawal_credentials = compounding
+    set_effective_balance(spec, state, entrant, churn // ETH + 1)
+    assert state.validators[entrant].effective_balance > churn
+    # A third of the core's balances rise by 3 ETH, which their effective
+    # balances follow at this epoch's update, less this epoch's penalties
+    for index in get_core(spec, state, spec.get_current_epoch(state))[: CAP // 3]:
+        state.validators[index].withdrawal_credentials = compounding
+        state.balances[index] += 3 * ETH
+    epoch = target_epoch(spec, state)
+
+    yield from run_attesting_set_update(spec, state)
+
+    assert int(spec.get_core_entry_churn_limit(state)) > churn
+    assert entrant in get_core(spec, state, epoch)
+
+
+@with_phases([PQ])
+@spec_configured_state_test({**NO_ORBIT, **CHURN, "CORE_SIZE": CAP})
+def test_same_seed_two_attesting_sets(spec, state):
+    """
+    The attesting set of an epoch depends on the blocks of the epoch two
+    before it, not only on its seed: a slashing included there removes a
+    candidate. Two branches whose blocks reveal the same RANDAO values, as
+    with a proposer that equivocates with and without a slashing, share the
+    seed of the epoch after next and differ in its attesting set and
+    committees. A committee cache keyed by the seed alone serves one branch
+    the other's committees.
+    """
+    next_epoch(spec, state)
+    epoch = target_epoch(spec, state)
+    with_slashing = state.copy()
+    slashed = get_core(spec, state, spec.get_current_epoch(state))[0]
+    spec.slash_validator(with_slashing, slashed)
+
+    yield "pre", state
+    next_epoch(spec, state)
+    next_epoch(spec, with_slashing)
+    yield "post", state
+
+    for domain in (spec.DOMAIN_BEACON_ATTESTER, spec.DOMAIN_ORBIT):
+        assert spec.get_seed(state, epoch, domain) == spec.get_seed(with_slashing, epoch, domain)
+    assert slashed in get_core(spec, state, epoch)
+    assert slashed not in get_core(spec, with_slashing, epoch)
+    slot = spec.compute_start_slot_at_epoch(epoch)
+    assert any(
+        spec.get_beacon_committee(state, s, 0) != spec.get_beacon_committee(with_slashing, s, 0)
+        for s in range(slot, slot + spec.SLOTS_PER_EPOCH)
+    )
