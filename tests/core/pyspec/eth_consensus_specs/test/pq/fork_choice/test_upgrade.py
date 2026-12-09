@@ -98,22 +98,23 @@ def test_fork_choice_across_upgrade(state, fork_epoch, spec, post_spec, pre_tag,
     tick_to_slot(post_spec, store, fork_slot, test_steps)
     for checkpoint_state in store.checkpoint_states.values():
         assert checkpoint_state.fork.current_version == post_spec.config.PQ_FORK_VERSION
+        # A checkpoint state before the upgrade is upgraded at the upgrade
+        assert checkpoint_state.slot == fork_slot
     for block_state in store.block_states.values():
         assert block_state.fork.current_version == post_spec.config.PQ_FORK_VERSION
     check_head_against_root(post_spec, store, last_heze_root)
+    # The upgraded state of the target of a late vote has no committee for it
+    target_state = store.checkpoint_states[late_vote.data.target]
+    assert len(post_spec.get_beacon_committee(target_state, late_vote.data.slot, 0)) == 0
 
-    # A late vote with a target before the upgrade is not considered, even a PQ
-    # attestation by the committee of the upgraded state of its target
-    committee = post_spec.get_beacon_committee(
-        store.checkpoint_states[late_vote.data.target], late_vote.data.slot, 0
-    )
-    assert len(committee) > 0
+    # A late vote with a target before the upgrade is not considered, even as a
+    # PQ attestation by its Heze committee
     late_attestation = post_spec.Attestation(
-        aggregation_bits=[True] * len(committee),
+        aggregation_bits=late_vote.aggregation_bits,
         data=late_vote.data,
         committee_bits=late_vote.committee_bits,
         signature=post_spec.XMSSSignatures(
-            data=b"\x00" * (len(committee) * post_spec.XMSS_SIGNATURE_SIZE)
+            data=b"\x00" * (len(late_vote.aggregation_bits) * post_spec.XMSS_SIGNATURE_SIZE)
         ),
     )
     yield from add_attestation(post_spec, store, late_attestation, test_steps, valid=False)
@@ -474,5 +475,52 @@ def test_fork_choice_pre_upgrade_payload_vote_margin(
     assert store.proposer_boost_root == signed.message.hash_tree_root()
     assert not post_spec.should_extend_payload(store, root)
     check_head_against_root(post_spec, store, signed.message.hash_tree_root())
+
+    yield "steps", test_steps
+
+
+@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=FORK_EPOCH)])
+@with_presets([MINIMAL], reason="too slow")
+@never_bls
+def test_fork_choice_upgrade_epoch_dependent_root(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
+    """
+    The upgrade draws the proposers of its epoch again from the state at its
+    start, so their shuffling dependent block is the last block before the
+    upgrade. A timely block at the first slot of the upgrade epoch that skips
+    the head's last Heze block has another dependent block than the head, and
+    gets no proposer boost.
+    """
+    post_spec, store, anchor_block = setup(spec, post_spec, state, fork_epoch)
+    yield "anchor_state", state
+    yield "anchor_block", anchor_block
+    test_steps = []
+    fork_slot = spec.compute_start_slot_at_epoch(fork_epoch)
+
+    while state.slot < fork_slot - 2:
+        signed = state_transition_with_full_block(
+            spec, state, fill_cur_epoch=True, fill_prev_epoch=True
+        )
+        yield from tick_and_add_block(spec, store, pre_tag(signed), test_steps)
+    branch_state = state.copy()
+    branch_root = signed.message.hash_tree_root()
+    signed = state_transition_with_full_block(
+        spec, state, fill_cur_epoch=True, fill_prev_epoch=True
+    )
+    yield from tick_and_add_block(spec, store, pre_tag(signed), test_steps)
+    head_root = signed.message.hash_tree_root()
+
+    tick_to_slot(post_spec, store, fork_slot, test_steps)
+    check_head_against_root(post_spec, store, head_root)
+    assert post_spec.get_shuffling_dependent_root(store, head_root, fork_epoch) == head_root
+    assert post_spec.get_shuffling_dependent_root(store, branch_root, fork_epoch) == branch_root
+
+    spec.process_slots(branch_state, fork_slot)
+    branch_state = post_spec.upgrade_to_pq(branch_state)
+    signed = post_tag(_state_transition_and_sign_block_at_slot(post_spec, branch_state))
+    assert signed.message.parent_root == branch_root
+    yield from tick_and_add_block(post_spec, store, signed, test_steps)
+    assert store.proposer_boost_root == post_spec.Root()
 
     yield "steps", test_steps
