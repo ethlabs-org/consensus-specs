@@ -10,6 +10,7 @@ from eth_consensus_specs.test.helpers.pq.fork import (
     PQ_FORK_TEST_META_TAGS,
     register_xmss_pubkeys,
 )
+from eth_consensus_specs.test.helpers.pq.reserve import move_to_reserve
 from eth_consensus_specs.test.utils import with_meta_tags
 
 CAP = 32
@@ -271,3 +272,42 @@ def test_fork_deposit_to_merged_validator(spec, phases, state):
     assert post_spec.is_fully_withdrawable_validator(
         post_state.validators[5], post_state.balances[5], post_spec.get_current_epoch(post_state)
     )
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_stored_cap_below_effective_balance_ignored(spec, phases, state):
+    """
+    Credentials that store a 100-ETH maximum, which Heze ignores: a validator at
+    2,000 ETH, and a consolidation target that the upgrade takes to 1,000 ETH.
+    Neither ends above its maximum effective balance.
+    """
+    set_compounding_credentials(spec, state)
+    low_cap = spec.Bytes32(
+        spec.COMPOUNDING_WITHDRAWAL_PREFIX + (100).to_bytes(2, "little") + b"\x00" * 9 + ADDRESS
+    )
+    for index in (0, 3, 5):
+        state.validators[index].withdrawal_credentials = low_cap
+    set_balance(state, 0, 2000)
+    state.balances[0] += 5 * ETH
+    set_balance(state, 3, 100)
+    set_balance(state, 5, 900)
+    register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i != 5])
+    register_consolidation(spec, state, 5, 3)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    epoch = post_state.fork.epoch
+    for index, effective_balance in ((0, 2000), (3, 1000)):
+        validator = post_state.validators[index]
+        assert validator.effective_balance == effective_balance * ETH
+        assert post_spec.get_max_effective_balance(validator) == 2048 * ETH
+        assert validator.effective_balance <= post_spec.get_effective_balance_cap(post_state, index)
+    # Moved to the reserve, 0 is capped at its own effective balance, so the
+    # sweep withdraws its balance above it
+    move_to_reserve(post_spec, post_state, 0)
+    assert post_spec.get_effective_balance_cap(post_state, 0) == 2000 * ETH
+    assert post_spec.is_reserve_validator(post_state, 0, epoch)
