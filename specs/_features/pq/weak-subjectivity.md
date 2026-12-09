@@ -20,7 +20,10 @@
 entrant joins the attesting set, and the validator it replaces leaves it while
 it stays slashable. Exit churn counts at weight 1, not 2/3: an exit also frees a
 core seat, which a new validator fills at once, as an activation that weighs
-1/3. The total is the stake of the attesting set, as every churn limit counts.
+1/3. The total is the stake of the core, whose votes justify. The orbit is drawn
+anew each epoch, but it takes no part in justification, so its turnover needs no
+term. The churn limits count the attesting set, so they are slightly larger than
+limits on the core alone would be, which only shortens the period.
 
 ```python
 def compute_weak_subjectivity_period(state: BeaconState) -> Epoch:
@@ -32,7 +35,8 @@ def compute_weak_subjectivity_period(state: BeaconState) -> Epoch:
         - consolidation churn (weighted 1)
         - core entry churn (weighted 1)
     """
-    t = get_total_active_balance(state)
+    # [Modified in PQ]
+    t = get_total_core_balance(state)
     delta = (
         # [Modified in PQ]
         # An exit also frees a core seat, which refills at once
