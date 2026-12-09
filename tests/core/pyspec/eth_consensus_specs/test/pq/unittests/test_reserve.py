@@ -72,13 +72,12 @@ def expected_flag_credits(spec, state, index, participants, inactive):
 def process_rewards(spec, state):
     balances = [int(balance) for balance in state.balances]
     spec.process_rewards_and_penalties(state)
-    spec.process_reserve_rewards(state)
     return [int(state.balances[index]) - balances[index] for index in range(len(balances))]
 
 
 @with_phases([PQ])
 @spec_state_test
-def test_reserve_paid_nine_tenths_of_attester_credit(spec, state):
+def test_unregistered_reserve_unpaid(spec, state):
     inactive = [1, 2]
     for index in inactive:
         move_to_reserve(spec, state, index, registered=False)
@@ -93,12 +92,12 @@ def test_reserve_paid_nine_tenths_of_attester_credit(spec, state):
     reward = sum(credits)
     deltas = process_rewards(spec, state)
 
-    quotient = int(spec.config.RESERVE_REWARD_QUOTIENT)
     for index in inactive:
-        assert deltas[index] == reward - reward // quotient > 0
-    # An active validator of the same balance that attested gets the full credit
+        assert deltas[index] == 0
+    # An attesting validator of the same balance that attested is credited as
+    # before, with the base reward over the stake of the reserve too
     assert state.validators[3].effective_balance == state.validators[1].effective_balance
-    assert deltas[3] == reward > deltas[1]
+    assert deltas[3] == reward > 0
 
 
 @with_phases([PQ])
@@ -130,21 +129,6 @@ def test_reserve_unpaid_and_unscored_in_leak(spec, state):
         assert state.inactivity_scores[index] == 0
     # Active validators that missed every flag pay penalties
     assert deltas[0] < 0
-
-
-@with_phases([PQ])
-@spec_state_test
-def test_reserve_unpaid_in_genesis_epoch(spec, state):
-    move_to_reserve(spec, state, 1, registered=False)
-    assert spec.get_current_epoch(state) == spec.GENESIS_EPOCH
-    set_previous_participation(spec, state, set(range(len(state.validators))))
-    for index in range(len(state.validators)):
-        state.current_epoch_participation[index] = state.previous_epoch_participation[index]
-    pre_balance = int(state.balances[1])
-
-    spec.process_reserve_rewards(state)
-
-    assert int(state.balances[1]) == pre_balance
 
 
 @with_phases([PQ])
@@ -262,13 +246,6 @@ def test_validators_exited_without_being_active_not_in_reserve(spec, state):
     for i in (1, index):
         for epoch in (current_epoch - 1, current_epoch, current_epoch + 1):
             assert not spec.is_reserve_validator(state, i, epoch)
-
-    # Neither is paid for the epoch before its exit
-    set_previous_participation(spec, state, set(range(len(state.validators))))
-    pre_balances = [int(balance) for balance in state.balances]
-    spec.process_reserve_rewards(state)
-    for i in (1, index):
-        assert int(state.balances[i]) == pre_balances[i]
 
 
 @with_phases([PQ])

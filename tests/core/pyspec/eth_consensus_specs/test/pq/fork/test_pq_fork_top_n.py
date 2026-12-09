@@ -222,9 +222,6 @@ def test_fork_epoch_before_not_rewarded_for_attesting(spec, phases, state):
     post_spec.process_rewards_and_penalties(state)
     assert list(state.balances) == pre_balances
     assert list(state.inactivity_scores) == pre_scores
-    post_spec.process_reserve_rewards(state)
-    for index in range(count):
-        assert state.balances[index] >= pre_balances[index]
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])

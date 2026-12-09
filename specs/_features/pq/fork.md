@@ -51,8 +51,7 @@ register but was active and not exiting, with an execution withdrawal address.
 Its validator record does not change, except that a registered validator that
 was not yet active is activated at the upgrade if its eligibility epoch is
 finalized, as an activation before the upgrade needs. So it stays active, keeps
-its balance and is paid: in the orbit if it registered, and otherwise a share of
-an attesting validator's reward, see
+its balance and, if it registered, is paid in the orbit, see
 [`is_reserve_validator`](./beacon-chain.md#new-is_reserve_validator). A
 registered validator whose eligibility epoch is not finalized keeps waiting, as
 a validator that entered by deposit after the upgrade does: once its eligibility
@@ -67,15 +66,13 @@ the upgrade epoch can be included in a block after the upgrade. Its BLS votes
 count in justification only through the processing of that epoch, before the
 upgrade; if it is not justified then, it never is. At the end of the upgrade
 epoch no validator is rewarded for it, and only a slashed validator is
-penalized: its participation flags are not counted, and the reserve reward for
-it, weighed by the participation of an empty attesting set, rounds to nothing.
-The committees of the epoch before the upgrade, of the upgrade epoch and of the
-next change at the upgrade, after their seeds are fixed, so duties, committees
-and committee caches for them must be computed from the upgraded state. Fast
-confirmation reads the committees of up to two epochs before the current one
-from the head state, and those before the upgrade are empty, so it should not
-confirm a block across the upgrade until the justified checkpoint is at or after
-the upgrade epoch.
+penalized: its participation flags are not counted. The committees of the epoch
+before the upgrade, of the upgrade epoch and of the next change at the upgrade,
+after their seeds are fixed, so duties, committees and committee caches for them
+must be computed from the upgraded state. Fast confirmation reads the committees
+of up to two epochs before the current one from the head state, and those before
+the upgrade are empty, so it should not confirm a block across the upgrade until
+the justified checkpoint is at or after the upgrade epoch.
 
 A builder that did not register has no key to bid with. It keeps its balance and
 leaves with a builder exit request, which names it by its BLS public key.

@@ -158,8 +158,6 @@ UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: 16384
 MAX_ACTIVE_VALIDATORS: 6144
 # 2**11 (= 2,048) validators in the orbit
 ORBIT_SIZE: 2048
-# A validator in the reserve earns the attestation reward less 1/10 of it
-RESERVE_REWARD_QUOTIENT: 10
 
 # Fork choice
 # ---------------------------------------------------------------

@@ -141,15 +141,14 @@ def test_orbit_flag_rewards_and_penalties_scaled(spec, state):
     pre = [int(balance) for balance in state.balances]
 
     spec.process_rewards_and_penalties(state)
-    spec.process_reserve_rewards(state)
 
     assert int(state.balances[hit]) - pre[hit] == expected_hit
     assert pre[miss] - int(state.balances[miss]) == expected_miss
     assert int(state.balances[core]) - pre[core] == sum(rewards[core] for rewards, _ in deltas)
     # A registered validator outside the orbit is paid nothing that epoch
     assert int(state.balances[idle]) == pre[idle]
-    # An unregistered one is still paid as the reserve
-    assert int(state.balances[UNREGISTERED[0]]) > pre[UNREGISTERED[0]]
+    # Nor is one that did not register
+    assert int(state.balances[UNREGISTERED[0]]) == pre[UNREGISTERED[0]]
 
 
 @with_phases([PQ])

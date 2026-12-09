@@ -212,8 +212,8 @@ def test_transition_full_last_pre_fork_payload_with_voluntary_exit(
 def test_transition_with_reserve(state, fork_epoch, spec, post_spec, pre_tag, post_tag):
     """
     Blocks across the fork when some validators with an execution withdrawal
-    address did not register: they join the reserve and are paid after the
-    fork, while the registered ones attest.
+    address did not register: they join the reserve, unpaid and with no
+    duties after the fork, while the registered ones attest.
     """
     post_spec, _ = spec_with_config_overrides(
         get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
@@ -247,7 +247,7 @@ def test_transition_with_reserve(state, fork_epoch, spec, post_spec, pre_tag, po
     current_epoch = post_spec.get_current_epoch(state)
     for index in unregistered:
         assert post_spec.is_reserve_validator(state, index, current_epoch)
-        assert int(state.balances[index]) > pre_balances[index]
+        assert int(state.balances[index]) == pre_balances[index]
     yield "blocks", blocks
     yield "post", state
 

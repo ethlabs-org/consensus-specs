@@ -37,13 +37,12 @@ CAP = 60
     {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 @never_bls
-def test_reserve_paid_and_refilled_over_epochs(spec, state):
+def test_reserve_refilled_over_epochs(spec, state):
     """
-    Blocks with full attestations over several epochs after the fork: the
-    unregistered validator of the reserve is paid every epoch, two validators
-    exit, and the two largest registered validators in the reserve fill their
-    seats. A registered validator of the reserve is paid only in the orbit,
-    which is off here.
+    Blocks with full attestations over several epochs after the fork: two
+    validators exit, and the two largest registered validators in the reserve
+    fill their seats. A validator of the reserve is paid only in the orbit,
+    which is off here, so neither the unregistered nor a registered one earns.
     """
     set_fork_in_past(spec, state)
     inactive = [1, 2, 3, 4]
@@ -75,7 +74,7 @@ def test_reserve_paid_and_refilled_over_epochs(spec, state):
     yield "post", state
 
     current_epoch = spec.get_current_epoch(state)
-    assert int(state.balances[4]) > pre_balances[4]
+    assert int(state.balances[4]) == pre_balances[4]
     assert int(state.balances[2]) == pre_balances[2]
     # 3 (40 ETH) and then 1 (lower index) fill the two seats; 4 never does
     assert get_attester_activation_epoch(spec, state, 3) < spec.FAR_FUTURE_EPOCH

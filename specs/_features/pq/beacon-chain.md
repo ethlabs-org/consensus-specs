@@ -102,7 +102,6 @@
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Modified `process_rewards_and_penalties`](#modified-process_rewards_and_penalties)
-    - [New `process_reserve_rewards`](#new-process_reserve_rewards)
     - [Modified `process_registry_updates`](#modified-process_registry_updates)
     - [New `prune_attester_records`](#new-prune_attester_records)
     - [New `process_seat_updates`](#new-process_seat_updates)
@@ -206,9 +205,8 @@ does, and their votes count at their own effective balance. A registered
 validator outside the core is paid only for the epochs it is drawn: its flag
 rewards and penalties of such an epoch are scaled by the number of validators it
 was drawn from over `ORBIT_SIZE`, so that in expectation it is paid as an
-attester. A validator in the reserve that did not register is paid the
-attestation reward of a validator that attested, less
-`1 / RESERVE_REWARD_QUOTIENT` of it.
+attester. A validator in the reserve that did not register is not paid: it has
+no key, so it neither attests nor proposes, and is idle stake until it exits.
 
 **Deposits.** Deposits continue, but a new validator enters only by winning a
 seat. As in EIP-8530, a deposit for a new validator names `XMSS_DEPOSIT_PREFIX`
@@ -499,17 +497,15 @@ per slot in such a block.
 
 *[New in PQ]*
 
-| Name                      | Value                     |
-| ------------------------- | ------------------------- |
-| `MAX_ACTIVE_VALIDATORS`   | `Uint64(6144)`            |
-| `ORBIT_SIZE`              | `Uint64(2**11)` (= 2,048) |
-| `RESERVE_REWARD_QUOTIENT` | `Uint64(10)`              |
+| Name                    | Value                     |
+| ----------------------- | ------------------------- |
+| `MAX_ACTIVE_VALIDATORS` | `Uint64(6144)`            |
+| `ORBIT_SIZE`            | `Uint64(2**11)` (= 2,048) |
 
-*Note*: A validator in the reserve that did not register earns the attestation
-reward of a validator that attested, less `1 / RESERVE_REWARD_QUOTIENT` of it,
-9/10 of it with 10. A registered one earns only in the epochs it is in the
-orbit. Proposer rewards and execution layer fees go to the registered validators
-of the reserve and the attesting set alike.
+*Note*: A registered validator of the reserve earns attestation rewards only in
+the epochs it is in the orbit, and one that did not register earns none.
+Proposer rewards and execution layer fees go to the registered validators of the
+reserve and the attesting set alike.
 
 ## Containers
 
@@ -1291,12 +1287,12 @@ is still active, as before, for proposals, slashings, ejection, exits,
 withdrawals and consolidations. Its exits, partial withdrawals and
 consolidations consume the same churn, although they do not change the attesting
 set, which is conservative for the weak subjectivity period, and keeps a
-validator of the reserve, which is paid for less work, no more liquid than an
-attesting one. This is accepted, although a large exit wave of the reserve then
-queues the exits of attesting validators behind it. A slashed validator of the
-reserve adds its effective balance to `state.slashings` as any other, so it
-raises the proportional penalty of every validator slashed in the same period,
-measured against the stake of the attesting set.
+validator of the reserve no more liquid than an attesting one. This is accepted,
+although a large exit wave of the reserve then queues the exits of attesting
+validators behind it. A slashed validator of the reserve adds its effective
+balance to `state.slashings` as any other, so it raises the proportional penalty
+of every validator slashed in the same period, measured against the stake of the
+attesting set.
 
 The orbit is part of the attesting set for its epoch, so its votes count
 wherever the core's do, at their own effective balance. It is redrawn each epoch
@@ -1596,7 +1592,9 @@ def get_attestation_signature_count(body: BeaconBlockBody) -> Uint64:
 
 *Note*: This is the one total over all active stake (see
 `get_active_validator_indices`), so moving a validator to the reserve changes no
-other validator's base reward.
+other validator's base reward. It counts the stake of validators that did not
+register, although they earn nothing, so issuance falls below the curve over all
+active stake by their share.
 
 ```python
 def get_base_reward_per_increment(state: BeaconState) -> Gwei:
@@ -1877,8 +1875,6 @@ def process_epoch(state: BeaconState) -> None:
     process_justification_and_finalization(state)
     process_inactivity_updates(state)
     process_rewards_and_penalties(state)
-    # [New in PQ]
-    process_reserve_rewards(state)
     process_registry_updates(state)
     process_slashings(state)
     process_pending_deposits(state)
@@ -1941,57 +1937,6 @@ def process_rewards_and_penalties(state: BeaconState) -> None:
         for index in range(len(state.validators)):
             increase_balance(state, ValidatorIndex(index), rewards[index])
             decrease_balance(state, ValidatorIndex(index), penalties[index])
-```
-
-#### New `process_reserve_rewards`
-
-*[New in PQ]*
-
-*Note*: A validator in the reserve that did not register is paid each flag's
-reward of a validator that attested in the previous epoch, on its own effective
-balance, less `1 / RESERVE_REWARD_QUOTIENT` of it. It is paid nothing in a leak
-or in the genesis epoch, and never penalized. A flag's participating balance is
-`get_total_balance`, which is at least `EFFECTIVE_BALANCE_INCREMENT` even when
-nobody attested.
-
-*Note*: A validator of the reserve that did not register is paid this share too,
-until a later upgrade ends it together with registrations. It is its only pay: a
-validator that did not register never proposes, see
-[`get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices), so it
-earns no proposer reward for attestations or slashings, no execution layer fees
-and no builder payments, and the reserve earns no inclusion or sync committee
-reward.
-
-```python
-def process_reserve_rewards(state: BeaconState) -> None:
-    # No rewards are paid in the genesis epoch, as in `process_rewards_and_penalties`
-    if get_current_epoch(state) == GENESIS_EPOCH:
-        return
-    if is_in_inactivity_leak(state):
-        return
-    previous_epoch = get_previous_epoch(state)
-    active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
-    participating_increments = [
-        get_total_balance(
-            state, get_unslashed_participating_indices(state, flag_index, previous_epoch)
-        )
-        // EFFECTIVE_BALANCE_INCREMENT
-        for flag_index in range(len(PARTICIPATION_FLAG_WEIGHTS))
-    ]
-    registered = {registration.validator_index for registration in state.validator_pq_registrations}
-    for index in get_reserve_validator_indices(state, previous_epoch):
-        # A slashed validator is paid nothing
-        if state.validators[index].slashed:
-            continue
-        # A registered validator is paid in the orbit instead
-        if index in registered:
-            continue
-        base_reward = get_base_reward(state, index)
-        reward = Gwei(0)
-        for flag_index, weight in enumerate(PARTICIPATION_FLAG_WEIGHTS):
-            reward_numerator = base_reward * weight * participating_increments[flag_index]
-            reward += reward_numerator // (active_increments * WEIGHT_DENOMINATOR)
-        increase_balance(state, index, reward - reward // RESERVE_REWARD_QUOTIENT)
 ```
 
 #### Modified `process_registry_updates`

@@ -13,7 +13,6 @@ def get_process_calls(spec):
         "process_justification_and_finalization",
         "process_inactivity_updates",  # altair
         "process_rewards_and_penalties",
-        "process_reserve_rewards",  # pq
         "process_registry_updates",
         "process_slashings",
         "process_eth1_data_reset",
