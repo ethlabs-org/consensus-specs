@@ -174,10 +174,10 @@ A validator attests in an epoch only if it is in that epoch's attesting set,
 `get_attesting_set(state, epoch)`, in its core or its orbit. The set of the next
 epoch is in the state from the start of the current one, so a validator finds
 its committee assignment an epoch ahead, as before. A registered validator
-outside the core is drawn into the orbit from time to time with no action of its
-own, so its client should keep running and propose in the slots that
-`state.proposer_lookahead` gives it. It can be slashed for what it signs, as an
-attesting validator can.
+outside the core takes its turn in the orbit once a period with no action of its
+own, and can compute its next turn ahead with `compute_orbit`. Its client should
+keep running, to propose in the slots that `state.proposer_lookahead` gives it.
+It can be slashed for what it signs, as an attesting validator can.
 
 ## Depositing after the upgrade
 

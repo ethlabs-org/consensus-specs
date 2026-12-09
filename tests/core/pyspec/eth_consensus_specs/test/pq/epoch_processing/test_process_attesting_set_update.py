@@ -1,5 +1,3 @@
-import hashlib
-
 from eth_consensus_specs.test.context import (
     expect_assertion_error,
     spec_configured_state_test,
@@ -123,10 +121,10 @@ def test_entry_budget_accumulates_while_entrant_waits(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test({**CHURN, "CORE_SIZE": CAP, "ORBIT_SIZE": 4})
-def test_orbit_drawn_uniformly_from_candidates_outside_core(spec, state):
+def test_orbit_from_candidates_outside_core(spec, state):
     """
-    The orbit is ``ORBIT_SIZE`` candidates outside the core, whatever their
-    effective balance, and its candidate count is the number outside the core.
+    The orbit is the candidates outside the core whose turn it is, and its
+    candidate count is the number outside the core.
     """
     next_epoch(spec, state)
     outside = list(range(CAP, len(state.validators)))
@@ -138,7 +136,9 @@ def test_orbit_drawn_uniformly_from_candidates_outside_core(spec, state):
     attesting_set = spec.get_attesting_set(state, epoch)
     assert attesting_set.epoch == epoch
     assert attesting_set.orbit_candidate_count == len(outside)
-    assert len(attesting_set.orbit) == 4
+    assert list(attesting_set.orbit) == list(
+        spec.compute_orbit(epoch, [spec.ValidatorIndex(index) for index in outside])
+    )
     assert list(attesting_set.orbit) == sorted(set(attesting_set.orbit))
     assert set(attesting_set.orbit) <= set(outside)
     assert list(spec.get_active_validator_indices(state, epoch)) == sorted(
@@ -147,33 +147,43 @@ def test_orbit_drawn_uniformly_from_candidates_outside_core(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({**CHURN, "CORE_SIZE": CAP, "ORBIT_SIZE": 2})
-def test_orbit_draw_ignores_effective_balance(spec, state):
+@spec_configured_state_test({**CHURN, "CORE_SIZE": CAP, "ORBIT_SIZE": 4})
+def test_orbit_turn_once_a_period(spec, state):
     """
-    Over many seeds every candidate is drawn about equally often, whether it
-    holds 32 ETH or 64 times that.
+    Over each period of ``len(pool) / ORBIT_SIZE`` epochs, rounded up, every
+    candidate outside the core is in the orbit exactly once, whatever its
+    effective balance and the RANDAO mixes.
     """
-    next_epoch(spec, state)
-    outside = list(range(CAP, len(state.validators)))
-    outside_core(spec, state, outside)
-    large = outside[: len(outside) // 2]
-    for index in large:
+    pool = [spec.ValidatorIndex(index) for index in range(CAP, len(state.validators))]
+    period = -(-len(pool) // 4)
+    for index in pool[: len(pool) // 2]:
         state.validators[index].effective_balance = 2048 * ETH
-    epoch = target_epoch(spec, state)
-    draws = 300
-    counts = dict.fromkeys(outside, 0)
-    for seed in range(draws):
-        mix = hashlib.sha256(seed.to_bytes(8, "little")).digest()
-        mix_index = (epoch - spec.MIN_SEED_LOOKAHEAD - 1) % spec.EPOCHS_PER_HISTORICAL_VECTOR
-        state.randao_mixes[mix_index] = mix
-        pool = list(outside)
-        for index in spec.compute_orbit(state, epoch, pool):
-            counts[index] += 1
-    expected = draws * 2 / len(outside)
-    for index in outside:
-        assert 0.5 * expected < counts[index] < 1.5 * expected
-    large_share = sum(counts[index] for index in large) / sum(counts.values())
-    assert 0.35 < large_share < 0.65
+    sizes = []
+    for first in (0, 7 * period, 1000 * period):
+        turns = dict.fromkeys(pool, 0)
+        for epoch in range(first, first + period):
+            orbit = spec.compute_orbit(spec.Epoch(epoch), pool)
+            sizes.append(len(orbit))
+            for index in orbit:
+                turns[index] += 1
+        assert set(turns.values()) == {1}
+    # The orbit's size varies, but averages ORBIT_SIZE over a period
+    assert sum(sizes) == 3 * len(pool)
+    assert len(set(sizes)) > 1
+    # The turns differ from one period to the next
+    first_turns = [spec.compute_orbit(spec.Epoch(epoch), pool) for epoch in range(period)]
+    later_turns = [
+        spec.compute_orbit(spec.Epoch(epoch), pool) for epoch in range(period, 2 * period)
+    ]
+    assert first_turns != later_turns
+
+
+@with_phases([PQ])
+@spec_configured_state_test({**CHURN, "CORE_SIZE": CAP, "ORBIT_SIZE": 0})
+def test_no_orbit_when_orbit_size_zero(spec, state):
+    pool = [spec.ValidatorIndex(index) for index in range(CAP, len(state.validators))]
+    assert spec.compute_orbit(spec.Epoch(5), pool) == []
+    assert spec.compute_orbit(spec.Epoch(5), []) == []
 
 
 @with_phases([PQ])
@@ -190,7 +200,7 @@ def test_orbit_flag_deltas_scaled_inactivity_not(spec, state):
     for epoch in (spec.get_previous_epoch(state), spec.get_current_epoch(state)):
         core = get_core(spec, state, epoch)
         state.attesting_sets[epoch % spec.ATTESTING_SET_EPOCHS] = spec.compute_attesting_set(
-            state, epoch, core, spec.get_attesting_candidates(state, epoch)
+            epoch, core, spec.get_attesting_candidates(state, epoch)
         )
     previous_epoch = spec.get_previous_epoch(state)
     attesting_set = spec.get_attesting_set(state, previous_epoch)

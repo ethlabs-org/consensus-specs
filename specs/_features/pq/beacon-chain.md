@@ -18,7 +18,6 @@
   - [Modified `PayloadTimelinessCommittee`](#modified-payloadtimelinesscommittee)
 - [Constants](#constants)
   - [XMSS](#xmss)
-  - [Domain types](#domain-types)
   - [VRF](#vrf)
   - [Deposits](#deposits)
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
@@ -176,15 +175,16 @@ previous core that are still candidates keep their place, and a candidate with a
 higher effective balance than the lowest of them takes its place, or a seat that
 a validator freed by leaving, as long as the effective balance entering the core
 stays within the entry budget: `get_core_entry_churn_limit` per epoch plus the
-effective balance of the core validators that left. The orbit is `ORBIT_SIZE` of
-the other candidates, drawn uniformly whatever their effective balance, and its
-votes count at their own effective balance. A validator in the orbit is paid for
-the epoch it attests: its flag rewards and penalties are scaled by the number of
-candidates it was drawn from over the size of the orbit, so that in expectation
-a registered validator outside the core is paid as an attester. An active
-validator outside the attesting set is otherwise active as before: it proposes,
-can be slashed, and exits, withdraws and consolidates as an active validator
-does.
+effective balance of the core validators that left. The other candidates take
+turns in the orbit, whatever their effective balance: each attests in one epoch
+of every period of about their number over `ORBIT_SIZE` epochs, so the orbit has
+about `ORBIT_SIZE` validators, and its votes count at their own effective
+balance. A validator in the orbit is paid for the epoch it attests: its flag
+rewards and penalties are scaled by the number of candidates outside the core
+over the size of the orbit, so that a registered validator outside the core is
+paid as an attester over each period. An active validator outside the attesting
+set is otherwise active as before: it proposes, can be slashed, and exits,
+withdraws and consolidates as an active validator does.
 
 **Deposits.** Deposits continue. As in EIP-8530, a deposit for a new validator
 names `XMSS_DEPOSIT_PREFIX` followed by its XMSS public key, and the first 32
@@ -369,14 +369,6 @@ that system contracts verify: the proof of possession of an EIP-8483
 registration at leaf 0, preregistrations and voluntary exits. The value must
 match the range those contracts use.
 
-### Domain types
-
-*[New in PQ]*
-
-| Name           | Value                      |
-| -------------- | -------------------------- |
-| `DOMAIN_ORBIT` | `DomainType("0x12000000")` |
-
 ### VRF
 
 *[New in PQ]*
@@ -424,7 +416,8 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | `ATTESTING_SET_LIMIT`  | `Uint64(2**14)` (= 16,384) |
 
 *Note*: `ATTESTING_SET_LIMIT` bounds the core and the orbit of an attesting set
-in SSZ; `CORE_SIZE + ORBIT_SIZE` must not exceed it.
+in SSZ. The orbit's size varies from epoch to epoch by about the square root of
+`ORBIT_SIZE`, so `CORE_SIZE + ORBIT_SIZE` must stay well below the limit.
 
 The state holds the attesting sets of the previous epoch, whose attestations
 blocks still include and rewards count, of the current one, and of the next,
@@ -1496,19 +1489,27 @@ def update_core(
 
 *[New in PQ]*
 
+*Note*: Each validator of `pool` attests in one epoch of every period, at a
+place that a hash of its index and the period's number fixes. No RANDAO mix
+decides it: a validator that stays outside the core is in the orbit exactly once
+a period, and can compute its turns ahead.
+
 ```python
-def compute_orbit(
-    state: BeaconState, epoch: Epoch, pool: Sequence[ValidatorIndex]
-) -> Sequence[ValidatorIndex]:
+def compute_orbit(epoch: Epoch, pool: Sequence[ValidatorIndex]) -> Sequence[ValidatorIndex]:
     """
-    Return ``ORBIT_SIZE`` validators of ``pool``, drawn uniformly without
-    replacement, in the order of their indices.
+    Return the validators of ``pool`` whose turn is ``epoch``, in the order of
+    their indices.
     """
-    seed = get_seed(state, epoch, DOMAIN_ORBIT)
-    size = min(ORBIT_SIZE, len(pool))
-    return sorted(
-        pool[compute_shuffled_index(Uint64(i), Uint64(len(pool)), seed)] for i in range(size)
-    )
+    if len(pool) == 0 or ORBIT_SIZE == 0:
+        return []
+    period = (len(pool) + ORBIT_SIZE - 1) // ORBIT_SIZE
+    period_number = uint_to_bytes(Uint64(epoch // period))
+    return [
+        index
+        for index in pool
+        if bytes_to_uint64(sha256(uint_to_bytes(index) + period_number)[0:8]) % period
+        == epoch % period
+    ]
 ```
 
 #### New `compute_attesting_set`
@@ -1517,20 +1518,17 @@ def compute_orbit(
 
 ```python
 def compute_attesting_set(
-    state: BeaconState,
-    epoch: Epoch,
-    core: Sequence[ValidatorIndex],
-    candidates: Sequence[ValidatorIndex],
+    epoch: Epoch, core: Sequence[ValidatorIndex], candidates: Sequence[ValidatorIndex]
 ) -> AttestingSet:
     """
-    Return the attesting set of ``epoch``: ``core``, and an orbit drawn from the
-    other candidates.
+    Return the attesting set of ``epoch``: ``core``, and the orbit of the other
+    candidates whose turn it is.
     """
     pool = [index for index in candidates if index not in set(core)]
     return AttestingSet(
         epoch=epoch,
         core=AttestingSetIndices(data=core),
-        orbit=AttestingSetIndices(data=compute_orbit(state, epoch, pool)),
+        orbit=AttestingSetIndices(data=compute_orbit(epoch, pool)),
         orbit_candidate_count=Uint64(len(pool)),
     )
 ```
@@ -1650,11 +1648,12 @@ def process_epoch(state: BeaconState) -> None:
 
 *[Modified in PQ]*
 
-*Note*: A validator of the orbit is one of `orbit_candidate_count` validators
-that could have been drawn, so its flag rewards and penalties are scaled by that
-count over the size of the orbit. In expectation a registered validator outside
-the core is then paid and penalized as an attester for the same record. Its
-inactivity penalty is not scaled, so a stall heals at the rate it always has.
+*Note*: A validator of the orbit attests in one epoch of a period of about
+`orbit_candidate_count` over the size of the orbit, so its flag rewards and
+penalties are scaled by that ratio. Over each period a registered validator
+outside the core is then paid and penalized as an attester for the same record.
+Its inactivity penalty is not scaled, so a stall heals at the rate it always
+has.
 
 ```python
 def process_rewards_and_penalties(state: BeaconState) -> None:
@@ -1713,7 +1712,7 @@ def process_attesting_set_update(state: BeaconState) -> None:
     candidates = get_attesting_candidates(state, epoch)
     core = update_core(state, epoch, candidates)
     state.attesting_sets[epoch % ATTESTING_SET_EPOCHS] = compute_attesting_set(
-        state, epoch, core, candidates
+        epoch, core, candidates
     )
 ```
 
