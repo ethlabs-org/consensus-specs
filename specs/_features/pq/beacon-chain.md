@@ -944,7 +944,7 @@ def compute_vrf_leaf(secret: Bytes32, index: Uint64) -> Bytes32:
 *Note*: Bytes 1 and 2 of compounding withdrawal credentials hold the maximum
 effective balance in ETH, little-endian, as in EIP-8148. Zero, which a switch to
 compounding credentials leaves, and any value outside
-`[MIN_ACTIVATION_BALANCE, MAX_EFFECTIVE_BALANCE_PQ]` mean
+`[MAX_EFFECTIVE_BALANCE_ELECTRA, MAX_EFFECTIVE_BALANCE_PQ]` mean
 `MAX_EFFECTIVE_BALANCE_ELECTRA`, so those validators keep their credentials and
 their sweep, and no stored value lowers a maximum effective balance below an
 effective balance that an earlier fork allowed. A deposit can choose the value,
@@ -965,7 +965,7 @@ def get_max_effective_balance(validator: Validator) -> Gwei:
         # [New in PQ]
         increments = bytes_to_uint16(validator.withdrawal_credentials[1:3])
         max_effective_balance = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
-        if MIN_ACTIVATION_BALANCE <= max_effective_balance <= MAX_EFFECTIVE_BALANCE_PQ:
+        if MAX_EFFECTIVE_BALANCE_ELECTRA <= max_effective_balance <= MAX_EFFECTIVE_BALANCE_PQ:
             return max_effective_balance
         return MAX_EFFECTIVE_BALANCE_ELECTRA
     else:
