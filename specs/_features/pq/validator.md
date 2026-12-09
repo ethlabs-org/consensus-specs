@@ -175,10 +175,12 @@ decision root, or a cache carried through the upgrade, and computes them again
 from the upgraded state. After the upgrade, no attestation whose target is
 before the upgrade epoch is included in a block. The PTC window is carried over.
 
-The upgrade draws the proposers of the upgrade epoch again, from the validators
-registered at its start, so a validator learns whether it proposes in that epoch
-only near the end of the epoch before, by processing its head state through the
-upgrade with `upgrade_to_pq`, and again if that head changes.
+The upgrade draws the proposers and the attesting set of the upgrade epoch
+again, from the validators registered at its start, so a validator learns its
+duties in that epoch only near the end of the epoch before, by processing its
+head state through the upgrade with `upgrade_to_pq`, and again if that head
+changes. Their dependent root, see `compute_shuffling_lookahead_start_slot`, is
+the last block before the upgrade, as for the epoch after.
 
 A validator attests in an epoch only if it is in that epoch's attesting set,
 `get_attesting_set(state, epoch)`, in its core or its orbit. The set of the next
