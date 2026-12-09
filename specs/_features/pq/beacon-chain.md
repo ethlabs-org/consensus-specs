@@ -78,6 +78,8 @@
     - [New `get_attestation_signature_count`](#new-get_attestation_signature_count)
     - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
     - [New `get_attester_base_reward`](#new-get_attester_base_reward)
+    - [New `get_inactivity_score_scale`](#new-get_inactivity_score_scale)
+    - [Modified `get_inactivity_penalty_deltas`](#modified-get_inactivity_penalty_deltas)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
   - [Beacon state mutators](#beacon-state-mutators)
     - [Modified `initiate_validator_exit`](#modified-initiate_validator_exit)
@@ -94,6 +96,7 @@
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
+    - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
     - [Modified `process_rewards_and_penalties`](#modified-process_rewards_and_penalties)
     - [New `scale_orbit_deltas`](#new-scale_orbit_deltas)
     - [New `process_attesting_set_update`](#new-process_attesting_set_update)
@@ -1324,6 +1327,60 @@ def get_attester_base_reward(state: BeaconState, index: ValidatorIndex, epoch: E
     return Gwei(base_reward * attesting_set.orbit_candidate_count // len(attesting_set.orbit))
 ```
 
+#### New `get_inactivity_score_scale`
+
+*[New in PQ]*
+
+```python
+def get_inactivity_score_scale(state: BeaconState, index: ValidatorIndex) -> Uint64:
+    """
+    Return the number of epochs that the previous epoch stands for in the
+    inactivity score of the validator at ``index``: one, or for a validator of
+    the orbit its number of candidates over its size.
+    """
+    attesting_set = get_attesting_set(state, get_previous_epoch(state))
+    if index not in attesting_set.orbit:
+        return Uint64(1)
+    return attesting_set.orbit_candidate_count // len(attesting_set.orbit)
+```
+
+#### Modified `get_inactivity_penalty_deltas`
+
+*[Modified in PQ]*
+
+*Note*: A miss of a validator of the orbit raises its score by the epochs its
+draw stands for, and `scale_orbit_deltas` multiplies its penalty by as many.
+Charging that whole raise as many times would count each of those epochs as
+already missed, so the penalty leaves out the part of the raise beyond one
+epoch. A lone miss then costs the scale times a core validator's, as its flag
+penalties do, and an absence that lasts costs what it costs a core validator in
+expectation.
+
+```python
+def get_inactivity_penalty_deltas(state: BeaconState) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
+    """
+    Return the inactivity penalty deltas by considering timely target participation flags and inactivity scores.
+    """
+    rewards = [Gwei(0)] * len(state.validators)
+    penalties = [Gwei(0)] * len(state.validators)
+    previous_epoch = get_previous_epoch(state)
+    matching_target_indices = get_unslashed_participating_indices(
+        state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
+    )
+    for index in get_eligible_validator_indices(state):
+        if index not in matching_target_indices:
+            # [New in PQ]
+            scale = get_inactivity_score_scale(state, index)
+            # [Modified in PQ]
+            score = saturating_sub(
+                state.inactivity_scores[index], INACTIVITY_SCORE_BIAS * (scale - 1)
+            )
+            penalty_numerator = state.validators[index].effective_balance * score
+            penalty_denominator = INACTIVITY_SCORE_BIAS * INACTIVITY_PENALTY_QUOTIENT_BELLATRIX
+            penalties[index] += penalty_numerator // penalty_denominator
+    return rewards, penalties
+```
+
 #### New `get_validator_preregistration`
 
 *[New in PQ:EIP8205]*
@@ -1640,15 +1697,51 @@ def process_epoch(state: BeaconState) -> None:
     process_preregistration_expiry(state)
 ```
 
+#### Modified `process_inactivity_updates`
+
+*[Modified in PQ]*
+
+*Note*: A validator of the orbit is scored only in the epochs it is drawn, so
+each change to its score counts for the epochs its draw stands for. In
+expectation its score then follows a core validator's for the same record: it
+rises while the validator is offline in a stall and falls at the same rate once
+it is back.
+
+```python
+def process_inactivity_updates(state: BeaconState) -> None:
+    # Skip the genesis epoch as score updates are based on the previous epoch participation
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+
+    for index in get_eligible_validator_indices(state):
+        # [New in PQ]
+        scale = get_inactivity_score_scale(state, index)
+        # Increase the inactivity score of inactive validators
+        if index in get_unslashed_participating_indices(
+            state, TIMELY_TARGET_FLAG_INDEX, get_previous_epoch(state)
+        ):
+            # [Modified in PQ]
+            state.inactivity_scores[index] = saturating_sub(state.inactivity_scores[index], scale)
+        else:
+            # [Modified in PQ]
+            state.inactivity_scores[index] += INACTIVITY_SCORE_BIAS * scale
+        # Decrease the inactivity score of all eligible validators during a leak-free epoch
+        if not is_in_inactivity_leak(state):
+            # [Modified in PQ]
+            state.inactivity_scores[index] = saturating_sub(
+                state.inactivity_scores[index], INACTIVITY_SCORE_RECOVERY_RATE * scale
+            )
+```
+
 #### Modified `process_rewards_and_penalties`
 
 *[Modified in PQ]*
 
 *Note*: A validator of the orbit is one of `orbit_candidate_count` validators
-that could have been drawn, so its flag rewards and penalties are scaled by that
-count over the size of the orbit. In expectation a registered validator outside
-the core is then paid and penalized as an attester for the same record. Its
-inactivity penalty is not scaled, so a stall heals at the rate it always has.
+that could have been drawn, so its rewards and penalties, the inactivity penalty
+among them, are scaled by that count over the size of the orbit. In expectation
+a registered validator outside the core is then paid and penalized as an
+attester for the same record, in a stall too.
 
 ```python
 def process_rewards_and_penalties(state: BeaconState) -> None:
@@ -1657,11 +1750,13 @@ def process_rewards_and_penalties(state: BeaconState) -> None:
         return
 
     flag_deltas = [
-        scale_orbit_deltas(state, get_flag_index_deltas(state, flag_index))
+        get_flag_index_deltas(state, flag_index)
         for flag_index in range(len(PARTICIPATION_FLAG_WEIGHTS))
     ]
     deltas = flag_deltas + [get_inactivity_penalty_deltas(state)]
     for rewards, penalties in deltas:
+        # [New in PQ]
+        rewards, penalties = scale_orbit_deltas(state, (rewards, penalties))
         for index in range(len(state.validators)):
             increase_balance(state, ValidatorIndex(index), rewards[index])
             decrease_balance(state, ValidatorIndex(index), penalties[index])

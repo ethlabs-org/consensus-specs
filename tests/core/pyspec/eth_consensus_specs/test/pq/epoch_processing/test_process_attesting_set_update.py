@@ -178,10 +178,10 @@ def test_orbit_draw_ignores_effective_balance(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test({**CHURN, "CORE_SIZE": CAP, "ORBIT_SIZE": 4})
-def test_orbit_flag_deltas_scaled_inactivity_not(spec, state):
+def test_orbit_deltas_scaled(spec, state):
     """
-    The flag rewards and penalties of an orbit validator are scaled by its
-    candidate count over the orbit size; its inactivity penalty is not.
+    The rewards and penalties of an orbit validator, its inactivity penalty
+    among them, are scaled by its candidate count over the orbit size.
     """
     next_epoch(spec, state)
     outside = list(range(CAP, len(state.validators)))
@@ -206,14 +206,14 @@ def test_orbit_flag_deltas_scaled_inactivity_not(spec, state):
     _, inactivity = spec.get_inactivity_penalty_deltas(state)
     expected_hit = sum(rewards[hit] * scale[0] // scale[1] for rewards, _ in deltas)
     expected_miss = sum(penalties[miss] * scale[0] // scale[1] for _, penalties in deltas)
-    expected_miss += inactivity[miss]
+    expected_miss += inactivity[miss] * scale[0] // scale[1]
     assert expected_hit > 0
     assert expected_miss > 0
     pre = [int(balance) for balance in state.balances]
 
     spec.process_rewards_and_penalties(state)
 
-    assert int(state.balances[hit]) - pre[hit] == expected_hit - inactivity[hit]
+    assert int(state.balances[hit]) - pre[hit] == expected_hit
     assert pre[miss] - int(state.balances[miss]) == expected_miss
     assert int(state.balances[core]) - pre[core] == sum(rewards[core] for rewards, _ in deltas)
     # A candidate outside the orbit earns nothing
