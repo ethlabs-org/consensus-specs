@@ -306,3 +306,32 @@ def test_fork_stored_cap_below_effective_balance_ignored(spec, phases, state):
     move_to_reserve(post_spec, post_state, 0)
     assert post_spec.get_effective_balance_cap(post_state, 0) == 2000 * ETH
     assert post_spec.is_reserve_validator(post_state, 0, epoch)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_merge_moves_effective_balance_only(spec, phases, state):
+    """
+    A source with 8 ETH of unswept balance above its effective balance: the
+    target takes the effective balance, and the excess stays on the exited
+    source for the sweep.
+    """
+    set_compounding_credentials(spec, state)
+    state.validators[5].withdrawal_credentials = (
+        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+    )
+    state.balances[5] = 40 * ETH
+    register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i != 5])
+    register_consolidation(spec, state, 5, 3)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert post_state.validators[3].effective_balance == 64 * ETH
+    assert post_state.balances[3] == state.balances[3] + 32 * ETH
+    assert post_state.balances[5] == 8 * ETH
+    assert post_spec.is_fully_withdrawable_validator(
+        post_state.validators[5], post_state.balances[5], post_spec.get_current_epoch(post_state)
+    )

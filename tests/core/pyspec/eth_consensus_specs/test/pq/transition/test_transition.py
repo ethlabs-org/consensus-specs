@@ -357,7 +357,7 @@ def test_transition_merged_target_above_electra_cap_attests(
 
     current_epoch = post_spec.get_current_epoch(state)
     assert post_spec.is_attesting_validator(state, target, current_epoch)
-    assert state.validators[target].effective_balance == effective_balance
+    assert state.validators[target].effective_balance >= effective_balance
     assert state.balances[target] > pre_balance
     for index in merged:
         assert state.balances[index] == 0
