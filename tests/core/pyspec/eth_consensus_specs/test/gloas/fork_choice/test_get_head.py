@@ -10,6 +10,9 @@ from eth_consensus_specs.test.context import (
     with_matching_spec_config,
 )
 from eth_consensus_specs.test.helpers.attestations import get_valid_attestation
+from eth_consensus_specs.test.helpers.attester_slashings import (
+    get_valid_attester_slashing_by_indices,
+)
 from eth_consensus_specs.test.helpers.block import (
     apply_empty_block,
     build_empty_block_for_next_slot,
@@ -251,4 +254,41 @@ def test_equivocations_cleared_at_slashing_limit_epoch(spec, state):
     assert len(store.equivocating_indices) == 0
     check_head_against_root(spec, store, block_1_root)
     output_head_check(spec, store, test_steps)
+    yield "steps", test_steps
+
+
+@with_gloas_and_later
+@spec_configured_state_test(
+    {"SLASHING_LIMIT_EPOCH": 0, "SLASHING_BALANCE_LIMIT": 32 * 10**9}, activate_at_genesis=True
+)
+def test_equivocating_balance_limited_per_epoch(spec, state):
+    """
+    Once the slashing limit applies, fork choice adds at most the limit of
+    equivocating balance per epoch: a second attester slashing within the limit
+    is ignored in the same epoch and applied in the next.
+    """
+    test_steps = []
+    store, anchor_block = get_genesis_forkchoice_store_and_block(spec, state)
+    yield "anchor_state", state
+    yield "anchor_block", anchor_block
+    on_tick_and_append_step(spec, store, store.time_ms + 1, test_steps)
+
+    slashing_1 = get_valid_attester_slashing_by_indices(
+        spec, state, [0], signed_1=True, signed_2=True
+    )
+    slashing_2 = get_valid_attester_slashing_by_indices(
+        spec, state, [1], signed_1=True, signed_2=True
+    )
+
+    yield from add_attester_slashing(spec, store, slashing_1, test_steps)
+    assert store.equivocating_indices == {0}
+    yield from add_attester_slashing(spec, store, slashing_2, test_steps)
+    assert store.equivocating_indices == {0}
+
+    next_epoch_slot = spec.compute_start_slot_at_epoch(spec.Epoch(1))
+    time_ms = spec.compute_time_at_slot_ms(store.genesis_time_ms, next_epoch_slot)
+    on_tick_and_append_step(spec, store, time_ms, test_steps)
+    yield from add_attester_slashing(spec, store, slashing_2, test_steps)
+    assert store.equivocating_indices == {0, 1}
+
     yield "steps", test_steps

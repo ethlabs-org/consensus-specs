@@ -23,6 +23,7 @@ from eth_consensus_specs.test.helpers.gossip import (
     setup_store_with_failed_block,
     wrap_genesis_block,
 )
+from eth_consensus_specs.test.helpers.proposer_slashings import get_valid_proposer_slashings
 from eth_consensus_specs.test.helpers.voluntary_exits import prepare_signed_exits
 
 
@@ -642,4 +643,23 @@ def test_gossip_beacon_block__ignore_voluntary_exit_voluntary_exits_off(spec, st
 
     yield from _run_block_with_switched_off_operation(
         spec, state, add_operation, "voluntary exits are off"
+    )
+
+
+@with_gloas_and_later
+@spec_configured_state_test(
+    {"SLASHING_LIMIT_EPOCH": 0, "SLASHING_BALANCE_LIMIT": 32 * 10**9}, activate_at_genesis=True
+)
+def test_gossip_beacon_block__ignore_slashings_over_slashing_limit(spec, state):
+    """
+    A block whose slashings would exceed the slashing limit against its parent
+    state is ignored, although each slashing alone is within the limit.
+    """
+    proposer_slashings = get_valid_proposer_slashings(spec, state, 2)
+
+    def add_operation(block):
+        block.body.proposer_slashings = spec.ProposerSlashings(data=proposer_slashings)
+
+    yield from _run_block_with_switched_off_operation(
+        spec, state, add_operation, "slashings exceed the slashing limit"
     )

@@ -30,6 +30,7 @@
   - [New `get_max_payload_gas_limit`](#new-get_max_payload_gas_limit)
   - [New `verify_attestation_payload_status`](#new-verify_attestation_payload_status)
   - [New `is_emergency_switch_on`](#new-is_emergency_switch_on)
+  - [New `get_block_slashing_balance`](#new-get_block_slashing_balance)
   - [New `verify_block_body_emergency_switches`](#new-verify_block_body_emergency_switches)
   - [New `keccak256`](#new-keccak256)
   - [New `compute_ordered_trie_root`](#new-compute_ordered_trie_root)
@@ -521,6 +522,33 @@ def is_emergency_switch_on(store: Store, switch_epoch: Epoch, current_time_ms: U
     return compute_epoch_at_slot(current_slot) >= switch_epoch
 ```
 
+### New `get_block_slashing_balance`
+
+```python
+def get_block_slashing_balance(state: BeaconState, body: BeaconBlockBody) -> Gwei:
+    """
+    Return the total effective balance of the validators that the slashings in
+    ``body`` would slash in ``state``.
+    """
+    indices: set[ValidatorIndex] = set()
+    for proposer_slashing in body.proposer_slashings:
+        indices.add(proposer_slashing.signed_header_1.message.proposer_index)
+    for attester_slashing in body.attester_slashings:
+        indices.update(
+            set(attester_slashing.attestation_1.attesting_indices).intersection(
+                attester_slashing.attestation_2.attesting_indices
+            )
+        )
+    return Gwei(
+        sum(
+            state.validators[index].effective_balance
+            for index in indices
+            if index < len(state.validators)
+            and is_slashable_validator(state.validators[index], get_current_epoch(state))
+        )
+    )
+```
+
 ### New `verify_block_body_emergency_switches`
 
 *Note*: A block that breaks an
@@ -757,6 +785,14 @@ def validate_beacon_block_gossip(
     expected_proposer = get_beacon_proposer_index(parent_state)
     if block.proposer_index != expected_proposer:
         raise GossipReject("block proposer_index does not match expected proposer")
+
+    # [New in Gloas]
+    # [IGNORE] The block's slashings stay within the slashing limit
+    epoch = get_current_epoch(parent_state)
+    if epoch >= SLASHING_LIMIT_EPOCH:
+        slashed = parent_state.slashings[epoch % EPOCHS_PER_SLASHINGS_VECTOR]
+        if slashed + get_block_slashing_balance(parent_state, block.body) > SLASHING_BALANCE_LIMIT:
+            raise GossipIgnore("slashings exceed the slashing limit")
 
     # [New in Gloas:EIP7732]
     # [REJECT] If the parent is not full, the bid builds on the parent's execution head

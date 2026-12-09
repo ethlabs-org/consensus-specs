@@ -214,6 +214,8 @@ class Store:
     payload_timeliness_vote: dict[Root, list[Boolean | None]]
     # [New in Gloas:EIP7732]
     payload_data_availability_vote: dict[Root, list[Boolean | None]]
+    # [New in Gloas]
+    equivocating_balance: Gwei
 ```
 
 ### Modified `get_forkchoice_store`
@@ -248,6 +250,8 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         payload_timeliness_vote={anchor_root: [None] * PTC_SIZE},
         # [New in Gloas:EIP7732]
         payload_data_availability_vote={anchor_root: [None] * PTC_SIZE},
+        # [New in Gloas]
+        equivocating_balance=Gwei(0),
     )
 ```
 
@@ -918,7 +922,8 @@ def get_proposer_head(store: Store, head_node: ForkChoiceNode, slot: Slot) -> Fo
 *Note*: At the start of `SLASHING_LIMIT_EPOCH`, the store drops its equivocating
 indices, so attester slashings received before the limit applied stop removing
 weight from fork choice, the proposer head rule and the fast confirmation rule.
-Later slashings within the limit count again.
+Later slashings within the limit count again. At the start of every epoch, the
+store resets the equivocating balance it has added in the epoch.
 
 ```python
 def on_tick_per_slot(store: Store, time_ms: Uint64) -> None:
@@ -940,12 +945,10 @@ def on_tick_per_slot(store: Store, time_ms: Uint64) -> None:
         )
 
     # [New in Gloas]
-    if (
-        current_slot > previous_slot
-        and compute_slots_since_epoch_start(current_slot) == 0
-        and compute_epoch_at_slot(current_slot) == SLASHING_LIMIT_EPOCH
-    ):
-        store.equivocating_indices = set()
+    if current_slot > previous_slot and compute_slots_since_epoch_start(current_slot) == 0:
+        store.equivocating_balance = Gwei(0)
+        if compute_epoch_at_slot(current_slot) == SLASHING_LIMIT_EPOCH:
+            store.equivocating_indices = set()
 ```
 
 ### `on_attestation` helpers
@@ -1149,10 +1152,11 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
 ### Modified `on_attester_slashing`
 
 *Note*: From `SLASHING_LIMIT_EPOCH`, attester slashings from blocks or from the
-wire are ignored if they would slash more than `SLASHING_BALANCE_LIMIT`. An
-attester slashing does not need to match a committee, so after a break of BLS
-one forged slashing could otherwise remove the weight of up to
-`MAX_VALIDATORS_PER_COMMITTEE * MAX_COMMITTEES_PER_SLOT` validators of the
+wire are ignored if they would add more than `SLASHING_BALANCE_LIMIT` of
+equivocating balance in the store's current epoch, counting the evidence already
+applied in that epoch. An attester slashing does not need to match a committee,
+so after a break of BLS one forged slashing could otherwise remove the weight of
+up to `MAX_VALIDATORS_PER_COMMITTEE * MAX_COMMITTEES_PER_SLOT` validators of the
 attacker's choosing. The check uses the store's current epoch rather than the
 epochs in the slashing, which the attacker would choose.
 
@@ -1169,12 +1173,22 @@ def on_attester_slashing(store: Store, attester_slashing: AttesterSlashing) -> N
     assert is_valid_indexed_attestation(state, attestation_1)
     assert is_valid_indexed_attestation(state, attestation_2)
 
-    # [New in Gloas]
-    if get_current_store_epoch(store) >= SLASHING_LIMIT_EPOCH:
-        if get_attester_slashing_balance(state, attester_slashing) > SLASHING_BALANCE_LIMIT:
-            return
-
     indices = set(attestation_1.attesting_indices).intersection(attestation_2.attesting_indices)
+
+    # [New in Gloas]
+    new_balance = Gwei(
+        sum(
+            state.validators[index].effective_balance
+            for index in indices
+            if index not in store.equivocating_indices
+            and is_slashable_validator(state.validators[index], get_current_epoch(state))
+        )
+    )
+    if get_current_store_epoch(store) >= SLASHING_LIMIT_EPOCH:
+        if store.equivocating_balance + new_balance > SLASHING_BALANCE_LIMIT:
+            return
+    store.equivocating_balance += new_balance
+
     for index in indices:
         store.equivocating_indices.add(index)
 ```
