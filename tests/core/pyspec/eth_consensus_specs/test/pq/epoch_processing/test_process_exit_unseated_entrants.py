@@ -5,6 +5,7 @@ from eth_consensus_specs.test.helpers.pq.reserve import (
     add_entrant,
     finalize_entry,
     free_places,
+    NO_ORBIT,
 )
 from eth_consensus_specs.test.pq.epoch_processing.test_process_seat_updates import (
     CAP,
@@ -20,7 +21,7 @@ def run_process_exit_unseated_entrants(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_entrant_equal_to_smallest_exited(spec, state):
     """
@@ -55,7 +56,7 @@ def test_entrant_equal_to_smallest_exited(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_entrant_exited_when_every_active_validator_exits(spec, state):
     """
@@ -84,7 +85,12 @@ def test_entrant_exited_when_every_active_validator_exits(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64},
+    {
+        **NO_ORBIT,
+        "MAX_ACTIVE_VALIDATORS": CAP,
+        "PQ_FORK_EPOCH": 2,
+        "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 64,
+    },
     activate_at_genesis=True,
 )
 def test_entrant_exited_without_consolidation_churn(spec, state):

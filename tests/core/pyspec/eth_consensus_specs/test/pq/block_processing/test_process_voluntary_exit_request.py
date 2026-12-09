@@ -257,7 +257,7 @@ def test_voluntary_exit_request_reserve_validator_with_churn(spec, state):
 
 
 @with_phases([PQ])
-@spec_state_test
+@spec_configured_state_test(NO_ORBIT)
 def test_voluntary_exit_request_replaced_validator_with_churn(spec, state):
     """
     A replaced validator that has left the attesting set exits through exit

@@ -9,6 +9,7 @@ from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processi
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, pubkeys, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.reserve import (
     move_to_reserve,
+    NO_ORBIT,
     prepare_xmss_deposit,
     set_fork_in_past,
 )
@@ -181,7 +182,7 @@ def setup_replacement(spec, state, smallest=5, smallest_eth=31):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_xmss_deposit_registers_entrant(spec, state):
     """
@@ -228,7 +229,7 @@ def test_xmss_deposit_registers_entrant(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_top_up_to_refill_candidate_frozen_below_smallest(spec, state):
     """
@@ -259,7 +260,7 @@ def test_top_up_to_refill_candidate_frozen_below_smallest(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_xmss_deposit_registered_key_not_registered_again(spec, state):
     """

@@ -66,7 +66,10 @@ def move_to_reserve(spec, state, index, registered=True):
                 if registration.validator_index != index
             ]
         )
-    assert spec.is_reserve_validator(state, index, spec.get_current_epoch(state))
+    epoch = spec.get_current_epoch(state)
+    # Outside the core; the orbit may still draw a registered one
+    assert spec.is_active_validator(validator, epoch)
+    assert not spec.is_core_validator(state, index, epoch)
 
 
 def set_fork_in_past(spec, state, epochs=3):

@@ -1343,17 +1343,20 @@ def get_orbit_candidate_indices(state: BeaconState, epoch: Epoch) -> Sequence[Va
     # No validator attests before the upgrade
     if epoch < state.fork.epoch:
         return []
-    registered = {registration.validator_index for registration in state.validator_pq_registrations}
+    registered = [registration.validator_index for registration in state.validator_pq_registrations]
     core = {
         record.validator_index
         for record in state.attester_records
         if record.attester_activation_epoch <= epoch < record.attester_exit_epoch
     }
+    # In registration order, which every node agrees on
     return [
         index
-        for index in sorted(registered - core)
+        for index in registered
         if is_active_validator(state.validators[index], epoch)
+        # Registered by the epoch before last, so before the shuffling is fixed
         and state.validators[index].activation_eligibility_epoch < epoch
+        and index not in core
     ]
 ```
 
@@ -1372,7 +1375,7 @@ def get_orbit_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorInd
     replacement from the candidates.
     """
     candidates = get_orbit_candidate_indices(state, epoch)
-    seed = get_seed(state, epoch, DOMAIN_ORBIT)
+    seed = get_seed(state, Epoch(epoch), DOMAIN_ORBIT)
     size = min(ORBIT_SIZE, len(candidates))
     return sorted(
         candidates[compute_shuffled_index(Uint64(i), Uint64(len(candidates)), seed)]

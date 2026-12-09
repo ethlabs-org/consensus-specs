@@ -10,6 +10,7 @@ from eth_consensus_specs.test.helpers.pq.reserve import (
     get_attester_activation_epoch,
     get_attester_exit_epoch,
     move_to_reserve,
+    NO_ORBIT,
     prepare_xmss_deposit,
     set_previous_participation,
 )
@@ -71,7 +72,7 @@ def test_consolidation_into_reserve_target_below_effective_balance(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_unregistered_new_validators_exited_in_epoch_of_deposit(spec, state):
     """
@@ -107,7 +108,7 @@ def test_unregistered_new_validators_exited_in_epoch_of_deposit(spec, state):
 @with_phases([PQ])
 @with_presets([MINIMAL], reason="a seat entry needs consolidation churn above 32 ETH")
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_top_up_wins_seat_in_epoch_of_deposit(spec, state):
     """
@@ -133,7 +134,7 @@ def test_top_up_wins_seat_in_epoch_of_deposit(spec, state):
 @with_phases([PQ])
 @with_presets([MINIMAL], reason="a seat entry needs consolidation churn above 32 ETH")
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 def test_split_top_ups_book_final_balance(spec, state):
     """
@@ -160,12 +161,15 @@ def test_split_top_ups_book_final_balance(spec, state):
 @with_phases([PQ])
 @with_presets([MINIMAL], reason="a seat entry needs consolidation churn above 32 ETH")
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    # An orbit as large as the registry draws every registered validator of the
+    # reserve each epoch, at its own reward
+    {"ORBIT_SIZE": 64, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2},
+    activate_at_genesis=True,
 )
 def test_reward_crossing_increment_wins_seat(spec, state):
     """
     A registered validator of the reserve one Gwei short of 33 ETH ties with
-    the 32 ETH attesting validators, and a tie keeps the holder. Its reserve
+    the 32 ETH attesting validators, and a tie keeps the holder. Its orbit
     reward of the epoch processing takes its balance to 33 ETH, which the seat
     update that follows ranks by, so it takes a seat. A client that ranks by
     the balances at the start of the epoch processing does not.
