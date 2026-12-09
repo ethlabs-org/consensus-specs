@@ -1701,8 +1701,10 @@ def scale_orbit_deltas(
 *Note*: The attesting set of the epoch after next is fixed when its seed is,
 from the effective balances, registrations and finality of the state at the end
 of the current epoch. So its committees, and the duties of its validators, are
-known an epoch ahead, as its proposers are, and caches keyed by the seed or the
-dependent root stay correct.
+known an epoch ahead, as its proposers are, and caches keyed by the dependent
+root stay correct. The seed alone does not fix the set: a slashing or an
+effective balance change in the current epoch changes it, so two branches with
+the same seed can have different committees.
 
 ```python
 def process_attesting_set_update(state: BeaconState) -> None:

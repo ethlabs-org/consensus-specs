@@ -170,10 +170,13 @@ decision root, or a cache carried through the upgrade, and computes them again
 from the upgraded state. After the upgrade, no attestation whose target is
 before the upgrade epoch is included in a block. The PTC window is carried over.
 
-The upgrade draws the proposers of the upgrade epoch again, from the validators
-registered at its start, so a validator learns whether it proposes in that epoch
-only near the end of the epoch before, by processing its head state through the
-upgrade with `upgrade_to_pq`, and again if that head changes.
+The upgrade draws the attesting set and the proposers of the upgrade epoch
+again, from the validators registered at its start, so a validator learns
+whether it attests or proposes in that epoch only near the end of the epoch
+before, by processing its head state through the upgrade with `upgrade_to_pq`,
+and again if that head changes. The duties of the upgrade epoch therefore depend
+on the last block before it, not on the last block of the epoch two before, and
+a beacon node reports that block's root as their dependent root.
 
 A validator attests in an epoch only if it is in that epoch's attesting set,
 `get_attesting_set(state, epoch)`, in its core or its orbit. The set of the next
@@ -182,7 +185,9 @@ its committee assignment an epoch ahead, as before. A registered validator
 outside the core is drawn into the orbit from time to time with no action of its
 own, so its client should keep running and propose in the slots that
 `state.proposer_lookahead` gives it. It can be slashed for what it signs, as an
-attesting validator can.
+attesting validator can. Such a validator has no duty in most epochs, so
+doppelganger detection, which waits to see whether the validator signs, cannot
+tell whether another instance of it is running.
 
 ## Depositing after the upgrade
 
@@ -198,7 +203,9 @@ since a deposit with `0x00` credentials for a new validator is dropped. The
 deposit is not signed, so another deposit with the same public key that is
 applied first creates the validator with its own withdrawal credentials. A
 depositor should preregister its key, or otherwise send its deposit privately,
-so that it is not copied first.
+so that it is not copied first. A deposit in this format that is applied before
+the upgrade fails the BLS proof of possession, and its amount is lost, so it is
+made only once the upgrade has happened.
 
 To protect its deposit, a new validator can first preregister, binding its XMSS
 public key to its withdrawal credentials and VRF root. It signs the binding at
@@ -620,3 +627,7 @@ A signed exit or preregistration that is submitted again MUST be the same bytes,
 since a new signature of the same message can differ. Every message that the
 beacon chain verifies MUST use a leaf at or above `XMSS_RESERVED_LEAVES`, since
 no signature at a reserved leaf is accepted there.
+
+A key MUST NOT be registered both for a validator and for a builder. Heze
+checks that a key is unique among validators and among builders, not across
+them, and the two sign from different programs, each with its own leaf record.
