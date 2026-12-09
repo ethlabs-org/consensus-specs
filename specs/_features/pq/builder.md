@@ -16,10 +16,12 @@
 This document represents the changes to be made in the code of an "honest
 builder" to implement PQ.
 
-A builder signs its bids and envelopes with the XMSS key it registered in Heze,
-at a new leaf each time, see the
+A builder signs its bids and envelopes with the XMSS key it registered, at a
+new leaf each time, see the
 [honest validator guide](./validator.md#protection-best-practices). A builder
-that did not register is exited at the upgrade.
+that did not register in Heze is exited at the upgrade. A builder created after
+the upgrade registers its key as in Heze, through its execution address, before
+it bids.
 
 ## Builder activities
 
