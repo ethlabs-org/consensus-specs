@@ -955,7 +955,11 @@ upgrade, which takes effect from it, an EIP-7251 switch request sets it to
 above `MAX_EFFECTIVE_BALANCE_ELECTRA`. A stored value is never below
 `MAX_EFFECTIVE_BALANCE_ELECTRA`, the most any earlier fork allowed, and only
 rises, so no effective balance is ever above its validator's maximum effective
-balance.
+balance. Unlike a switch from `ETH1_ADDRESS_WITHDRAWAL_PREFIX`, a raise by a
+switch request or by the upgrade does not queue the balance above the old
+maximum as a deposit, so that balance becomes stake at the next effective
+balance update without churn. This is accepted: the sweep withdraws balance
+above the old maximum, so it is bounded by about one sweep cycle of rewards.
 
 ```python
 def get_max_effective_balance(validator: Validator) -> Gwei:
