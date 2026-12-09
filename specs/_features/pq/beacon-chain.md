@@ -363,11 +363,17 @@ class PayloadTimelinessCommittee(Vector[ValidatorIndex]):
 | ---------------------- | -------------------------- |
 | `XMSS_SIGNATURE_SIZE`  | `Uint64(2404)`             |
 | `XMSS_RESERVED_LEAVES` | `Uint64(2**15)` (= 32,768) |
+| `XMSS_LEAF_LIMIT`      | `Uint64(2**31)`            |
 
 *Note*: The leaves below `XMSS_RESERVED_LEAVES` are reserved for the messages
 that system contracts verify: the proof of possession of an EIP-8483
 registration at leaf 0, preregistrations and voluntary exits. The value must
 match the range those contracts use.
+
+*Note*: The leaves at or above `XMSS_LEAF_LIMIT` are left to a later upgrade,
+such as one that derives the leaf of a message from its slot, as lean consensus
+does. No signature before it uses them, so such an upgrade can keep every
+validator's key.
 
 ### Domain types
 
@@ -811,16 +817,17 @@ def xmss_sign(privkey: Bytes32, leaf_index: Uint64, message: Bytes32) -> XMSSSig
 messages that system contracts verify, such as the proof of possession at leaf
 0, which are public and often made with other tools than the validator client,
 so a second message signed at one of them would let anyone forge signatures at
-it.
+it. Nor is a signature at a leaf left to a later upgrade.
 
 ```python
 def xmss_verify(pubkey: XMSSPubkey, message: Bytes32, signature: XMSSSignature) -> bool:
     """
     Return ``True`` only if ``signature`` is a signature of ``message`` by
-    ``pubkey`` at the leaf that ``signature`` carries, which is not reserved.
+    ``pubkey`` at the leaf that ``signature`` carries, which is neither
+    reserved nor left to a later upgrade.
     """
     # [New in PQ]
-    if xmss.LeafIndex(signature) < XMSS_RESERVED_LEAVES:
+    if not XMSS_RESERVED_LEAVES <= xmss.LeafIndex(signature) < XMSS_LEAF_LIMIT:
         return False
     return xmss.Verify(pubkey, message, signature)
 ```
