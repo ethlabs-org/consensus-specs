@@ -51,7 +51,8 @@ register but was active and not exiting, with an execution withdrawal address.
 Its validator record does not change, except that a registered validator that
 was not yet active is activated at the upgrade if its eligibility epoch is
 finalized, as an activation before the upgrade needs. So it stays active, keeps
-its balance and is paid a share of an attesting validator's reward, see
+its balance and is paid: in the orbit if it registered, and otherwise a share of
+an attesting validator's reward, see
 [`is_reserve_validator`](./beacon-chain.md#new-is_reserve_validator). A
 registered validator whose eligibility epoch is not finalized keeps waiting, as
 a validator that entered by deposit after the upgrade does: once its eligibility

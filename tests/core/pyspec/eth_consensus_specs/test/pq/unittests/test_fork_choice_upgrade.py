@@ -7,6 +7,7 @@ from eth_consensus_specs.test.context import (
 from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.fork_choice import get_genesis_forkchoice_store_and_block
 from eth_consensus_specs.test.helpers.pq.fork import register_xmss_pubkeys
+from eth_consensus_specs.test.helpers.pq.reserve import NO_ORBIT
 
 # Every validator registers, and the cap leaves the rest in the reserve. It is at
 # least the slots of an epoch on both presets, so that every slot has a committee
@@ -51,7 +52,7 @@ def setup_heze_store(spec, state):
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @spec_test
-@with_config_overrides({"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": FORK_EPOCH})
+@with_config_overrides({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": FORK_EPOCH})
 @with_state
 def test_fork_choice_weighs_upgraded_justified_state(spec, phases, state):
     """
@@ -92,7 +93,7 @@ def test_fork_choice_weighs_upgraded_justified_state(spec, phases, state):
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @spec_test
-@with_config_overrides({"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": FORK_EPOCH})
+@with_config_overrides({**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": FORK_EPOCH})
 @with_state
 def test_target_checkpoint_states_across_the_upgrade(spec, phases, state):
     """
@@ -108,7 +109,9 @@ def test_target_checkpoint_states_across_the_upgrade(spec, phases, state):
     for target_epoch in (1, FORK_EPOCH, FORK_EPOCH + 1):
         target_state = compute_target_checkpoint_state(spec, post_spec, block_state, target_epoch)
         assert target_state.fork.current_version == post_spec.config.PQ_FORK_VERSION
-        attesting = post_spec.get_active_validator_indices(target_state, target_epoch)
+        attesting = post_spec.get_active_validator_indices(
+            target_state, post_spec.Epoch(target_epoch)
+        )
         assert len(attesting) == CAP
         if target_epoch >= FORK_EPOCH:
             slot = post_spec.compute_start_slot_at_epoch(target_epoch)

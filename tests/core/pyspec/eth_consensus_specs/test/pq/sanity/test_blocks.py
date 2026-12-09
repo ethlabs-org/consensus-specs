@@ -23,6 +23,7 @@ from eth_consensus_specs.test.helpers.pq.reserve import (
     free_places,
     get_attester_activation_epoch,
     move_to_reserve,
+    NO_ORBIT,
     prepare_xmss_deposit,
     set_fork_in_past,
 )
@@ -33,14 +34,16 @@ CAP = 60
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": CAP, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 @never_bls
 def test_reserve_paid_and_refilled_over_epochs(spec, state):
     """
     Blocks with full attestations over several epochs after the fork: the
-    reserve is paid every epoch, two validators exit, and the two largest
-    registered validators in the reserve fill their seats.
+    unregistered validator of the reserve is paid every epoch, two validators
+    exit, and the two largest registered validators in the reserve fill their
+    seats. A registered validator of the reserve is paid only in the orbit,
+    which is off here.
     """
     set_fork_in_past(spec, state)
     inactive = [1, 2, 3, 4]
@@ -72,8 +75,8 @@ def test_reserve_paid_and_refilled_over_epochs(spec, state):
     yield "post", state
 
     current_epoch = spec.get_current_epoch(state)
-    for index in inactive:
-        assert int(state.balances[index]) > pre_balances[index]
+    assert int(state.balances[4]) > pre_balances[4]
+    assert int(state.balances[2]) == pre_balances[2]
     # 3 (40 ETH) and then 1 (lower index) fill the two seats; 4 never does
     assert get_attester_activation_epoch(spec, state, 3) < spec.FAR_FUTURE_EPOCH
     assert get_attester_activation_epoch(spec, state, 1) < spec.FAR_FUTURE_EPOCH
@@ -84,7 +87,7 @@ def test_reserve_paid_and_refilled_over_epochs(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {"MAX_ACTIVE_VALIDATORS": 32, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
+    {**NO_ORBIT, "MAX_ACTIVE_VALIDATORS": 32, "PQ_FORK_EPOCH": 2}, activate_at_genesis=True
 )
 @never_bls
 def test_reserve_proposes_blocks(spec, state):
