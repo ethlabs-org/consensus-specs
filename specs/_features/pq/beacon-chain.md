@@ -1447,9 +1447,7 @@ accumulated plus `get_core_entry_churn_limit`, covers its effective balance. One
 that does not fit keeps the budget for the next epoch, so a validator of up to
 `MAX_EFFECTIVE_BALANCE_PQ` enters in time; once no entrant waits, nothing
 accumulates. So less than `MAX_EFFECTIVE_BALANCE_PQ` plus the churn of the
-epochs enters over any epochs. A validator that leaves the attesting set by
-exiting or by being slashed does so with no entry budget, since its exit is
-charged to exit churn, and a slashed one is slashable already.
+epochs enters over any epochs.
 
 As an activation needs a finalized eligibility epoch, no validator enters the
 core during an inactivity leak, and the entry budget does not accumulate; core
