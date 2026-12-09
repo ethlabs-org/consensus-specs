@@ -951,10 +951,15 @@ effective balance that an earlier fork allowed. A deposit can choose the value,
 including one made before the upgrade, which takes effect from it, and the
 upgrade sets it to `MAX_EFFECTIVE_BALANCE_PQ` for a validator it merges above
 `MAX_EFFECTIVE_BALANCE_ELECTRA`. Nothing else changes it, so the credentials of
-an existing validator change only through a merge its owner asked for. Every
-reader of the maximum effective balance goes through this function, so the
-effective balance changes only in `process_effective_balance_updates`, as
-before.
+an existing validator change only through a merge its owner asked for. A
+consolidation into a validator at the default cap leaves the balance above it to
+the sweep, as before the upgrade; an owner who wants a larger validator deposits
+one that stores a larger value and consolidates into it. A value stored before
+the upgrade raises the effective balance at the first update after it, and the
+balance above the old cap, which the sweep had not withdrawn yet, is not queued
+as a deposit. Every reader of the maximum effective balance goes through this
+function, so the effective balance changes only in
+`process_effective_balance_updates`, as before.
 
 ```python
 def get_max_effective_balance(validator: Validator) -> Gwei:
