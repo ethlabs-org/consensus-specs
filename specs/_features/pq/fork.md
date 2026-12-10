@@ -75,11 +75,18 @@ attesting set and its core. It must likewise drop the committee caches it
 carries across the upgrade, since the committees of the epoch before are empty,
 and accept an empty attesting set. The committees of the epoch before the
 upgrade, of the upgrade epoch and of the next change at the upgrade, after their
-seeds are fixed, so duties, committees and committee caches for them must be
-computed from the upgraded state. Fast confirmation reads the committees of
-slots before the upgrade from upgraded states, in which they are empty, so it
-confirms nothing until the justified checkpoint reaches the upgrade epoch, see
-`on_fast_confirmation` in [fork choice](./fork-choice.md).
+seeds are fixed. So a client computes the attestation committees, shufflings and
+payload timeliness committees of any epoch from `PQ_FORK_EPOCH` on only from a
+state processed through the upgrade, and it must not use a cached entry for such
+an epoch that it wrote from a state before the upgrade, whatever the entry's
+key. Clients have reached such an entry by several paths: a head state from
+before the upgrade chosen to compute the committees of a target in the upgrade
+epoch, a cache keyed by the seed, which the upgrade does not change, and a cache
+keyed by the dependent root, which can be the same block before and after the
+upgrade. Fast confirmation reads the committees of slots before the upgrade from
+upgraded states, in which they are empty, so it confirms nothing until the
+justified checkpoint reaches the upgrade epoch, see `on_fast_confirmation` in
+[fork choice](./fork-choice.md).
 
 A builder that did not register has no key to bid with, so the upgrade exits it,
 as in EIP-8530: it becomes withdrawable at the upgrade epoch, and the builder
