@@ -70,13 +70,19 @@ penalized: its participation flags are not counted, and the reserve reward for
 it, weighed by the participation of an empty attesting set, rounds to nothing.
 The upgrade clears those flags, so that no implementation that reads that epoch
 through each validator's own activation and exit epochs, rather than the empty
-attesting set, counts them again and justifies it. The committees of the epoch
-before the upgrade, of the upgrade epoch and of the next change at the upgrade,
-after their seeds are fixed, so duties, committees and committee caches for them
-must be computed from the upgraded state. Fast confirmation reads the committees
-of up to two epochs before the current one from the head state, and those before
-the upgrade are empty, so it should not confirm a block across the upgrade until
-the justified checkpoint is at or after the upgrade epoch.
+attesting set, counts them again and justifies it. Clearing them does not reach
+totals that an implementation carries across epochs instead of reading the
+state, such as the participating stake of each epoch and the total active stake
+it computed at the end of the epoch before the upgrade. It computes those again
+from the upgraded state: carried, they count the flags of the epoch before once
+more, and weigh the upgrade epoch's votes against all of Heze's active stake
+rather than the attesting set's. The committees of the epoch before the upgrade,
+of the upgrade epoch and of the next change at the upgrade, after their seeds
+are fixed, so duties, committees and committee caches for them must be computed
+from the upgraded state. Fast confirmation reads the committees of up to two
+epochs before the current one from the head state, and those before the upgrade
+are empty, so it should not confirm a block across the upgrade until the
+justified checkpoint is at or after the upgrade epoch.
 
 A builder that did not register has no key to bid with. It keeps its balance and
 leaves with a builder exit request, which names it by its BLS public key.
