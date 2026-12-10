@@ -198,11 +198,13 @@ that block as the dependent root of the current epoch's duties, so a validator
 client fetches its attester duties again whenever that block changes. Proposer
 and payload timeliness committee duties of the upgrade epoch requested during
 the epoch before keep the usual dependent root, the last block of the epoch two
-before, which fixes them; requested during the upgrade epoch they name the last
-block before the upgrade, which descends from it, so a client that refetches
-them gets the same duties. Payload timeliness committee duties of the upgrade
-epoch list only the `PTC_SIZE_PQ` members of each committee that the upgraded
-state keeps.
+before, and come from the head state processed through the upgrade. A merge
+whose entry or target changes during the epoch before moves those proposer slots
+and committee seats, which that root does not name: a client picks up the change
+when it fetches the duties of the upgrade epoch again during that epoch, when
+they name the last block before the upgrade. Payload timeliness committee duties
+of the upgrade epoch list only the `PTC_SIZE_PQ` members of each committee that
+the upgraded state keeps.
 
 A validator attests in an epoch only if it is in that epoch's attesting set,
 `get_attesting_set(state, epoch)`, in its core or its orbit. The set of the next
