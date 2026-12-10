@@ -603,3 +603,49 @@ def test_departed_balance_banked_in_leak_funds_only_freed_seats(spec, state):
     assert second not in core
     assert previous <= core
     assert len(core) == CAP
+
+
+@with_phases([PQ])
+@spec_configured_state_test({**NO_ORBIT, **NO_CHURN, "CORE_SIZE": CAP})
+def test_slashed_core_validator_keeps_seat_until_exit(spec, state):
+    """
+    A slashed core validator keeps its seat, and counts in the core's stake,
+    until its exit epoch, as a slashed validator stays active upstream; a
+    candidate of equal balance does not take its seat before then. At its exit
+    epoch it leaves, and its seat refills from its effective balance.
+    """
+    next_epoch(spec, state)
+    outside = list(range(CAP, len(state.validators)))
+    outside_core(spec, state, outside)
+    slashed = 0
+    spec.slash_validator(state, slashed)
+    exit_epoch = state.validators[slashed].exit_epoch
+    epoch = target_epoch(spec, state)
+    assert epoch < exit_epoch
+
+    next_epoch(spec, state)
+
+    core = get_core(spec, state, epoch)
+    assert slashed in core
+    # It counts in the core's stake, which justification weighs against
+    while spec.get_current_epoch(state) < epoch:
+        next_epoch(spec, state)
+    assert slashed in get_core(spec, state, spec.get_current_epoch(state))
+    assert outside[0] not in core
+    assert len(core) == CAP
+
+    # At its exit epoch it leaves and its seat refills, with no churn
+    while target_epoch(spec, state) < exit_epoch:
+        next_epoch(spec, state)
+    epoch = target_epoch(spec, state)
+    entrant = next(
+        index
+        for index in outside
+        if state.validators[index].effective_balance <= state.validators[slashed].effective_balance
+    )
+    next_epoch(spec, state)
+    core = get_core(spec, state, epoch)
+    assert slashed not in core
+    assert entrant in core
+    assert len(core) == CAP
+    yield "post", None
