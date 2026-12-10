@@ -382,13 +382,13 @@ def upgrade_store_states(store: Store) -> None:
     Replace each state of ``store`` from before the upgrade with its upgrade.
     """
     for checkpoint, state in store.checkpoint_states.items():
-        if state.fork.current_version != PQ_FORK_VERSION:
+        if state.fork.current_version == HEZE_FORK_VERSION:
             pre = heze.BeaconState.decode_bytes(state.encode_bytes())
             store.checkpoint_states[checkpoint] = upgrade_state_for_fork_choice(
                 pre, checkpoint.epoch
             )
     for root, state in store.block_states.items():
-        if state.fork.current_version != PQ_FORK_VERSION:
+        if state.fork.current_version == HEZE_FORK_VERSION:
             pre = heze.BeaconState.decode_bytes(state.encode_bytes())
             store.pre_upgrade_block_states[root] = pre
             store.block_states[root] = upgrade_state_for_fork_choice(pre, PQ_FORK_EPOCH)
