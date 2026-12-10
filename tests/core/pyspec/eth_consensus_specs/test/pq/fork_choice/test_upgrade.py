@@ -72,7 +72,7 @@ def upgrade_chain_state(spec, post_spec, state, fork_epoch):
 def test_fork_choice_across_upgrade(state, fork_epoch, spec, post_spec, pre_tag, post_tag):
     """
     Heze blocks with full participation up to the last Heze slot, then PQ
-    blocks for three epochs. At the first tick of the upgrade epoch the store's
+    blocks for four epochs. At the first tick of the upgrade epoch the store's
     states are upgraded; a late attestation with a target before the upgrade
     is then rejected; the first PQ block builds on the last Heze block
     and carries votes whose target checkpoint state crosses the upgrade; and
@@ -133,8 +133,9 @@ def test_fork_choice_across_upgrade(state, fork_epoch, spec, post_spec, pre_tag,
         store.block_states[last_heze_root].hash_tree_root()
     )
 
-    # Three epochs of PQ blocks with full participation
-    for _ in range(3 * spec.SLOTS_PER_EPOCH - 2):
+    # Four epochs of PQ blocks with full participation. The upgrade epoch
+    # counts no votes at its end, so finality reaches it one epoch later.
+    for _ in range(4 * spec.SLOTS_PER_EPOCH - 2):
         signed = state_transition_with_attestations(
             post_spec, state, fill_cur_epoch=True, fill_prev_epoch=True
         )
