@@ -6,6 +6,7 @@ from eth_consensus_specs.test.context import (
     spec_with_config_overrides,
     with_fork_metas,
 )
+from eth_consensus_specs.test.helpers.attestations import next_slots_with_attestations
 from eth_consensus_specs.test.helpers.block import (
     build_empty_block,
     build_empty_block_for_next_slot,
@@ -360,5 +361,88 @@ def test_transition_merged_target_above_electra_cap_attests(
     assert state.balances[target] > pre_balance
     for index in merged:
         assert state.balances[index] == 0
+    yield "blocks", blocks
+    yield "post", state
+
+
+@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=4)])
+@never_bls
+def test_transition_epoch_before_upgrade_not_justified_from_carried_flags(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
+    """
+    Every validator attests until the epoch before the upgrade, in which only
+    the registered half does: short of 2/3 of Heze's stake, so it is not
+    justified then, but all the stake of the upgrade epoch's attesting set.
+    Through the end of the upgrade epoch it stays unjustified, and nothing is
+    finalized from it: a client that counted the carried flags, or totals it
+    carried across the upgrade, against that set would justify it and
+    finalize the epoch before.
+    """
+    post_spec, _ = spec_with_config_overrides(
+        get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
+    )
+    count = len(state.validators)
+    for index in range(count):
+        state.validators[index].withdrawal_credentials = (
+            spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+        )
+    registered = {index for index in range(count) if index % 2 == 0}
+    register_xmss_pubkeys(spec, state, sorted(registered))
+    yield "pre", state
+
+    blocks = []
+    pre_fork_epochs = int(fork_epoch) - 1
+    _, new_blocks, state = next_slots_with_attestations(
+        spec,
+        state,
+        pre_fork_epochs * spec.SLOTS_PER_EPOCH - 1,
+        fill_cur_epoch=True,
+        fill_prev_epoch=True,
+    )
+    blocks += [pre_tag(block) for block in new_blocks]
+
+    def registered_only(slot, index, committee):
+        return committee & registered
+
+    _, new_blocks, state = next_slots_with_attestations(
+        spec,
+        state,
+        spec.SLOTS_PER_EPOCH,
+        fill_cur_epoch=True,
+        fill_prev_epoch=True,
+        participation_fn=registered_only,
+    )
+    blocks += [pre_tag(block) for block in new_blocks]
+    assert spec.get_current_epoch(state) == fork_epoch - 1
+    # The epoch before the upgrade holds less than 2/3 of Heze's stake
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(fork_epoch))
+    assert state.current_justified_checkpoint.epoch == fork_epoch - 2
+    carried = state.previous_epoch_participation.copy()
+    state = post_spec.upgrade_to_pq(state)
+    attesting = post_spec.get_active_validator_indices(state, fork_epoch)
+    assert set(attesting) <= registered
+    # Counted against the upgrade epoch's attesting set, the carried target
+    # flags would reach 2/3
+    target_flag = post_spec.TIMELY_TARGET_FLAG_INDEX
+    voted = sum(
+        int(state.validators[index].effective_balance)
+        for index in attesting
+        if post_spec.has_flag(carried[index], target_flag)
+    )
+    total = sum(int(state.validators[index].effective_balance) for index in attesting)
+    assert 3 * voted >= 2 * total
+    justified = state.current_justified_checkpoint
+    finalized = state.finalized_checkpoint
+
+    # Through the upgrade epoch, with no attestations
+    end_slot = post_spec.compute_start_slot_at_epoch(fork_epoch + 1)
+    for block in state_transition_across_slots(post_spec, state, end_slot):
+        blocks.append(post_tag(block))
+    assert post_spec.get_current_epoch(state) == fork_epoch + 1
+    assert state.current_justified_checkpoint == justified
+    assert state.previous_justified_checkpoint.epoch < fork_epoch - 1
+    assert state.finalized_checkpoint == finalized
+
     yield "blocks", blocks
     yield "post", state
