@@ -454,7 +454,7 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
             epoch=previous_epoch,
             core=AttestingSetIndices(),
             orbit=AttestingSetIndices(),
-            orbit_candidate_count=Uint64(0),
+            orbit_pool_balance=Gwei(0),
         )
     # The attesting sets of the upgrade epoch and the next
     for next_epoch in (epoch, epoch + 1):

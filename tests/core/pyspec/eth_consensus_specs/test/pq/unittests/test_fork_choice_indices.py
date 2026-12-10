@@ -15,7 +15,7 @@ def set_attesting_sets(spec, state):
             epoch=epoch,
             core=spec.AttestingSetIndices(data=core),
             orbit=spec.AttestingSetIndices(data=orbit),
-            orbit_candidate_count=spec.Uint64(len(orbit)),
+            orbit_pool_balance=spec.Gwei(32 * 10**9 * len(orbit)),
         )
 
 

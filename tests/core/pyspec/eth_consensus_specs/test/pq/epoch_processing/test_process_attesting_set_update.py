@@ -123,10 +123,10 @@ def test_entry_budget_accumulates_while_entrant_waits(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test({**CHURN, "CORE_SIZE": CAP, "ORBIT_SIZE": 4})
-def test_orbit_drawn_uniformly_from_candidates_outside_core(spec, state):
+def test_orbit_drawn_from_candidates_outside_core(spec, state):
     """
-    The orbit is ``ORBIT_SIZE`` candidates outside the core, whatever their
-    effective balance, and its candidate count is the number outside the core.
+    The orbit is drawn from the candidates outside the core, and records their
+    effective balance.
     """
     next_epoch(spec, state)
     outside = list(range(CAP, len(state.validators)))
@@ -137,8 +137,8 @@ def test_orbit_drawn_uniformly_from_candidates_outside_core(spec, state):
 
     attesting_set = spec.get_attesting_set(state, epoch)
     assert attesting_set.epoch == epoch
-    assert attesting_set.orbit_candidate_count == len(outside)
-    assert len(attesting_set.orbit) == 4
+    assert attesting_set.orbit_pool_balance == spec.get_total_balance(state, set(outside))
+    assert len(attesting_set.orbit) > 0
     assert list(attesting_set.orbit) == sorted(set(attesting_set.orbit))
     assert set(attesting_set.orbit) <= set(outside)
     assert list(spec.get_active_validator_indices(state, epoch)) == sorted(
@@ -148,40 +148,61 @@ def test_orbit_drawn_uniformly_from_candidates_outside_core(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test({**CHURN, "CORE_SIZE": CAP, "ORBIT_SIZE": 2})
-def test_orbit_draw_ignores_effective_balance(spec, state):
+def test_orbit_draw_follows_effective_balance(spec, state):
     """
-    Over many seeds every candidate is drawn about equally often, whether it
-    holds 32 ETH or 64 times that.
+    Over many seeds a candidate is drawn in proportion to its effective balance,
+    or every time once that proportion reaches one, and the orbit holds about
+    ``ORBIT_SIZE`` validators.
     """
     next_epoch(spec, state)
-    outside = list(range(CAP, len(state.validators)))
+    outside = [spec.ValidatorIndex(index) for index in range(CAP, len(state.validators))]
     outside_core(spec, state, outside)
-    large = outside[: len(outside) // 2]
-    for index in large:
-        state.validators[index].effective_balance = 2048 * ETH
+    large, small = outside[0], outside[1:]
+    # The large candidate holds half the pool, so it is always drawn
+    state.validators[large].effective_balance = 32 * ETH * len(small)
     epoch = target_epoch(spec, state)
-    draws = 300
+    draws = 400
     counts = dict.fromkeys(outside, 0)
+    sizes = []
     for seed in range(draws):
         mix = hashlib.sha256(seed.to_bytes(8, "little")).digest()
         mix_index = (epoch - spec.MIN_SEED_LOOKAHEAD - 1) % spec.EPOCHS_PER_HISTORICAL_VECTOR
         state.randao_mixes[mix_index] = mix
-        pool = list(outside)
-        for index in spec.compute_orbit(state, epoch, pool):
+        orbit = spec.compute_orbit(state, epoch, outside)
+        sizes.append(len(orbit))
+        for index in orbit:
             counts[index] += 1
-    expected = draws * 2 / len(outside)
-    for index in outside:
-        assert 0.5 * expected < counts[index] < 1.5 * expected
-    large_share = sum(counts[index] for index in large) / sum(counts.values())
-    assert 0.35 < large_share < 0.65
+    assert counts[large] == draws
+    # Each small candidate holds 1 / (2 len(small)) of the pool: drawn with
+    # probability 1 / len(small), 400 / len(small) times in expectation
+    small_draws = sum(counts[index] for index in small)
+    assert 0.8 * draws < small_draws < 1.2 * draws
+    assert 1.6 < sum(sizes) / draws < 2.4
+
+
+@with_phases([PQ])
+@spec_configured_state_test({**CHURN, "CORE_SIZE": CAP, "ORBIT_SIZE": 2})
+def test_orbit_scale_is_inverse_draw_probability(spec, state):
+    """
+    An orbit validator's scale is the pool's effective balance over ``ORBIT_SIZE``
+    times its own, and one when that is at most one.
+    """
+    pool_balance = 1000 * ETH
+    attesting_set = spec.AttestingSet(
+        epoch=0, core=[], orbit=[CAP, CAP + 1], orbit_pool_balance=pool_balance
+    )
+    state.validators[CAP].effective_balance = 32 * ETH
+    state.validators[CAP + 1].effective_balance = 600 * ETH
+    assert spec.get_orbit_scale(state, attesting_set, CAP) == (1000, 2 * 32)
+    assert spec.get_orbit_scale(state, attesting_set, CAP + 1) == (1, 1)
 
 
 @with_phases([PQ])
 @spec_configured_state_test({**CHURN, "CORE_SIZE": CAP, "ORBIT_SIZE": 4})
 def test_orbit_flag_deltas_scaled_inactivity_not(spec, state):
     """
-    The flag rewards and penalties of an orbit validator are scaled by its
-    candidate count over the orbit size; its inactivity penalty is not.
+    The flag rewards and penalties of an orbit validator are divided by its draw
+    probability; its inactivity penalty is not.
     """
     next_epoch(spec, state)
     outside = list(range(CAP, len(state.validators)))
@@ -198,14 +219,23 @@ def test_orbit_flag_deltas_scaled_inactivity_not(spec, state):
     core = attesting_set.core[0]
     participants = set(spec.get_active_validator_indices(state, previous_epoch)) - {miss}
     set_previous_participation(spec, state, participants)
-    scale = (int(attesting_set.orbit_candidate_count), len(attesting_set.orbit))
+    # The inverse of each one's draw probability, in increments
+    pool = sum(int(state.validators[index].effective_balance) // ETH for index in outside)
+
+    def scale(index):
+        own = spec.config.ORBIT_SIZE * (int(state.validators[index].effective_balance) // ETH)
+        return (pool, own) if pool > own else (1, 1)
+
+    assert scale(hit)[0] > scale(hit)[1]
     deltas = [
         spec.get_flag_index_deltas(state, flag)
         for flag in range(len(spec.PARTICIPATION_FLAG_WEIGHTS))
     ]
     _, inactivity = spec.get_inactivity_penalty_deltas(state)
-    expected_hit = sum(rewards[hit] * scale[0] // scale[1] for rewards, _ in deltas)
-    expected_miss = sum(penalties[miss] * scale[0] // scale[1] for _, penalties in deltas)
+    expected_hit = sum(rewards[hit] * scale(hit)[0] // scale(hit)[1] for rewards, _ in deltas)
+    expected_miss = sum(
+        penalties[miss] * scale(miss)[0] // scale(miss)[1] for _, penalties in deltas
+    )
     expected_miss += inactivity[miss]
     assert expected_hit > 0
     assert expected_miss > 0

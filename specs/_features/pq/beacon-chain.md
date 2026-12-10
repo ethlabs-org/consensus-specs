@@ -95,6 +95,7 @@
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Modified `process_rewards_and_penalties`](#modified-process_rewards_and_penalties)
     - [New `scale_orbit_deltas`](#new-scale_orbit_deltas)
+    - [New `get_orbit_scale`](#new-get_orbit_scale)
     - [New `process_attesting_set_update`](#new-process_attesting_set_update)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
@@ -173,12 +174,12 @@ previous core that are still candidates keep their place, and a candidate with a
 higher effective balance than the lowest of them takes its place, or a seat that
 a validator freed by leaving, as long as the effective balance entering the core
 stays within the entry budget: `get_core_entry_churn_limit` per epoch plus the
-effective balance of the core validators that left. The orbit is `ORBIT_SIZE` of
-the other candidates, drawn uniformly whatever their effective balance, and its
-votes count at their own effective balance. A validator in the orbit is paid for
-the epoch it attests: its flag rewards and penalties are scaled by the number of
-candidates it was drawn from over the size of the orbit, so that in expectation
-a registered validator outside the core is paid as an attester. An active
+effective balance of the core validators that left. The orbit is drawn from the
+other candidates in proportion to their effective balances, about `ORBIT_SIZE`
+of them, and its votes count at their own effective balance. A validator in the
+orbit is paid for the epoch it attests: its flag rewards and penalties are
+divided by the probability that it was drawn, so that in expectation a
+registered validator outside the core is paid as an attester. An active
 validator outside the attesting set is otherwise active as before: it proposes,
 can be slashed, and exits, withdraws and consolidates as an active validator
 does.
@@ -421,7 +422,8 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | `ATTESTING_SET_LIMIT`  | `Uint64(2**14)` (= 16,384) |
 
 *Note*: `ATTESTING_SET_LIMIT` bounds the core and the orbit of an attesting set
-in SSZ; `CORE_SIZE + ORBIT_SIZE` must not exceed it.
+in SSZ. The orbit's size varies by about the square root of `ORBIT_SIZE`, so
+`CORE_SIZE + ORBIT_SIZE` must stay well below the limit.
 
 The state holds the attesting sets of the previous epoch, whose attestations
 blocks still include and rewards count, of the current one, and of the next,
@@ -757,15 +759,15 @@ class ValidatorPreregistration(Container):
 *[New in PQ]*
 
 *Note*: The attesting set of `epoch`: the validators of the core and of the
-orbit, each in the order of their indices, and the number of candidates the
-orbit was drawn from, which scales its rewards.
+orbit, each in the order of their indices, and the effective balance of the
+candidates the orbit was drawn from, which scales its rewards.
 
 ```python
 class AttestingSet(Container):
     epoch: Epoch
     core: AttestingSetIndices
     orbit: AttestingSetIndices
-    orbit_candidate_count: Uint64
+    orbit_pool_balance: Gwei
 ```
 
 #### `VoluntaryExitRequest`
@@ -1320,7 +1322,8 @@ def get_attester_base_reward(state: BeaconState, index: ValidatorIndex, epoch: E
     attesting_set = get_attesting_set(state, epoch)
     if index not in attesting_set.orbit:
         return base_reward
-    return Gwei(base_reward * attesting_set.orbit_candidate_count // len(attesting_set.orbit))
+    numerator, denominator = get_orbit_scale(state, attesting_set, index)
+    return Gwei(base_reward * numerator // denominator)
 ```
 
 #### New `get_validator_preregistration`
@@ -1495,19 +1498,28 @@ def update_core(
 
 *[New in PQ]*
 
+*Note*: Each validator of `pool` is drawn on its own, with probability
+`ORBIT_SIZE` times its effective balance over that of `pool`, or always if that
+is at least one. The orbit has about `ORBIT_SIZE` validators, more or fewer by
+about the square root of that.
+
 ```python
 def compute_orbit(
     state: BeaconState, epoch: Epoch, pool: Sequence[ValidatorIndex]
 ) -> Sequence[ValidatorIndex]:
     """
-    Return ``ORBIT_SIZE`` validators of ``pool``, drawn uniformly without
-    replacement, in the order of their indices.
+    Return the validators of ``pool`` drawn in proportion to their effective
+    balances, in the order of their indices.
     """
     seed = get_seed(state, epoch, DOMAIN_ORBIT)
-    size = min(ORBIT_SIZE, len(pool))
-    return sorted(
-        pool[compute_shuffled_index(Uint64(i), Uint64(len(pool)), seed)] for i in range(size)
-    )
+    pool_increments = get_total_balance(state, set(pool)) // EFFECTIVE_BALANCE_INCREMENT
+    orbit = []
+    for index in pool:
+        increments = state.validators[index].effective_balance // EFFECTIVE_BALANCE_INCREMENT
+        random_value = bytes_to_uint64(sha256(seed + uint_to_bytes(index))[0:4])
+        if random_value * pool_increments < ORBIT_SIZE * increments * 2**32:
+            orbit.append(index)
+    return orbit
 ```
 
 #### New `compute_attesting_set`
@@ -1530,7 +1542,7 @@ def compute_attesting_set(
         epoch=epoch,
         core=AttestingSetIndices(data=core),
         orbit=AttestingSetIndices(data=compute_orbit(state, epoch, pool)),
-        orbit_candidate_count=Uint64(len(pool)),
+        orbit_pool_balance=get_total_balance(state, set(pool)),
     )
 ```
 
@@ -1628,11 +1640,12 @@ def process_epoch(state: BeaconState) -> None:
 
 *[Modified in PQ]*
 
-*Note*: A validator of the orbit is one of `orbit_candidate_count` validators
-that could have been drawn, so its flag rewards and penalties are scaled by that
-count over the size of the orbit. In expectation a registered validator outside
-the core is then paid and penalized as an attester for the same record. Its
-inactivity penalty is not scaled, so a stall heals at the rate it always has.
+*Note*: A validator of the orbit was drawn with probability `ORBIT_SIZE` times
+its effective balance over `orbit_pool_balance`, so its flag rewards and
+penalties are divided by that probability. In expectation a registered validator
+outside the core is then paid and penalized as an attester for the same record.
+Its inactivity penalty is not scaled, so a stall heals at the rate it always
+has.
 
 ```python
 def process_rewards_and_penalties(state: BeaconState) -> None:
@@ -1660,16 +1673,37 @@ def scale_orbit_deltas(
     state: BeaconState, deltas: tuple[Sequence[Gwei], Sequence[Gwei]]
 ) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
     """
-    Return ``deltas`` with those of the previous epoch's orbit multiplied by its
-    number of candidates over its size.
+    Return ``deltas`` with those of the previous epoch's orbit divided by the
+    probability that each was drawn.
     """
     rewards, penalties = list(deltas[0]), list(deltas[1])
     attesting_set = get_attesting_set(state, get_previous_epoch(state))
-    orbit, count = attesting_set.orbit, attesting_set.orbit_candidate_count
-    for index in orbit:
-        rewards[index] = Gwei(rewards[index] * count // len(orbit))
-        penalties[index] = Gwei(penalties[index] * count // len(orbit))
+    for index in attesting_set.orbit:
+        numerator, denominator = get_orbit_scale(state, attesting_set, index)
+        rewards[index] = Gwei(rewards[index] * numerator // denominator)
+        penalties[index] = Gwei(penalties[index] * numerator // denominator)
     return rewards, penalties
+```
+
+#### New `get_orbit_scale`
+
+*[New in PQ]*
+
+```python
+def get_orbit_scale(
+    state: BeaconState, attesting_set: AttestingSet, index: ValidatorIndex
+) -> tuple[Uint64, Uint64]:
+    """
+    Return the inverse of the probability that the validator at ``index`` was
+    drawn into the orbit of ``attesting_set``, as a numerator and a denominator
+    in effective balance increments.
+    """
+    numerator = attesting_set.orbit_pool_balance // EFFECTIVE_BALANCE_INCREMENT
+    effective_balance = state.validators[index].effective_balance
+    denominator = ORBIT_SIZE * (effective_balance // EFFECTIVE_BALANCE_INCREMENT)
+    if numerator <= denominator:
+        return Uint64(1), Uint64(1)
+    return Uint64(numerator), Uint64(denominator)
 ```
 
 #### New `process_attesting_set_update`

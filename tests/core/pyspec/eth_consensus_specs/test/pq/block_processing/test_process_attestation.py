@@ -228,8 +228,8 @@ def test_registrations_out_of_index_order(spec, state):
 def test_proposer_reward_scales_orbit_attester(spec, state):
     """
     The proposer's reward for an orbit attester is built from its base reward
-    multiplied by the orbit's candidates over its size, as its flag rewards
-    are; a core attester's is not multiplied.
+    divided by its draw probability, as its flag rewards are; a core
+    attester's is not multiplied.
     """
     next_slot(spec, state)
     slot = state.slot
@@ -245,7 +245,10 @@ def test_proposer_reward_scales_orbit_attester(spec, state):
             data=[index for index in attesting_set.core if index != orbit_attester]
         ),
         orbit=spec.AttestingSetIndices(data=[orbit_attester]),
-        orbit_candidate_count=spec.Uint64(candidates),
+        # The orbit attester was drawn with probability 1 / candidates
+        orbit_pool_balance=spec.Gwei(
+            candidates * spec.config.ORBIT_SIZE * state.validators[orbit_attester].effective_balance
+        ),
     )
     assert spec.get_beacon_committee(state, slot, spec.CommitteeIndex(0)) == committee
     attestation, _ = build_attestation(spec, state, slot, [core_attester, orbit_attester])

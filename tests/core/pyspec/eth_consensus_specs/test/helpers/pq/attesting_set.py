@@ -22,7 +22,7 @@ def advance_past_shard_committee_period(spec, state):
             epoch=held_epoch,
             core=attesting_set.core,
             orbit=attesting_set.orbit,
-            orbit_candidate_count=attesting_set.orbit_candidate_count,
+            orbit_pool_balance=attesting_set.orbit_pool_balance,
         )
 
 
@@ -58,7 +58,7 @@ def remove_from_attesting_sets(spec, state, index):
             epoch=attesting_set.epoch,
             core=[member for member in attesting_set.core if member != index],
             orbit=[member for member in attesting_set.orbit if member != index],
-            orbit_candidate_count=attesting_set.orbit_candidate_count,
+            orbit_pool_balance=attesting_set.orbit_pool_balance,
         )
 
 

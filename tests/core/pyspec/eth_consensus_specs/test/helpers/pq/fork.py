@@ -276,9 +276,13 @@ def run_fork_test(post_spec, pre_state):
             if index not in signers
             and index in post_spec.get_attesting_candidates(post_state, epoch)
         }
-        assert attesting_set.orbit_candidate_count == len(others)
+        assert attesting_set.orbit_pool_balance == post_spec.get_total_balance(post_state, others)
         assert set(attesting_set.orbit) <= others
-        assert len(attesting_set.orbit) == min(len(others), post_spec.config.ORBIT_SIZE)
+        assert list(attesting_set.orbit) == list(
+            post_spec.compute_orbit(
+                post_state, epoch, [post_spec.ValidatorIndex(index) for index in sorted(others)]
+            )
+        )
 
     # Builders keep their keys and stay; their XMSS public keys are those they
     # registered, if they did
