@@ -20,15 +20,18 @@ MAX_SIGNATURES = 16
 @contextmanager
 def signature_limit(spec, max_signatures):
     """
-    Lower the per-block signature limit, which the gossip rule and block
+    Lower the per-block signature limits, which the gossip rule and block
     processing both read.
     """
-    saved = spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK
-    spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK = max_signatures
+    names = ("MAX_ATTESTATION_SIGNATURES_PER_BLOCK", "MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK")
+    saved = {name: getattr(spec, name) for name in names}
+    for name in names:
+        setattr(spec, name, max_signatures)
     try:
         yield
     finally:
-        spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK = saved
+        for name, value in saved.items():
+            setattr(spec, name, value)
 
 
 def validate(spec, state, attester_slashing):
