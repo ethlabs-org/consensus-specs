@@ -621,4 +621,5 @@ since a new signature of the same message can differ. Every message that the
 beacon chain verifies MUST use a leaf at or above `XMSS_RESERVED_LEAVES` and
 below `XMSS_LEAF_LIMIT`, since no signature at another leaf is accepted there.
 The leaves from `XMSS_LEAF_LIMIT` on are left to a later upgrade, so a key MUST
-NOT sign at them.
+NOT sign at them. A key SHOULD be generated for every leaf, not a range of them,
+so that it can sign at those leaves after that upgrade.
