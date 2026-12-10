@@ -34,12 +34,19 @@ from eth_consensus_specs.test.helpers.pq.fc_set_gap import (
 FORK_META = [ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=F)]
 
 
+def chain_core(pre, post, state):
+    """The chain's core at F with no exits: ties at 40 ETH across the cut are
+    broken by the upgrade epoch's seed."""
+    _, base, _ = build_prefix(pre, post, state.copy(), ())
+    st = base.copy()
+    pre.process_slots(st, F_SLOT)
+    return core(post, post.upgrade_to_pq(st)), base
+
+
 def late_core(pre, post, state):
     """Core validators with a committee in slot 37 or 38."""
-    _, base, _ = build_prefix(pre, post, state.copy(), ())
-    return sorted(
-        (committee_members(pre, base, 37) | committee_members(pre, base, 38)) & set(range(32))
-    )
+    seated, base = chain_core(pre, post, state)
+    return sorted((committee_members(pre, base, 37) | committee_members(pre, base, 38)) & seated)
 
 
 def assert_lock_clears_at_second_slot(rows, phantom_weight):
@@ -85,11 +92,12 @@ def test_f_weights_exited_phantoms(state, fork_epoch, spec, post_spec, pre_tag, 
 def test_f_weights_whole_core_exits(state, fork_epoch, spec, post_spec, pre_tag, post_tag):
     pre, post = setup(spec, post_spec, state)
     voters = late_core(pre, post, state)
-    run = siblings(pre, post, state, range(32), voters)
+    seated, _ = chain_core(pre, post, state)
+    run = siblings(pre, post, state, sorted(seated), voters)
     store = run["store"]
     tick(post, store, F_SLOT)
     justified_state = store.checkpoint_states[store.justified_checkpoint]
-    assert core(post, run["ch_b"]).isdisjoint(range(32))
+    assert core(post, run["ch_b"]).isdisjoint(seated)
     assert_lock_clears_at_second_slot(honest_f_on_b(post, run), ebs(justified_state, voters))
 
 
