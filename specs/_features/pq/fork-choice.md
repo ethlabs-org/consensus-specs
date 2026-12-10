@@ -428,7 +428,12 @@ def update_checkpoints(
 *Note*: The upgrade draws the proposers and the attesting set of its epoch again
 from the state at its start, so they depend on the blocks of the epoch before.
 Their shuffling dependent block is therefore the last block before the upgrade,
-as it is for the epoch after.
+as it is for the epoch after. So `update_proposer_boost_root` boosts a timely
+block of the upgrade epoch only if its last block before the upgrade is the
+head's. This costs no honest reorg: `get_proposer_head` cannot reorg a weak head
+at the first slot of the upgrade epoch, since its parent can then hold only the
+votes of the slot two before, as votes with a target before the upgrade are not
+counted.
 
 ```python
 def compute_shuffling_lookahead_start_slot(epoch: Epoch) -> Slot:
