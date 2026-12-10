@@ -10,6 +10,7 @@
   - [Modified `on_block`](#modified-on_block)
   - [Modified `on_execution_payload_envelope`](#modified-on_execution_payload_envelope)
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
+  - [Modified `on_fast_confirmation`](#modified-on_fast_confirmation)
 - [Helpers](#helpers)
   - [Modified `Store`](#modified-store)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
@@ -283,6 +284,29 @@ def on_payload_attestation_message(
     for ptc_index in ptc_indices:
         payload_timeliness_vote[ptc_index] = data.payload_present
         payload_data_availability_vote[ptc_index] = data.blob_data_available
+```
+
+### Modified `on_fast_confirmation`
+
+*[Modified in PQ]*
+
+*Note*: Fast confirmation confirms nothing beyond the finalized block while the
+justified checkpoint is before the upgrade. Its checks then read committees of
+slots before the upgrade, which are empty, and weigh votes against attesting
+sets that the chain did not draw, so they do not bound what can be reorged. Once
+the justified checkpoint reaches the upgrade epoch, it confirms as before. With
+the upgrade at genesis this never applies.
+
+```python
+def on_fast_confirmation(fcr_store: FastConfirmationStore) -> None:
+    update_fast_confirmation_variables(fcr_store)
+    # [New in PQ]
+    # Nothing is confirmed while the justified checkpoint is before the upgrade
+    store = fcr_store.store
+    if store.justified_checkpoint.epoch < PQ_FORK_EPOCH:
+        fcr_store.confirmed_root = store.finalized_checkpoint.root
+        return
+    fcr_store.confirmed_root = get_latest_confirmed(fcr_store)
 ```
 
 ## Helpers
@@ -723,9 +747,8 @@ the state of the head's ancestor at the slot, processed to the start of the
 slot's epoch if it is from an earlier one. The attesting set of an epoch is the
 same in every state that holds it, so this gives the committees the head state
 would. The committees of a slot before the upgrade are read from an upgraded
-state, in which they are empty, so fast confirmation should not confirm a block
-across the upgrade until the justified checkpoint is at or after the upgrade
-epoch, see [the upgrade](./fork.md).
+state, in which they are empty, so fast confirmation confirms nothing until the
+justified checkpoint reaches the upgrade epoch, see `on_fast_confirmation`.
 
 ```python
 def get_slot_committee(store: Store, slot: Slot) -> set[ValidatorIndex]:
