@@ -1527,9 +1527,11 @@ validator whose eligibility epoch becomes finalized activates at once. A core
 that the leak has emptied takes entrants within the budget, since justification
 counts only the core: an empty core would justify with no votes, as its total is
 floored at `EFFECTIVE_BALANCE_INCREMENT`. Seats that the cap leaves empty refill
-at `get_core_entry_churn_limit` per epoch, about 257 ETH at 33.7M ETH, unless
-later departures fund them: a core 5% short then takes about 29 days to refill,
-and the stake that finality counts is lower until it does.
+from `get_core_entry_churn_limit`, unless later departures fund them: each at
+the effective balance of the entrant that takes it, so they take at most as long
+as the churn takes to cover the balance that left. Refill restores the seats,
+not the stake: the stake that finality counts stays lower by the balance that
+left, less what the entrants bring.
 
 ```python
 def update_core(
