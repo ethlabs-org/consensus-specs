@@ -128,15 +128,20 @@ consolidation entry, well before the upgrade, so that the registration is in the
 state the upgrade starts from, and registration tooling should not send requests
 in the last epochs before it.
 
-The proposer lookahead is computed again from the upgraded state, as at the Fulu
-upgrade, with the same seeds. So every proposer of the upgrade epoch and the
-next is a registered validator, in the attesting set or not, as in every later
-epoch, and no slot goes to a validator that did not register and is exited at
-the upgrade. The upgrade needs at least one registered validator, as every later
-epoch does. The PTC window is kept, so the votes it assigns to validators that
-did not register are missed. Each committee in it keeps only its first
-`PTC_SIZE_PQ` members, which are the members that `compute_ptc` selects for the
-smaller committee.
+The proposers of the upgrade epoch stay as Heze drew them at the end of the
+epoch two before, so they, and the proposer duties that name them, depend on no
+later block, as in every other epoch, even though the upgrade draws the
+attesting set of that epoch again. A slot that Heze gave to a validator that did
+not register, or that consolidated into another at the upgrade, is missed, in
+the upgrade epoch only: about the share of Heze's active stake that did not
+register. The proposers of the next epoch are drawn again from the upgraded
+state, with the same seed, so from then on every proposer is a registered
+validator, in the attesting set or not, and no slot goes to a validator that did
+not register and is exited at the upgrade. The upgrade needs at least one
+registered validator, as every later epoch does. The PTC window is kept, so the
+votes it assigns to validators that did not register are missed. Each committee
+in it keeps only its first `PTC_SIZE_PQ` members, which are the members that
+`compute_ptc` selects for the smaller committee.
 
 ## Configs
 
@@ -487,11 +492,13 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         post.attesting_sets[next_epoch % ATTESTING_SET_EPOCHS] = attesting_set
 
     # [New in PQ]
-    # The proposers of the upgrade epoch and the next are drawn from the signers
+    # The proposers of the upgrade epoch stay as Heze drew them, and those of
+    # the next epochs are drawn from the signers
     post.proposer_lookahead = ProposerLookahead(
-        data=[
+        data=list(pre.proposer_lookahead[:SLOTS_PER_EPOCH])
+        + [
             proposer_index
-            for i in range(MIN_SEED_LOOKAHEAD + 1)
+            for i in range(1, MIN_SEED_LOOKAHEAD + 1)
             for proposer_index in get_beacon_proposer_indices(post, Epoch(epoch + i))
         ]
     )
