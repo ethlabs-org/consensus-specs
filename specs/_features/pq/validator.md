@@ -169,26 +169,31 @@ sign data throughout the lifetime of the validator.
 
 The upgrade empties the attesting set of the epoch before it and changes that of
 the upgrade epoch and the next, after their seeds are fixed. A validator
-computes its attestation and proposer duties for the upgrade epoch and the next
-from the upgraded state, not from a Heze state. A client drops every shuffling,
-committee and proposer lookahead it computed for any of these epochs before the
-upgrade, whatever key it cached them under, such as the seed, the epoch and
-decision root, or a cache carried through the upgrade, and computes them again
-from the upgraded state. After the upgrade, no attestation whose target is
-before the upgrade epoch is included in a block. The PTC window is carried over.
+computes its attestation duties for the upgrade epoch and the next, and its
+proposer duties for the next, from the upgraded state, not from a Heze state. A
+client drops every shuffling and committee it computed for any of these epochs
+before the upgrade, and the proposer lookahead of the next, whatever key it
+cached them under, such as the seed, the epoch and decision root, or a cache
+carried through the upgrade, and computes them again from the upgraded state.
+After the upgrade, no attestation whose target is before the upgrade epoch is
+included in a block. The PTC window is carried over.
 
-The upgrade draws the proposers and the attesting set of the upgrade epoch
-again, from the validators registered at its start, so a validator learns its
-duties in that epoch only near the end of the epoch before, by processing its
-head state through the upgrade with `upgrade_to_pq`, and again if that head
-changes. Their dependent root, see `compute_shuffling_lookahead_start_slot`, is
-the last block before the upgrade, as for the epoch after, not the last block of
-the epoch two before, as for other epochs. So the `dependent_root` that the
-beacon API reports for the attester duties of the upgrade epoch, and the head
-event's `current_duty_dependent_root` for it, are that block, as they already
-are for its proposer duties, and a client keys its shufflings and committees for
-the upgrade epoch by it. A validator client then fetches its upgrade-epoch
-duties again whenever that block changes.
+The upgrade keeps the proposers of the upgrade epoch as Heze drew them, so a
+validator learns those proposer duties, and its payload timeliness committee
+duties, as in any epoch, from a state of the epoch two before. A slot given to a
+validator that did not register is missed. The upgrade draws the attesting set
+of the upgrade epoch again, from the validators registered at its start, so a
+validator learns its attester duties in that epoch only from the upgraded state,
+by processing the last block before the upgrade through it with `upgrade_to_pq`,
+and again if that block changes. Their dependent root, see
+`compute_shuffling_lookahead_start_slot`, is that block, not the last block of
+the epoch two before. A beacon node therefore serves attester duties of the
+upgrade epoch only from its first slot, with that block as their dependent root,
+and during the upgrade epoch its head events name that block as the dependent
+root of the current epoch's duties, so a validator client fetches its attester
+duties again whenever that block changes. Proposer and payload timeliness
+committee duties of the upgrade epoch that are requested during it name the same
+block, which still fixes them.
 
 A validator attests in an epoch only if it is in that epoch's attesting set,
 `get_attesting_set(state, epoch)`, in its core or its orbit. The set of the next

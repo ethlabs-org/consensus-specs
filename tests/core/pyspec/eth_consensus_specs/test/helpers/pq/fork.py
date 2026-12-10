@@ -188,10 +188,14 @@ def run_fork_test(post_spec, pre_state):
     assert post_state.consolidation_balance_to_consume == (
         pre_state.consolidation_balance_to_consume
     )
-    # Every proposer of the upgrade epoch and the next is registered and active
-    # then
+    # The proposers of the upgrade epoch are Heze's, and every proposer of the
+    # next is registered and active then
+    slots = int(post_spec.SLOTS_PER_EPOCH)
+    assert list(post_state.proposer_lookahead[:slots]) == list(pre_state.proposer_lookahead[:slots])
     epoch = post_spec.get_current_epoch(post_state)
     for i, proposer_index in enumerate(post_state.proposer_lookahead):
+        if i < slots:
+            continue
         proposer_epoch = post_spec.Epoch(epoch + i // int(post_spec.SLOTS_PER_EPOCH))
         validator = post_state.validators[proposer_index]
         assert (

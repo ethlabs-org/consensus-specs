@@ -61,11 +61,19 @@ def state_transition_with_attestations(spec, state, fill_cur_epoch, fill_prev_ep
 
 def next_epoch_with_attestations(spec, state, fill_cur_epoch, fill_prev_epoch):
     """
-    Apply a block with attestations in every slot of the next epoch, and return
-    the blocks.
+    Apply a block with attestations in every slot of the next epoch whose
+    proposer is registered, and return the blocks. In the upgrade epoch, a slot
+    that Heze gave to a validator that did not register is missed.
     """
     assert state.slot % spec.SLOTS_PER_EPOCH == 0
-    return [
-        state_transition_with_attestations(spec, state, fill_cur_epoch, fill_prev_epoch)
-        for _ in range(spec.SLOTS_PER_EPOCH)
-    ]
+    blocks = []
+    for _ in range(spec.SLOTS_PER_EPOCH):
+        future_state = state.copy()
+        spec.process_slots(future_state, state.slot + 1)
+        if spec.is_registered_validator(future_state, spec.get_beacon_proposer_index(future_state)):
+            blocks.append(
+                state_transition_with_attestations(spec, state, fill_cur_epoch, fill_prev_epoch)
+            )
+        else:
+            spec.process_slots(state, state.slot + 1)
+    return blocks
