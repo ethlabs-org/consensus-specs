@@ -1,10 +1,10 @@
 """
-RC80 (pq-cl investigations/reviews/fork-equivocation-f.md): the proposer of
-the last slot before the upgrade sends two timely blocks. The proposer of the
+The proposer of the last slot before the upgrade sends two timely blocks. The proposer of the
 upgrade epoch's first slot builds on the head, as get_proposer_head returns it
 there, and its block is boosted and becomes the head. Variants by the order of
 the equivocating blocks' roots: ground, the equivocator grinds one root to
-start with 0xff; luck, the honest block of F has the highest root.
+start with 0xff; luck, the honest block of the upgrade epoch F has the highest
+root.
 """
 
 from eth_utils import encode_hex
@@ -22,7 +22,9 @@ from eth_consensus_specs.test.helpers.pq.upgrade_scenarios import (
 )
 
 FORK_META = [ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=FORK_EPOCH)]
-LAST_SLOT = 8 * (FORK_EPOCH + 3)  # first slot of F + 3: J and Fin settle for F + 2
+LAST_SLOT = 8 * (
+    FORK_EPOCH + 3
+)  # first slot of F + 3: the justified and finalized checkpoints settle for F + 2
 
 
 def out(*parts):
@@ -122,7 +124,7 @@ def node_line(n, tag=""):
     n.log(
         "store" + tag,
         f"head {int(s.blocks[head.root].slot)} {h(head.root)} "
-        f"J {int(s.justified_checkpoint.epoch)} Fin {int(s.finalized_checkpoint.epoch)} "
+        f"justified {int(s.justified_checkpoint.epoch)} finalized {int(s.finalized_checkpoint.epoch)} "
         f"UJ {int(s.unrealized_justified_checkpoint.epoch)} boost {h(s.proposer_boost_root)}",
     )
 
@@ -154,10 +156,7 @@ def summary(label, n, world, honest, last_slot):
     n.log("orphaned_blocks", orphans)
 
 
-# ------------------------------------------------------------------- e1
-
-
-def e1(label, spec, post_spec, state, pre_tag, mode):
+def equivocation_before_upgrade(label, spec, post_spec, state, pre_tag, mode):
     post, anchor_block = prepare(spec, post_spec, state)
     world = World(spec, post, state, anchor_block)
     fs = world.fork_slot
@@ -226,15 +225,15 @@ def e1(label, spec, post_spec, state, pre_tag, mode):
     yield from n.artefacts()
 
 
-def _e1(mode):
+def _equivocation_before_upgrade(mode):
     @with_fork_metas(FORK_META)
     @with_presets([MINIMAL], reason="too slow")
     @never_bls
     def test(state, fork_epoch, spec, post_spec, pre_tag, post_tag):
-        yield from e1(f"e1-{mode}", spec, post_spec, state, pre_tag, mode)
+        yield from equivocation_before_upgrade(mode, spec, post_spec, state, pre_tag, mode)
 
     return test
 
 
-test_equivocation_before_upgrade_ground = _e1("ground")
-test_equivocation_before_upgrade_luck = _e1("luck")
+test_equivocation_before_upgrade_ground = _equivocation_before_upgrade("ground")
+test_equivocation_before_upgrade_luck = _equivocation_before_upgrade("luck")
