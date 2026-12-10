@@ -325,3 +325,61 @@ def test_payload_boost_not_applied_for_late_proposer(spec, state):
     assert spec.should_extend_payload(store, block_root)
     finish(store, block_root, spec, test_steps)
     yield "steps", test_steps
+
+
+@with_phases([PQ])
+@spec_test
+@with_custom_state(balances_fn=ptc_size_balances, threshold_fn=default_activation_threshold)
+@single_phase
+@with_matching_spec_config()
+def test_payload_boost_slashed_members_votes_against_not_counted(spec, state):
+    """
+    Slashed members keep their PTC seats until they exit. Their votes against
+    a timely payload are not counted, so with one honest member absent the
+    rest overrule a timely proposer that built on empty, which two slashed
+    votes against would otherwise prevent.
+    """
+    size = get_ptc_size(spec)
+    # Two members are slashed, though not exited, before the block
+    # Neither the block's proposer nor its child's
+    proposers = {
+        state.proposer_lookahead[(state.slot + offset) % spec.SLOTS_PER_EPOCH] for offset in (1, 2)
+    }
+    others = [index for index in range(size) if index not in proposers]
+    slashed = others[-3:-1]
+    for index in slashed:
+        state.validators[index].slashed = True
+    store, block_root, block_state, test_steps = yield from setup_verified_parent_with_distinct_ptc(
+        spec, state
+    )
+    assert all(block_state.validators[index].slashed for index in slashed)
+    absent = others[-1]
+    votes = [None if i == absent else NO if i in slashed else YES for i in range(size)]
+    in_favor = votes.count(YES)
+    # Counted, the slashed votes against would leave no margin over the boost
+    assert in_favor - len(slashed) <= get_boost(spec)
+    for position, vote in enumerate(votes):
+        if vote is None:
+            continue
+        data = spec.PayloadAttestationData(
+            beacon_block_root=block_root,
+            slot=block_state.slot,
+            payload_present=vote[0],
+            blob_data_available=vote[1],
+        )
+        ptc_message = spec.PayloadAttestationMessage(
+            validator_index=spec.ValidatorIndex(position), data=data
+        )
+        ptc_message.signature = get_payload_attestation_message_signature(
+            spec, block_state, ptc_message, privkeys[position]
+        )
+        yield from add_payload_attestation_message(spec, store, ptc_message, test_steps)
+
+    yield from run_boosted_child(spec, store, block_state, test_steps)
+
+    assert spec.should_extend_payload(store, block_root)
+    head = spec.get_head(store)
+    assert head.root == block_root
+    assert head.payload_status == spec.PAYLOAD_STATUS_FULL
+    finish(store, block_root, spec, test_steps)
+    yield "steps", test_steps

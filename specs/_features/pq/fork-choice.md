@@ -245,6 +245,12 @@ def on_execution_payload_envelope(
 
 *[Modified in PQ:EIP8530]*
 
+*Note*: A slashed validator keeps its seats in the payload timeliness committee
+until it exits, so its votes are verified but not counted, as fork choice gives
+no weight to the attestations of a slashed validator. Otherwise members slashed
+for a third of the committee could vote against a timely payload and, with the
+margin `should_extend_payload` requires, orphan it. Gossip still relays them.
+
 ```python
 def on_payload_attestation_message(
     store: Store,
@@ -284,6 +290,11 @@ def on_payload_attestation_message(
     signing_root = compute_signing_root(data, domain)
     pubkey = get_validator_xmss_pubkey(state, ptc_message.validator_index)
     assert xmss_verify(pubkey, signing_root, ptc_message.signature)
+
+    # [New in PQ]
+    # A slashed member's vote is not counted, as its LMD weight is not
+    if state.validators[ptc_message.validator_index].slashed:
+        return
 
     # Update the votes for the block
     payload_timeliness_vote = store.payload_timeliness_vote[data.beacon_block_root]
