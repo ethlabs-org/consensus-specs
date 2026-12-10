@@ -143,9 +143,10 @@ again from the upgraded state, with the same seed, so from then on every
 proposer is a registered validator, in the attesting set or not, and no slot
 goes to a validator that did not register and is exited at the upgrade. The
 upgrade needs at least one registered validator, as every later epoch does. The
-PTC window is kept, so the votes it assigns to validators that did not register
-are missed. Each committee in it keeps only its first `PTC_SIZE_PQ` members,
-which are the members that `compute_ptc` selects for the smaller committee. This
+PTC window is kept, a merge source's seats going to its target, so the votes it
+assigns to validators that did not register are missed, in the upgrade epoch and
+the next. Each committee in it keeps only its first `PTC_SIZE_PQ` members, which
+are the members that `compute_ptc` selects for the smaller committee. This
 assumes `PTC_SIZE_PQ <= PTC_SIZE`.
 
 ## Configs
@@ -484,7 +485,12 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         payload_expected_withdrawals=pre.payload_expected_withdrawals,
         # [Modified in PQ]
         ptc_window=PayloadTimelinessCommitteeWindow(
-            data=[PayloadTimelinessCommittee(data=ptc[:PTC_SIZE_PQ]) for ptc in pre.ptc_window]
+            data=[
+                PayloadTimelinessCommittee(
+                    data=[target_of.get(index, index) for index in ptc[:PTC_SIZE_PQ]]
+                )
+                for ptc in pre.ptc_window
+            ]
         ),
         validator_pq_registrations=pre.validator_pq_registrations,
         builder_pq_registrations=pre.builder_pq_registrations,
