@@ -443,6 +443,8 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
     builder_pq_registrations = BuilderPQRegistrationRequests()
     # [New in PQ:EIP8205]
     validator_preregistrations = ValidatorPreregistrationRequests()
+    # [New in PQ:EIP8205]
+    builder_preregistrations = BuilderPreregistrationRequests()
     # [New in PQ]
     voluntary_exits = VoluntaryExitRequests()
 
@@ -456,6 +458,8 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         BUILDER_PQ_REGISTRATION_REQUEST_TYPE,
         # [New in PQ:EIP8205]
         VALIDATOR_PREREGISTRATION_REQUEST_TYPE,
+        # [New in PQ:EIP8205]
+        BUILDER_PREREGISTRATION_REQUEST_TYPE,
         # [New in PQ]
         VOLUNTARY_EXIT_REQUEST_TYPE,
     ]
@@ -494,6 +498,9 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
             validator_preregistrations = ssz_deserialize(
                 ValidatorPreregistrationRequests, request_data
             )
+        # [New in PQ:EIP8205]
+        elif request_type == BUILDER_PREREGISTRATION_REQUEST_TYPE:
+            builder_preregistrations = ssz_deserialize(BuilderPreregistrationRequests, request_data)
         # [New in PQ]
         elif request_type == VOLUNTARY_EXIT_REQUEST_TYPE:
             voluntary_exits = ssz_deserialize(VoluntaryExitRequests, request_data)
@@ -508,6 +515,8 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         builder_pq_registrations=builder_pq_registrations,
         # [New in PQ:EIP8205]
         validator_preregistrations=validator_preregistrations,
+        # [New in PQ:EIP8205]
+        builder_preregistrations=builder_preregistrations,
         # [New in PQ]
         voluntary_exits=voluntary_exits,
     )
@@ -644,6 +653,10 @@ SHOULD therefore sign each message at a new leaf, and record that the leaf is
 used before releasing the signature. Like the slashing protection database, this
 record must survive restarts and move with the key. It covers every message the
 key signs, including its preregistration and its voluntary exit.
+
+A key MUST NOT be used both as a validator's and as a builder's. Their signers
+keep separate leaf records, so they would sign at the same leaves. The beacon
+chain does not check this across validators and builders.
 
 The leaves below `XMSS_RESERVED_LEAVES` are reserved for the messages that
 system contracts verify, each at a fixed leaf, so that a signer does not need to
