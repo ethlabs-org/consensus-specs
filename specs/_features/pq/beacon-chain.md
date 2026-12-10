@@ -12,7 +12,9 @@
   - [New `VRFRoot`](#new-vrfroot)
   - [New `VRFProof`](#new-vrfproof)
   - [New `ValidatorPreregistrationRequests`](#new-validatorpreregistrationrequests)
+  - [New `BuilderPreregistrationRequests`](#new-builderpreregistrationrequests)
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
+  - [New `BuilderPreregistrations`](#new-builderpreregistrations)
   - [New `AttestingSetIndices`](#new-attestingsetindices)
   - [New `AttestingSets`](#new-attestingsets)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
@@ -20,6 +22,7 @@
 - [Constants](#constants)
   - [XMSS](#xmss)
   - [Domain types](#domain-types)
+  - [Incentivization weights](#incentivization-weights)
   - [VRF](#vrf)
   - [Deposits](#deposits)
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
@@ -47,6 +50,8 @@
   - [New containers](#new-containers)
     - [`ValidatorPreregistrationRequest`](#validatorpreregistrationrequest)
     - [`ValidatorPreregistration`](#validatorpreregistration)
+    - [`BuilderPreregistrationRequest`](#builderpreregistrationrequest)
+    - [`BuilderPreregistration`](#builderpreregistration)
     - [`AttestingSet`](#attestingset)
     - [`VoluntaryExitRequest`](#voluntaryexitrequest)
 - [Helpers](#helpers)
@@ -85,6 +90,8 @@
     - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
     - [New `get_attester_base_reward`](#new-get_attester_base_reward)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
+    - [New `get_builder_preregistration`](#new-get_builder_preregistration)
+    - [New `is_builder_xmss_pubkey`](#new-is_builder_xmss_pubkey)
   - [Beacon state mutators](#beacon-state-mutators)
     - [Modified `initiate_validator_exit`](#modified-initiate_validator_exit)
     - [Modified `initiate_validator_consolidation`](#modified-initiate_validator_consolidation)
@@ -95,6 +102,7 @@
     - [New `compute_attesting_set`](#new-compute_attesting_set)
     - [New `set_max_effective_balance`](#new-set_max_effective_balance)
     - [New `remove_validator_preregistration`](#new-remove_validator_preregistration)
+    - [New `remove_builder_preregistration`](#new-remove_builder_preregistration)
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
   - [Epoch processing](#epoch-processing)
@@ -102,6 +110,7 @@
     - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
     - [Modified `process_rewards_and_penalties`](#modified-process_rewards_and_penalties)
     - [New `scale_orbit_deltas`](#new-scale_orbit_deltas)
+    - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
     - [New `process_attesting_set_update`](#new-process_attesting_set_update)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
@@ -127,6 +136,8 @@
         - [Modified `process_builder_deposit_request`](#modified-process_builder_deposit_request)
       - [Validator preregistration requests](#validator-preregistration-requests)
         - [New `process_validator_preregistration_request`](#new-process_validator_preregistration_request)
+      - [Builder preregistration requests](#builder-preregistration-requests)
+        - [New `process_builder_preregistration_request`](#new-process_builder_preregistration_request)
       - [Voluntary exit requests](#voluntary-exit-requests)
         - [New `process_voluntary_exit_request`](#new-process_voluntary_exit_request)
 
@@ -139,9 +150,9 @@ from BLS to leanXMSS, a hash-based signature scheme that a quantum computer
 cannot break. It is the smallest change on top of Heze that does this, and
 nothing else.
 
-It takes the following features from upstream PQ, where items tagged with an EIP
-are as in that EIP or derived from it, and items tagged `PQ` alone are specific
-to this upgrade:
+It includes the following features, where items tagged with an EIP are as in
+that EIP or derived from it, and items tagged `PQ` alone are specific to this
+upgrade:
 
 - [EIP-8205](https://github.com/ethereum/EIPs/blob/26eb9245919439fad389fc6802a34f9589aa1929/EIPS/eip-8205.md):
   Withdrawal credentials preregistration, for validators only
@@ -152,7 +163,7 @@ to this upgrade:
   EL-Triggered Validator Voluntary Exits
 
 *Note*: These EIPs are in draft and may change or be removed. Each link above
-points to the specific version targeted by upstream PQ.
+points to the specific version targeted by this specification.
 
 **Keys.** Validators and builders registered their XMSS public keys before the
 upgrade, through the EIP-8483 registrations of Heze, which stay in the state.
@@ -223,15 +234,18 @@ EIP-8530, only a preregistration, described below, protects against this, so a
 deposit made without one stays exposed. A deposit that names a new validator or
 builder by a BLS public key is not verified either, as in EIP-8530: the
 validator is exited at once, and the builder, which has no XMSS key, initiates
-its exit at once.
+its exit at once. A builder deposit names its key in the same format as a
+validator's, as in EIP-8530, and the new builder is registered with that key, so
+it can bid.
 
 **Preregistrations.** As in EIP-8205, the holder of a key can first bind the key
 to its withdrawal credentials and VRF root, with a preregistration signed by the
 key. The system contract verifies the signature, so the preregistration request
 it emits carries none. While the binding is active, a deposit for the key is
 discarded unless it matches the binding, and the deposit that matches consumes
-it. Builders do not preregister, since a builder created after the upgrade
-cannot bid.
+it. A builder preregisters its key with its withdrawal credentials in the same
+way, and a builder deposit for the key is discarded unless its withdrawal
+credentials match.
 
 **Removed.** Sync committees are removed, since their aggregate signatures are
 BLS signatures, and with them the light client protocol, which this upgrade does
@@ -321,6 +335,20 @@ class ValidatorPreregistrationRequests(ProgressiveList[ValidatorPreregistrationR
     LIMIT = MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD
 ```
 
+### New `BuilderPreregistrationRequests`
+
+*[New in PQ:EIP8205]*
+
+```python
+class BuilderPreregistrationRequests(ProgressiveList[BuilderPreregistrationRequest]):
+    """
+    The builder preregistration requests pertaining to a single execution
+    payload.
+    """
+
+    LIMIT = MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD
+```
+
 ### New `ValidatorPreregistrations`
 
 *[New in PQ:EIP8205]*
@@ -329,6 +357,19 @@ class ValidatorPreregistrationRequests(ProgressiveList[ValidatorPreregistrationR
 class ValidatorPreregistrations(ProgressiveList[ValidatorPreregistration]):
     """
     The validator preregistrations stored in the beacon state.
+    """
+
+    LIMIT = None
+```
+
+### New `BuilderPreregistrations`
+
+*[New in PQ:EIP8205]*
+
+```python
+class BuilderPreregistrations(ProgressiveList[BuilderPreregistration]):
+    """
+    The builder preregistrations stored in the beacon state.
     """
 
     LIMIT = None
@@ -414,6 +455,25 @@ match the range those contracts use.
 | `DOMAIN_ATTESTER_SEED` | `DomainType("0x13000000")` |
 | `DOMAIN_PROPOSER_SEED` | `DomainType("0x14000000")` |
 
+### Incentivization weights
+
+*[Modified in PQ]*
+
+| Name                   | Value        |
+| ---------------------- | ------------ |
+| `TIMELY_SOURCE_WEIGHT` | `Uint64(15)` |
+| `TIMELY_TARGET_WEIGHT` | `Uint64(27)` |
+| `TIMELY_HEAD_WEIGHT`   | `Uint64(14)` |
+| `SYNC_REWARD_WEIGHT`   | `Uint64(0)`  |
+| `PROPOSER_WEIGHT`      | `Uint64(8)`  |
+| `WEIGHT_DENOMINATOR`   | `Uint64(64)` |
+
+*Note*: Sync committees are removed, so their weight goes to the source and
+target flags. The weights still sum to `WEIGHT_DENOMINATOR`, and the flag
+weights to `WEIGHT_DENOMINATOR - PROPOSER_WEIGHT`, so the proposer's reward for
+including attestations keeps its denominator, and an epoch in which every
+validator attests issues the full base reward, as before the removal.
+
 ### VRF
 
 *[New in PQ:EIP8530]*
@@ -441,6 +501,7 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | Name                                     | Value            |
 | ---------------------------------------- | ---------------- |
 | `VALIDATOR_PREREGISTRATION_REQUEST_TYPE` | `Bytes1("0x07")` |
+| `BUILDER_PREREGISTRATION_REQUEST_TYPE`   | `Bytes1("0x08")` |
 
 *[New in PQ]*
 
@@ -509,6 +570,7 @@ attestations leave room for several distinct votes per slot in such a block.
 | Name                                                 | Value                       |
 | ---------------------------------------------------- | --------------------------- |
 | `MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD` | `Uint64(2**6)` (= 64)       |
+| `MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD`   | `Uint64(2**2)` (= 4)        |
 | `PREREGISTRATIONS_LIMIT`                             | `Uint64(2**19)` (= 524,288) |
 | `PREREGISTRATION_EXPIRY_EPOCHS`                      | `Epoch(2**13)` (= 8,192)    |
 
@@ -616,12 +678,11 @@ class BeaconBlockBody(ProgressiveContainer):
 *[Modified in PQ:EIP8205:EIP8531]*
 
 *Note*: The fields keep the positions they have in EIP-8530's
-`ExecutionRequests`. Position 8, which holds builder preregistration requests
-there, is left empty.
+`ExecutionRequests`.
 
 ```python
 class ExecutionRequests(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=10, gaps=(8,))
+    ACTIVE_FIELDS = active_fields(width=10)
 
     deposits: DepositRequests
     withdrawals: WithdrawalRequests
@@ -632,6 +693,8 @@ class ExecutionRequests(ProgressiveContainer):
     builder_pq_registrations: BuilderPQRegistrationRequests
     # [New in PQ:EIP8205]
     validator_preregistrations: ValidatorPreregistrationRequests
+    # [New in PQ:EIP8205]
+    builder_preregistrations: BuilderPreregistrationRequests
     # [New in PQ]
     voluntary_exits: VoluntaryExitRequests
 ```
@@ -652,7 +715,7 @@ accumulated, see `update_core`.
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=51, gaps=(8, 9, 10, 22, 23, 28))
+    ACTIVE_FIELDS = active_fields(width=53, gaps=(8, 9, 10, 22, 23, 28, 50))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -702,6 +765,8 @@ class BeaconState(ProgressiveContainer):
     builder_pq_registrations: BuilderPQRegistrations
     # [New in PQ:EIP8205]
     validator_preregistrations: ValidatorPreregistrations
+    # [New in PQ:EIP8205]
+    builder_preregistrations: BuilderPreregistrations
     # [New in PQ]
     attesting_sets: AttestingSets
     # [New in PQ]
@@ -793,6 +858,30 @@ class ValidatorPreregistration(Container):
     pubkey: XMSSPubkey
     withdrawal_credentials: Bytes32
     vrf_root: VRFRoot
+    expiry_epoch: Epoch
+```
+
+#### `BuilderPreregistrationRequest`
+
+*[New in PQ:EIP8205]*
+
+*Note*: Before it emits a request, the system contract verifies that the binding
+is signed by `pubkey`. The request therefore carries no signature.
+
+```python
+class BuilderPreregistrationRequest(Container):
+    pubkey: XMSSPubkey
+    withdrawal_credentials: Bytes32
+```
+
+#### `BuilderPreregistration`
+
+*[New in PQ:EIP8205]*
+
+```python
+class BuilderPreregistration(Container):
+    pubkey: XMSSPubkey
+    withdrawal_credentials: Bytes32
     expiry_epoch: Epoch
 ```
 
@@ -1010,16 +1099,21 @@ def compute_vrf_leaf(secret: Bytes36, index: Uint64) -> Bytes36:
 *Note*: Bytes 1 and 2 of compounding withdrawal credentials hold the maximum
 effective balance in ETH, little-endian, as in EIP-8148. Zero, which a switch to
 compounding credentials leaves, and any value outside
-`[MIN_ACTIVATION_BALANCE, MAX_EFFECTIVE_BALANCE_PQ]` mean
+`[MAX_EFFECTIVE_BALANCE_ELECTRA, MAX_EFFECTIVE_BALANCE_PQ]` mean
 `MAX_EFFECTIVE_BALANCE_ELECTRA`, so those validators keep their credentials and
-their sweep. A deposit can choose the value, including one made before the
-upgrade, which takes effect from it, and the upgrade sets it to
-`MAX_EFFECTIVE_BALANCE_PQ` for a validator it merges above
-`MAX_EFFECTIVE_BALANCE_ELECTRA`. Nothing else changes it: an EIP-7251 switch
-request only switches `0x01` credentials to compounding, as before the upgrade.
-Every reader of the maximum effective balance goes through this function, so the
-effective balance changes only in `process_effective_balance_updates`, as
-before.
+their sweep. A stored value can only raise the maximum, never lower it below
+`MAX_EFFECTIVE_BALANCE_ELECTRA`. Heze does not read these bytes, so a validator
+whose deposit stored a lower value can hold up to
+`MAX_EFFECTIVE_BALANCE_ELECTRA` at the upgrade; a lower maximum would cut its
+effective balance at the next update and let the sweep withdraw the rest without
+exit churn. Lower sweep thresholds are EIP-8148's, not this fork's. A deposit
+can choose the value, including one made before the upgrade, which takes effect
+from it, and the upgrade sets it to `MAX_EFFECTIVE_BALANCE_PQ` for a validator
+it merges above `MAX_EFFECTIVE_BALANCE_ELECTRA`. Nothing else changes it: an
+EIP-7251 switch request only switches `0x01` credentials to compounding, as
+before the upgrade. Every reader of the maximum effective balance goes through
+this function, so the effective balance changes only in
+`process_effective_balance_updates`, as before.
 
 ```python
 def get_max_effective_balance(validator: Validator) -> Gwei:
@@ -1030,7 +1124,7 @@ def get_max_effective_balance(validator: Validator) -> Gwei:
         # [New in PQ]
         increments = bytes_to_uint16(validator.withdrawal_credentials[1:3])
         max_effective_balance = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
-        if MIN_ACTIVATION_BALANCE <= max_effective_balance <= MAX_EFFECTIVE_BALANCE_PQ:
+        if MAX_EFFECTIVE_BALANCE_ELECTRA <= max_effective_balance <= MAX_EFFECTIVE_BALANCE_PQ:
             return max_effective_balance
         return MAX_EFFECTIVE_BALANCE_ELECTRA
     else:
@@ -1499,6 +1593,43 @@ def get_validator_preregistration(
     return None
 ```
 
+#### New `get_builder_preregistration`
+
+*[New in PQ:EIP8205]*
+
+```python
+def get_builder_preregistration(
+    state: BeaconState, pubkey: XMSSPubkey
+) -> BuilderPreregistration | None:
+    """
+    Return the builder preregistration of ``pubkey``, if any.
+    """
+    for preregistration in state.builder_preregistrations:
+        if preregistration.pubkey == pubkey:
+            return preregistration
+    return None
+```
+
+#### New `is_builder_xmss_pubkey`
+
+*[New in PQ]*
+
+*Note*: Exits remove no registration, so a builder's registration outlives it
+once its index is reused. Such a registration no longer holds the key against a
+returning builder, which can then preregister and deposit, as in EIP-8530.
+
+```python
+def is_builder_xmss_pubkey(state: BeaconState, pubkey: XMSSPubkey) -> bool:
+    """
+    Check if a builder still in the registry registered ``pubkey``.
+    """
+    builder_pubkeys = [builder.pubkey for builder in state.builders]
+    return any(
+        registration.pq_data == pubkey and registration.builder_pubkey in builder_pubkeys
+        for registration in state.builder_pq_registrations
+    )
+```
+
 ### Beacon state mutators
 
 #### Modified `initiate_validator_exit`
@@ -1753,6 +1884,24 @@ def remove_validator_preregistration(state: BeaconState, pubkey: XMSSPubkey) -> 
     )
 ```
 
+#### New `remove_builder_preregistration`
+
+*[New in PQ:EIP8205]*
+
+```python
+def remove_builder_preregistration(state: BeaconState, pubkey: XMSSPubkey) -> None:
+    """
+    Remove the builder preregistration of ``pubkey``.
+    """
+    state.builder_preregistrations = BuilderPreregistrations(
+        data=[
+            preregistration
+            for preregistration in state.builder_preregistrations
+            if preregistration.pubkey != pubkey
+        ]
+    )
+```
+
 ## Beacon chain state transition function
 
 ### Modified `verify_block_signature`
@@ -1811,14 +1960,13 @@ def process_epoch(state: BeaconState) -> None:
 
 *Note*: Only the target votes of the core count, against the stake of the core
 of the current epoch. The core changes within the churn limits, as the active
-set does upstream: a slashed core validator keeps its seat, and counts in the
-core's stake, until its exit epoch, as a slashed validator stays active
-upstream, so its seat refills like any exit's, see `update_core`. Its own votes
-no longer count. So two conflicting finalized checkpoints make at least a third
-of the core's stake slashable, less what churned between them. The orbit is
-drawn anew each epoch, so counting its votes would subtract up to its weight
-from that bound. Its votes are still paid, and count neither here nor in fork
-choice.
+set does in Heze: a slashed core validator keeps its seat, and counts in the
+core's stake, until its exit epoch, as a slashed validator stays active in Heze,
+so its seat refills like any exit's, see `update_core`. Its own votes no longer
+count. So two conflicting finalized checkpoints make at least a third of the
+core's stake slashable, less what churned between them. The orbit is drawn anew
+each epoch, so counting its votes would subtract up to its weight from that
+bound. Its votes are still paid, and count neither here nor in fork choice.
 
 ```python
 def process_justification_and_finalization(state: BeaconState) -> None:
@@ -1852,7 +2000,7 @@ that could have been drawn, so its flag rewards and penalties are scaled by that
 count over the size of the orbit. In expectation a registered validator outside
 the core is then paid and penalized as an attester for the same record. Its
 inactivity penalty is not scaled. The leak has to drain only the core, whose
-votes justify, and it does so as upstream. The inactivity score of a validator
+votes justify, and it does so as in Heze. The inactivity score of a validator
 outside the core moves only in the epochs it is in the orbit, so over a leak it
 loses about the square of the orbit size over the candidate count of what a core
 validator loses.
@@ -1892,6 +2040,50 @@ def scale_orbit_deltas(
     for index in orbit:
         rewards[index] = Gwei(rewards[index] * count // len(orbit))
         penalties[index] = Gwei(penalties[index] * count // len(orbit))
+    return rewards, penalties
+```
+
+#### Modified `get_flag_index_deltas`
+
+*[Modified in PQ]*
+
+*Note*: The participating stake of the previous epoch is weighed against the
+total of the previous epoch's attesting set, whose members it holds, not against
+the current epoch's. The orbit is drawn anew each epoch, so the current epoch's
+attesting set can hold less stake than the previous epoch's participants, and a
+reward share above 1 would overpay.
+
+```python
+def get_flag_index_deltas(
+    state: BeaconState, flag_index: int
+) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
+    """
+    Return the deltas for a given ``flag_index`` by scanning through the participation flags.
+    """
+    rewards = [Gwei(0)] * len(state.validators)
+    penalties = [Gwei(0)] * len(state.validators)
+    previous_epoch = get_previous_epoch(state)
+    unslashed_participating_indices = get_unslashed_participating_indices(
+        state, flag_index, previous_epoch
+    )
+    weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
+    unslashed_participating_balance = get_total_balance(state, unslashed_participating_indices)
+    unslashed_participating_increments = (
+        unslashed_participating_balance // EFFECTIVE_BALANCE_INCREMENT
+    )
+    # [Modified in PQ]
+    previous_attesting_balance = get_total_balance(
+        state, set(get_active_validator_indices(state, previous_epoch))
+    )
+    active_increments = previous_attesting_balance // EFFECTIVE_BALANCE_INCREMENT
+    for index in get_eligible_validator_indices(state):
+        base_reward = get_base_reward(state, index)
+        if index in unslashed_participating_indices:
+            if not is_in_inactivity_leak(state):
+                reward_numerator = base_reward * weight * unslashed_participating_increments
+                rewards[index] += reward_numerator // (active_increments * WEIGHT_DENOMINATOR)
+        elif flag_index != TIMELY_HEAD_FLAG_INDEX:
+            penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
     return rewards, penalties
 ```
 
@@ -1986,13 +2178,20 @@ requests checked against it, even across empty epochs.
 ```python
 def process_preregistration_expiry(state: BeaconState) -> None:
     """
-    Remove the validator preregistrations that have expired.
+    Remove the validator and builder preregistrations that have expired.
     """
     latest_payload_epoch = compute_epoch_at_slot(state.latest_execution_payload_bid.slot)
     state.validator_preregistrations = ValidatorPreregistrations(
         data=[
             preregistration
             for preregistration in state.validator_preregistrations
+            if latest_payload_epoch < preregistration.expiry_epoch
+        ]
+    )
+    state.builder_preregistrations = BuilderPreregistrations(
+        data=[
+            preregistration
+            for preregistration in state.builder_preregistrations
             if latest_payload_epoch < preregistration.expiry_epoch
         ]
     )
@@ -2005,7 +2204,8 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 *[Modified in PQ:EIP8530]*
 
 *Note*: Without sync aggregates, the sync committee rewards are no longer
-issued, which lowers issuance by `SYNC_REWARD_WEIGHT / WEIGHT_DENOMINATOR`.
+issued. Their weight goes to the source and target flags, see the
+incentivization weights, so issuance is unchanged.
 
 ```python
 def process_block(state: BeaconState, block: BeaconBlock) -> None:
@@ -2109,6 +2309,8 @@ def apply_parent_execution_payload(
     # Removed `process_builder_pq_registration_request`
     # [New in PQ:EIP8205]
     for_ops(requests.validator_preregistrations, process_validator_preregistration_request)
+    # [New in PQ:EIP8205]
+    for_ops(requests.builder_preregistrations, process_builder_preregistration_request)
     # [New in PQ]
     for_ops(requests.voluntary_exits, process_voluntary_exit_request)
 
@@ -2144,6 +2346,7 @@ def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> 
         # Parent was FULL before the upgrade -- its bid commits to the Heze type
         # [New in PQ:EIP8205]
         assert len(requests.validator_preregistrations) == 0
+        assert len(requests.builder_preregistrations) == 0
         assert len(requests.voluntary_exits) == 0
         requests_root = hash_tree_root(
             heze.ExecutionRequests(
@@ -2184,6 +2387,8 @@ def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequen
         (BUILDER_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.builder_pq_registrations),
         # [New in PQ:EIP8205]
         (VALIDATOR_PREREGISTRATION_REQUEST_TYPE, execution_requests.validator_preregistrations),
+        # [New in PQ:EIP8205]
+        (BUILDER_PREREGISTRATION_REQUEST_TYPE, execution_requests.builder_preregistrations),
         # [New in PQ]
         (VOLUNTARY_EXIT_REQUEST_TYPE, execution_requests.voluntary_exits),
     ]
@@ -2488,16 +2693,33 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
 
 ###### Modified `process_builder_deposit_request`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8205:EIP8530]*
 
-*Note*: As in EIP-8530, a builder deposit for a new builder is not verified, and
-the builder it creates, which has no XMSS key, initiates its exit at once.
+*Note*: As in EIP-8530, a builder deposit is not verified. A new builder named
+by `XMSS_DEPOSIT_PREFIX` is registered with its key, so it can bid. While a key
+has a builder preregistration, such a deposit is discarded unless its withdrawal
+credentials match, and the deposit that matches consumes the binding. The new
+builder exits at once if a builder still in the registry registered the key. A
+builder that returns under the same name after its index was reused keeps its
+registration, as a returning builder does in EIP-8530; it can preregister first,
+so that no one else's deposit under its name is accepted. A new builder named by
+a BLS public key has no XMSS key, so it initiates its exit at once.
 
 ```python
 def process_builder_deposit_request(state: BeaconState, request: BuilderDepositRequest) -> None:
     # Ignore deposits with unexpected withdrawal credential prefixes
     if not is_builder_withdrawal_credential(request.withdrawal_credentials):
         return
+
+    # [New in PQ:EIP8205]
+    is_xmss_deposit = request.pubkey[:12] == XMSS_DEPOSIT_PREFIX
+    xmss_pubkey = XMSSPubkey(request.pubkey[12:])
+    if is_xmss_deposit:
+        preregistration = get_builder_preregistration(state, xmss_pubkey)
+        if preregistration is not None:
+            if request.withdrawal_credentials != preregistration.withdrawal_credentials:
+                return
+            remove_builder_preregistration(state, xmss_pubkey)
 
     builder_pubkeys = [builder.pubkey for builder in state.builders]
     if request.pubkey not in builder_pubkeys:
@@ -2511,8 +2733,16 @@ def process_builder_deposit_request(state: BeaconState, request: BuilderDepositR
             request.amount,
             state.slot,
         )
-        # [New in PQ]
-        initiate_builder_exit(state, builder_index)
+        # [New in PQ:EIP8530]
+        # A builder returning under its name already holds its registration
+        if is_xmss_deposit and get_builder_xmss_pubkey(state, builder_index) == xmss_pubkey:
+            return
+        if is_xmss_deposit and not is_builder_xmss_pubkey(state, xmss_pubkey):
+            state.builder_pq_registrations.append(
+                BuilderPQRegistration(builder_pubkey=request.pubkey, pq_data=xmss_pubkey)
+            )
+        else:
+            initiate_builder_exit(state, builder_index)
     else:
         builder_index = BuilderIndex(builder_pubkeys.index(request.pubkey))
         builder = state.builders[builder_index]
@@ -2561,6 +2791,41 @@ def process_validator_preregistration_request(
             pubkey=request.pubkey,
             withdrawal_credentials=request.withdrawal_credentials,
             vrf_root=request.vrf_root,
+            expiry_epoch=get_current_epoch(state) + PREREGISTRATION_EXPIRY_EPOCHS,
+        )
+    )
+```
+
+##### Builder preregistration requests
+
+###### New `process_builder_preregistration_request`
+
+*[New in PQ:EIP8205]*
+
+```python
+def process_builder_preregistration_request(
+    state: BeaconState, request: BuilderPreregistrationRequest
+) -> None:
+    """
+    Preregister ``request.pubkey`` with its withdrawal credentials, unless the
+    preregistrations are full or the key is already preregistered, registered
+    for a builder still in the registry, or the name of a builder.
+    """
+    if len(state.builder_preregistrations) >= PREREGISTRATIONS_LIMIT:
+        return
+    if get_builder_preregistration(state, request.pubkey) is not None:
+        return
+    if is_builder_xmss_pubkey(state, request.pubkey):
+        return
+    if BLSPubkey(XMSS_DEPOSIT_PREFIX + request.pubkey) in [
+        builder.pubkey for builder in state.builders
+    ]:
+        return
+
+    state.builder_preregistrations.append(
+        BuilderPreregistration(
+            pubkey=request.pubkey,
+            withdrawal_credentials=request.withdrawal_credentials,
             expiry_epoch=get_current_epoch(state) + PREREGISTRATION_EXPIRY_EPOCHS,
         )
     )
