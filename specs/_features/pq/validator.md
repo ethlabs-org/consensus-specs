@@ -173,26 +173,26 @@ included in a block. The PTC window is carried over.
 
 The upgrade keeps the proposers of the upgrade epoch as Heze drew them, so a
 validator learns those proposer duties, and its payload timeliness committee
-duties, as in any epoch, from a state of the epoch two before. A slot given to a
-validator that consolidated into another at the upgrade goes to its target, and
-one given to a validator that did not register is missed. The upgrade draws the
-attesting set of the upgrade epoch again, from the validators registered at its
-start, so a validator learns its attester duties in that epoch only from the
-upgraded state, by processing the last block before the upgrade through it with
-`upgrade_to_pq`, and again if that block changes. Their dependent root, see
-`compute_shuffling_lookahead_start_slot`, is that block, not the last block of
-the epoch two before. A beacon node therefore serves attester duties of the
-upgrade epoch only from its first slot, or from when it has imported the last
-block before the upgrade, with that block as their dependent root. Before then
-it answers a request for them with an error, not with an empty list, which some
-validator clients keep as final, and it does not serve duties computed from a
-Heze state: a validator that attests on those attests in the wrong committee,
-and its slashing protection can then refuse its correct attestation for the
-upgrade epoch. During the upgrade epoch its head events name that block as the
-dependent root of the current epoch's duties, so a validator client fetches its
-attester duties again whenever that block changes. Proposer and payload
-timeliness committee duties of the upgrade epoch that are requested during it
-name the same block, which still fixes them.
+duties, as in any epoch, from a state of the epoch two before. A slot or PTC
+seat given to a validator that consolidated into another at the upgrade goes to
+its target, and one given to a validator that did not register is missed. The
+upgrade draws the attesting set of the upgrade epoch again, from the validators
+registered at its start, so a validator learns its attester duties in that epoch
+only from the upgraded state, by processing the last block before the upgrade
+through it with `upgrade_to_pq`, and again if that block changes. Their
+dependent root, see `compute_shuffling_lookahead_start_slot`, is that block, not
+the last block of the epoch two before. A beacon node therefore serves attester
+duties of the upgrade epoch only from its first slot, or from when it has
+imported the last block before the upgrade, with that block as their dependent
+root. Before then it answers a request for them with an error, not with an empty
+list, which some validator clients keep as final, and it does not serve duties
+computed from a Heze state: a validator that attests on those attests in the
+wrong committee, and its slashing protection can then refuse its correct
+attestation for the upgrade epoch. During the upgrade epoch its head events name
+that block as the dependent root of the current epoch's duties, so a validator
+client fetches its attester duties again whenever that block changes. Proposer
+and payload timeliness committee duties of the upgrade epoch that are requested
+during it name the same block, which still fixes them.
 
 A validator in the reserve does not attest. A registered one proposes in the
 slots that `state.proposer_lookahead` gives it, and can be slashed for what it
