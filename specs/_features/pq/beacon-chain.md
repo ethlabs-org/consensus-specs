@@ -412,6 +412,7 @@ match the range those contracts use.
 | ---------------------- | -------------------------- |
 | `DOMAIN_ORBIT`         | `DomainType("0x12000000")` |
 | `DOMAIN_ATTESTER_SEED` | `DomainType("0x13000000")` |
+| `DOMAIN_PROPOSER_SEED` | `DomainType("0x14000000")` |
 
 ### VRF
 
@@ -1296,7 +1297,9 @@ def get_total_core_balance(state: BeaconState) -> Gwei:
 *[Modified in PQ]*
 
 *Note*: Proposers are drawn from the attesting candidates, in the attesting set
-or not.
+or not, with a new seed domain, so that the seed of the proposers of the epoch
+after the upgrade, which Heze drew from its active validators at the end of the
+epoch before, differs from the one a client may have cached them under.
 
 ```python
 def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerIndices:
@@ -1305,7 +1308,7 @@ def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerInd
     """
     # [Modified in PQ]
     indices = get_attesting_candidates(state, epoch)
-    seed = get_seed(state, epoch, DOMAIN_BEACON_PROPOSER)
+    seed = get_seed(state, epoch, DOMAIN_PROPOSER_SEED)
     return compute_proposer_indices(state, epoch, seed, indices)
 ```
 
