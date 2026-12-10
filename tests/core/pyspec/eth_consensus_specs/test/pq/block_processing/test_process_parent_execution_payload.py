@@ -155,86 +155,26 @@ def test_parent_payload_late_registration_ignored(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_parent_payload_builder_pq_registration_changes_key(spec, state):
+def test_parent_payload_builder_pq_registration_ignored(spec, state):
     builder_index = 0
     builder = state.builders[builder_index]
-    new_pubkey = spec.XMSSPubkey(b"\x33" * 32)
-    assert spec.get_builder_xmss_pubkey(state, builder_index) != new_pubkey
     requests = spec.ExecutionRequests(
         builder_pq_registrations=spec.BuilderPQRegistrationRequests(
             data=[
                 spec.BuilderPQRegistrationRequest(
                     source_address=builder.execution_address,
                     builder_pubkey=builder.pubkey,
-                    pq_data=new_pubkey,
+                    pq_data=b"\x33" * 32,
                 )
             ]
         )
     )
-    pre_count = len(state.builder_pq_registrations)
-
-    yield from run_parent_execution_payload_processing(spec, state, requests)
-
-    assert len(state.builder_pq_registrations) == pre_count
-    assert spec.get_builder_xmss_pubkey(state, builder_index) == new_pubkey
-
-
-@with_phases([PQ])
-@spec_state_test
-def test_parent_payload_builder_pq_registration_of_new_builder(spec, state):
-    """
-    A builder without a key, as one created after the upgrade is, gets the key
-    its execution address registers.
-    """
-    builder_index = 0
-    builder = state.builders[builder_index]
-    state.builder_pq_registrations = spec.BuilderPQRegistrations(
-        data=[
-            registration
-            for registration in state.builder_pq_registrations
-            if registration.builder_pubkey != builder.pubkey
-        ]
-    )
-    assert spec.get_builder_xmss_pubkey(state, builder_index) == spec.XMSSPubkey()
-    new_pubkey = spec.XMSSPubkey(b"\x34" * 32)
-    requests = spec.ExecutionRequests(
-        builder_pq_registrations=spec.BuilderPQRegistrationRequests(
-            data=[
-                spec.BuilderPQRegistrationRequest(
-                    source_address=builder.execution_address,
-                    builder_pubkey=builder.pubkey,
-                    pq_data=new_pubkey,
-                )
-            ]
-        )
-    )
-
-    yield from run_parent_execution_payload_processing(spec, state, requests)
-
-    assert spec.get_builder_xmss_pubkey(state, builder_index) == new_pubkey
-
-
-@with_phases([PQ])
-@spec_state_test
-def test_parent_payload_builder_pq_registration_from_other_address_ignored(spec, state):
-    builder_index = 0
-    builder = state.builders[builder_index]
-    assert builder.execution_address != b"\x44" * 20
-    requests = spec.ExecutionRequests(
-        builder_pq_registrations=spec.BuilderPQRegistrationRequests(
-            data=[
-                spec.BuilderPQRegistrationRequest(
-                    source_address=b"\x44" * 20,
-                    builder_pubkey=builder.pubkey,
-                    pq_data=b"\x35" * 32,
-                )
-            ]
-        )
-    )
+    pre_registrations = list(state.builder_pq_registrations)
     pre_pubkey = spec.get_builder_xmss_pubkey(state, builder_index)
 
     yield from run_parent_execution_payload_processing(spec, state, requests)
 
+    assert list(state.builder_pq_registrations) == pre_registrations
     assert spec.get_builder_xmss_pubkey(state, builder_index) == pre_pubkey
 
 

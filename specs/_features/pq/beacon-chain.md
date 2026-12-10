@@ -140,9 +140,8 @@ XMSS signature, verified against its registered key. A validator or builder that
 did not register has no XMSS key, so it cannot sign. The BLS public key stays in
 the registry as the name of a validator or builder, so execution layer requests
 keep their formats. The upgrade exits every validator that did not register, and
-no validator registers after it, so every active validator holds a key, and no
-validator changes its key. A builder still registers its key through its
-execution address, as in Heze, so a builder created after the upgrade can bid.
+no validator or builder registers after it, so every active validator holds a
+key, and no validator changes its key.
 
 **RANDAO.** XMSS signatures are not unique, so a proposer could grind a
 signature-based RANDAO reveal. A validator's registration therefore also holds
@@ -199,16 +198,16 @@ XMSS public key can get a deposit for the same key with its own withdrawal
 credentials applied first; the later deposit then tops up that validator. As in
 EIP-8530, only a preregistration, described below, protects against this, so a
 deposit made without one stays exposed. Builder deposits continue as before. A
-builder created after the upgrade bids once its execution address has
-registered its key.
+builder created after the upgrade has no XMSS key, so it cannot bid; its builder
+exit request still withdraws it.
 
 **Preregistrations.** As in EIP-8205, the holder of a key can first bind the key
 to its withdrawal credentials and VRF root, with a preregistration signed by the
 key. The system contract verifies the signature, so the preregistration request
 it emits carries none. While the binding is active, a deposit for the key is
 discarded unless it matches the binding, and the deposit that matches consumes
-it. Builders do not preregister, since a builder's key is registered by its
-execution address after its deposit.
+it. Builders do not preregister, since a builder created after the upgrade
+cannot bid.
 
 **Removed.** Sync committees are removed, since their aggregate signatures are
 BLS signatures, and with them the light client protocol, which this upgrade does
@@ -1866,11 +1865,10 @@ execution requests, updates payload availability, and updates the latest block
 hash. It is called by `process_parent_execution_payload` during block processing
 and by the validator during block production before computing withdrawals.
 
-*Note*: Validator PQ registration requests are no longer processed, even those
-of a full parent from before the upgrade: registration ends at the upgrade. They
-are still part of the payload's execution requests, whose root the bid commits
-to. Builder PQ registration requests are processed as in Heze, so that a builder
-created after the upgrade can register a key, and a builder can change its key.
+*Note*: Builder PQ registration requests are no longer processed, even those of
+a full parent from before the upgrade. They are still part of the payload's
+execution requests, whose root the bid commits to. Neither are validator PQ
+registration requests: registration ends at the upgrade.
 
 ```python
 def apply_parent_execution_payload(
@@ -1913,7 +1911,8 @@ def apply_parent_execution_payload(
     for_ops(requests.builder_exits, process_builder_exit_request)
     # [Modified in PQ:EIP8530]
     # Removed `process_validator_pq_registration_request`
-    for_ops(requests.builder_pq_registrations, process_builder_pq_registration_request)
+    # [Modified in PQ:EIP8530]
+    # Removed `process_builder_pq_registration_request`
     # [New in PQ:EIP8205]
     for_ops(requests.validator_preregistrations, process_validator_preregistration_request)
     # [New in PQ]
