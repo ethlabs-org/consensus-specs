@@ -57,7 +57,7 @@ committees, so a validator has no aggregation or sync committee duties.
 
 ### Misc
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 | Name                    | Value                     |
 | ----------------------- | ------------------------- |
@@ -70,7 +70,7 @@ committees, so a validator has no aggregation or sync committee duties.
 
 #### VRF tree
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 A validator's VRF seed, `vrf_seed`, is a secret 32-byte value from which its VRF
 tree is derived. It must be securely generated and kept secret, since anyone who
@@ -94,7 +94,7 @@ and nobody can predict them before they are revealed.
 
 ##### New `compute_vrf_secret`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 ```python
 def compute_vrf_secret(vrf_seed: Bytes32, index: Uint64) -> Bytes36:
@@ -110,7 +110,7 @@ def compute_vrf_secret(vrf_seed: Bytes32, index: Uint64) -> Bytes36:
 
 ##### New `compute_vrf_node`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 ```python
 def compute_vrf_node(vrf_seed: Bytes32, height: Uint64, index: Uint64) -> Bytes36:
@@ -127,7 +127,7 @@ def compute_vrf_node(vrf_seed: Bytes32, height: Uint64, index: Uint64) -> Bytes3
 
 ##### New `compute_vrf_root`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 ```python
 def compute_vrf_root(vrf_seed: Bytes32) -> VRFRoot:
@@ -139,7 +139,7 @@ def compute_vrf_root(vrf_seed: Bytes32) -> VRFRoot:
 
 ##### New `compute_vrf_proof`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 ```python
 def compute_vrf_proof(vrf_seed: Bytes32, slot: Slot) -> VRFProof:
@@ -156,7 +156,7 @@ def compute_vrf_proof(vrf_seed: Bytes32, slot: Slot) -> VRFProof:
 
 #### XMSS public key
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 A validator's XMSS private key, `privkey`, is a 32-byte seed from which its
 leanXMSS key is derived. It must be securely generated along with the resultant
@@ -229,7 +229,7 @@ All validator responsibilities remain unchanged other than those noted below.
 
 #### Broadcasting `SignedProposerPreferences`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 *Note*: No proposer preferences are broadcast for the upgrade epoch, whose
 proposers are known only at its start. Its proposers build their own payloads or
@@ -273,14 +273,14 @@ def get_signed_proposer_preferences(
 
 ##### Randao reveal
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 Set `block.body.randao_reveal` to `compute_vrf_proof(vrf_seed, block.slot)`, the
 proposer's VRF proof for `block.slot`.
 
 ##### Attestations
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 Attestations are not aggregated on the network. The proposer builds the block's
 attestations from the `SingleAttestation`s it received on the attestation
@@ -392,7 +392,7 @@ include one by one.
 
 ##### Voluntary exits
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8531]*
 
 The block body no longer has `voluntary_exits`. To exit, a validator signs its
 exit at leaf 1 and submits it with the signature to the system contract, which
@@ -401,27 +401,27 @@ submit a signed exit, not only the validator's withdrawal address.
 
 ##### Sync committee
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 Sync committees are removed, so the block body has no `sync_aggregate`.
 
 ##### BLS to execution changes
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 `BLSToExecutionChange` is removed, so the block body has no
 `bls_to_execution_changes`.
 
 ##### Payload attestations
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 The block body has no `payload_attestations`. The payload timeliness committee
 still broadcasts its votes, which fork choice uses.
 
 ##### Execution requests
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8205:EIP8531]*
 
 *Note*: The function `get_execution_requests` is modified to parse the voluntary
 exit and validator preregistration requests.
@@ -511,7 +511,7 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
 
 ##### State root
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def compute_new_state_root(state: BeaconState, block: BeaconBlock) -> Root:
@@ -524,7 +524,7 @@ def compute_new_state_root(state: BeaconState, block: BeaconBlock) -> Root:
 
 ##### Signature
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 `signed_block = SignedBeaconBlock(message=block, signature=block_signature)`,
 where `block_signature` is obtained from:
@@ -550,7 +550,7 @@ def get_block_signature(
 
 ##### Signature
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 The validator broadcasts its attestation as a `SingleAttestation`, whose
 `signature` is obtained from:
@@ -579,7 +579,7 @@ no `SignedAggregateAndProof`.
 
 ### Sync committees
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 Sync committees are removed, so a validator has no sync committee duties.
 
@@ -587,7 +587,7 @@ Sync committees are removed, so a validator has no sync committee duties.
 
 #### Constructing the `PayloadAttestationMessage`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def get_payload_attestation_message_signature(
@@ -606,7 +606,7 @@ def get_payload_attestation_message_signature(
 
 ## Protection best practices
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 An XMSS key MUST NOT sign two different messages at the same leaf, because that
 exposes the leaf and lets others forge signatures at it. A validator client

@@ -145,6 +145,21 @@ from BLS to leanXMSS, a hash-based signature scheme that a quantum computer
 cannot break. It is the smallest change on top of Heze that does this, and
 nothing else.
 
+It takes the following features from upstream PQ, where items tagged with an EIP
+are as in that EIP or derived from it, and items tagged `PQ` alone are specific
+to this upgrade:
+
+- [EIP-8205](https://github.com/ethereum/EIPs/blob/26eb9245919439fad389fc6802a34f9589aa1929/EIPS/eip-8205.md):
+  Withdrawal credentials preregistration, for validators only
+- [EIP-8530](https://github.com/ethereum/EIPs/blob/94433ac718cc93de3a0cc1ce674c019ccd4d1d5f/EIPS/eip-8530.md):
+  Post-Quantum Consensus Signatures, without aggregation and with keys taken
+  from Heze's registrations
+- [EIP-8531](https://github.com/frisitano/EIPs/blob/2bf5d81f7350f936619cea70e623af2d41388630/EIPS/eip-8531.md):
+  EL-Triggered Validator Voluntary Exits
+
+*Note*: These EIPs are in draft and may change or be removed. Each link above
+points to the specific version targeted by upstream PQ.
+
 **Keys.** Validators and builders registered their XMSS public keys before the
 upgrade, through the EIP-8483 registrations of Heze, which stay in the state.
 From the upgrade on, every signature that a validator or builder makes is an
@@ -245,7 +260,7 @@ before.
 
 ### New `XMSSPubkey`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 ```python
 class XMSSPubkey(Bytes36):
@@ -256,7 +271,7 @@ class XMSSPubkey(Bytes36):
 
 ### New `XMSSSignature`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 ```python
 class XMSSSignature(ByteVector):
@@ -282,7 +297,7 @@ class XMSSSignatures(ByteList):
 
 ### New `VRFRoot`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 ```python
 class VRFRoot(Bytes36):
@@ -293,7 +308,7 @@ class VRFRoot(Bytes36):
 
 ### New `VRFProof`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 ```python
 class VRFProof(Vector[Bytes36]):
@@ -347,7 +362,7 @@ class AttesterRecords(ProgressiveList[AttesterRecord]):
 
 ### New `VoluntaryExitRequests`
 
-*[New in PQ]*
+*[New in PQ:EIP8531]*
 
 ```python
 class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
@@ -360,7 +375,7 @@ class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
 
 ### Modified `PayloadTimelinessCommittee`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 class PayloadTimelinessCommittee(Vector[ValidatorIndex]):
@@ -376,7 +391,7 @@ class PayloadTimelinessCommittee(Vector[ValidatorIndex]):
 
 ### XMSS
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 | Name                   | Value                      |
 | ---------------------- | -------------------------- |
@@ -390,7 +405,7 @@ match the range those contracts use.
 
 ### VRF
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 | Name              | Value         |
 | ----------------- | ------------- |
@@ -399,7 +414,7 @@ match the range those contracts use.
 
 ### Deposits
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 | Name                  | Value       |
 | --------------------- | ----------- |
@@ -426,7 +441,7 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 
 ### Misc
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 | Name          | Value                  |
 | ------------- | ---------------------- |
@@ -448,7 +463,7 @@ one keeps `MAX_EFFECTIVE_BALANCE_ELECTRA`.
 
 ### Max operations per block
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 | Name                                   | Value                     |
 | -------------------------------------- | ------------------------- |
@@ -463,7 +478,7 @@ room for several distinct votes per slot in such a block.
 
 ### Execution
 
-*[New in PQ]*
+*[New in PQ:EIP8205]*
 
 | Name                                      | Value                 |
 | ----------------------------------------- | --------------------- |
@@ -481,7 +496,7 @@ room for several distinct votes per slot in such a block.
 
 ### Time parameters
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 | Name                                           | Value                     |
 | ---------------------------------------------- | ------------------------- |
@@ -507,7 +522,7 @@ the registered validators of the reserve and the attesting set alike.
 
 #### `Attestation`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 *Note*: `signature` holds one XMSS signature for each attester, in the order of
 their validator indices, so that `get_indexed_attestation` passes it on to the
@@ -527,7 +542,7 @@ class Attestation(ProgressiveContainer):
 
 #### `IndexedAttestation`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 *Note*: `signature` holds one XMSS signature for each of `attesting_indices`, in
 the same order.
@@ -544,7 +559,7 @@ class IndexedAttestation(ProgressiveContainer):
 
 #### `SingleAttestation`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 class SingleAttestation(Container):
@@ -557,7 +572,7 @@ class SingleAttestation(Container):
 
 #### `BeaconBlockBody`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530:EIP8531]*
 
 ```python
 class BeaconBlockBody(ProgressiveContainer):
@@ -583,7 +598,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 #### `ExecutionRequests`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8205:EIP8531]*
 
 *Note*: The fields keep the positions they have in EIP-8530's
 `ExecutionRequests`. Position 8, which holds builder preregistration requests
@@ -608,7 +623,7 @@ class ExecutionRequests(ProgressiveContainer):
 
 #### `BeaconState`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8205:EIP8530]*
 
 *Note*: `validator_pq_registrations` and `builder_pq_registrations` hold the
 XMSS public keys of the validators and builders that registered, and of the
@@ -690,7 +705,7 @@ class BeaconState(ProgressiveContainer):
 
 #### `PayloadAttestationMessage`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 class PayloadAttestationMessage(Container):
@@ -702,7 +717,7 @@ class PayloadAttestationMessage(Container):
 
 #### `SignedBeaconBlock`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 class SignedBeaconBlock(Container):
@@ -713,7 +728,7 @@ class SignedBeaconBlock(Container):
 
 #### `SignedBeaconBlockHeader`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 class SignedBeaconBlockHeader(Container):
@@ -724,7 +739,7 @@ class SignedBeaconBlockHeader(Container):
 
 #### `SignedExecutionPayloadBid`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 class SignedExecutionPayloadBid(Container):
@@ -735,7 +750,7 @@ class SignedExecutionPayloadBid(Container):
 
 #### `SignedExecutionPayloadEnvelope`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 class SignedExecutionPayloadEnvelope(Container):
@@ -800,7 +815,7 @@ class AttesterRecord(Container):
 
 #### `VoluntaryExitRequest`
 
-*[New in PQ]*
+*[New in PQ:EIP8531]*
 
 *Note*: Before it emits a request, the system contract verifies that the exit is
 signed by `pubkey`. The request therefore carries no signature.
@@ -816,7 +831,7 @@ class VoluntaryExitRequest(Container):
 
 #### New `shake256`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 ```python
 def shake256(data: bytes) -> Bytes36:
@@ -828,7 +843,7 @@ def shake256(data: bytes) -> Bytes36:
 
 #### New `xmss_sign`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 *Note*: An XMSS key can sign once at each leaf. A signer must never sign two
 messages at the same leaf, see the
@@ -844,7 +859,7 @@ def xmss_sign(privkey: Bytes32, leaf_index: Uint64, message: Bytes36) -> XMSSSig
 
 #### New `xmss_verify`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 *Note*: No signature at a reserved leaf is accepted. Those leaves sign the
 messages that system contracts verify, such as the proof of possession at leaf
@@ -868,7 +883,7 @@ def xmss_verify(pubkey: XMSSPubkey, message: Bytes36, signature: XMSSSignature) 
 
 #### Modified `compute_signing_root`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def compute_signing_root(ssz_object: SSZObject, domain: Domain) -> Bytes36:
@@ -944,7 +959,7 @@ def compute_balance_weighted_selection(
 
 #### Modified `compute_ptc`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
@@ -973,7 +988,7 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
 
 #### New `compute_vrf_leaf`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 *Note*: A leaf commits to its index as well as its secret, so no two leaves of a
 tree are the same, even if its secrets repeat. A validator cannot save work by
@@ -1025,7 +1040,7 @@ def get_max_effective_balance(validator: Validator) -> Gwei:
 
 #### New `is_valid_vrf_proof`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 ```python
 def is_valid_vrf_proof(
@@ -1050,7 +1065,7 @@ def is_valid_vrf_proof(
 
 #### Modified `is_valid_indexed_attestation`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def is_valid_indexed_attestation(
@@ -1570,7 +1585,7 @@ def get_validator_preregistration(
 
 #### Modified `initiate_validator_exit`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 *Note*: The registration holds the validator's XMSS public key, which it signs
 with until it exits, and which slashing evidence against it is verified with. An
@@ -1599,7 +1614,7 @@ def initiate_validator_exit(state: BeaconState, index: ValidatorIndex) -> None:
 
 #### Modified `initiate_validator_consolidation`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 *Note*: As for an exit, a consolidation no longer removes the source's
 registration.
@@ -1628,7 +1643,7 @@ def initiate_validator_consolidation(
 
 #### Modified `initiate_builder_exit`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 *Note*: As for a validator, an exit no longer removes the builder's
 registration.
@@ -1773,7 +1788,7 @@ def remove_validator_preregistration(state: BeaconState, pubkey: XMSSPubkey) -> 
 
 ### Modified `verify_block_signature`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) -> bool:
@@ -1790,7 +1805,7 @@ def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) 
 
 #### Modified `process_epoch`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8205:EIP8530]*
 
 ```python
 def process_epoch(state: BeaconState) -> None:
@@ -2016,7 +2031,7 @@ def exit_unseated_entrants(state: BeaconState) -> None:
 
 #### Modified `apply_pending_deposit`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 *Note*: A new validator named by `XMSS_DEPOSIT_PREFIX` is registered if its key
 is not already registered and it holds at least `MIN_ACTIVATION_BALANCE`.
@@ -2156,7 +2171,7 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 
 #### Modified `process_block`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 *Note*: Without sync aggregates, the sync committee rewards are no longer
 issued, which lowers issuance by `SYNC_REWARD_WEIGHT / WEIGHT_DENOMINATOR`.
@@ -2176,7 +2191,7 @@ def process_block(state: BeaconState, block: BeaconBlock) -> None:
 
 #### Modified `process_randao`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 *Note*: The reveal is the proposer's VRF proof for the slot, and the secret it
 reveals is mixed in. The proposer committed to its secrets when it registered
@@ -2273,7 +2288,7 @@ def get_validators_sweep_withdrawals(
 
 ##### Modified `apply_parent_execution_payload`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8205:EIP8530:EIP8531]*
 
 *Note*: This function queues the builder payment, processes the parent's
 execution requests, updates payload availability, and updates the latest block
@@ -2340,7 +2355,7 @@ def apply_parent_execution_payload(
 
 ##### Modified `process_parent_execution_payload`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8205:EIP8530:EIP8531]*
 
 *Note*: The bid of a full parent from before the upgrade commits to the Heze
 `ExecutionRequests` type, so the parent's execution requests are checked against
@@ -2388,7 +2403,7 @@ def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> 
 
 ##### Modified `get_execution_requests_list`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8205:EIP8531]*
 
 *Note*: Encodes execution requests as defined by
 [EIP-7685](https://eips.ethereum.org/EIPS/eip-7685).
@@ -2418,7 +2433,7 @@ def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequen
 
 ##### Modified `verify_execution_payload_envelope_signature`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def verify_execution_payload_envelope_signature(
@@ -2443,7 +2458,7 @@ def verify_execution_payload_envelope_signature(
 
 ##### Modified `verify_execution_payload_bid_signature`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def verify_execution_payload_bid_signature(
@@ -2459,7 +2474,7 @@ def verify_execution_payload_bid_signature(
 
 ##### Modified `process_execution_payload_bid`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def process_execution_payload_bid(
@@ -2523,7 +2538,7 @@ def process_execution_payload_bid(
 
 ##### Modified `process_operations`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530:EIP8531]*
 
 ```python
 def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: Slot) -> None:
@@ -2547,7 +2562,7 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
 
 ##### Modified `process_proposer_slashing`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSlashing) -> None:
@@ -2610,7 +2625,7 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
 
 ###### Modified `process_builder_deposit_request`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 *Note*: As in EIP-8530, a builder deposit for a new builder is not verified, and
 the builder it creates, which has no XMSS key, initiates its exit at once.
@@ -2776,7 +2791,7 @@ def process_validator_preregistration_request(
 
 ###### New `process_voluntary_exit_request`
 
-*[New in PQ]*
+*[New in PQ:EIP8531]*
 
 *Note*: The request names the validator by the XMSS public key it registered, so
 a validator in the reserve that did not register cannot use it; its withdrawal
