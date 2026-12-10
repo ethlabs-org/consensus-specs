@@ -414,3 +414,46 @@ def test_fork_next_epoch_keeps_core_against_larger_activation(spec, phases, stat
     assert late not in core
     assert get_core(post_spec, post_state, epoch + 1) == core
     assert late in post_spec.get_attesting_candidates(post_state, epoch + 1)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@_with_config_overrides_emit({"CORE_SIZE": CAP}, emitted_fork=PQ)
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_participation_reset_changes_nothing_through_upgrade_epoch(spec, phases, state):
+    """
+    The upgrade resets the participation flags. Processed through the upgrade
+    epoch, the state is the same, but for the recorded roots of the states that
+    held the flags, as with the flags of the epoch before the upgrade carried
+    over: the epoch before has an empty attesting set, so its
+    flags count for no justification, reward, penalty or inactivity score,
+    a slashed validator's included.
+    """
+    next_epoch(spec, state)
+    next_epoch(spec, state)
+    count = len(state.validators)
+    set_credentials(spec, state, range(count), spec.COMPOUNDING_WITHDRAWAL_PREFIX)
+    register_xmss_pubkeys(spec, state, [index for index in range(count) if index % 2 == 0])
+    all_flags = spec.ParticipationFlags(0)
+    for flag_index in range(len(spec.PARTICIPATION_FLAG_WEIGHTS)):
+        all_flags = spec.add_flag(all_flags, flag_index)
+    for index in range(count):
+        state.previous_epoch_participation[index] = all_flags
+    slashed = 2
+    spec.slash_validator(state, slashed)
+    carried = state.previous_epoch_participation.copy()
+
+    post_state = yield from run_fork_test(phases[PQ], state)
+
+    post_spec = phases[PQ]
+    with_carried = post_state.copy()
+    with_carried.previous_epoch_participation = carried
+    end = post_spec.compute_start_slot_at_epoch(post_state.fork.epoch + 1)
+    reset = post_state.copy()
+    post_spec.process_slots(reset, end)
+    post_spec.process_slots(with_carried, end)
+    # Only the roots of the states that held the flags differ
+    for name in reset.__class__.__annotations__:
+        if name != "state_roots":
+            assert getattr(reset, name) == getattr(with_carried, name), name

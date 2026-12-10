@@ -128,8 +128,6 @@ def run_fork_test(post_spec, pre_state):
         "balances",
         "randao_mixes",
         "slashings",
-        "previous_epoch_participation",
-        "current_epoch_participation",
         "justification_bits",
         "previous_justified_checkpoint",
         "current_justified_checkpoint",
@@ -152,6 +150,10 @@ def run_fork_test(post_spec, pre_state):
     ]
     for field in stable_fields:
         assert getattr(pre_state, field) == getattr(post_state, field), field
+    # The participation flags are reset
+    for flags in (post_state.previous_epoch_participation, post_state.current_epoch_participation):
+        assert len(flags) == len(post_state.validators)
+        assert all(flag == 0 for flag in flags)
     # An unregistered builder is exited, its payments that reached the quorum
     # are paid and its other pending payments cleared
     epoch = post_spec.get_current_epoch(post_state)
