@@ -69,6 +69,7 @@
     - [New `get_validator_vrf_root`](#new-get_validator_vrf_root)
     - [New `get_builder_xmss_pubkey`](#new-get_builder_xmss_pubkey)
     - [New `get_attesting_set`](#new-get_attesting_set)
+    - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
     - [Modified `get_active_validator_indices`](#modified-get_active_validator_indices)
     - [Modified `get_eligible_validator_indices`](#modified-get_eligible_validator_indices)
     - [New `get_attesting_candidates`](#new-get_attesting_candidates)
@@ -407,9 +408,10 @@ match the range those contracts use.
 
 *[New in PQ]*
 
-| Name           | Value                      |
-| -------------- | -------------------------- |
-| `DOMAIN_ORBIT` | `DomainType("0x12000000")` |
+| Name                   | Value                      |
+| ---------------------- | -------------------------- |
+| `DOMAIN_ORBIT`         | `DomainType("0x12000000")` |
+| `DOMAIN_ATTESTER_SEED` | `DomainType("0x13000000")` |
 
 ### VRF
 
@@ -1162,6 +1164,33 @@ def get_attesting_set(state: BeaconState, epoch: Epoch) -> AttestingSet:
     attesting_set = state.attesting_sets[epoch % ATTESTING_SET_EPOCHS]
     assert attesting_set.epoch == epoch
     return attesting_set
+```
+
+#### Modified `get_beacon_committee`
+
+*[Modified in PQ]*
+
+*Note*: The upgrade draws the committees of its epoch from the attesting set,
+not from Heze's active validators, but with the same RANDAO mix. The seed of the
+committees takes a new domain, so that it differs from the seed under which a
+client may have cached the committees that a Heze state gives for that epoch.
+
+```python
+def get_beacon_committee(
+    state: BeaconState, slot: Slot, index: CommitteeIndex
+) -> Sequence[ValidatorIndex]:
+    """
+    Return the beacon committee at ``slot`` for ``index``.
+    """
+    epoch = compute_epoch_at_slot(slot)
+    committees_per_slot = get_committee_count_per_slot(state, epoch)
+    return compute_committee(
+        indices=get_active_validator_indices(state, epoch),
+        # [Modified in PQ]
+        seed=get_seed(state, epoch, DOMAIN_ATTESTER_SEED),
+        index=Uint64(slot % SLOTS_PER_EPOCH) * committees_per_slot + index,
+        count=committees_per_slot * Uint64(SLOTS_PER_EPOCH),
+    )
 ```
 
 #### Modified `get_active_validator_indices`
