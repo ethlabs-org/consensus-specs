@@ -858,7 +858,8 @@ def test_proposer_after_inactive_index(spec, state):
         next_slot(spec, state)
 
 
-@with_all_phases
+# Not on PQ: it reads the active set of an epoch the ring no longer holds
+@with_all_phases_except([PQ])
 @spec_state_test
 def test_high_proposer_index(spec, state):
     # disable a good amount of validators to make the active count lower, for a faster test

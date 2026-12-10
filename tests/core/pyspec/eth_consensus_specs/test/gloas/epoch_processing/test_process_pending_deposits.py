@@ -1,4 +1,10 @@
-from eth_consensus_specs.test.context import always_bls, spec_state_test, with_gloas_and_later
+from eth_consensus_specs.test.context import (
+    always_bls,
+    spec_state_test,
+    with_all_phases_from_except,
+    with_gloas_and_later,
+)
+from eth_consensus_specs.test.helpers.constants import GLOAS, PQ
 from eth_consensus_specs.test.helpers.deposits import prepare_pending_deposit
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
 from eth_consensus_specs.test.helpers.forks import is_post_eip8148
@@ -79,7 +85,9 @@ def test_process_pending_deposits__existing_validator_valid_non_builder_topup(sp
     assert state.balances[0] == pre_balance + validator_topup.amount
 
 
-@with_gloas_and_later
+# Not on PQ: a deposit without a registered key creates an exited validator, so
+# later deposits to it are postponed and stay pending
+@with_all_phases_from_except(GLOAS, [PQ])
 @spec_state_test
 @always_bls
 def test_process_pending_deposits__pending_validator_invalid_non_builder_topup(spec, state):
