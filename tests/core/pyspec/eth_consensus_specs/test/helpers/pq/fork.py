@@ -121,11 +121,8 @@ def run_fork_test(post_spec, pre_state):
         "pending_deposits",
         "pending_partial_withdrawals",
         "pending_consolidations",
-        "builders",
         "next_withdrawal_builder_index",
         "execution_payload_availability",
-        "builder_pending_payments",
-        "builder_pending_withdrawals",
         "latest_execution_payload_bid",
         "payload_expected_withdrawals",
         "validator_pq_registrations",
@@ -133,6 +130,33 @@ def run_fork_test(post_spec, pre_state):
     ]
     for field in stable_fields:
         assert getattr(pre_state, field) == getattr(post_state, field), field
+    # An unregistered builder is exited, its payments that reached the quorum
+    # are paid and its other pending payments cleared
+    fork_epoch = post_spec.get_current_epoch(post_state)
+    registered_builders = {r.builder_pubkey for r in pre_state.builder_pq_registrations}
+    for pre_builder, post_builder in zip(pre_state.builders, post_state.builders, strict=True):
+        expected = pre_builder.copy()
+        if pre_builder.pubkey not in registered_builders:
+            expected.withdrawable_epoch = min(pre_builder.withdrawable_epoch, fork_epoch)
+        assert post_builder == expected
+    quorum = post_spec.heze.get_builder_payment_quorum_threshold(pre_state.copy())
+    paid = []
+    for pre_payment, post_payment in zip(
+        pre_state.builder_pending_payments, post_state.builder_pending_payments, strict=True
+    ):
+        if pre_payment.withdrawal.amount == 0:
+            assert post_payment == pre_payment
+            continue
+        builder = pre_state.builders[pre_payment.withdrawal.builder_index]
+        if builder.pubkey in registered_builders:
+            assert post_payment == pre_payment
+        else:
+            assert post_payment == post_spec.BuilderPendingPayment()
+            if pre_payment.weight >= quorum:
+                paid.append(pre_payment.withdrawal)
+    assert list(post_state.builder_pending_withdrawals) == (
+        list(pre_state.builder_pending_withdrawals) + paid
+    )
     # The exit queue starts again, and the consolidation queue is carried
     epoch = post_spec.get_current_epoch(post_state)
     assert post_state.earliest_exit_epoch == post_spec.compute_activation_exit_epoch(epoch)
