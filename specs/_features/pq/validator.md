@@ -184,15 +184,22 @@ dependent root, see `compute_shuffling_lookahead_start_slot`, is that block, not
 the last block of the epoch two before. A beacon node therefore serves attester
 duties of the upgrade epoch only from its first slot, or from when it has
 imported the last block before the upgrade, with that block as their dependent
-root. Before then it answers a request for them with an error, not with an empty
-list, which some validator clients keep as final, and it does not serve duties
-computed from a Heze state: a validator that attests on those attests in the
-wrong committee, and its slashing protection can then refuse its correct
-attestation for the upgrade epoch. During the upgrade epoch its head events name
-that block as the dependent root of the current epoch's duties, so a validator
-client fetches its attester duties again whenever that block changes. Proposer
-and payload timeliness committee duties of the upgrade epoch that are requested
-during it name the same block, which still fixes them.
+root. Before then it answers a request for them with an empty list whose
+dependent root is the last block of the epoch two before, the root its head
+events give for that epoch until the upgrade epoch starts, and never that block.
+A validator client keeps an empty list for its root, and fetches the duties
+again once its head events name another root, which they do from the first block
+of the upgrade epoch on. An empty list that names the last block before the
+upgrade is kept for the whole epoch, and an error leaves some validator clients
+no root to compare, so they do not fetch again if their request at the first
+slot fails. It does not serve duties computed from a Heze state: a validator
+that attests on those attests in the wrong committee, and its slashing
+protection can then refuse its correct attestation for the upgrade epoch. During
+the upgrade epoch its head events name that block as the dependent root of the
+current epoch's duties, so a validator client fetches its attester duties again
+whenever that block changes. Proposer and payload timeliness committee duties of
+the upgrade epoch that are requested during it name the same block, which still
+fixes them.
 
 A validator in the reserve does not attest. A registered one proposes in the
 slots that `state.proposer_lookahead` gives it, and can be slashed for what it
