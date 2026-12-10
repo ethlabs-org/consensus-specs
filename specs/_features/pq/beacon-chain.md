@@ -2313,10 +2313,13 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
 *[Modified in PQ]*
 
 *Note*: A new builder named by `XMSS_DEPOSIT_PREFIX` is registered with its key,
-as in EIP-8530, unless a validator or a builder already registered the key, in
-which case it is exited at once. Its deposit carries no signature, so it is not
-verified. A new builder named by a BLS public key is created as before the
-upgrade, with no key.
+as in EIP-8530. It is exited at once if a validator or another builder
+registered the key, or a validator preregistration or pending deposit names it,
+since a validator deposit's key is checked only when the deposit is applied. A
+builder that returns under the same name after its index was reused keeps its
+registration, as a returning builder does in EIP-8530. Its deposit carries no
+signature, so it is not verified. A new builder named by a BLS public key is
+created as before the upgrade, with no key.
 
 ```python
 def process_builder_deposit_request(state: BeaconState, request: BuilderDepositRequest) -> None:
@@ -2341,9 +2344,14 @@ def process_builder_deposit_request(state: BeaconState, request: BuilderDepositR
                 state.slot,
             )
             # [New in PQ:EIP8530]
-            if is_xmss_deposit:
-                xmss_pubkey = XMSSPubkey(request.pubkey[16:])
-                if is_registered_xmss_pubkey(state, xmss_pubkey):
+            xmss_pubkey = XMSSPubkey(request.pubkey[16:])
+            # A builder returning under its name already holds its registration
+            if is_xmss_deposit and get_builder_xmss_pubkey(state, builder_index) != xmss_pubkey:
+                if (
+                    is_registered_xmss_pubkey(state, xmss_pubkey)
+                    or get_validator_preregistration(state, xmss_pubkey) is not None
+                    or request.pubkey in [deposit.pubkey for deposit in state.pending_deposits]
+                ):
                     initiate_builder_exit(state, builder_index)
                 else:
                     state.builder_pq_registrations.append(
@@ -2425,16 +2433,14 @@ def process_validator_preregistration_request(
     """
     Preregister ``request.pubkey`` with its withdrawal credentials and VRF
     root, unless the preregistrations are full or the key is already
-    preregistered, registered, the name of a validator, or in a pending deposit.
+    preregistered, registered for a validator or a builder, the name of a
+    validator, or in a pending deposit.
     """
     if len(state.validator_preregistrations) >= VALIDATOR_PREREGISTRATIONS_LIMIT:
         return
     if get_validator_preregistration(state, request.pubkey) is not None:
         return
-    registered_pubkeys = [
-        registration.pq_data[:32] for registration in state.validator_pq_registrations
-    ]
-    if request.pubkey in registered_pubkeys:
+    if is_registered_xmss_pubkey(state, request.pubkey):
         return
     deposit_pubkey = BLSPubkey(XMSS_DEPOSIT_PREFIX + request.pubkey)
     if deposit_pubkey in [validator.pubkey for validator in state.validators]:
