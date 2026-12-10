@@ -182,7 +182,13 @@ again, from the validators registered at its start, so a validator learns its
 duties in that epoch only near the end of the epoch before, by processing its
 head state through the upgrade with `upgrade_to_pq`, and again if that head
 changes. Their dependent root, see `compute_shuffling_lookahead_start_slot`, is
-the last block before the upgrade, as for the epoch after.
+the last block before the upgrade, as for the epoch after, not the last block of
+the epoch two before, as for other epochs. So the `dependent_root` that the
+beacon API reports for the attester duties of the upgrade epoch, and the head
+event's `current_duty_dependent_root` for it, are that block, as they already
+are for its proposer duties, and a client keys its shufflings and committees for
+the upgrade epoch by it. A validator client then fetches its upgrade-epoch
+duties again whenever that block changes.
 
 A validator attests in an epoch only if it is in that epoch's attesting set,
 `get_attesting_set(state, epoch)`, in its core or its orbit. The set of the next
