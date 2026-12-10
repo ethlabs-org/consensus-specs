@@ -225,8 +225,7 @@ def test_transition_with_unregistered(state, fork_epoch, spec, post_spec, pre_ta
             spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
         )
     fork_slot = spec.compute_start_slot_at_epoch(fork_epoch)
-    # The upgrade draws the proposers from the signers, so every block after it
-    # has a proposer with a key
+    # Slots of the upgrade epoch that Heze gave to them are missed
     unregistered = [count - 3, count - 2, count - 1]
     # Registered before the pre state, so that the vector replays
     register_xmss_pubkeys(spec, state, [i for i in range(count) if i not in unregistered])
@@ -347,13 +346,19 @@ def test_transition_merged_target_above_electra_cap_attests(
     effective_balance = state.validators[target].effective_balance
     assert effective_balance > post_spec.MAX_EFFECTIVE_BALANCE_ELECTRA
     assert target in post_spec.get_active_validator_indices(state, fork_epoch)
-    pre_balance = state.balances[target]
-
+    # Slots of the upgrade epoch that Heze gave to the merged sources are
+    # missed, so the target is paid for the epoch after it, in which every slot
+    # has a block
     for fill_prev_epoch in (False, True):
         new_blocks = next_epoch_with_attestations(
             post_spec, state, fill_cur_epoch=True, fill_prev_epoch=fill_prev_epoch
         )
         blocks += [post_tag(block) for block in new_blocks]
+    pre_balance = state.balances[target]
+    new_blocks = next_epoch_with_attestations(
+        post_spec, state, fill_cur_epoch=True, fill_prev_epoch=True
+    )
+    blocks += [post_tag(block) for block in new_blocks]
 
     current_epoch = post_spec.get_current_epoch(state)
     assert target in post_spec.get_active_validator_indices(state, current_epoch)
