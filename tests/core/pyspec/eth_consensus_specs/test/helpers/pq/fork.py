@@ -300,6 +300,11 @@ def run_fork_test(post_spec, pre_state):
 
     assert pre_state.fork.current_version == post_state.fork.previous_version
     assert post_state.fork.current_version == post_spec.config.PQ_FORK_VERSION
+    # The committees of the upgrade epoch take another seed than Heze's
+    epoch = post_spec.get_current_epoch(post_state)
+    assert post_spec.get_seed(
+        post_state, epoch, post_spec.DOMAIN_ATTESTER_SEED
+    ) != post_spec.get_seed(pre_state, epoch, post_spec.DOMAIN_BEACON_ATTESTER)
     assert post_state.fork.epoch == post_spec.get_current_epoch(post_state)
 
     yield "post", post_state
