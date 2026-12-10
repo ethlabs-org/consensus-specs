@@ -963,9 +963,12 @@ def compute_committee_weight_between_slots(
         participants.update(get_slot_committee(store, Slot(slot)))
 
     # [Modified in PQ]
-    # Keep the validators whose votes fork choice counts
+    # Keep the validators whose votes fork choice counts, which excludes the
+    # slashed ones it keeps seated until they exit
     voters = get_fork_choice_indices(store, balance_source)
-    active_participants = participants & voters
+    active_participants = {
+        index for index in participants & voters if not balance_source.validators[index].slashed
+    }
 
     # Return total balance of the participants
     return get_total_balance(balance_source, active_participants)
@@ -1075,7 +1078,11 @@ def compute_honest_ffg_support_for_current_target(store: Store) -> Gwei:
     participants: set[ValidatorIndex] = set()
     for slot in range(compute_start_slot_at_epoch(current_epoch), current_slot):
         participants.update(get_slot_committee(store, Slot(slot)))
-    core_participants = participants & set(get_attesting_set(balance_source, current_epoch).core)
+    core_participants = {
+        index
+        for index in participants & set(get_attesting_set(balance_source, current_epoch).core)
+        if not balance_source.validators[index].slashed
+    }
 
     # Compute the total FFG weight up to, but excluding, the current slot
     ffg_weight_till_now = Gwei(
