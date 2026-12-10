@@ -20,13 +20,14 @@
 entrant joins the attesting set, and the validator it replaces leaves it while
 it stays slashable. Exit churn counts at weight 1, not 2/3: an exit also frees a
 core seat, which a new validator fills, funded by the effective balance that
-left, as an activation that weighs 1/3. After an inactivity leak, at most
-`MAX_EFFECTIVE_BALANCE_PQ` that left the core during it enters at once, see
-`update_core`. The total is the stake of the core, whose votes justify. The
-orbit is drawn anew each epoch, but it takes no part in justification, so its
-turnover needs no term. The churn limits count the attesting set, so they are
-slightly larger than limits on the core alone would be, which only shortens the
-period.
+left, as an activation that weighs 1/3. So does a seat that a consolidation
+source frees, so consolidation churn adds 1/3 to its weight 1. After an
+inactivity leak, at most `MAX_EFFECTIVE_BALANCE_PQ` that left the core during it
+enters at once, see `update_core`. The total is the stake of the core, whose
+votes justify. The orbit is drawn anew each epoch, but it takes no part in
+justification, so its turnover needs no term. The churn limits count the
+attesting set, so they are slightly larger than limits on the core alone would
+be, which only shortens the period.
 
 ```python
 def compute_weak_subjectivity_period(state: BeaconState) -> Epoch:
@@ -35,7 +36,7 @@ def compute_weak_subjectivity_period(state: BeaconState) -> Epoch:
     This computation takes into account the effect of:
         - exit churn (weighted 1)
         - activation churn (weighted 1/3)
-        - consolidation churn (weighted 1)
+        - consolidation churn (weighted 4/3)
         - core entry churn (weighted 1)
     """
     # [Modified in PQ]
@@ -46,6 +47,9 @@ def compute_weak_subjectivity_period(state: BeaconState) -> Epoch:
         get_exit_churn_limit(state)
         + get_activation_churn_limit(state) // 3
         + get_consolidation_churn_limit(state)
+        # [New in PQ]
+        # A consolidation source also frees a core seat, which refills
+        + get_consolidation_churn_limit(state) // 3
         # [New in PQ]
         + get_core_entry_churn_limit(state)
     )
