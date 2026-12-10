@@ -440,10 +440,23 @@ def test_transition_epoch_before_upgrade_not_justified_from_carried_flags(
     justified = state.current_justified_checkpoint
     finalized = state.finalized_checkpoint
 
-    # Through the upgrade epoch, with no attestations
+    # Through the upgrade epoch, with no attestations; Heze's proposers of it
+    # that did not register miss their slots
     end_slot = post_spec.compute_start_slot_at_epoch(fork_epoch + 1)
-    for block in state_transition_across_slots(post_spec, state, end_slot):
-        blocks.append(post_tag(block))
+    while state.slot < end_slot:
+        future_state = state.copy()
+        post_spec.process_slots(future_state, state.slot + 1)
+        proposer_index = post_spec.get_beacon_proposer_index(future_state)
+        if (
+            post_spec.get_validator_xmss_pubkey(future_state, proposer_index)
+            == post_spec.XMSSPubkey()
+        ):
+            post_spec.process_slots(state, state.slot + 1)
+            continue
+        blocks += [
+            post_tag(block)
+            for block in state_transition_across_slots(post_spec, state, state.slot + 1)
+        ]
     assert post_spec.get_current_epoch(state) == fork_epoch + 1
     assert state.current_justified_checkpoint == justified
     assert state.previous_justified_checkpoint.epoch < fork_epoch - 1

@@ -70,7 +70,8 @@ def next_epoch_with_attestations(spec, state, fill_cur_epoch, fill_prev_epoch):
     for _ in range(spec.SLOTS_PER_EPOCH):
         future_state = state.copy()
         spec.process_slots(future_state, state.slot + 1)
-        if spec.is_registered_validator(future_state, spec.get_beacon_proposer_index(future_state)):
+        proposer_index = spec.get_beacon_proposer_index(future_state)
+        if spec.get_validator_xmss_pubkey(future_state, proposer_index) != spec.XMSSPubkey():
             blocks.append(
                 state_transition_with_attestations(spec, state, fill_cur_epoch, fill_prev_epoch)
             )
