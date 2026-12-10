@@ -6,7 +6,10 @@ from eth_consensus_specs.test.context import (
     spec_with_config_overrides,
     with_fork_metas,
 )
-from eth_consensus_specs.test.helpers.attestations import next_slots_with_attestations
+from eth_consensus_specs.test.helpers.attestations import (
+    build_attestation_data,
+    next_slots_with_attestations,
+)
 from eth_consensus_specs.test.helpers.block import (
     build_empty_block,
     build_empty_block_for_next_slot,
@@ -16,7 +19,11 @@ from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.deposits import prepare_deposit_request
 from eth_consensus_specs.test.helpers.fork_transition import state_transition_across_slots
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_pubkeys
-from eth_consensus_specs.test.helpers.pq.attestations import next_epoch_with_attestations
+from eth_consensus_specs.test.helpers.pq.attestations import (
+    get_single_attestations,
+    next_epoch_with_attestations,
+    state_transition_with_attestations,
+)
 from eth_consensus_specs.test.helpers.pq.fork import register_xmss_pubkeys
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
 
@@ -442,6 +449,238 @@ def test_transition_epoch_before_upgrade_not_justified_from_carried_flags(
     assert post_spec.get_current_epoch(state) == fork_epoch + 1
     assert state.current_justified_checkpoint == justified
     assert state.previous_justified_checkpoint.epoch < fork_epoch - 1
+    assert state.finalized_checkpoint == finalized
+
+    yield "blocks", blocks
+    yield "post", state
+
+
+def _two_thirds(count):
+    """
+    The fewest of ``count`` equal votes that reach 2/3 of them.
+    """
+    return (2 * count + 2) // 3
+
+
+def _voters(spec, state, epoch, members, count):
+    """
+    The ``count`` lowest indices in ``members`` whose vote in ``epoch`` is
+    included before the end of ``epoch``.
+    """
+    start = spec.compute_start_slot_at_epoch(epoch)
+    duties = set()
+    for slot in range(start, start + spec.SLOTS_PER_EPOCH - spec.MIN_ATTESTATION_INCLUSION_DELAY):
+        for committee_index in range(spec.get_committee_count_per_slot(state, epoch)):
+            for index in spec.get_beacon_committee(state, slot, committee_index):
+                if index in members:
+                    duties.add(int(index))
+    assert len(duties) >= count
+    return set(sorted(duties)[:count])
+
+
+def _stake(state, indices):
+    return sum(int(state.validators[index].effective_balance) for index in indices)
+
+
+def _bits(state):
+    return [bool(bit) for bit in state.justification_bits]
+
+
+def _next_epochs_with_full_votes(spec, state, epochs, tag):
+    """
+    Blocks for ``epochs`` epochs, each with the votes of the current epoch.
+    """
+    blocks = []
+    end_slot = state.slot + epochs * spec.SLOTS_PER_EPOCH
+    while state.slot < end_slot:
+        blocks.append(
+            tag(
+                state_transition_with_attestations(
+                    spec, state, fill_cur_epoch=True, fill_prev_epoch=False
+                )
+            )
+        )
+    return blocks
+
+
+@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=4)])
+@never_bls
+def test_transition_upgrade_epoch_votes_count_at_end_of_next_epoch(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
+    """
+    Only a fixed set of registered validators votes in the epoch before the
+    upgrade, too few for Heze to justify it. The upgrade epoch F has votes of
+    its own, at least 2/3 of the attesting set's stake but short of 2/3 of
+    Heze's. The end of F counts no vote, so nothing is justified then, though
+    the bits shift. F is justified at the end of F + 1, by its votes counted as
+    previous epoch votes, and with full votes in F + 1 and F + 2 the first
+    checkpoint after the upgrade, F + 1, is finalized at the end of F + 2.
+    """
+    post_spec, _ = spec_with_config_overrides(
+        get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
+    )
+    count = len(state.validators)
+    for index in range(count):
+        state.validators[index].withdrawal_credentials = (
+            spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+        )
+    registered = {index for index in range(count) if index % 2 == 0}
+    register_xmss_pubkeys(spec, state, sorted(registered))
+    yield "pre", state
+
+    # Every validator attests until the epoch before the upgrade
+    blocks = []
+    _, new_blocks, state = next_slots_with_attestations(
+        spec,
+        state,
+        (int(fork_epoch) - 1) * spec.SLOTS_PER_EPOCH - 1,
+        fill_cur_epoch=True,
+        fill_prev_epoch=True,
+    )
+    blocks += [pre_tag(block) for block in new_blocks]
+
+    # In the epoch before, only a fixed set of registered validators does
+    previous_voters = _voters(spec, state, fork_epoch - 1, registered, _two_thirds(len(registered)))
+    _, new_blocks, state = next_slots_with_attestations(
+        spec,
+        state,
+        spec.SLOTS_PER_EPOCH,
+        fill_cur_epoch=True,
+        fill_prev_epoch=True,
+        participation_fn=lambda slot, index, committee: committee & previous_voters,
+    )
+    blocks += [pre_tag(block) for block in new_blocks]
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(fork_epoch))
+    heze_stake = spec.get_total_active_balance(state)
+    assert 3 * _stake(state, previous_voters) < 2 * heze_stake
+    assert state.current_justified_checkpoint.epoch == fork_epoch - 2
+    justified = state.current_justified_checkpoint
+    finalized = state.finalized_checkpoint
+    heze_bits = _bits(state)
+
+    state = post_spec.upgrade_to_pq(state)
+    attesting = set(post_spec.get_active_validator_indices(state, fork_epoch))
+    assert attesting == registered
+    attesting_stake = _stake(state, attesting)
+    assert post_spec.get_total_active_balance(state) == attesting_stake
+
+    # Heze drew F's proposers, so the slots of those that did not register
+    # are missed. Through F, a fixed set of the attesting set votes for F, in
+    # the slots whose votes a later block of F includes.
+    start_slot = post_spec.compute_start_slot_at_epoch(fork_epoch)
+    end_slot = post_spec.compute_start_slot_at_epoch(fork_epoch + 1)
+    proposed = {
+        start_slot + offset
+        for offset, index in enumerate(state.proposer_lookahead[: spec.SLOTS_PER_EPOCH])
+        if index in registered
+    }
+    last_proposed = max(proposed)
+    includable = set()
+    for slot in range(start_slot, last_proposed):
+        for committee_index in range(post_spec.get_committee_count_per_slot(state, fork_epoch)):
+            for index in post_spec.get_beacon_committee(state, slot, committee_index):
+                includable.add(int(index))
+    voters = set(sorted(includable)[: _two_thirds(len(attesting))])
+    voted_stake = _stake(state, voters)
+    assert 3 * voted_stake >= 2 * attesting_stake
+    assert 3 * voted_stake < 2 * heze_stake
+    singles = []
+    while state.slot < end_slot:
+        slot = state.slot
+        if post_spec.compute_epoch_at_slot(slot) == fork_epoch:
+            data = build_attestation_data(post_spec, state, slot, 0)
+            for committee_index in range(post_spec.get_committee_count_per_slot(state, fork_epoch)):
+                singles += get_single_attestations(
+                    post_spec, state, data, post_spec.CommitteeIndex(committee_index), voters
+                )
+        if slot + 1 in proposed or slot + 1 == end_slot:
+            block = build_empty_block_for_next_slot(post_spec, state)
+            if block.slot < end_slot:
+                for attestation in post_spec.compute_block_attestations(state, singles):
+                    block.body.attestations.append(attestation)
+                singles = []
+            blocks.append(post_tag(state_transition_and_sign_block(post_spec, state, block)))
+        else:
+            post_spec.process_slots(state, slot + 1)
+    flagged = {
+        index
+        for index in range(count)
+        if post_spec.has_flag(
+            state.previous_epoch_participation[index], post_spec.TIMELY_TARGET_FLAG_INDEX
+        )
+    }
+    assert flagged == voters
+
+    # The end of F justifies nothing, and the bits shift by one epoch
+    assert post_spec.get_current_epoch(state) == fork_epoch + 1
+    assert state.current_justified_checkpoint == justified
+    assert state.finalized_checkpoint == finalized
+    assert _bits(state) == [False] + heze_bits[:-1]
+
+    # F + 1, with full votes: F and F + 1 are justified at its end
+    blocks += _next_epochs_with_full_votes(post_spec, state, 1, post_tag)
+    assert post_spec.get_current_epoch(state) == fork_epoch + 2
+    assert state.current_justified_checkpoint.epoch == fork_epoch + 1
+    assert state.previous_justified_checkpoint == justified
+    assert state.finalized_checkpoint == finalized
+    assert _bits(state)[:3] == [True, True, False]
+
+    # F + 2, with full votes: F + 1 is finalized at its end
+    blocks += _next_epochs_with_full_votes(post_spec, state, 1, post_tag)
+    assert post_spec.get_current_epoch(state) == fork_epoch + 3
+    assert state.current_justified_checkpoint.epoch == fork_epoch + 2
+    assert state.finalized_checkpoint.epoch == fork_epoch + 1
+
+    yield "blocks", blocks
+    yield "post", state
+
+
+@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=4)])
+@never_bls
+def test_transition_epoch_before_upgrade_not_finalized_without_upgrade_epoch(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
+    """
+    Every validator registers and votes up to the upgrade, so Heze justifies
+    the epoch before it, F - 1. Nobody votes in the upgrade epoch F, and
+    everyone votes in F + 1. F + 1 is justified at its end, but F is not, so
+    F - 1 is not finalized: the justification bits shifted at the end of F, so
+    the bit that Heze set for F - 1 does not stand for F.
+    """
+    post_spec, _ = spec_with_config_overrides(
+        get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
+    )
+    register_xmss_pubkeys(spec, state)
+    yield "pre", state
+
+    blocks = []
+    _, new_blocks, state = next_slots_with_attestations(
+        spec,
+        state,
+        int(fork_epoch) * spec.SLOTS_PER_EPOCH - 1,
+        fill_cur_epoch=True,
+        fill_prev_epoch=True,
+    )
+    blocks += [pre_tag(block) for block in new_blocks]
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(fork_epoch))
+    assert state.current_justified_checkpoint.epoch == fork_epoch - 1
+    assert state.finalized_checkpoint.epoch == fork_epoch - 2
+    finalized = state.finalized_checkpoint
+
+    # Empty blocks through F
+    state = post_spec.upgrade_to_pq(state)
+    end_slot = post_spec.compute_start_slot_at_epoch(fork_epoch + 1)
+    while state.slot < end_slot:
+        block = build_empty_block_for_next_slot(post_spec, state)
+        blocks.append(post_tag(state_transition_and_sign_block(post_spec, state, block)))
+    assert _bits(state)[:3] == [False, True, True]
+
+    # F + 1, with full votes
+    blocks += _next_epochs_with_full_votes(post_spec, state, 1, post_tag)
+    assert post_spec.get_current_epoch(state) == fork_epoch + 2
+    assert state.current_justified_checkpoint.epoch == fork_epoch + 1
+    assert _bits(state)[:3] == [True, False, True]
     assert state.finalized_checkpoint == finalized
 
     yield "blocks", blocks

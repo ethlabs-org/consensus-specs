@@ -58,24 +58,24 @@ Heze: in the upgraded state no validator attests in it, so the committees a
 later state computes for it are empty, and no attestation whose target is before
 the upgrade epoch can be included in a block after the upgrade. Its BLS votes
 count in justification only through the processing of that epoch, before the
-upgrade; if it is not justified then, it never is. At the end of the upgrade
-epoch no validator is rewarded for it, and only a slashed validator is
-penalized: its participation flags are not counted. The upgrade therefore resets
-the participation flags, which changes nothing in the state transition but
-leaves no flags of the epoch before the upgrade for a client to count against
-the attesting set of the upgrade epoch. Resetting the flags is not enough for a
-client that keeps precomputed totals: at the upgrade it must rebuild every
-participation total, of either epoch, and the total active balance from the
-upgraded state, and not carry them from the processing of the epoch before,
-whose totals count Heze's votes and Heze's active stake rather than the
-attesting set and its core. It must likewise drop the committee caches it
-carries across the upgrade, since the committees of the epoch before are empty,
-and accept an empty attesting set. The committees of the epoch before the
-upgrade, of the upgrade epoch and of the next change at the upgrade, after their
-seeds are fixed, so duties, committees and committee caches for them must be
-computed from the upgraded state. Fast confirmation reads the committees of
-slots before the upgrade from upgraded states, in which they are empty, so it
-confirms nothing until the justified checkpoint reaches the upgrade epoch, see
+upgrade; if it is not justified then, it never is. The processing at the end of
+the upgrade epoch counts no target vote and applies no reward, penalty or
+inactivity update, as at the end of the genesis epoch, see
+`process_justification_and_finalization`. So nothing then reads the
+participation flags of the epoch before the upgrade, or a participation total or
+total active balance that an implementation carried across the upgrade. The
+upgrade also resets the participation flags, which changes nothing in the state
+transition. The upgrade epoch is justified at the end of the next epoch at the
+earliest, by its own votes counted as previous epoch votes against the core's
+stake computed then. It must likewise drop the committee caches it carries
+across the upgrade, since the committees of the epoch before are empty, and
+accept an empty attesting set. The committees of the epoch before the upgrade,
+of the upgrade epoch and of the next change at the upgrade, after their seeds
+are fixed, so duties, committees and committee caches for them must be computed
+from the upgraded state. Fast confirmation reads the committees of slots before
+the upgrade from upgraded states, in which they are empty, so it confirms
+nothing until the justified checkpoint reaches the upgrade epoch, which is from
+the start of the second epoch after the upgrade at the earliest, see
 `on_fast_confirmation` in [fork choice](./fork-choice.md).
 
 A builder that did not register has no key to bid with, so the upgrade exits it,
