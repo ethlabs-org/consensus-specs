@@ -70,6 +70,7 @@ from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     next_epoch_via_block,
     next_slot,
+    set_slot,
     state_transition_and_sign_block,
 )
 from eth_consensus_specs.test.helpers.sync_committee import (
@@ -868,7 +869,7 @@ def test_high_proposer_index(spec, state):
         state.validators[i].exit_epoch = current_epoch
 
     # skip forward, get brand new proposers
-    state.slot = spec.SLOTS_PER_EPOCH * 2
+    set_slot(spec, state, spec.SLOTS_PER_EPOCH * 2)
     block = build_empty_block_for_next_slot(spec, state)
     state_transition_and_sign_block(spec, state, block)
 
@@ -1231,7 +1232,14 @@ def test_balance_driven_status_transitions(spec, state):
 @spec_state_test
 @always_bls
 def test_historical_batch(spec, state):
-    state.slot += spec.SLOTS_PER_HISTORICAL_ROOT - (state.slot % spec.SLOTS_PER_HISTORICAL_ROOT) - 1
+    set_slot(
+        spec,
+        state,
+        state.slot
+        + spec.SLOTS_PER_HISTORICAL_ROOT
+        - (state.slot % spec.SLOTS_PER_HISTORICAL_ROOT)
+        - 1,
+    )
     pre_historical_roots = state.historical_roots.copy()
 
     if is_post_capella(spec):

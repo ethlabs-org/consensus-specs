@@ -298,18 +298,18 @@ def electra_compute_proposer_index_and_threshold(
         i += 1
 
 
-def advance_past_shard_committee_period(spec, state):
+def set_slot(spec, state, slot):
     """
-    Move ``state`` ``SHARD_COMMITTEE_PERIOD`` epochs ahead without epoch
-    processing, as tests of exits do. From PQ on, keep its attesting set: the
-    state holds the set it held for its epoch for the previous, current and
-    next epochs of the new one.
+    Move ``state`` to ``slot`` without processing slots or epochs, as some
+    tests do. From PQ on, keep its attesting set: the state holds the set it
+    held for its epoch for the previous, current and next epochs of the new
+    one.
     """
     if not is_post_pq(spec):
-        state.slot += spec.Uint64(spec.config.SHARD_COMMITTEE_PERIOD) * spec.SLOTS_PER_EPOCH
+        state.slot = slot
         return
     attesting_set = spec.get_attesting_set(state, spec.get_current_epoch(state))
-    state.slot += spec.Uint64(spec.config.SHARD_COMMITTEE_PERIOD) * spec.SLOTS_PER_EPOCH
+    state.slot = slot
     epoch = spec.get_current_epoch(state)
     for held_epoch in (epoch - 1, epoch, epoch + 1):
         state.attesting_sets[held_epoch % spec.ATTESTING_SET_EPOCHS] = spec.AttestingSet(
@@ -318,3 +318,15 @@ def advance_past_shard_committee_period(spec, state):
             orbit=attesting_set.orbit,
             orbit_candidate_count=attesting_set.orbit_candidate_count,
         )
+
+
+def advance_past_shard_committee_period(spec, state):
+    """
+    Move ``state`` ``SHARD_COMMITTEE_PERIOD`` epochs ahead without epoch
+    processing, as tests of exits do, keeping its attesting set from PQ on.
+    """
+    set_slot(
+        spec,
+        state,
+        state.slot + spec.Uint64(spec.config.SHARD_COMMITTEE_PERIOD) * spec.SLOTS_PER_EPOCH,
+    )
