@@ -1,7 +1,6 @@
 """
-Scenarios that run fork choice and fast confirmation across the upgrade (RC65,
-pq-cl investigations/reviews/fc-across-f-e2e.md). A `Node` is one fork-choice
-store that runs Heze handlers before the first tick of the upgrade epoch F and
+Scenarios that run fork choice and fast confirmation across the upgrade. A
+`Node` is one fork-choice store that runs Heze handlers before the first tick of the upgrade epoch F and
 PQ handlers from then on, as a node that crosses the upgrade does. Each slot it
 ticks, takes the previous slot's votes from gossip, runs fast confirmation, and
 then takes the slot's block, recording every step in fork_choice format.
@@ -47,7 +46,7 @@ def attempt(fn):
 
 
 def config_part(post):
-    """The per-case config.yaml part, as upstream emits overridden configs."""
+    """The per-case config.yaml part, as the other test generators emit overridden configs."""
     return "config", "cfg", spec_with_config_overrides(get_copy_of_spec(post), OVERRIDES)[1]
 
 
@@ -200,7 +199,7 @@ class Node:
         self.steps.append(step)
         if err is None:
             # An on_block step implies receiving the block's attestations; a
-            # rejected one is ignored, as Lighthouse-style runners do
+            # rejected one is ignored, as the fork_choice format expects of a test runner
             rejected = 0
             for attestation in signed.message.body.attestations:
                 _, e = attempt(
