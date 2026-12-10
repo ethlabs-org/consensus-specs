@@ -1,6 +1,14 @@
-from eth_consensus_specs.test.context import spec_state_test, with_phases
+from eth_consensus_specs.test.context import (
+    spec_state_test,
+    spec_test,
+    with_config_overrides,
+    with_phases,
+    with_state,
+)
 from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.helpers.fork_choice import get_genesis_forkchoice_store
+from eth_consensus_specs.test.helpers.gossip import get_store_from_state
+from eth_consensus_specs.test.helpers.state import next_epoch
 
 # The attesting sets the state holds for its epoch J = 0 and for J + 1
 CORE_J = list(range(8))
@@ -118,4 +126,71 @@ def test_committee_fraction_counts_next_epoch_set(spec, state):
     total = sum(int(state.validators[index].effective_balance) for index in CORE_NEXT + ORBIT_NEXT)
     expected = total // int(spec.SLOTS_PER_EPOCH) * 40 // 100
     assert spec.calculate_committee_fraction(state, 40) == expected
+    yield "post", None
+
+
+FORK_EPOCH = 2
+
+
+def upgrade_epoch_store(spec, state, justified_epoch, store_epoch):
+    """
+    A store whose justified checkpoint state is upgraded at the upgrade epoch,
+    as fork choice upgrades a checkpoint state of an epoch before it, with the
+    justified checkpoint of ``justified_epoch`` and the clock in
+    ``store_epoch``.
+    """
+    for _ in range(FORK_EPOCH):
+        next_epoch(spec, state)
+    assert spec.get_current_epoch(state) == FORK_EPOCH
+    for epoch, core, orbit in (
+        (FORK_EPOCH, CORE_J, ORBIT_J),
+        (FORK_EPOCH + 1, CORE_NEXT, ORBIT_NEXT),
+    ):
+        state.attesting_sets[epoch % spec.ATTESTING_SET_EPOCHS] = spec.AttestingSet(
+            epoch=epoch,
+            core=spec.AttestingSetIndices(data=core),
+            orbit=spec.AttestingSetIndices(data=orbit),
+            orbit_candidate_count=spec.Uint64(len(orbit)),
+        )
+    store, _ = get_store_from_state(spec, state)
+    store.justified_checkpoint = spec.Checkpoint(
+        epoch=justified_epoch, root=store.justified_checkpoint.root
+    )
+    store.time_ms = store.genesis_time_ms + (
+        spec.compute_start_slot_at_epoch(store_epoch) * spec.config.SLOT_DURATION_MS
+    )
+    return store
+
+
+@with_phases([PQ])
+@spec_test
+@with_config_overrides({"PQ_FORK_EPOCH": FORK_EPOCH})
+@with_state
+def test_pre_upgrade_justified_two_epochs_back_counts_core(spec, phases, state):
+    """
+    With the justified checkpoint two epochs before the upgrade, its state is
+    upgraded at the upgrade epoch; fork choice counts its core only.
+    """
+    store = upgrade_epoch_store(spec, state, FORK_EPOCH - 2, FORK_EPOCH)
+    assert spec.get_fork_choice_indices(store, state) == set(CORE_J)
+    yield "post", None
+
+
+@with_phases([PQ])
+@spec_test
+@with_config_overrides({"PQ_FORK_EPOCH": FORK_EPOCH})
+@with_state
+def test_pre_upgrade_justified_previous_epoch_counts_core(spec, phases, state):
+    """
+    With the justified checkpoint at the epoch before the upgrade, fork choice
+    still counts the core only, though justification is on time: the orbits of
+    the upgraded state are not those of the chain. Once justification reaches
+    the upgrade epoch it counts both sets.
+    """
+    store = upgrade_epoch_store(spec, state, FORK_EPOCH - 1, FORK_EPOCH)
+    assert spec.get_fork_choice_indices(store, state) == set(CORE_J)
+    store.justified_checkpoint = spec.Checkpoint(
+        epoch=FORK_EPOCH, root=store.justified_checkpoint.root
+    )
+    assert spec.get_fork_choice_indices(store, state) == union()
     yield "post", None

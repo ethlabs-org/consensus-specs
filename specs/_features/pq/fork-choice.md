@@ -56,18 +56,22 @@ upgrade, so that a block from before the upgrade, or its payload envelope, that
 arrives later, such as when a node syncs across the upgrade, is still processed
 by Heze.
 
-An upgraded checkpoint state of an epoch before the upgrade forms its attesting
-sets from the registered validators of that epoch. So until the justified
-checkpoint reaches the upgrade epoch, fork choice weighs the votes of the
-attesting set formed from the registrations up to the justified epoch, not from
-those up to the upgrade. The two sets differ by the validators that the
-registrations in between move into or out of the core, and that can be all of
-them: the upgrade forms the core with no entry budget, and the registrations of
-one epoch, up to 1,024 a payload, can replace the whole attesting set. Votes of
-validators that join only at the upgrade then weigh nothing, and proposer boost
-alone can decide the head. An upgrade that activates only once an epoch shortly
-before it is finalized limits the difference to the registrations of those last
-epochs.
+A checkpoint state of an epoch before the upgrade is the state of its block
+processed to that epoch and upgraded in its own epoch, see
+`store_target_checkpoint_state`, so it forms its attesting sets from the
+registered validators of that epoch, and holds a non-empty attesting set for
+it. So until the justified checkpoint reaches the upgrade epoch, fork choice
+weighs the votes of the attesting set formed from the registrations up to the
+justified epoch, not from those up to the upgrade. The two sets differ by the
+validators that the registrations in between move into or out of the core, and
+that can be all of them: the upgrade forms the core with no entry budget, and
+the registrations of one epoch, up to 1,024 a payload, can replace the whole
+attesting set. Votes of validators that join only at the upgrade then weigh
+nothing, nor do those of the chain's orbits, which the justified state does not
+draw, so fork choice counts only the core, see `get_fork_choice_indices`, and
+proposer boost alone can decide the head. An upgrade that activates only once an
+epoch shortly before it is finalized limits the difference to the registrations
+of those last epochs.
 
 ## Handlers
 
@@ -609,9 +613,15 @@ justified checkpoint state is when justification is delayed, the orbit attesting
 now is in neither set, since it is drawn anew each epoch, so fork choice counts
 only the core of the epoch of `state`. Fast confirmation's balance source of the
 previous epoch is then also counted by its core only, which is sound if at least
-half of the weight of the previous epoch's orbit is honest and voted.
-Committees, justification, rewards and the payload timeliness committee still
-count the whole attesting set.
+half of the weight of the previous epoch's orbit is honest and voted. Until the
+justified checkpoint reaches the upgrade epoch, fork choice counts only the
+core. The justified checkpoint state is then a state from before the upgrade,
+upgraded, whose orbits are drawn from its own seed and pool, not from those of
+the chain at the upgrade, so its orbit members are mostly not the ones that
+attest; its core is the registered validators with the largest effective
+balances in the justified block's state, as the chain's core at the upgrade is,
+up to the registrations in between. Committees, justification, rewards and the
+payload timeliness committee still count the whole attesting set.
 
 ```python
 def get_fork_choice_indices(store: Store, state: BeaconState) -> set[ValidatorIndex]:
@@ -620,6 +630,9 @@ def get_fork_choice_indices(store: Store, state: BeaconState) -> set[ValidatorIn
     attesting sets that ``state`` holds.
     """
     epoch = get_current_epoch(state)
+    # Before justification reaches the upgrade, only the core is counted
+    if store.justified_checkpoint.epoch < PQ_FORK_EPOCH:
+        return set(get_attesting_set(state, epoch).core)
     if epoch + 1 < get_current_store_epoch(store):
         return set(get_attesting_set(state, epoch).core)
     next_epoch = Epoch(epoch + 1)
