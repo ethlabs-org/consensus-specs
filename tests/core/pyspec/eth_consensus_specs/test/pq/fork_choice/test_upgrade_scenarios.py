@@ -33,10 +33,10 @@ from eth_consensus_specs.test.helpers.constants import HEZE, MINIMAL, PQ
 from eth_consensus_specs.test.helpers.pq.upgrade_scenarios import (
     attempt,
     Chain,
+    config_part,
     FORK_EPOCH,
     h,
     Node,
-    OVERRIDES,
     prepare,
     run_slots,
 )
@@ -109,7 +109,7 @@ def guard_scenario(label, spec, post_spec, state, pre_tag, last_block_before):
     run_slots(
         [node], chain, 1, fork_slot + 3, block_slots=blocks, hook=hook, log_from=fork_slot - 2
     )
-    yield "config_overrides", "meta", OVERRIDES
+    yield config_part(post)
     yield from node.artefacts()
 
 
@@ -185,7 +185,7 @@ def late_head_scenario(label, spec, post_spec, state, pre_tag, k, equivocate=Fal
     node.log("reorg_block_is_head", node.head().root == root)
     node.state_line()
     node.checks()
-    yield "config_overrides", "meta", OVERRIDES
+    yield config_part(post)
     yield from node.artefacts()
 
 
@@ -282,5 +282,5 @@ def test_4_late_import(state, fork_epoch, spec, post_spec, pre_tag, post_tag):
         )
         assert n.reorged_confirmations() == []
     assert o.reorged_confirmations() == []
-    yield "config_overrides", "meta", OVERRIDES
+    yield config_part(post)
     yield from late.artefacts()
