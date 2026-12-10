@@ -428,6 +428,7 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | Name                   | Value                      |
 | ---------------------- | -------------------------- |
 | `DOMAIN_ATTESTER_SEED` | `DomainType("0x13000000")` |
+| `DOMAIN_PROPOSER_SEED` | `DomainType("0x14000000")` |
 
 ### Gwei values
 
@@ -1370,6 +1371,9 @@ def get_total_reserve_balance(state: BeaconState) -> Gwei:
 *Note*: Proposers are drawn by effective balance from the active validators that
 registered, so from the attesting set and the registered validators of the
 reserve. A validator that did not register has no key to sign a block with.
+Their seed takes a new domain: the upgrade draws the proposers of the next epoch
+again with the RANDAO mix Heze used for them, so the seed differs from the one
+under which a client may have cached Heze's draw.
 
 ```python
 def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerIndices:
@@ -1389,7 +1393,8 @@ def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerInd
         # A late registration proposes once it is finalized
         and validator.activation_eligibility_epoch <= state.finalized_checkpoint.epoch
     ]
-    seed = get_seed(state, epoch, DOMAIN_BEACON_PROPOSER)
+    # [Modified in PQ]
+    seed = get_seed(state, epoch, DOMAIN_PROPOSER_SEED)
     return compute_proposer_indices(state, epoch, seed, indices)
 ```
 
