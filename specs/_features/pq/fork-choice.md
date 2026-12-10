@@ -69,10 +69,16 @@ formed from the registrations up to the justified block, not from those up to
 the upgrade. The two sets differ by the validators that the registrations in
 between move into or out of the core, and that can be all of them: the upgrade
 forms the core with no entry budget, and the registrations of one epoch, up to
-1,024 a payload, can replace the whole attesting set. Votes of validators that
-join the core only at the upgrade then weigh nothing, and proposer boost alone
-can decide the head. An upgrade that activates only once an epoch shortly before
-it is finalized limits the difference to the registrations of those last epochs.
+1,024 a payload, can replace the whole attesting set. They also differ by what
+the votes of the epoch two before the upgrade that only later blocks include
+change in the last Heze epoch transition, its rewards and effective balances,
+which can move a validator across the core boundary; that only drops voters of
+the chain from fork choice, only while the justified checkpoint is before the
+upgrade, and leaves justification, which counts the chain's core, unchanged.
+Votes of validators that join the core only at the upgrade then weigh nothing,
+and proposer boost alone can decide the head. An upgrade that activates only
+once an epoch shortly before it is finalized limits the difference to the
+registrations of those last epochs.
 
 ## Handlers
 
