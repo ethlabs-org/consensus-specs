@@ -74,10 +74,10 @@ def test_transition_upgrade_epoch_justified_by_own_votes_against_attesting_set(
     As ``test_transition_epoch_before_upgrade_not_justified_from_carried_flags``,
     but the upgrade epoch F has votes of its own: at least 2/3 of the stake of
     F's attesting set, short of 2/3 of Heze's stake. The spec weighs them
-    against the attesting set and justifies F at the end of F. A client that
-    carried its participation and active-balance totals across the upgrade
-    weighs them against Heze's stake and does not, so its checkpoints split
-    from the spec's at the end of F.
+    against the attesting set and, as the end of F counts no vote, justifies F at
+    the end of F + 1. A client that carried its participation and
+    active-balance totals across the upgrade weighs them against Heze's stake
+    and does not, so its checkpoints split from the spec's.
 
     Both vote sets are fixed by rule, not by what a helper includes: in each
     epoch, the fewest registered validators that reach 2/3 of the attesting
@@ -178,12 +178,19 @@ def test_transition_upgrade_epoch_justified_by_own_votes_against_attesting_set(
         blocks.append(post_tag(state_transition_and_sign_block(post_spec, state, block)))
 
     assert post_spec.get_current_epoch(state) == fork_epoch + 1
-    # F is justified by its own votes, and nothing is finalized
+    # The end of F counts no vote: F is not justified yet
+    assert state.current_justified_checkpoint == justified
+    assert state.finalized_checkpoint == finalized
+
+    # Through F + 1, with no votes: F's votes count at its end, as previous
+    # epoch votes against the core's stake
+    end_slot = post_spec.compute_start_slot_at_epoch(fork_epoch + 2)
+    while state.slot < end_slot:
+        block = build_empty_block_for_next_slot(post_spec, state)
+        blocks.append(post_tag(state_transition_and_sign_block(post_spec, state, block)))
     assert state.current_justified_checkpoint.epoch == fork_epoch
     assert state.current_justified_checkpoint.root == post_spec.get_block_root(state, fork_epoch)
-    assert state.previous_justified_checkpoint == justified
     assert state.finalized_checkpoint == finalized
-    assert [bool(bit) for bit in state.justification_bits] == [True, False, True, True]
 
     yield "blocks", blocks
     yield "post", state
