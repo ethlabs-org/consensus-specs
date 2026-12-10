@@ -1442,9 +1442,10 @@ def enter_core(state: BeaconState, core: set[ValidatorIndex], index: ValidatorIn
 lowest-balance core validator, while the entry budget covers their effective
 balance. The budget is what waiting entrants accumulated, plus
 `get_core_entry_churn_limit`, plus the effective balance of the core validators
-that left by exiting or by being slashed: what leaves the core funds the seats
-it frees, and an entrant larger than that waits for the excess. One that does
-not fit keeps the budget for the next epoch, so a validator of up to
+that left by exiting, consolidating or being slashed: what leaves the core funds
+only the seats it frees, which fill first, and an entrant larger than that waits
+for the excess. A displacement draws only on the carry and the churn. One that
+does not fit keeps the budget for the next epoch, so a validator of up to
 `MAX_EFFECTIVE_BALANCE_PQ` enters in time; once no entrant waits, nothing
 accumulates. So the effective balance entering the core over any epochs is at
 most the budget carried into them plus their churn plus what left the core, and
@@ -1481,6 +1482,9 @@ def update_core(
     for index in get_core_entrants(state, core, candidates):
         if not can_enter_core(state, core, index):
             break
+        # What left funds only the seats it freed
+        if len(core) >= CORE_SIZE:
+            budget = min(budget, state.core_entry_balance + get_core_entry_churn_limit(state))
         balance = state.validators[index].effective_balance
         # Keep the budget for the entrant that waits
         if balance > budget:
