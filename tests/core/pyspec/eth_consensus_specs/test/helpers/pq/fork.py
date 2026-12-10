@@ -195,7 +195,10 @@ def run_fork_test(post_spec, pre_state):
     ):
         if post_index != pre_index:
             assert post_state.balances[pre_index] == 0
-            assert post_spec.is_registered_validator(post_state, post_index)
+            assert (
+                post_spec.get_validator_xmss_pubkey(post_state, post_index)
+                != post_spec.XMSSPubkey()
+            )
     epoch = post_spec.get_current_epoch(post_state)
     for i, proposer_index in enumerate(post_state.proposer_lookahead):
         if i < slots:
@@ -311,7 +314,10 @@ def run_fork_test(post_spec, pre_state):
         for pre_index, post_index in zip(pre_ptc[: post_spec.PTC_SIZE_PQ], post_ptc, strict=True):
             if post_index != pre_index:
                 assert post_state.balances[pre_index] == 0
-                assert post_spec.is_registered_validator(post_state, post_index)
+                assert (
+                    post_spec.get_validator_xmss_pubkey(post_state, post_index)
+                    != post_spec.XMSSPubkey()
+                )
 
     assert pre_state.fork.current_version == post_state.fork.previous_version
     assert post_state.fork.current_version == post_spec.config.PQ_FORK_VERSION
