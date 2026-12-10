@@ -427,7 +427,7 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 
 | Name                   | Value                      |
 | ---------------------- | -------------------------- |
-| `DOMAIN_ATTESTER_SEED` | `DomainType("0x12000000")` |
+| `DOMAIN_ATTESTER_SEED` | `DomainType("0x13000000")` |
 
 ### Gwei values
 
