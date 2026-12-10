@@ -305,6 +305,10 @@ def run_fork_test(post_spec, pre_state):
     assert post_spec.get_seed(
         post_state, epoch, post_spec.DOMAIN_ATTESTER_SEED
     ) != post_spec.get_seed(pre_state, epoch, post_spec.DOMAIN_BEACON_ATTESTER)
+    # So do the proposers of the next epoch
+    assert post_spec.get_seed(
+        post_state, epoch + 1, post_spec.DOMAIN_PROPOSER_SEED
+    ) != post_spec.get_seed(pre_state, epoch + 1, post_spec.DOMAIN_BEACON_PROPOSER)
     assert post_state.fork.epoch == post_spec.get_current_epoch(post_state)
 
     yield "post", post_state
