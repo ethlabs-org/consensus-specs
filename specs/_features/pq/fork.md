@@ -68,10 +68,16 @@ upgrade; if it is not justified then, it never is. The processing at the end of
 the upgrade epoch counts no target vote and pays no reward, penalty or
 inactivity update, as at the end of the genesis epoch, see
 [`process_justification_and_finalization`](./beacon-chain.md#modified-process_justification_and_finalization).
-So nothing then reads the participation flags of the epoch before the upgrade,
-or a participation total or total active balance that an implementation carried
-across the upgrade: the flags need not be cleared at the upgrade, and no
-implementation needs to compute such totals again from the upgraded state. The
+So no vote weighing then reads the participation flags of the epoch before the
+upgrade, or a participation total that an implementation carried across the
+upgrade, and the flags need not be cleared at the upgrade. An implementation
+still computes its participation totals and total active balance from the
+upgraded state at the upgrade, and does not carry them from Heze: the votes of
+the upgrade epoch are weighed at the end of the next epoch against the active
+balance of the attesting set, and other processing at the end of the upgrade
+epoch reads the total active balance. A validator in the reserve stays active in
+its validator record, so a total active balance computed from the records,
+rather than from the attesting set, is wrong from the upgrade epoch on. The
 upgrade epoch is justified at the end of the next epoch at the earliest, by its
 own votes counted as previous epoch votes, and the first checkpoint at or after
 the upgrade epoch is finalized at the end of the epoch after that. The
