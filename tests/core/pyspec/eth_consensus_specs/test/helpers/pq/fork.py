@@ -106,7 +106,6 @@ def run_fork_test(post_spec, pre_state):
         "balances",
         "randao_mixes",
         "slashings",
-        "previous_epoch_participation",
         "current_epoch_participation",
         "justification_bits",
         "previous_justified_checkpoint",
@@ -133,6 +132,9 @@ def run_fork_test(post_spec, pre_state):
     ]
     for field in stable_fields:
         assert getattr(pre_state, field) == getattr(post_state, field), field
+    # The participation flags of the epoch before the upgrade are cleared
+    assert len(post_state.previous_epoch_participation) == len(post_state.validators)
+    assert all(flags == 0 for flags in post_state.previous_epoch_participation)
     # The exit queue starts again, and the consolidation queue is carried
     epoch = post_spec.get_current_epoch(post_state)
     assert post_state.earliest_exit_epoch == post_spec.compute_activation_exit_epoch(epoch)
