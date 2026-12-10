@@ -355,10 +355,11 @@ def test_larger_entrant_waits_for_excess_over_freed_seat(spec, state):
     assert state.core_entry_balance == 32 * ETH
 
 
-def set_max_balance(spec, state, index):
+def set_max_balance(spec, state, index, eth=None):
     """
     Give the validator at ``index`` compounding credentials that cap its
-    effective balance at ``MAX_EFFECTIVE_BALANCE_PQ``, and that balance.
+    effective balance at ``MAX_EFFECTIVE_BALANCE_PQ``, and that balance, or
+    ``eth`` ETH.
     """
     max_eth = spec.MAX_EFFECTIVE_BALANCE_PQ // ETH
     validator = state.validators[index]
@@ -368,7 +369,7 @@ def set_max_balance(spec, state, index):
         + b"\x00" * 9
         + validator.withdrawal_credentials[12:]
     )
-    set_effective_balance(spec, state, index, max_eth)
+    set_effective_balance(spec, state, index, max_eth if eth is None else eth)
 
 
 @with_phases([PQ])
@@ -452,4 +453,45 @@ def test_departed_balance_funds_only_freed_seats(spec, state):
     assert first in core
     assert second not in core
     assert previous - core == {leaver}
+    assert len(core) == CAP
+
+
+@with_phases([PQ])
+@spec_configured_state_test({**NO_ORBIT, **NO_CHURN, "CORE_SIZE": CAP})
+def test_departed_balance_banked_in_leak_funds_only_freed_seats(spec, state):
+    """
+    With no churn, a 100 ETH core validator exits during a leak, which banks
+    its balance. Once the leak ends, the first 40 ETH candidate fills the freed
+    seat; the second cannot displace a 32 ETH core validator with the rest,
+    since the bank holds what left.
+    """
+    for _ in range(spec.MIN_EPOCHS_TO_INACTIVITY_PENALTY + 2):
+        next_epoch(spec, state)
+    assert spec.is_in_inactivity_leak(state)
+    outside = list(range(CAP, len(state.validators)))
+    outside_core(spec, state, outside)
+    leaver, first, second = 0, outside[0], outside[1]
+    set_max_balance(spec, state, leaver, 100)
+    set_max_balance(spec, state, first, 40)
+    set_max_balance(spec, state, second, 40)
+    state.validators[leaver].exit_epoch = spec.get_current_epoch(state)
+    epoch = target_epoch(spec, state)
+    next_epoch(spec, state)
+    assert spec.is_in_inactivity_leak(state)
+    assert len(get_core(spec, state, epoch)) == CAP - 1
+    assert state.core_entry_balance >= 99 * ETH
+
+    # Finality resumes
+    state.finalized_checkpoint.epoch = spec.get_previous_epoch(state)
+    previous = set(get_core(spec, state, epoch))
+    epoch = target_epoch(spec, state)
+
+    yield from run_attesting_set_update(spec, state)
+
+    assert not spec.is_in_inactivity_leak(state)
+    assert state.validators[second].effective_balance == 40 * ETH
+    core = set(get_core(spec, state, epoch))
+    assert first in core
+    assert second not in core
+    assert previous <= core
     assert len(core) == CAP
