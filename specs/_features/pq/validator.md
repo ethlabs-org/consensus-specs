@@ -374,16 +374,17 @@ proposer orders the single attestations by the reward they bring:
 
 *[New in PQ]*
 
-A block carries at most `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` attestation
-signatures, counting both indexed attestations of its attester slashing, and the
-`attester_slashing` topic rejects a slashing with more. Each attesting index has
-a signature of its own, so any subset of the indices that both attestations
+A block carries at most `MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` attestation
+signatures in its attester slashings, counting both indexed attestations, and
+the `attester_slashing` topic rejects a slashing with more. Each attesting index
+has a signature of its own, so any subset of the indices that both attestations
 share, with their signatures from each attestation, is itself a valid attester
 slashing. A validator that builds or includes an attester slashing therefore
 keeps in each indexed attestation only the indices that both share, and splits
 them into attester slashings of at most
-`MAX_ATTESTATION_SIGNATURES_PER_BLOCK // 2` indices each, which later blocks
-include one by one.
+`MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK // 2` indices each. Several small
+attester slashings can share a block, up to that budget, and later blocks
+include the rest.
 
 ##### Voluntary exits
 
