@@ -375,6 +375,14 @@ def validate_proposer_slashing_gossip(
 
 *[Modified in PQ]*
 
+*Note*: The upgrade keeps the PTC window that Heze drew for the upgrade epoch
+and the next, cut to its first `PTC_SIZE_PQ` members of each committee, a merge
+source's seats going to its target. A node that still holds Heze's committees
+for those epochs relays the votes of members outside the cut. So a vote from a
+validator outside the committee in those epochs is ignored, not rejected, and
+its sender is not penalized, which would otherwise cut it from every mesh and
+split the network on the two views of the committee.
+
 ```python
 def validate_payload_attestation_message_gossip(
     seen: Seen,
@@ -421,8 +429,14 @@ def validate_payload_attestation_message_gossip(
     if validator_index >= len(state.validators):
         raise GossipReject("validator index out of range")
 
-    # [REJECT] The validator is a member of the payload timeliness committee
+    # [Modified in PQ]
+    # [REJECT] The validator is a member of the payload timeliness committee,
+    # or [IGNORE] if the upgrade cut that committee from Heze's window
     if validator_index not in get_ptc(state, data.slot):
+        if PQ_FORK_EPOCH != GENESIS_EPOCH and (
+            compute_epoch_at_slot(data.slot) <= PQ_FORK_EPOCH + MIN_SEED_LOOKAHEAD
+        ):
+            raise GossipIgnore("validator is not in the cut payload timeliness committee")
         raise GossipReject("validator is not in the payload timeliness committee")
 
     # [Modified in PQ]

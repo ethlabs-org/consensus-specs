@@ -524,3 +524,76 @@ def test_fork_choice_upgrade_epoch_dependent_root(
     assert store.proposer_boost_root == post_spec.Root()
 
     yield "steps", test_steps
+
+
+@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=FORK_EPOCH)])
+@with_presets([MINIMAL], reason="too slow")
+@never_bls
+def test_fork_choice_cut_ptc_non_member_vote_ignored(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
+    """
+    The upgrade cuts each committee of the PTC window that Heze drew for the
+    upgrade epoch and the next to its first ``PTC_SIZE_PQ`` members. A vote in
+    the upgrade epoch from a member of Heze's committee outside the cut is
+    ignored, not rejected, while a member's vote is valid. Two epochs later the
+    window is PQ's own, and a non-member's vote is rejected.
+    """
+    # The Heze committee and gossip validation need the fork epochs of the state
+    overrides = config_fork_epoch_overrides(spec, state)
+    spec, _ = spec_with_config_overrides(get_copy_of_spec(spec), overrides)
+    post_spec, store, anchor_block = setup(spec, post_spec, state, fork_epoch)
+    post_spec, _ = spec_with_config_overrides(post_spec, overrides)
+    yield "anchor_state", state
+    yield "anchor_block", anchor_block
+    test_steps = []
+    fork_slot = spec.compute_start_slot_at_epoch(fork_epoch)
+
+    while state.slot < fork_slot - 1:
+        signed = state_transition_with_full_block(
+            spec, state, fill_cur_epoch=True, fill_prev_epoch=True
+        )
+        yield from tick_and_add_block(spec, store, pre_tag(signed), test_steps)
+    spec.process_slots(state, fork_slot)
+    heze_ptc = list(spec.get_ptc(state, fork_slot))
+    state = post_spec.upgrade_to_pq(state)
+    ptc = list(post_spec.get_ptc(state, fork_slot))
+    assert len(heze_ptc) > post_spec.PTC_SIZE_PQ == len(ptc)
+    outside_cut = [index for index in heze_ptc if index not in ptc]
+    assert len(outside_cut) > 0
+
+    def validate_vote(block_root, slot, validator_index):
+        message = post_spec.PayloadAttestationMessage(
+            validator_index=validator_index,
+            data=post_spec.PayloadAttestationData(beacon_block_root=block_root, slot=slot),
+        )
+        return run_validate_gossip(
+            post_spec,
+            seen=get_seen(post_spec),
+            store=store,
+            payload_attestation_message=message,
+            current_time_ms=store.time_ms,
+        )
+
+    signed = post_tag(_state_transition_and_sign_block_at_slot(post_spec, state))
+    yield from tick_and_add_block(post_spec, store, signed, test_steps)
+    root = signed.message.hash_tree_root()
+    assert validate_vote(root, fork_slot, outside_cut[0]) == (
+        "ignore",
+        "validator is not in the cut payload timeliness committee",
+    )
+    assert validate_vote(root, fork_slot, ptc[0]) == ("valid", None)
+
+    later_slot = post_spec.compute_start_slot_at_epoch(fork_epoch + 2)
+    while state.slot < later_slot:
+        block = build_empty_block_for_next_slot(post_spec, state)
+        signed = post_tag(state_transition_and_sign_block(post_spec, state, block))
+        yield from tick_and_add_block(post_spec, store, signed, test_steps)
+    ptc = list(post_spec.get_ptc(state, later_slot))
+    non_member = next(index for index in range(len(state.validators)) if index not in ptc)
+    assert validate_vote(signed.message.hash_tree_root(), later_slot, non_member) == (
+        "reject",
+        "validator is not in the payload timeliness committee",
+    )
+
+    yield "steps", test_steps
