@@ -283,10 +283,11 @@ def test_xmss_deposit_registered_key_not_registered_again(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_xmss_deposit_below_activation_balance_not_registered(spec, state):
+def test_xmss_deposit_below_activation_balance_registered_and_waits(spec, state):
     """
     A new validator named by an unregistered XMSS public key whose deposit is
-    below `MIN_ACTIVATION_BALANCE` is created, but not registered.
+    below `MIN_ACTIVATION_BALANCE` is created and registered, and waits for a
+    top-up, as in EIP-8530.
     """
     index = len(state.validators)
     state.pending_deposits.append(prepare_xmss_deposit(spec, index, 31))
@@ -295,17 +296,18 @@ def test_xmss_deposit_below_activation_balance_not_registered(spec, state):
     yield from run_process_pending_deposits(spec, state)
 
     assert len(state.validators) == index + 1
-    assert list(state.validator_pq_registrations) == pre_registrations
-    assert not spec.is_registered_validator(state, index)
+    assert len(state.validator_pq_registrations) == len(pre_registrations) + 1
+    assert spec.is_registered_validator(state, index)
+    assert state.validators[index].exit_epoch == spec.FAR_FUTURE_EPOCH
+    assert not spec.is_seat_candidate(state, index)
 
 
 @with_phases([PQ])
 @spec_state_test
-def test_xmss_deposit_below_activation_balance_topped_up_not_registered(spec, state):
+def test_xmss_deposit_below_activation_balance_topped_up_registered(spec, state):
     """
     A second deposit in the same epoch that takes the new validator to
-    `MIN_ACTIVATION_BALANCE` is a top-up: registration is decided by the first
-    deposit alone, so the validator stays unregistered.
+    `MIN_ACTIVATION_BALANCE` is a top-up to a registered validator.
     """
     index = len(state.validators)
     deposit = prepare_xmss_deposit(spec, index, 16)
@@ -317,5 +319,6 @@ def test_xmss_deposit_below_activation_balance_topped_up_not_registered(spec, st
 
     assert len(state.validators) == index + 1
     assert state.balances[index] == 32 * spec.EFFECTIVE_BALANCE_INCREMENT
-    assert list(state.validator_pq_registrations) == pre_registrations
-    assert not spec.is_registered_validator(state, index)
+    assert len(state.validator_pq_registrations) == len(pre_registrations) + 1
+    assert spec.is_registered_validator(state, index)
+    assert state.validators[index].exit_epoch == spec.FAR_FUTURE_EPOCH

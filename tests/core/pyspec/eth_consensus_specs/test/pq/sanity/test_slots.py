@@ -75,16 +75,14 @@ def test_consolidation_into_reserve_target_below_effective_balance(spec, state):
 )
 def test_unregistered_new_validators_exited_in_epoch_of_deposit(spec, state):
     """
-    New validators that do not register, named by a BLS public key, by an XMSS
-    public key that is already registered, or by an XMSS public key with less
-    than `MIN_ACTIVATION_BALANCE`, are exited in the epoch processing that
-    applies their deposits, without consuming exit churn.
+    New validators that do not register, named by a BLS public key or by an XMSS
+    public key that is already registered, are exited in the epoch processing
+    that applies their deposits, without consuming exit churn.
     """
     setup_replacement(spec, state)
     first = len(state.validators)
     state.pending_deposits.append(prepare_pending_deposit(spec, first, 32 * 10**9, signed=True))
     state.pending_deposits.append(prepare_xmss_deposit(spec, 0, 64))
-    state.pending_deposits.append(prepare_xmss_deposit(spec, first + 2, 31))
     pre_earliest_exit = state.earliest_exit_epoch
     epoch = spec.get_current_epoch(state) + 1
     epoch_processed = epoch - 1
@@ -92,8 +90,8 @@ def test_unregistered_new_validators_exited_in_epoch_of_deposit(spec, state):
     yield from run_epoch_transition(spec, state)
 
     assert spec.get_current_epoch(state) == epoch
-    assert len(state.validators) == first + 3
-    for index in range(first, first + 3):
+    assert len(state.validators) == first + 2
+    for index in range(first, first + 2):
         validator = state.validators[index]
         assert not spec.is_registered_validator(state, index)
         assert validator.activation_epoch == spec.FAR_FUTURE_EPOCH

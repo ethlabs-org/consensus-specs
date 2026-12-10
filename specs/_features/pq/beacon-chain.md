@@ -204,24 +204,25 @@ is paid the attestation reward of a validator that attested, less
 seat. As in EIP-8530, a deposit for a new validator names `XMSS_DEPOSIT_PREFIX`
 followed by its XMSS public key, and the first 36 bytes of its signature field
 are its VRF root. When the deposit is applied, the new validator is registered
-if its key is not already registered and it holds at least
-`MIN_ACTIVATION_BALANCE`; otherwise it is exited once the epoch's deposits are
-applied, so that the validator sweep refunds it, as is a new validator named by
-a BLS public key. Once its eligibility epoch is finalized, as for an activation
-before the upgrade, it takes a seat in the epoch's seat update if its effective
-balance ranks it among the seats, and is activated as it joins the attesting
-set. Otherwise it is exited and refunded. A top-up is credited. The effective
-balance of an active validator without a seat does not rise, but the seat update
-ranks a registered validator of the reserve by the effective balance its balance
-gives, so a top-up can win it a seat in the same epoch processing, before the
-sweep can reach it; otherwise the sweep withdraws the top-up. A deposit carries
-no signature, so anyone who sees a deposit for a new XMSS public key can get a
-deposit for the same key with its own withdrawal credentials applied first; the
-later deposit then tops up that validator. As in EIP-8530, only a
-preregistration, described below, protects against this, so a deposit made
-without one stays exposed. A deposit that names a new validator or builder by a
-BLS public key is not verified either; the validator never takes a seat and is
-exited, and the builder, which has no XMSS key, exits at once.
+if its key is not already registered, whatever it holds, and waits, as in
+EIP-8530, until a top-up brings it to `MIN_ACTIVATION_BALANCE`; otherwise it is
+exited once the epoch's deposits are applied, so that the validator sweep
+refunds it, as is a new validator named by a BLS public key. Once its
+eligibility epoch is finalized, as for an activation before the upgrade, it
+takes a seat in the epoch's seat update if its effective balance ranks it among
+the seats, and is activated as it joins the attesting set. Otherwise it is
+exited and refunded. A top-up is credited. The effective balance of an active
+validator without a seat does not rise, but the seat update ranks a registered
+validator of the reserve by the effective balance its balance gives, so a top-up
+can win it a seat in the same epoch processing, before the sweep can reach it;
+otherwise the sweep withdraws the top-up. A deposit carries no signature, so
+anyone who sees a deposit for a new XMSS public key can get a deposit for the
+same key with its own withdrawal credentials applied first; the later deposit
+then tops up that validator. As in EIP-8530, only a preregistration, described
+below, protects against this, so a deposit made without one stays exposed. A
+deposit that names a new validator or builder by a BLS public key is not
+verified either; the validator never takes a seat and is exited, and the
+builder, which has no XMSS key, exits at once.
 
 **Preregistrations.** As in EIP-8205, the holder of a key can first bind the key
 to its withdrawal credentials and VRF root, with a preregistration signed by the
@@ -2015,14 +2016,14 @@ def exit_unseated_entrants(state: BeaconState) -> None:
 *[Modified in PQ]*
 
 *Note*: A new validator named by `XMSS_DEPOSIT_PREFIX` is registered if its key
-is not already registered and it holds at least `MIN_ACTIVATION_BALANCE`.
-`process_registry_updates` then gives it an eligibility epoch, as before the
-upgrade, and it competes for a seat once that epoch is finalized. As in
-EIP-8530, no deposit for a new validator is verified, whatever key it names; the
-VRF root of an XMSS-named one is the first 36 bytes of its signature field.
-Every other new validator is not registered, so it never takes a seat, and
-`exit_unseated_entrants` exits it once the deposits of the epoch are applied.
-Until then a later deposit for it is a top-up.
+is not already registered, whatever it holds, as in EIP-8530. Once it holds at
+least `MIN_ACTIVATION_BALANCE`, `process_registry_updates` gives it an
+eligibility epoch, as before the upgrade, and it competes for a seat once that
+epoch is finalized. As in EIP-8530, no deposit for a new validator is verified,
+whatever key it names; the VRF root of an XMSS-named one is the first 36 bytes
+of its signature field. Every other new validator is not registered, so it never
+takes a seat, and `exit_unseated_entrants` exits it once the deposits of the
+epoch are applied. Until then a later deposit for it is a top-up.
 
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
@@ -2052,10 +2053,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
             XMSSPubkey(registration.pq_data[:36])
             for registration in state.validator_pq_registrations
         ]
-        if (
-            xmss_pubkey not in registered_pubkeys
-            and state.validators[index].effective_balance >= MIN_ACTIVATION_BALANCE
-        ):
+        if xmss_pubkey not in registered_pubkeys:
             pq_data = Bytes72(xmss_pubkey + deposit.signature[:36])
             state.validator_pq_registrations.append(
                 ValidatorPQRegistration(validator_index=index, pq_data=pq_data)
