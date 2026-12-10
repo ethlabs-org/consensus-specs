@@ -138,7 +138,14 @@ def test_ffg_support_counts_core_only(spec, state):
     and the orbit is neither in the committee weight so far nor in the total.
     """
     set_attesting_sets(spec, state)
-    slot = spec.SLOTS_PER_EPOCH // 2
+    # The first slot after one whose committees hold an orbit member
+    slot = 1 + next(
+        committee_slot
+        for committee_slot in range(spec.SLOTS_PER_EPOCH - 1)
+        for index in range(spec.get_committee_count_per_slot(state, 0))
+        if set(spec.get_beacon_committee(state, committee_slot, spec.CommitteeIndex(index)))
+        & set(ORBIT_J)
+    )
     store = store_at_slot(spec, state, slot)
     target = spec.get_current_target(store)
     orbit_voter, core_voter = ORBIT_J[0], CORE_J[0]
@@ -160,7 +167,7 @@ def test_ffg_support_counts_core_only(spec, state):
         int(state.validators[index].effective_balance) for index in seen & set(CORE_J)
     )
     total = sum(int(state.validators[index].effective_balance) for index in CORE_J)
-    threshold = spec.config.CONFIRMATION_BYZANTINE_THRESHOLD
+    threshold = int(spec.config.CONFIRMATION_BYZANTINE_THRESHOLD)
     expected = max(0, score - weight_so_far // 100 * threshold) + (
         (total - weight_so_far) // 100 * (100 - threshold)
     )
