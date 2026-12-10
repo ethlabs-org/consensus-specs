@@ -1,13 +1,14 @@
 """
-Scenarios 2-4 of RC65 (pq-cl investigations/reviews/fc-across-f-e2e.md): is_head_weak, get_proposer_head, proposer boost and a
-late import run end to end across the upgrade (F = 5, minimal, BLS off).
+is_head_weak, get_proposer_head, proposer boost and a late import, run end to
+end across the upgrade (upgrade epoch F = 5, minimal, BLS off). Cases:
 fork_choice-format vector; where a proposer is asked, the checks carry
 `get_proposer_head`.
 
 - 2a: epoch F - 1 has no block; the head is in F - 2 at the end of F - 1
-  and at F's first slots (the is_head_weak guard's case). Its vector's
-  get_proposer_head check at F's first slot is what fails without the guard;
-  the pytest run passes either way, since the harness records the assertion.
+  and at F's first slots (the case is_head_weak's pre-upgrade committee check
+  covers). Its vector's get_proposer_head check at F's first slot fails if
+  is_head_weak reads committees before the upgrade; the pytest run passes
+  either way, since the test records the assertion as a check.
 - 2b: the same calls with a block in every slot of F - 1.
 - 3-k: the block of slot k is late and slot k's committee votes for its
   parent; the proposer of k + 1 asks get_proposer_head. Then a timely block
@@ -206,7 +207,7 @@ test_3_late_k_minus_2 = _late(-2)  # asks at F - 1's last slot (Heze)
 test_3_late_k_minus_1 = _late(-1)  # asks at F's first slot
 test_3_late_k_0 = _late(0)  # asks at F + 1 slot
 test_3_late_k_1 = _late(1)
-test_3_late_k_7 = _late(7)  # asks at F + 1's first slot (J reaches F)
+test_3_late_k_7 = _late(7)  # asks at F + 1's first slot (the justified checkpoint reaches F)
 test_3_late_k_8 = _late(8)
 test_3_late_k_9 = _late(9)
 test_3_equivocation_k_minus_1 = _late(-1, equivocate=True)
