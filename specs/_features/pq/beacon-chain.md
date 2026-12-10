@@ -36,6 +36,7 @@
     - [`Attestation`](#attestation)
     - [`IndexedAttestation`](#indexedattestation)
     - [`SingleAttestation`](#singleattestation)
+    - [`AttesterSlashings`](#attesterslashings)
     - [`BeaconBlockBody`](#beaconblockbody)
     - [`ExecutionRequests`](#executionrequests)
     - [`BeaconState`](#beaconstate)
@@ -81,6 +82,7 @@
     - [New `get_lowest_balance_core_validator`](#new-get_lowest_balance_core_validator)
     - [New `can_enter_core`](#new-can_enter_core)
     - [New `get_attestation_signature_count`](#new-get_attestation_signature_count)
+    - [New `get_attester_slashing_signature_count`](#new-get_attester_slashing_signature_count)
     - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
     - [New `get_attester_base_reward`](#new-get_attester_base_reward)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
@@ -467,9 +469,11 @@ one keeps `MAX_EFFECTIVE_BALANCE_ELECTRA`.
 
 *[New in PQ]*
 
-| Name                                   | Value                     |
-| -------------------------------------- | ------------------------- |
-| `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**10)` (= 1,024) |
+| Name                                         | Value                     |
+| -------------------------------------------- | ------------------------- |
+| `MAX_ATTESTATION_SIGNATURES_PER_BLOCK`       | `Uint64(2**10)` (= 1,024) |
+| `MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` | `Uint64(2**7)` (= 128)    |
+| `MAX_ATTESTER_SLASHINGS_PQ`                  | `Uint64(2**6)` (= 64)     |
 
 *Note*: `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` is at least two slots of a full
 attesting set, `2 * (CORE_SIZE + ORBIT_SIZE) // SLOTS_PER_EPOCH` on mainnet, so
@@ -477,6 +481,12 @@ a block after a missed slot carries both slots' attestations. It bounds the
 attestation signatures of a block, those of attester slashings included, to
 about 1.85 MiB, however votes split across heads. `MAX_ATTESTATIONS_ELECTRA`
 attestations leave room for several distinct votes per slot in such a block.
+Attester slashings take at most `MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` of
+those signatures, so votes always keep the rest. Each attester slashing carries
+at least two signatures, so a block holds at most
+`MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK // 2` of them,
+`MAX_ATTESTER_SLASHINGS_PQ`: small slashings of validators that signed different
+data share a block instead of taking one each.
 
 ### Execution
 
@@ -565,6 +575,20 @@ class SingleAttestation(Container):
     data: AttestationData
     # [Modified in PQ]
     signature: XMSSSignature
+```
+
+#### `AttesterSlashings`
+
+*[Modified in PQ]*
+
+```python
+class AttesterSlashings(ProgressiveList[AttesterSlashing]):
+    """
+    The attester slashings included in a beacon block.
+    """
+
+    # [Modified in PQ]
+    LIMIT = MAX_ATTESTER_SLASHINGS_PQ
 ```
 
 #### `BeaconBlockBody`
@@ -1373,7 +1397,22 @@ def get_attestation_signature_count(body: BeaconBlockBody) -> Uint64:
     """
     return Uint64(
         sum(get_set_bit_count(attestation.aggregation_bits) for attestation in body.attestations)
-        + sum(
+        + get_attester_slashing_signature_count(body)
+    )
+```
+
+#### New `get_attester_slashing_signature_count`
+
+*[New in PQ]*
+
+```python
+def get_attester_slashing_signature_count(body: BeaconBlockBody) -> Uint64:
+    """
+    Return the number of signatures that the attester slashings of ``body``
+    carry, in both indexed attestations of each.
+    """
+    return Uint64(
+        sum(
             len(attester_slashing.attestation_1.attesting_indices)
             + len(attester_slashing.attestation_2.attesting_indices)
             for attester_slashing in body.attester_slashings
@@ -2290,6 +2329,8 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
 
     # [New in PQ]
     assert get_attestation_signature_count(body) <= MAX_ATTESTATION_SIGNATURES_PER_BLOCK
+    # [New in PQ]
+    assert get_attester_slashing_signature_count(body) <= MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
 
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)
