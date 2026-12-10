@@ -1461,13 +1461,14 @@ def enter_core(state: BeaconState, core: set[ValidatorIndex], index: ValidatorIn
 lowest-balance core validator, while the entry budget covers their effective
 balance. The budget is what waiting entrants accumulated, plus
 `get_core_entry_churn_limit`, plus the effective balance of the core validators
-that left by exiting, consolidating or being slashed: what leaves the core funds
-only the seats it frees, which fill first, and an entrant larger than that waits
-for the excess. A displacement draws only on the churn and on a carry from an
-update that left the core full: a carry from one that left seats free, such as
-the balance banked during a leak, may hold what left, so it funds only seats.
-One that does not fit keeps the budget for the next epoch, so a validator of up
-to `MAX_EFFECTIVE_BALANCE_PQ` enters in time; once no entrant waits, nothing
+that left by exiting or consolidating: what leaves the core funds only the seats
+it frees, which fill first, and an entrant larger than that waits for the
+excess. The seat of a slashed validator refills from the churn alone. A
+displacement draws only on the churn and on a carry from an update that left the
+core full: a carry from one that left seats free, such as the balance banked
+during a leak, may hold what left, so it funds only seats. One that does not fit
+keeps the budget for the next epoch, so a validator of up to
+`MAX_EFFECTIVE_BALANCE_PQ` enters in time; once no entrant waits, nothing
 accumulates. So the effective balance entering the core over any epochs is at
 most the budget carried into them plus their churn plus what left the core, and
 the carry is at most `MAX_EFFECTIVE_BALANCE_PQ`.
@@ -1499,8 +1500,12 @@ def update_core(
     """
     previous = get_attesting_set(state, Epoch(epoch - 1)).core
     core = set(previous) & set(candidates)
-    # The effective balance of the core validators that left funds their seats
-    departed = sum(state.validators[index].effective_balance for index in set(previous) - core)
+    # The effective balance of the core validators that left, unslashed, funds their seats
+    departed = sum(
+        state.validators[index].effective_balance
+        for index in set(previous) - core
+        if not state.validators[index].slashed
+    )
     # No entrants while finality is stalled, unless the core is empty
     if is_in_inactivity_leak(state) and len(core) > 0:
         state.core_entry_balance = min(
@@ -1687,13 +1692,13 @@ def process_epoch(state: BeaconState) -> None:
 
 *Note*: Only the target votes of the core count, against the stake of the core
 of the current epoch. The core changes within the churn limits, as the active
-set does upstream, except that the seat of a slashed validator refills outside
-them, funded by its effective balance, see `update_core`; the validator that
-left is slashable already. So two conflicting finalized checkpoints make at
-least a third of the core's stake slashable, less what churned between them. The
-orbit is drawn anew each epoch, so counting its votes would subtract up to its
-weight from that bound. Its votes still count in fork choice, and are still
-paid.
+set does upstream, and so does the refill of a slashed validator's seat, see
+`update_core`; the slashed validator leaves the core at once, as slashed stake
+stops counting at once upstream, and is already penalised. So two conflicting
+finalized checkpoints make at least a third of the core's stake slashable, less
+what churned between them. The orbit is drawn anew each epoch, so counting its
+votes would subtract up to its weight from that bound. Its votes still count in
+fork choice, and are still paid.
 
 ```python
 def process_justification_and_finalization(state: BeaconState) -> None:

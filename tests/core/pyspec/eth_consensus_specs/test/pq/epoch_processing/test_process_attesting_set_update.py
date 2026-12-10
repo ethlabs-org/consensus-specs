@@ -361,6 +361,35 @@ def test_seat_freed_by_exit_refills_with_equal_balance(spec, state):
 
 @with_phases([PQ])
 @spec_configured_state_test({**NO_ORBIT, **NO_CHURN, "CORE_SIZE": CAP})
+def test_seat_freed_by_slashing_waits_for_churn(spec, state):
+    """
+    With no churn, a seat freed by a slashing stays empty in the next update:
+    the slashed validator's effective balance does not fund it, unlike an
+    exit's.
+    """
+    next_epoch(spec, state)
+    outside = list(range(CAP, len(state.validators)))
+    outside_core(spec, state, outside)
+    slashed = 0
+    epoch = target_epoch(spec, state)
+    state.validators[slashed].slashed = True
+    assert spec.get_core_entry_churn_limit(state) == 0
+    assert state.core_entry_balance == 0
+    assert state.validators[outside[0]].effective_balance == (
+        state.validators[slashed].effective_balance
+    )
+
+    yield from run_attesting_set_update(spec, state)
+
+    core = get_core(spec, state, epoch)
+    assert slashed not in core
+    assert outside[0] not in core
+    assert len(core) == CAP - 1
+    assert state.core_entry_balance == 0
+
+
+@with_phases([PQ])
+@spec_configured_state_test({**NO_ORBIT, **NO_CHURN, "CORE_SIZE": CAP})
 def test_larger_entrant_waits_for_excess_over_freed_seat(spec, state):
     """
     When a 32 ETH core validator exits and the largest waiting candidate holds
