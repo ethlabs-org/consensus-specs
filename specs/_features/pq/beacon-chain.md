@@ -176,19 +176,19 @@ set; only the base reward counts all active stake (see
 the epoch after next is fixed, when its seed is. Its candidates are the active
 validators that are not slashed, all of which are registered. The core is the
 `CORE_SIZE` candidates with the largest effective balances: those of the
-previous core that are still candidates keep their place, and a candidate with a
-higher effective balance than the lowest of them takes its place, or a seat that
-a validator freed by leaving, as long as the effective balance entering the core
-stays within the entry budget: `get_core_entry_churn_limit` per epoch plus the
-effective balance of the core validators that left. The orbit is `ORBIT_SIZE` of
-the other candidates, drawn uniformly whatever their effective balance, and its
-votes count at their own effective balance. A validator in the orbit is paid for
-the epoch it attests: its flag rewards and penalties are scaled by the number of
-candidates it was drawn from over the size of the orbit, so that in expectation
-a registered validator outside the core is paid as an attester. An active
-validator outside the attesting set is otherwise active as before: it proposes,
-can be slashed, and exits, withdraws and consolidates as an active validator
-does.
+previous core that are still active keep their place, a slashed one until its
+exit epoch, and a candidate with a higher effective balance than the lowest of
+them takes its place, or a seat that a validator freed by leaving, as long as
+the effective balance entering the core stays within the entry budget:
+`get_core_entry_churn_limit` per epoch plus the effective balance of the core
+validators that left. The orbit is `ORBIT_SIZE` of the other candidates, drawn
+uniformly whatever their effective balance, and its votes count at their own
+effective balance. A validator in the orbit is paid for the epoch it attests:
+its flag rewards and penalties are scaled by the number of candidates it was
+drawn from over the size of the orbit, so that in expectation a registered
+validator outside the core is paid as an attester. An active validator outside
+the attesting set is otherwise active as before: it proposes, can be slashed,
+and exits, withdraws and consolidates as an active validator does.
 
 **Deposits.** Deposits continue. As in EIP-8530, a deposit for a new validator
 names `XMSS_DEPOSIT_PREFIX` followed by its XMSS public key, and the first 36
@@ -1506,16 +1506,16 @@ def enter_core(state: BeaconState, core: set[ValidatorIndex], index: ValidatorIn
 lowest-balance core validator, while the entry budget covers their effective
 balance. The budget is what waiting entrants accumulated, plus
 `get_core_entry_churn_limit`, plus the effective balance of the core validators
-that left by exiting, consolidating or being slashed: what leaves the core funds
-only the seats it frees, which fill first, and an entrant larger than that waits
-for the excess. A displacement draws only on the churn and on a carry from an
-update that left the core full: a carry from one that left seats free, such as
-the balance banked during a leak, may hold what left, so it funds only seats.
-One that does not fit keeps the budget for the next epoch, so a validator of up
-to `MAX_EFFECTIVE_BALANCE_PQ` enters in time; once no entrant waits, nothing
-accumulates. So the effective balance entering the core over any epochs is at
-most the budget carried into them plus their churn plus what left the core, and
-the carry is at most `MAX_EFFECTIVE_BALANCE_PQ`.
+that left by exiting or consolidating, a slashed one at its exit epoch: what
+leaves the core funds only the seats it frees, which fill first, and an entrant
+larger than that waits for the excess. A displacement draws only on the churn
+and on a carry from an update that left the core full: a carry from one that
+left seats free, such as the balance banked during a leak, may hold what left,
+so it funds only seats. One that does not fit keeps the budget for the next
+epoch, so a validator of up to `MAX_EFFECTIVE_BALANCE_PQ` enters in time; once
+no entrant waits, nothing accumulates. So the effective balance entering the
+core over any epochs is at most the budget carried into them plus their churn
+plus what left the core, and the carry is at most `MAX_EFFECTIVE_BALANCE_PQ`.
 
 As an activation needs a finalized eligibility epoch, no validator enters the
 core during an inactivity leak, and the budget gains no churn. It keeps the
@@ -1539,11 +1539,12 @@ def update_core(
 ) -> Sequence[ValidatorIndex]:
     """
     Return the core of ``epoch``: the previous core, less the validators that
-    are no longer candidates, with the entrants that fill its free seats or
+    are no longer active, with the entrants that fill its free seats or
     outrank its lowest-balance validators, within the entry budget.
     """
     previous = get_attesting_set(state, Epoch(epoch - 1)).core
-    core = set(previous) & set(candidates)
+    # A slashed validator keeps its seat until it exits, as it stays active
+    core = {index for index in previous if is_active_validator(state.validators[index], epoch)}
     # The effective balance of the core validators that left funds their seats
     departed = sum(state.validators[index].effective_balance for index in set(previous) - core)
     # No entrants while finality is stalled, unless the core is empty
@@ -1711,13 +1712,13 @@ def process_epoch(state: BeaconState) -> None:
 
 *Note*: Only the target votes of the core count, against the stake of the core
 of the current epoch. The core changes within the churn limits, as the active
-set does upstream, except that the seat of a slashed validator refills outside
-them, funded by its effective balance, see `update_core`; the validator that
-left is already penalised. So two conflicting finalized checkpoints make at
-least a third of the core's stake slashable, less what churned between them. The
-orbit is drawn anew each epoch, so counting its votes would subtract up to its
-weight from that bound. Its votes still count in fork choice, and are still
-paid.
+set does upstream: a slashed core validator keeps its seat, and counts in the
+core's stake, until its exit epoch, as a slashed validator stays active
+upstream, so its seat refills like any exit's, see `update_core`. Its own votes
+no longer count. So two conflicting finalized checkpoints make at least a third
+of the core's stake slashable, less what churned between them. The orbit is
+drawn anew each epoch, so counting its votes would subtract up to its weight
+from that bound. Its votes still count in fork choice, and are still paid.
 
 ```python
 def process_justification_and_finalization(state: BeaconState) -> None:
