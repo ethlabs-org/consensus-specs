@@ -1963,14 +1963,14 @@ def process_epoch(state: BeaconState) -> None:
 of the current epoch. At the end of the upgrade epoch none counts, as at the end
 of the genesis epoch; the bits and checkpoints still rotate, so each bit keeps
 the epoch it was set for, and the votes of the upgrade epoch count at the end of
-the next. The core changes within the churn limits, as the active set does
-upstream: a slashed core validator keeps its seat, and counts in the core's
-stake, until its exit epoch, as a slashed validator stays active in Heze, so its
-seat refills like any exit's, see `update_core`. Its own votes no longer count.
-So two conflicting finalized checkpoints make at least a third of the core's
-stake slashable, less what churned between them. The orbit is drawn anew each
-epoch, so counting its votes would subtract up to its weight from that bound.
-Its votes are still paid, and count neither here nor in fork choice.
+the next. The core changes within the churn limits, as the active set does in
+Heze: a slashed core validator keeps its seat, and counts in the core's stake,
+until its exit epoch, as a slashed validator stays active in Heze, so its seat
+refills like any exit's, see `update_core`. Its own votes no longer count. So
+two conflicting finalized checkpoints make at least a third of the core's stake
+slashable, less what churned between them. The orbit is drawn anew each epoch,
+so counting its votes would subtract up to its weight from that bound. Its votes
+are still paid, and count neither here nor in fork choice.
 
 ```python
 def process_justification_and_finalization(state: BeaconState) -> None:
