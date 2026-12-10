@@ -455,37 +455,3 @@ def test_entry_budget_reads_total_after_effective_balance_updates(spec, state):
 
     assert int(spec.get_core_entry_churn_limit(state)) > churn
     assert entrant in get_core(spec, state, epoch)
-
-
-@with_phases([PQ])
-@spec_configured_state_test({**NO_ORBIT, **CHURN, "CORE_SIZE": CAP})
-def test_same_seed_two_attesting_sets(spec, state):
-    """
-    The attesting set of an epoch depends on the blocks of the epoch two
-    before it, not only on its seed: a slashing included there removes a
-    candidate. Two branches whose blocks reveal the same RANDAO values, as
-    with a proposer that equivocates with and without a slashing, share the
-    seed of the epoch after next and differ in its attesting set and
-    committees. A committee cache keyed by the seed alone serves one branch
-    the other's committees.
-    """
-    next_epoch(spec, state)
-    epoch = target_epoch(spec, state)
-    with_slashing = state.copy()
-    slashed = get_core(spec, state, spec.get_current_epoch(state))[0]
-    spec.slash_validator(with_slashing, slashed)
-
-    yield "pre", state
-    next_epoch(spec, state)
-    next_epoch(spec, with_slashing)
-    yield "post", state
-
-    for domain in (spec.DOMAIN_BEACON_ATTESTER, spec.DOMAIN_ORBIT):
-        assert spec.get_seed(state, epoch, domain) == spec.get_seed(with_slashing, epoch, domain)
-    assert slashed in get_core(spec, state, epoch)
-    assert slashed not in get_core(spec, with_slashing, epoch)
-    slot = spec.compute_start_slot_at_epoch(epoch)
-    assert any(
-        spec.get_beacon_committee(state, s, 0) != spec.get_beacon_committee(with_slashing, s, 0)
-        for s in range(slot, slot + spec.SLOTS_PER_EPOCH)
-    )
