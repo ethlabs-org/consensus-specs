@@ -1,23 +1,21 @@
 """
-RC119 (pq-cl investigations/reviews/f-slot-attestations-vector.md): the
-attestations of the upgrade epoch F's first slot, after blocks are imported
-through F - 1.
+The attestations of the upgrade epoch F's first slot, after blocks are
+imported through F - 1.
 
-RC91 and RC95 showed by run that Lighthouse and Lodestar fill F's
-shuffling-cache entry from a Heze state during F - 1, and then reject correct
-ring attestations at F's first slot and accept ones built from Heze's
-committees for F. This test fixes what the spec says for both sets:
+A client that fills F's shuffling-cache entry from a Heze state during F - 1
+rejects correct attestations at F's first slot and accepts ones built from
+Heze's committees for F. This test fixes what the spec says for both sets:
 
 - a node that imported every block through F - 1 with Heze's handlers, as a
   node crossing the upgrade does, ticks into F (``upgrade_store_states``);
 - at F's first slot, 500 ms in, ``validate_beacon_attestation_gossip`` accepts
-  every member of every ring committee of that slot, and rejects every member
-  of Heze's committees for that slot who is not in the ring committee of the
+  every member of every PQ committee of that slot, and rejects every member
+  of Heze's committees for that slot who is not in the PQ committee of the
   same index, as not a committee member (asserted here, not emitted: the
   gossip_validation format cannot carry blocks from before an upgrade);
 - at F's second slot, the first slot at which fork choice may take them,
   ``on_attestation`` takes the same attestations as one-bit ``Attestation``s:
-  the ring ones are valid and the Heze ones invalid (emitted, fork_choice
+  the PQ ones are valid and the Heze ones invalid (emitted, fork_choice
   format, with the branch's ``post_fork`` / ``fork_epoch`` / ``fork_block``).
 
 Every attestation is signed with XMSS under the PQ domain by its own
@@ -56,7 +54,7 @@ from eth_consensus_specs.test.helpers.pq.fork import register_xmss_pubkeys
 
 FORK_EPOCH = 3
 VALIDATOR_COUNT = 256
-# Attesting set of 160 (5/8 of 256, as in RC91 and RC95): core 128, orbit 32
+# Attesting set of 160 (5/8 of 256): core 128, orbit 32
 OVERRIDES = {"PQ_FORK_EPOCH": FORK_EPOCH, "CORE_SIZE": 128, "ORBIT_SIZE": 32}
 FORK_META = [ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=FORK_EPOCH)]
 GOSSIP_OFFSET_MS = 500
@@ -98,7 +96,7 @@ def _one_bit_attestation(post, data, committee_index, committee_size, position, 
 @with_fork_metas_and_custom_state(FORK_META, _balances, default_activation_threshold)
 @with_presets([MINIMAL], reason="256 validators fill four committees a slot only on minimal")
 @always_bls
-def test_f_first_slot_ring_attestations_valid_heze_committee_invalid(
+def test_upgrade_first_slot_pq_attestations_valid_heze_committee_invalid(
     state, fork_epoch, spec, post_spec, pre_tag, post_tag
 ):
     post, config = spec_with_config_overrides(get_copy_of_spec(post_spec), OVERRIDES)
@@ -142,7 +140,7 @@ def test_f_first_slot_ring_attestations_valid_heze_committee_invalid(
     assert len(attesting) == OVERRIDES["CORE_SIZE"] + OVERRIDES["ORBIT_SIZE"]
 
     # Heze's committees for F, from the same block's Heze state processed into
-    # F by Heze, as an unported node computes them during F - 1
+    # F by Heze, as a node without the PQ upgrade rules computes them during F - 1
     heze_state = store.pre_upgrade_block_states[head_root].copy()
     spec.process_slots(heze_state, fork_slot)
     assert len(spec.get_active_validator_indices(heze_state, fork_epoch)) == VALIDATOR_COUNT
@@ -177,8 +175,8 @@ def test_f_first_slot_ring_attestations_valid_heze_committee_invalid(
     overlap = []
     for i, committee in enumerate(heze_committees):
         for p, v in enumerate(committee):
-            # A validator in the ring committee of the same index is a correct
-            # ring attester; it is not in the second set
+            # A validator in the PQ committee of the same index is a correct
+            # PQ attester; it is not in the second set
             if i < ring_count and v in ring_committees[i]:
                 overlap.append(v)
                 continue
@@ -232,7 +230,7 @@ def test_f_first_slot_ring_attestations_valid_heze_committee_invalid(
             name = get_attestation_file_name(attestation)
             yield name, attestation
             steps.append({"attestation": name} if valid else {"attestation": name, "valid": False})
-    # Every ring voter's latest message is now of F; no Heze-set vote moved one
+    # Every PQ voter's latest message is now of F; no Heze-set vote moved one
     ring_voters = {int(v) for _, v, _, _, _ in ring_set}
     for index, message in store.latest_messages.items():
         assert (message.slot == fork_slot) == (int(index) in ring_voters), (index, message.slot)
@@ -243,8 +241,8 @@ def test_f_first_slot_ring_attestations_valid_heze_committee_invalid(
         "meta",
         (
             f"F = {fork_epoch}: blocks through F - 1, then at F's first slot "
-            f"{len(ring_set)} ring attestations (valid) and {len(heze_set)} from Heze's "
-            f"committees for F (invalid); {len(overlap)} Heze members in the ring "
+            f"{len(ring_set)} PQ attestations (valid) and {len(heze_set)} from Heze's "
+            f"committees for F (invalid); {len(overlap)} Heze members in the PQ "
             "committee of the same index are left out"
         ),
     )
