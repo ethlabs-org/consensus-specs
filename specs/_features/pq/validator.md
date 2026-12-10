@@ -179,11 +179,12 @@ included in a block. The PTC window is carried over.
 The upgrade keeps the proposers of the upgrade epoch as Heze drew them, so a
 validator learns those proposer duties, and its payload timeliness committee
 duties, as in any epoch, from a state of the epoch two before. A slot given to a
-validator that did not register is missed. The upgrade draws the attesting set
-of the upgrade epoch again, from the validators registered at its start, so a
-validator learns its attester duties in that epoch only from the upgraded state,
-by processing the last block before the upgrade through it with `upgrade_to_pq`,
-and again if that block changes. Their dependent root, see
+validator that consolidated into another at the upgrade goes to its target, and
+one given to a validator that did not register is missed. The upgrade draws the
+attesting set of the upgrade epoch again, from the validators registered at its
+start, so a validator learns its attester duties in that epoch only from the
+upgraded state, by processing the last block before the upgrade through it with
+`upgrade_to_pq`, and again if that block changes. Their dependent root, see
 `compute_shuffling_lookahead_start_slot`, is that block, not the last block of
 the epoch two before. A beacon node therefore serves attester duties of the
 upgrade epoch only from its first slot, with that block as their dependent root,
