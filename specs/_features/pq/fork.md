@@ -119,9 +119,12 @@ as in EIP-8530, and cannot register later: it is withdrawable
 registration request in the payload of the last block before the upgrade reaches
 the beacon chain only in the first block after it, see
 `apply_parent_execution_payload`, which no longer processes registrations, so it
-is dropped and its validator is exited. A validator should register well before
-the upgrade, so that its registration is in the state the upgrade starts from,
-and registration tooling should not send requests in the last epochs before it.
+is dropped and its validator is exited. A consolidation entry in that payload is
+dropped too: a source that holds no key is exited and not merged, and a source
+that holds a key stays unmerged. A validator should register, and register its
+consolidation entry, well before the upgrade, so that the registration is in the
+state the upgrade starts from, and registration tooling should not send requests
+in the last epochs before it.
 
 The proposer lookahead is computed again from the upgraded state, as at the Fulu
 upgrade, with the same seeds. So every proposer of the upgrade epoch and the
