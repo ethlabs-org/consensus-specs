@@ -6,13 +6,19 @@ from eth_consensus_specs.test.helpers.epoch_processing import (
     run_epoch_processing_to,
     run_process_slots_up_to_epoch_boundary,
 )
-from eth_consensus_specs.test.helpers.forks import is_post_altair, is_post_electra, is_post_heze
+from eth_consensus_specs.test.helpers.forks import (
+    is_post_altair,
+    is_post_electra,
+    is_post_heze,
+    is_post_pq,
+)
 from eth_consensus_specs.test.helpers.keys import (
     builder_pubkey_to_privkey,
     builder_pubkeys,
     privkeys,
     pubkeys,
 )
+from eth_consensus_specs.test.helpers.pq.attesting_set import remove_from_attesting_sets
 from eth_consensus_specs.test.helpers.state import get_balance
 from eth_consensus_specs.utils import bls
 from eth_consensus_specs.utils.merkle_minimal import calc_merkle_tree_from_leaves, get_merkle_proof
@@ -34,6 +40,9 @@ def mock_deposit(spec, state, index):
     state.validators[index].effective_balance = spec.MAX_EFFECTIVE_BALANCE
     if is_post_altair(spec):
         state.inactivity_scores[index] = 0
+    if is_post_pq(spec):
+        # A validator that is not active is in no attesting set
+        remove_from_attesting_sets(spec, state, index)
     assert not spec.is_active_validator(state.validators[index], spec.get_current_epoch(state))
 
 
