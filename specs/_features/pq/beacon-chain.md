@@ -23,6 +23,7 @@
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
   - [Misc](#misc)
+  - [Domain types](#domain-types)
   - [Gwei values](#gwei-values)
   - [Max operations per block](#max-operations-per-block)
   - [Execution](#execution)
@@ -69,6 +70,7 @@
     - [New `is_refill_candidate`](#new-is_refill_candidate)
     - [New `is_seat_candidate`](#new-is_seat_candidate)
   - [Beacon state accessors](#beacon-state-accessors)
+    - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
     - [New `get_validator_xmss_pubkey`](#new-get_validator_xmss_pubkey)
     - [New `get_validator_vrf_root`](#new-get_validator_vrf_root)
     - [New `get_builder_xmss_pubkey`](#new-get_builder_xmss_pubkey)
@@ -429,6 +431,14 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | Name          | Value                  |
 | ------------- | ---------------------- |
 | `PTC_SIZE_PQ` | `Uint64(2**7)` (= 128) |
+
+### Domain types
+
+*[New in PQ]*
+
+| Name                   | Value                      |
+| ---------------------- | -------------------------- |
+| `DOMAIN_ATTESTER_SEED` | `DomainType("0x12000000")` |
 
 ### Gwei values
 
@@ -1199,6 +1209,33 @@ def is_seat_candidate(state: BeaconState, index: ValidatorIndex) -> bool:
 ```
 
 ### Beacon state accessors
+
+#### Modified `get_beacon_committee`
+
+*[Modified in PQ]*
+
+*Note*: The upgrade draws the committees of its epoch from the attesting set,
+not from Heze's active validators, but with the same RANDAO mix. The seed of the
+committees takes a new domain, so that it differs from the seed under which a
+client may have cached the committees that a Heze state gives for that epoch.
+
+```python
+def get_beacon_committee(
+    state: BeaconState, slot: Slot, index: CommitteeIndex
+) -> Sequence[ValidatorIndex]:
+    """
+    Return the beacon committee at ``slot`` for ``index``.
+    """
+    epoch = compute_epoch_at_slot(slot)
+    committees_per_slot = get_committee_count_per_slot(state, epoch)
+    return compute_committee(
+        indices=get_active_validator_indices(state, epoch),
+        # [Modified in PQ]
+        seed=get_seed(state, epoch, DOMAIN_ATTESTER_SEED),
+        index=Uint64(slot % SLOTS_PER_EPOCH) * committees_per_slot + index,
+        count=committees_per_slot * Uint64(SLOTS_PER_EPOCH),
+    )
+```
 
 #### New `get_validator_xmss_pubkey`
 
