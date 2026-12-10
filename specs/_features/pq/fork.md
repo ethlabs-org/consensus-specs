@@ -137,10 +137,10 @@ source's stake from the upgrade on. A slot that Heze gave to a validator that
 did not register is missed, in the upgrade epoch only: about the share of Heze's
 active stake that did not register. The proposers of the next epoch are drawn
 again from the upgraded state, with the same seed, so from then on every
-proposer is a registered validator, in the attesting set or not, and no slot goes
-to a validator that did not register and is exited at the upgrade. The upgrade
-needs at least one registered validator, as every later epoch does. The PTC
-window is kept, a merge source's seats going to its target, so the votes it
+proposer is a registered validator, in the attesting set or not, and no slot
+goes to a validator that did not register and is exited at the upgrade. The
+upgrade needs at least one registered validator, as every later epoch does. The
+PTC window is kept, a merge source's seats going to its target, so the votes it
 assigns to validators that did not register are missed, in the upgrade epoch and
 the next. Each committee in it keeps only its first `PTC_SIZE_PQ` members, which
 are the members that `compute_ptc` selects for the smaller committee.
