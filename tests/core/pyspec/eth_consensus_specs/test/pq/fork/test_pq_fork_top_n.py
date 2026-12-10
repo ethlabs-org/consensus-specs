@@ -60,11 +60,12 @@ def test_fork_rank_cut_with_ties(spec, phases, state):
 @_with_config_overrides_emit({"MAX_ACTIVE_VALIDATORS": CAP}, emitted_fork=PQ)
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_proposers_are_registered(spec, phases, state):
+def test_fork_keeps_upgrade_epoch_proposers(spec, phases, state):
     """
-    The upgrade draws the proposers of the upgrade epoch and the next from the
-    registered validators again, active or in the reserve, so no slot goes to a
-    validator that did not register and is exited at the upgrade.
+    The upgrade keeps the proposers that Heze drew for the upgrade epoch, so a
+    slot there can go to a validator that did not register, which misses it.
+    It draws the proposers of the next epoch from the registered validators
+    again, active or in the reserve.
     """
     count = len(state.validators)
     set_credentials(spec, state, range(count), spec.COMPOUNDING_WITHDRAWAL_PREFIX)
@@ -79,9 +80,12 @@ def test_fork_proposers_are_registered(spec, phases, state):
 
     post_spec = phases[PQ]
     assert set(post_spec.get_active_validator_indices(post_state, epoch)) == set(registered[:CAP])
-    assert set(post_state.proposer_lookahead) <= set(registered)
-    assert list(post_state.proposer_lookahead[: spec.SLOTS_PER_EPOCH]) == list(
-        post_spec.get_beacon_proposer_indices(post_state, epoch)
+    slots = spec.SLOTS_PER_EPOCH
+    assert list(post_state.proposer_lookahead[:slots]) == list(state.proposer_lookahead[:slots])
+    assert any(index not in registered for index in post_state.proposer_lookahead[:slots])
+    assert set(post_state.proposer_lookahead[slots:]) <= set(registered)
+    assert list(post_state.proposer_lookahead[slots:]) == list(
+        post_spec.get_beacon_proposer_indices(post_state, epoch + 1)
     )
 
 
