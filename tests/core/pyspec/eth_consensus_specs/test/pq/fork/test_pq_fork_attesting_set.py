@@ -228,45 +228,6 @@ def test_fork_epoch_before_not_rewarded_for_attesting(spec, phases, state):
 @_with_config_overrides_emit({"CORE_SIZE": CAP}, emitted_fork=PQ)
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_epoch_before_not_justified_from_carried_flags(spec, phases, state):
-    """
-    The participation flags of the epoch before the upgrade are carried into
-    the upgraded state, but its attesting set is empty, so at the end of the
-    upgrade epoch they justify nothing, even when every validator of the
-    upgrade epoch's attesting set holds them. Counted against that set, as a
-    client that skipped the empty set would, they would justify it.
-    """
-    next_epoch(spec, state)
-    next_epoch(spec, state)
-    count = len(state.validators)
-    set_credentials(spec, state, range(count), spec.COMPOUNDING_WITHDRAWAL_PREFIX)
-    register_xmss_pubkeys(spec, state, [index for index in range(count) if index % 2 == 0])
-    all_flags = spec.ParticipationFlags(0)
-    for flag_index in range(len(spec.PARTICIPATION_FLAG_WEIGHTS)):
-        all_flags = spec.add_flag(all_flags, flag_index)
-    for index in range(count):
-        state.previous_epoch_participation[index] = all_flags
-    pre_justified = state.current_justified_checkpoint.epoch
-
-    post_state = yield from run_fork_test(phases[PQ], state)
-
-    post_spec = phases[PQ]
-    epoch = post_state.fork.epoch
-    assert pre_justified < epoch - 1
-    attesting = post_spec.get_active_validator_indices(post_state, epoch)
-    assert all(post_state.previous_epoch_participation[index] == all_flags for index in attesting)
-    # The justification at the end of the upgrade epoch
-    state = post_state.copy()
-    post_spec.process_justification_and_finalization(state)
-    assert state.current_justified_checkpoint.epoch < epoch - 1
-    assert state.previous_justified_checkpoint.epoch < epoch - 1
-
-
-@with_phases(phases=[HEZE], other_phases=[PQ])
-@spec_test
-@_with_config_overrides_emit({"CORE_SIZE": CAP}, emitted_fork=PQ)
-@with_state
-@with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_restarts_exit_queue_carries_consolidation_queue(spec, phases, state):
     """
     Heze's exit queue reaches far into the future, but the upgrade exits every
@@ -349,3 +310,46 @@ def test_fork_post_upgrade_consolidation_not_swept_while_queued(spec, phases, st
         next_epoch(post_spec, state)
     # The target gained the source's balance, less the epochs' penalties
     assert int(state.balances[target]) - pre_target > 9 * source_balance // 10
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@_with_config_overrides_emit({"CORE_SIZE": CAP}, emitted_fork=PQ)
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_participation_reset_changes_nothing_through_upgrade_epoch(spec, phases, state):
+    """
+    The upgrade resets the participation flags. Processed through the upgrade
+    epoch, the state is the same, but for the recorded roots of the states that
+    held the flags, as with the flags of the epoch before the upgrade carried
+    over: the epoch before has an empty attesting set, so its
+    flags count for no justification, reward, penalty or inactivity score,
+    a slashed validator's included.
+    """
+    next_epoch(spec, state)
+    next_epoch(spec, state)
+    count = len(state.validators)
+    set_credentials(spec, state, range(count), spec.COMPOUNDING_WITHDRAWAL_PREFIX)
+    register_xmss_pubkeys(spec, state, [index for index in range(count) if index % 2 == 0])
+    all_flags = spec.ParticipationFlags(0)
+    for flag_index in range(len(spec.PARTICIPATION_FLAG_WEIGHTS)):
+        all_flags = spec.add_flag(all_flags, flag_index)
+    for index in range(count):
+        state.previous_epoch_participation[index] = all_flags
+    slashed = 2
+    spec.slash_validator(state, slashed)
+    carried = state.previous_epoch_participation.copy()
+
+    post_state = yield from run_fork_test(phases[PQ], state)
+
+    post_spec = phases[PQ]
+    with_carried = post_state.copy()
+    with_carried.previous_epoch_participation = carried
+    end = post_spec.compute_start_slot_at_epoch(post_state.fork.epoch + 1)
+    reset = post_state.copy()
+    post_spec.process_slots(reset, end)
+    post_spec.process_slots(with_carried, end)
+    # Only the roots of the states that held the flags differ
+    for name in reset.__class__.__annotations__:
+        if name != "state_roots":
+            assert getattr(reset, name) == getattr(with_carried, name), name
