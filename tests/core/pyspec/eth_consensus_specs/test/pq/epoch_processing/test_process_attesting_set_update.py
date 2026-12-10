@@ -423,3 +423,33 @@ def test_leak_banks_at_most_max_effective_balance(spec, state):
     assert outside[1] in core
     assert len(core) == CAP - 1
     yield "post", None
+
+
+@with_phases([PQ])
+@spec_configured_state_test({**NO_ORBIT, **NO_CHURN, "CORE_SIZE": CAP})
+def test_departed_balance_funds_only_freed_seats(spec, state):
+    """
+    With no churn, a 100 ETH core validator exits and two 40 ETH candidates
+    wait. The first fills the freed seat from what left; the second cannot
+    displace a 32 ETH core validator, since a displacement draws only on the
+    carry and the churn.
+    """
+    next_epoch(spec, state)
+    outside = list(range(CAP, len(state.validators)))
+    outside_core(spec, state, outside)
+    leaver = 0
+    set_effective_balance(spec, state, leaver, 100)
+    first, second = outside[0], outside[1]
+    set_effective_balance(spec, state, first, 40)
+    set_effective_balance(spec, state, second, 40)
+    epoch = target_epoch(spec, state)
+    previous = set(get_core(spec, state, epoch - 1))
+    state.validators[leaver].exit_epoch = epoch
+
+    yield from run_attesting_set_update(spec, state)
+
+    core = set(get_core(spec, state, epoch))
+    assert first in core
+    assert second not in core
+    assert previous - core == {leaver}
+    assert len(core) == CAP
