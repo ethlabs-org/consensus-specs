@@ -72,6 +72,7 @@
     - [New `get_total_active_stake`](#new-get_total_active_stake)
     - [Modified `get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices)
     - [New `get_core_entry_churn_limit`](#new-get_core_entry_churn_limit)
+    - [New `get_core_rank`](#new-get_core_rank)
     - [New `get_core_entrants`](#new-get_core_entrants)
     - [New `get_lowest_balance_core_validator`](#new-get_lowest_balance_core_validator)
     - [New `can_enter_core`](#new-can_enter_core)
@@ -376,6 +377,7 @@ match the range those contracts use.
 | Name           | Value                      |
 | -------------- | -------------------------- |
 | `DOMAIN_ORBIT` | `DomainType("0x12000000")` |
+| `DOMAIN_CORE`  | `DomainType("0x13000000")` |
 
 ### VRF
 
@@ -1213,6 +1215,25 @@ def get_core_entry_churn_limit(state: BeaconState) -> Gwei:
     return get_consolidation_churn_limit(state) // 2
 ```
 
+#### New `get_core_rank`
+
+*[New in PQ]*
+
+*Note*: Validators rank by effective balance, and validators of equal effective
+balance in an order drawn anew each epoch, so that when many hold the maximum
+effective balance the core is not held by those that entered it first.
+
+```python
+def get_core_rank(state: BeaconState, index: ValidatorIndex) -> tuple[Gwei, Uint64]:
+    """
+    Return the rank of the validator at ``index`` for the core: its effective
+    balance, then a draw of the current epoch.
+    """
+    seed = get_seed(state, get_current_epoch(state), DOMAIN_CORE)
+    draw = bytes_to_uint64(sha256(seed + uint_to_bytes(index))[0:8])
+    return (state.validators[index].effective_balance, draw)
+```
+
 #### New `get_core_entrants`
 
 *[New in PQ]*
@@ -1222,15 +1243,15 @@ def get_core_entrants(
     state: BeaconState, core: set[ValidatorIndex], candidates: Sequence[ValidatorIndex]
 ) -> Sequence[ValidatorIndex]:
     """
-    Return the candidates outside ``core`` that are not exiting, highest
-    effective balance first, lowest index first on a tie.
+    Return the candidates outside ``core`` that are not exiting, highest rank
+    first.
     """
     entrants = [
         index
         for index in candidates
         if index not in core and state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
     ]
-    return sorted(entrants, key=lambda index: (-state.validators[index].effective_balance, index))
+    return sorted(entrants, key=lambda index: get_core_rank(state, index), reverse=True)
 ```
 
 #### New `get_lowest_balance_core_validator`
@@ -1242,10 +1263,9 @@ def get_lowest_balance_core_validator(
     state: BeaconState, core: set[ValidatorIndex]
 ) -> ValidatorIndex:
     """
-    Return the core validator with the lowest effective balance, the highest
-    index on a tie.
+    Return the core validator with the lowest rank.
     """
-    return min(core, key=lambda index: (state.validators[index].effective_balance, -index))
+    return min(core, key=lambda index: get_core_rank(state, index))
 ```
 
 #### New `can_enter_core`
@@ -1256,12 +1276,12 @@ def get_lowest_balance_core_validator(
 def can_enter_core(state: BeaconState, core: set[ValidatorIndex], index: ValidatorIndex) -> bool:
     """
     Check if the validator at ``index`` can enter ``core``: ``core`` has a free
-    seat, or its lowest-balance validator has a lower effective balance.
+    seat, or its lowest-ranked validator has a lower rank.
     """
     if len(core) < CORE_SIZE:
         return True
     lowest = get_lowest_balance_core_validator(state, core)
-    return state.validators[index].effective_balance > state.validators[lowest].effective_balance
+    return get_core_rank(state, index) > get_core_rank(state, lowest)
 ```
 
 #### New `get_attestation_signature_count`

@@ -218,7 +218,8 @@ def run_fork_test(post_spec, pre_state):
 
     ranked = sorted(
         (index for index in registered if is_candidate(index)),
-        key=lambda index: (-int(pre_state.validators[index].effective_balance), index),
+        key=lambda index: post_spec.get_core_rank(post_state, post_spec.ValidatorIndex(index)),
+        reverse=True,
     )
     signers = set(ranked[: int(post_spec.config.CORE_SIZE)])
     assert len(post_state.validators) == len(pre_state.validators)

@@ -45,7 +45,7 @@ Every registration left then holds a key.
 
 The validators that are active at the upgrade, all registered, are the
 candidates of the attesting sets of the upgrade epoch and the next: the core of
-each is the `CORE_SIZE` largest, ties broken by the lower index, with no entry
+each is the `CORE_SIZE` largest, ties broken by `get_core_rank`, with no entry
 budget, and its orbit is drawn from the others. No registered validator is
 exiting or slashed, since Heze removes the registration of a validator that
 initiates an exit or a consolidation, and slashing initiates an exit. Every

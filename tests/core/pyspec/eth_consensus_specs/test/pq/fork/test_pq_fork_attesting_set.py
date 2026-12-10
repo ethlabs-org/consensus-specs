@@ -18,6 +18,16 @@ from eth_consensus_specs.test.helpers.pq.fork import (
 from eth_consensus_specs.test.helpers.state import next_epoch
 from eth_consensus_specs.test.utils import with_meta_tags
 
+
+def top_ranked(spec, state, indices, count):
+    ranked = sorted(
+        indices,
+        key=lambda index: spec.get_core_rank(state, spec.ValidatorIndex(index)),
+        reverse=True,
+    )
+    return set(ranked[:count])
+
+
 # Minimal genesis has 64 validators, so a cap of 32 cuts the ranking
 CAP = 32
 ADDRESS = b"\x22" * 20
@@ -54,8 +64,9 @@ def test_fork_rank_cut_with_ties(spec, phases, state):
     epoch = post_state.fork.epoch
     active = get_core(post_spec, post_state, epoch)
     assert len(active) == CAP
-    # The 8 at 64 ETH, then the lowest 24 of the 28 tied at 48 ETH
-    assert set(active) == set(range(count - 8, count)) | set(range(20, 44))
+    # The 8 at 64 ETH, then 24 of the 28 tied at 48 ETH, by rank
+    tied = top_ranked(post_spec, post_state, range(20, 48), 24)
+    assert set(active) == set(range(count - 8, count)) | tied
     inactive = get_outside_core(post_spec, post_state, epoch)
     assert len(inactive) == count - CAP
 
@@ -83,7 +94,9 @@ def test_fork_proposers_are_registered(spec, phases, state):
     post_state = yield from run_fork_test(phases[PQ], state)
 
     post_spec = phases[PQ]
-    assert set(get_core(post_spec, post_state, epoch)) == set(registered[:CAP])
+    assert set(get_core(post_spec, post_state, epoch)) == top_ranked(
+        post_spec, post_state, registered, CAP
+    )
     assert set(post_state.proposer_lookahead) <= set(registered)
     assert list(post_state.proposer_lookahead[: spec.SLOTS_PER_EPOCH]) == list(
         post_spec.get_beacon_proposer_indices(post_state, epoch)
@@ -114,9 +127,9 @@ def test_fork_registered_outside_core_and_unregistered_exited(spec, phases, stat
     epoch = post_state.fork.epoch
     active = set(get_core(post_spec, post_state, epoch))
     inactive = set(get_outside_core(post_spec, post_state, epoch))
-    # The lowest 32 of the equal-balance registered ones
-    assert active == set(range(CAP))
-    assert inactive == set(range(CAP, 40))
+    # 32 of the 40 equal-balance registered ones, by rank
+    assert active == top_ranked(post_spec, post_state, range(40), CAP)
+    assert inactive == set(range(40)) - active
     for index in range(40, count):
         assert post_state.validators[index].exit_epoch == epoch
         assert index not in inactive
