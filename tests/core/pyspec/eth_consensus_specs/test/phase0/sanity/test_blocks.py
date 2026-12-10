@@ -610,7 +610,18 @@ def test_attester_slashing(spec, state):
     # copy for later balance lookups.
     pre_state = state.copy()
 
-    attester_slashing = get_valid_attester_slashing(spec, state, signed_1=True, signed_2=True)
+    # Leave out the proposer of the next block, which collects the whistleblower
+    # reward, whichever committees and proposers the fork's seeds draw
+    next_state = state.copy()
+    spec.process_slots(next_state, state.slot + 1)
+    proposer_index = spec.get_beacon_proposer_index(next_state)
+    attester_slashing = get_valid_attester_slashing(
+        spec,
+        state,
+        signed_1=True,
+        signed_2=True,
+        filter_participant_set=lambda committee: set(committee) - {proposer_index},
+    )
     slashed_indices = get_indexed_attestation_participants(spec, attester_slashing.attestation_1)
 
     assert not any(state.validators[i].slashed for i in slashed_indices)
