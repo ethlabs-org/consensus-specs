@@ -1457,7 +1457,11 @@ effective balance of the core validators that leave, up to
 `MAX_EFFECTIVE_BALANCE_PQ`, so their seats refill once the leak ends, at once up
 to that balance and then from later departures and churn. The cap keeps core
 entry after a leak stricter than the activations after a stall, where every
-validator whose eligibility epoch becomes finalized activates at once.
+validator whose eligibility epoch becomes finalized activates at once. Seats that
+the cap leaves empty refill at `get_core_entry_churn_limit` per epoch, about 257
+ETH at 33.7M ETH, unless later departures fund them: a core 5% short then takes
+about 29 days to refill, and the stake that finality counts is lower until it
+does.
 
 ```python
 def update_core(
