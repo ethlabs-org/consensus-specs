@@ -59,13 +59,13 @@ by Heze.
 A checkpoint state of an epoch before the upgrade is the state of its block
 processed to that epoch and upgraded in its own epoch, see
 `store_target_checkpoint_state`, so it forms its attesting sets from the
-registered validators of that epoch, and holds a non-empty attesting set for
-it. So until the justified checkpoint reaches the upgrade epoch, fork choice
-weighs the votes of the attesting set formed from the registrations up to the
-justified epoch, not from those up to the upgrade. The two sets differ by the
-validators that the registrations in between move into or out of the core, and
-that can be all of them: the upgrade forms the core with no entry budget, and
-the registrations of one epoch, up to 1,024 a payload, can replace the whole
+registered validators of that epoch, and holds a non-empty attesting set for it.
+So until the justified checkpoint reaches the upgrade epoch, fork choice weighs
+the votes of the attesting set formed from the registrations up to the justified
+epoch, not from those up to the upgrade. The two sets differ by the validators
+that the registrations in between move into or out of the core, and that can be
+all of them: the upgrade forms the core with no entry budget, and the
+registrations of one epoch, up to 1,024 a payload, can replace the whole
 attesting set. Votes of validators that join only at the upgrade then weigh
 nothing, nor do those of the chain's orbits, which the justified state does not
 draw, so fork choice counts only the core, see `get_fork_choice_indices`, and
