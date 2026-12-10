@@ -217,7 +217,7 @@ def merge_consolidation_registrations(pre: heze.BeaconState) -> None:
 
 ### New `compute_validators`
 
-*[New in PQ]*
+*[New in PQ:EIP8530]*
 
 ```python
 def compute_validators(pre: heze.BeaconState) -> Validators:

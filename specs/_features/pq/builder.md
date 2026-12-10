@@ -26,7 +26,7 @@ names it by its BLS public key.
 
 ### Constructing the `SignedExecutionPayloadBid`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def get_execution_payload_bid_signature(
@@ -49,7 +49,7 @@ def get_execution_payload_bid_signature(
 
 ### Constructing the `SignedExecutionPayloadEnvelope`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def get_execution_payload_envelope_signature(

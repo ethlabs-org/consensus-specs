@@ -95,7 +95,7 @@ def on_tick_per_slot(store: Store, time_ms: Uint64) -> None:
 
 ### Modified `on_block`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
@@ -218,7 +218,7 @@ def on_execution_payload_envelope(
 
 ### Modified `on_payload_attestation_message`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def on_payload_attestation_message(
@@ -304,7 +304,7 @@ class Store:
 
 ### Modified `get_forkchoice_store`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8530]*
 
 ```python
 def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -> Store:
