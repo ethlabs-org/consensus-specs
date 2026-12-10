@@ -524,3 +524,52 @@ def test_fork_choice_upgrade_epoch_dependent_root(
     assert store.proposer_boost_root == post_spec.Root()
 
     yield "steps", test_steps
+
+
+@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=FORK_EPOCH)])
+@with_presets([MINIMAL], reason="too slow")
+@never_bls
+def test_fork_choice_upgrade_slot_proposer_keeps_equivocating_head(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
+    """
+    The proposer of the last slot before the upgrade sends two timely blocks.
+    The head is one of them and weighs nothing at the first slot of the upgrade
+    epoch, so ``get_proposer_head`` would build on its parent, whose block no
+    proposer boost reaches there. It keeps the head instead, and the block on it
+    is boosted and becomes the head.
+    """
+    post_spec, store, anchor_block = setup(spec, post_spec, state, fork_epoch)
+    yield "anchor_state", state
+    yield "anchor_block", anchor_block
+    test_steps = []
+    fork_slot = spec.compute_start_slot_at_epoch(fork_epoch)
+
+    while state.slot < fork_slot - 2:
+        signed = state_transition_with_full_block(
+            spec, state, fill_cur_epoch=True, fill_prev_epoch=True
+        )
+        yield from tick_and_add_block(spec, store, pre_tag(signed), test_steps)
+    states = []
+    for graffiti in (b"\x01", b"\x02"):
+        branch_state = state.copy()
+        block = build_empty_block_for_next_slot(spec, branch_state)
+        block.body.graffiti = graffiti * 32
+        signed = pre_tag(state_transition_and_sign_block(spec, branch_state, block))
+        yield from tick_and_add_block(spec, store, signed, test_steps)
+        states.append((signed.message.hash_tree_root(), branch_state))
+    tick_to_slot(post_spec, store, fork_slot, test_steps)
+    head = post_spec.get_head(store)
+    assert post_spec.is_proposer_equivocation(store, head.root)
+    assert post_spec.is_head_weak(store, head.root)
+    assert post_spec.get_proposer_head(store, head, fork_slot) == head
+
+    state = dict(states)[head.root]
+    state = upgrade_chain_state(spec, post_spec, state, fork_epoch)
+    signed = post_tag(_state_transition_and_sign_block_at_slot(post_spec, state))
+    yield from tick_and_add_block(post_spec, store, signed, test_steps)
+    root = signed.message.hash_tree_root()
+    assert store.proposer_boost_root == root
+    check_head_against_root(post_spec, store, root)
+
+    yield "steps", test_steps
