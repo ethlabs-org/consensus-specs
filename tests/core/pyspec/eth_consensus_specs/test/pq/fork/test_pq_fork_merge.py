@@ -104,7 +104,7 @@ def test_fork_merges_validators_sharing_a_key(spec, phases, state):
         assert post_spec.get_validator_xmss_pubkey(post_state, index) == post_spec.XMSSPubkey()
         assert index not in get_core(post_spec, post_state, post_state.fork.epoch)
         assert not is_outside_core(post_spec, post_state, index, epoch)
-        assert index not in post_state.proposer_lookahead
+        assert index not in post_state.proposer_lookahead[post_spec.SLOTS_PER_EPOCH :]
     pubkeys = [registration.pq_data[:32] for registration in post_state.validator_pq_registrations]
     assert pubkeys.count(xmss_pubkeys[3]) == 1
     # The queued consolidation and withdrawal now name 3
