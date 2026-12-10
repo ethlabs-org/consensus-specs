@@ -306,11 +306,11 @@ used.
 
 *[Modified in PQ:EIP8530]*
 
-*Note*: A block carries at most `MAX_ATTESTATION_SIGNATURES_PER_BLOCK`
-attestation signatures, counting both indexed attestations of its attester
-slashing, so the topic rejects an attester slashing that carries more, which no
-block could include. Each attesting index has a signature of its own, so a
-larger slashing can be trimmed and split, see
+*Note*: The attester slashings of a block carry at most
+`MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` signatures, counting both indexed
+attestations of each, so the topic rejects an attester slashing that carries
+more, which no block could include. Each attesting index has a signature of its
+own, so a larger slashing can be trimmed and split, see
 [Attester slashings](./validator.md#attester-slashings). No SSZ type bounds an
 attester slashing by this count, so it is checked after decoding.
 
@@ -335,7 +335,7 @@ def validate_attester_slashing_gossip(
     # [REJECT] The attester slashing carries no more signatures than a block can
     if (
         len(attestation_1.attesting_indices) + len(attestation_2.attesting_indices)
-        > MAX_ATTESTATION_SIGNATURES_PER_BLOCK
+        > MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
     ):
         raise GossipReject("too many attester slashing signatures")
 
