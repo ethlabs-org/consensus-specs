@@ -63,11 +63,16 @@ the upgrade epoch can be included in a block after the upgrade. Its BLS votes
 count in justification only through the processing of that epoch, before the
 upgrade; if it is not justified then, it never is. At the end of the upgrade
 epoch no validator is rewarded for it, and only a slashed validator is
-penalized: its participation flags are not counted. The committees of the epoch
-before the upgrade, of the upgrade epoch and of the next change at the upgrade,
-after their seeds are fixed, so duties, committees and committee caches for them
-must be computed from the upgraded state. Fast confirmation reads the committees
-of slots before the upgrade from upgraded states, in which they are empty, so it
+penalized: its participation flags are not counted. They stay in the upgraded
+state as the previous epoch's participation, and a client must weigh them only
+against the empty attesting set of that epoch, never against that of the upgrade
+epoch, which would justify the epoch before the upgrade when the spec does not.
+A committee cache must also accept an empty attesting set, since every committee
+of the epoch before the upgrade is empty. The committees of the epoch before the
+upgrade, of the upgrade epoch and of the next change at the upgrade, after their
+seeds are fixed, so duties, committees and committee caches for them must be
+computed from the upgraded state. Fast confirmation reads the committees of
+slots before the upgrade from upgraded states, in which they are empty, so it
 should not confirm a block across the upgrade until the justified checkpoint is
 at or after the upgrade epoch.
 
@@ -110,7 +115,13 @@ activates only on a finalized epoch closes it.
 
 Registration ends at the upgrade. A validator that did not register is exited,
 as in EIP-8530, and cannot register later: it is withdrawable
-`UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs after the upgrade.
+`UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs after the upgrade. A
+registration request in the payload of the last block before the upgrade reaches
+the beacon chain only in the first block after it, see
+`apply_parent_execution_payload`, which no longer processes registrations, so it
+is dropped and its validator is exited. A validator should register well before
+the upgrade, so that its registration is in the state the upgrade starts from,
+and registration tooling should not send requests in the last epochs before it.
 
 The proposer lookahead is computed again from the upgraded state, as at the Fulu
 upgrade, with the same seeds. So every proposer of the upgrade epoch and the

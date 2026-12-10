@@ -233,6 +233,45 @@ def test_fork_epoch_before_not_rewarded_for_attesting(spec, phases, state):
 @_with_config_overrides_emit({"CORE_SIZE": CAP}, emitted_fork=PQ)
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_epoch_before_not_justified_from_carried_flags(spec, phases, state):
+    """
+    The participation flags of the epoch before the upgrade are carried into
+    the upgraded state, but its attesting set is empty, so at the end of the
+    upgrade epoch they justify nothing, even when every validator of the
+    upgrade epoch's attesting set holds them. Counted against that set, as a
+    client that skipped the empty set would, they would justify it.
+    """
+    next_epoch(spec, state)
+    next_epoch(spec, state)
+    count = len(state.validators)
+    set_credentials(spec, state, range(count), spec.COMPOUNDING_WITHDRAWAL_PREFIX)
+    register_xmss_pubkeys(spec, state, [index for index in range(count) if index % 2 == 0])
+    all_flags = spec.ParticipationFlags(0)
+    for flag_index in range(len(spec.PARTICIPATION_FLAG_WEIGHTS)):
+        all_flags = spec.add_flag(all_flags, flag_index)
+    for index in range(count):
+        state.previous_epoch_participation[index] = all_flags
+    pre_justified = state.current_justified_checkpoint.epoch
+
+    post_state = yield from run_fork_test(phases[PQ], state)
+
+    post_spec = phases[PQ]
+    epoch = post_state.fork.epoch
+    assert pre_justified < epoch - 1
+    attesting = post_spec.get_active_validator_indices(post_state, epoch)
+    assert all(post_state.previous_epoch_participation[index] == all_flags for index in attesting)
+    # The justification at the end of the upgrade epoch
+    state = post_state.copy()
+    post_spec.process_justification_and_finalization(state)
+    assert state.current_justified_checkpoint.epoch < epoch - 1
+    assert state.previous_justified_checkpoint.epoch < epoch - 1
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@_with_config_overrides_emit({"CORE_SIZE": CAP}, emitted_fork=PQ)
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_restarts_exit_queue_carries_consolidation_queue(spec, phases, state):
     """
     Heze's exit queue reaches far into the future, but the upgrade exits every
