@@ -22,6 +22,7 @@
 - [Constants](#constants)
   - [XMSS](#xmss)
   - [Domain types](#domain-types)
+  - [Incentivization weights](#incentivization-weights)
   - [VRF](#vrf)
   - [Deposits](#deposits)
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
@@ -109,6 +110,7 @@
     - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
     - [Modified `process_rewards_and_penalties`](#modified-process_rewards_and_penalties)
     - [New `scale_orbit_deltas`](#new-scale_orbit_deltas)
+    - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
     - [New `process_attesting_set_update`](#new-process_attesting_set_update)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
@@ -148,9 +150,9 @@ from BLS to leanXMSS, a hash-based signature scheme that a quantum computer
 cannot break. It is the smallest change on top of Heze that does this, and
 nothing else.
 
-It takes the following features from upstream PQ, where items tagged with an EIP
-are as in that EIP or derived from it, and items tagged `PQ` alone are specific
-to this upgrade:
+It includes the following features, where items tagged with an EIP are as in
+that EIP or derived from it, and items tagged `PQ` alone are specific to this
+upgrade:
 
 - [EIP-8205](https://github.com/ethereum/EIPs/blob/26eb9245919439fad389fc6802a34f9589aa1929/EIPS/eip-8205.md):
   Withdrawal credentials preregistration, for validators only
@@ -161,7 +163,7 @@ to this upgrade:
   EL-Triggered Validator Voluntary Exits
 
 *Note*: These EIPs are in draft and may change or be removed. Each link above
-points to the specific version targeted by upstream PQ.
+points to the specific version targeted by this specification.
 
 **Keys.** Validators and builders registered their XMSS public keys before the
 upgrade, through the EIP-8483 registrations of Heze, which stay in the state.
@@ -451,6 +453,25 @@ match the range those contracts use.
 | Name           | Value                      |
 | -------------- | -------------------------- |
 | `DOMAIN_ORBIT` | `DomainType("0x12000000")` |
+
+### Incentivization weights
+
+*[Modified in PQ]*
+
+| Name                   | Value        |
+| ---------------------- | ------------ |
+| `TIMELY_SOURCE_WEIGHT` | `Uint64(15)` |
+| `TIMELY_TARGET_WEIGHT` | `Uint64(27)` |
+| `TIMELY_HEAD_WEIGHT`   | `Uint64(14)` |
+| `SYNC_REWARD_WEIGHT`   | `Uint64(0)`  |
+| `PROPOSER_WEIGHT`      | `Uint64(8)`  |
+| `WEIGHT_DENOMINATOR`   | `Uint64(64)` |
+
+*Note*: Sync committees are removed, so their weight goes to the source and
+target flags. The weights still sum to `WEIGHT_DENOMINATOR`, and the flag
+weights to `WEIGHT_DENOMINATOR - PROPOSER_WEIGHT`, so the proposer's reward for
+including attestations keeps its denominator, and an epoch in which every
+validator attests issues the full base reward, as before the removal.
 
 ### VRF
 
@@ -1898,7 +1919,7 @@ def process_epoch(state: BeaconState) -> None:
 
 *Note*: Only the target votes of the core count, against the stake of the core
 of the current epoch. The core changes within the churn limits, as the active
-set does upstream, except that the seat of a slashed validator refills outside
+set does in Heze, except that the seat of a slashed validator refills outside
 them, funded by its effective balance, see `update_core`; the validator that
 left is slashable already. So two conflicting finalized checkpoints make at
 least a third of the core's stake slashable, less what churned between them. The
@@ -1938,7 +1959,7 @@ that could have been drawn, so its flag rewards and penalties are scaled by that
 count over the size of the orbit. In expectation a registered validator outside
 the core is then paid and penalized as an attester for the same record. Its
 inactivity penalty is not scaled. The leak has to drain only the core, whose
-votes justify, and it does so as upstream. The inactivity score of a validator
+votes justify, and it does so as in Heze. The inactivity score of a validator
 outside the core moves only in the epochs it is in the orbit, so over a leak it
 loses about the square of the orbit size over the candidate count of what a core
 validator loses.
@@ -1978,6 +1999,50 @@ def scale_orbit_deltas(
     for index in orbit:
         rewards[index] = Gwei(rewards[index] * count // len(orbit))
         penalties[index] = Gwei(penalties[index] * count // len(orbit))
+    return rewards, penalties
+```
+
+#### Modified `get_flag_index_deltas`
+
+*[Modified in PQ]*
+
+*Note*: The participating stake of the previous epoch is weighed against the
+total of the previous epoch's attesting set, whose members it holds, not against
+the current epoch's. The orbit is drawn anew each epoch, so the current epoch's
+attesting set can hold less stake than the previous epoch's participants, and a
+reward share above 1 would overpay.
+
+```python
+def get_flag_index_deltas(
+    state: BeaconState, flag_index: int
+) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
+    """
+    Return the deltas for a given ``flag_index`` by scanning through the participation flags.
+    """
+    rewards = [Gwei(0)] * len(state.validators)
+    penalties = [Gwei(0)] * len(state.validators)
+    previous_epoch = get_previous_epoch(state)
+    unslashed_participating_indices = get_unslashed_participating_indices(
+        state, flag_index, previous_epoch
+    )
+    weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
+    unslashed_participating_balance = get_total_balance(state, unslashed_participating_indices)
+    unslashed_participating_increments = (
+        unslashed_participating_balance // EFFECTIVE_BALANCE_INCREMENT
+    )
+    # [Modified in PQ]
+    previous_attesting_balance = get_total_balance(
+        state, set(get_active_validator_indices(state, previous_epoch))
+    )
+    active_increments = previous_attesting_balance // EFFECTIVE_BALANCE_INCREMENT
+    for index in get_eligible_validator_indices(state):
+        base_reward = get_base_reward(state, index)
+        if index in unslashed_participating_indices:
+            if not is_in_inactivity_leak(state):
+                reward_numerator = base_reward * weight * unslashed_participating_increments
+                rewards[index] += reward_numerator // (active_increments * WEIGHT_DENOMINATOR)
+        elif flag_index != TIMELY_HEAD_FLAG_INDEX:
+            penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
     return rewards, penalties
 ```
 
@@ -2097,7 +2162,8 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 *[Modified in PQ:EIP8530]*
 
 *Note*: Without sync aggregates, the sync committee rewards are no longer
-issued, which lowers issuance by `SYNC_REWARD_WEIGHT / WEIGHT_DENOMINATOR`.
+issued. Their weight goes to the source and target flags, see the
+incentivization weights, so issuance is unchanged.
 
 ```python
 def process_block(state: BeaconState, block: BeaconBlock) -> None:
