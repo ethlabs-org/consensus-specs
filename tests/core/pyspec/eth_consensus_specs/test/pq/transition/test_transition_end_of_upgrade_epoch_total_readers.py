@@ -1,18 +1,15 @@
 """
-RC113: one `transition` vector per reader of the total active balance at the
-end of the upgrade epoch F, on the two skip-end-of-F trials, minimal:
-`pq-fast/gloas-min-skip-end-of-f-trial` 58c7ef642 (gloas-min) and
-`gloas-min-ring-v2-skip-end-of-f-trial` 32a811761 (the ring). Each vector's
-post-state differs when that reader takes Heze's active total S, which a client
-could carry across the upgrade, instead of the upgraded total T (the attesting
-set's stake).
+One `transition` vector per reader of the total active balance at the end of
+the upgrade epoch F, minimal. Each vector's post-state differs when that reader
+takes Heze's active total S, which a client could carry across the upgrade,
+instead of the upgraded total T (the attesting set's stake).
 
 Heze -> PQ at F = 4, 64 validators with compounding credentials, the even half
-registered, so T is about 1,024 ETH and S about 2,048 ETH (the ring exits the
-unregistered half at the upgrade; gloas-min keeps it in the reserve). Each case
-writes its condition into the Heze state at slot 30, as epoch-processing tests
-do; one Heze block at slot 31; PQ blocks in F where a registered proposer was
-drawn; `post` after the first block of F+1, so after F's epoch processing.
+registered, so T is about 1,024 ETH and S about 2,048 ETH (the upgrade exits the
+unregistered half). Each case writes its condition into the Heze state at slot
+30, as epoch-processing tests do; one Heze block at slot 31; PQ blocks in F
+where a registered proposer was drawn; `post` after the first block of F+1, so
+after F's epoch processing.
 
 - ``ejections``: nine registered validators fall to 16 ETH at the end of F-1
   and are ejected at F. The ninth exits at F+7 under T's exit churn and at F+6
@@ -23,18 +20,13 @@ drawn; `post` after the first block of F+1, so after F's epoch processing.
 - ``builder_quorum``: a registered builder's payment of F-1 whose weight lies
   between T's and S's quorum, paid only under T.
 - ``entry``: a registered validator, eligible at genesis, that activates at
-  F+2. On gloas-min the upgrade activates it at F without a record, so it is a
-  seat candidate at F; the consolidation churn is 32 ETH under T, so the seat
-  gate keeps seat updates off, and 64 ETH under S, which gives it a seat. On the
-  ring it is a candidate of the attesting set of F+2, fixed at the end of F; the
-  core's entry budget is 16 ETH under T, so it waits, and 32 ETH under S, so it
-  enters the core. An unregistered validator with 64 ETH raises S to 2,080
-  ETH, so that S's budget is not rounded below 32 ETH.
+  F+2. It is a candidate of the attesting set of F+2, fixed at the end of F;
+  the core's entry budget is 16 ETH under T, so it waits, and 32 ETH under S,
+  so it enters the core. An unregistered validator with 64 ETH raises S to
+  2,080 ETH, so that S's budget is not rounded below 32 ETH.
 
 Each test asserts the spec's outcome and that the S outcome differs, by the
-reader's own arithmetic. Usage, from a consensus-specs checkout of the trial,
-with this file in tests/core/pyspec/eth_consensus_specs/test/pq/transition/:
-    uv run pytest -q --fork=pq --preset=minimal -k total_reader <path>
+reader's own arithmetic.
 """
 
 from eth_consensus_specs.test.context import (
@@ -59,10 +51,6 @@ SLASHED = 1
 TOPPED_UP = [2, 4, 6, 8, 10]
 CANDIDATE = 1
 RICH = 3
-
-
-def _is_ring(spec):
-    return hasattr(spec, "get_attesting_set")
 
 
 def _set_up_case(case, spec, state, fork_epoch):
@@ -93,7 +81,7 @@ def _set_up_case(case, spec, state, fork_epoch):
     elif case == "builder_quorum":
         # A payment for the first slot of F-1, processed at the end of F; its
         # weight is set between the two quorums once T and S are known
-        # The ring clears the payments of unregistered builders at the upgrade
+        # The upgrade clears the payments of unregistered builders
         register_builder_xmss_pubkeys(spec, state, [0])
         state.builder_pending_payments[spec.SLOTS_PER_EPOCH] = spec.BuilderPendingPayment(
             weight=0,
@@ -108,7 +96,7 @@ def _set_up_case(case, spec, state, fork_epoch):
         validator.activation_eligibility_epoch = spec.GENESIS_EPOCH
         register_xmss_pubkeys(spec, state, [CANDIDATE])
         # An unregistered validator with 64 ETH lifts S, not T, so that S's
-        # entry budget on the ring covers the candidate's 32 ETH
+        # entry budget covers the candidate's 32 ETH
         state.validators[RICH].effective_balance = 64 * ETH
         state.balances[RICH] = 64 * ETH
 
@@ -169,21 +157,13 @@ def _check_before_end_of_f(case, spec, state, t, s):
     elif case == "entry":
         churn_s = s // spec.config.CONSOLIDATION_CHURN_LIMIT_QUOTIENT
         churn_s -= churn_s % spec.EFFECTIVE_BALANCE_INCREMENT
-        if _is_ring(spec):
-            # The entry budget is half the consolidation churn
-            balance = state.validators[CANDIDATE].effective_balance
-            assert (
-                CANDIDATE
-                not in spec.get_attesting_set(state, spec.get_current_epoch(state) + 1).core
-            )
-            assert spec.get_core_entry_churn_limit(state) < balance <= churn_s // 2
-            return spec.get_core_entry_churn_limit(state)
-        else:
-            assert spec.is_seat_candidate(state, CANDIDATE)
-            assert CANDIDATE not in spec.get_seat_holders(state)
-            assert (
-                spec.get_consolidation_churn_limit(state) <= spec.MIN_ACTIVATION_BALANCE < churn_s
-            )
+        # The entry budget is half the consolidation churn
+        balance = state.validators[CANDIDATE].effective_balance
+        assert (
+            CANDIDATE not in spec.get_attesting_set(state, spec.get_current_epoch(state) + 1).core
+        )
+        assert spec.get_core_entry_churn_limit(state) < balance <= churn_s // 2
+        return spec.get_core_entry_churn_limit(state)
 
 
 def _run(case, state, fork_epoch, spec, post_spec, pre_tag, post_tag):
@@ -255,7 +235,8 @@ def _run(case, state, fork_epoch, spec, post_spec, pre_tag, post_tag):
         assert exits == [fork_epoch + 5] * 4 + [fork_epoch + 6] * 4 + [fork_epoch + 7]
     elif case == "slashings":
         # T's penalty, plus at most 0.01 ETH of attestation penalties where the
-        # spec applies them at F (the ring without the skip); S's is 1.5 ETH less
+        # spec applies them at F (without the end-of-upgrade-epoch skip); S's is
+        # 1.5 ETH less
         other = pre_balance - expected - int(state.balances[SLASHED])
         assert 0 <= other < spec.EFFECTIVE_BALANCE_INCREMENT // 100
     elif case == "pending_deposits":
@@ -267,11 +248,8 @@ def _run(case, state, fork_epoch, spec, post_spec, pre_tag, post_tag):
             (w.fee_recipient, w.amount, w.builder_index) for w in state.builder_pending_withdrawals
         ] == [(ADDRESS, ETH, 0)]
     elif case == "entry":
-        if _is_ring(post_spec):
-            assert CANDIDATE not in post_spec.get_attesting_set(state, fork_epoch + 2).core
-            assert state.core_entry_balance == expected
-        else:
-            assert CANDIDATE not in post_spec.get_attester_indices(state)
+        assert CANDIDATE not in post_spec.get_attesting_set(state, fork_epoch + 2).core
+        assert state.core_entry_balance == expected
     yield "blocks", blocks
     yield "post", state
 

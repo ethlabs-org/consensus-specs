@@ -610,7 +610,7 @@ def test_departed_balance_banked_in_leak_funds_only_freed_seats(spec, state):
 def test_slashed_core_validator_keeps_seat_until_exit(spec, state):
     """
     A slashed core validator keeps its seat, and counts in the core's stake,
-    until its exit epoch, as a slashed validator stays active upstream; a
+    until its exit epoch, as a slashed validator stays active in Heze; a
     candidate of equal balance does not take its seat before then. At its exit
     epoch it leaves, and its seat refills from its effective balance.
     """

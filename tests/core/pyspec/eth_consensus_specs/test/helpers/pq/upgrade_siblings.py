@@ -1,11 +1,11 @@
 """
 Two Heze siblings at the end of the epoch before the upgrade, followed into
-the upgrade epoch by one store (RC108, pq-cl
-investigations/reviews/fc-set-gap-second.md).
+the upgrade epoch by one store.
 
 64 validators compounding to one address: 0-19 at 48 ETH, 20-43 at 40 ETH,
-44-63 at 32 ETH. CORE_SIZE 32, ORBIT_SIZE 16, F = 5 (slots 40-47), so the
-core is 0-31 unless validators leave. Siblings A and B sit at slot 37 on the
+44-63 at 32 ETH. CORE_SIZE 32, ORBIT_SIZE 16, upgrade epoch F = 5 (slots 40-47), so the
+core is 0-19 and 12 of the 24 tied at 40 ETH, ranked by F's seed, unless
+validators leave. Siblings A and B sit at slot 37 on the
 block of slot 36; B2 at slot 39 on B carries B's votes and justifies F - 1 on
 B. The justified checkpoint stays at F - 1 through F.
 """

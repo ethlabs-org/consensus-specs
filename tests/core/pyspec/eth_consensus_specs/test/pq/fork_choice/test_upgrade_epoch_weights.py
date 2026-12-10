@@ -1,8 +1,7 @@
 """
 Votes from before the upgrade and votes of the upgrade epoch while the
-justified checkpoint is still before it (RC108, pq-cl
-investigations/reviews/fc-set-gap-second.md). Layout in
-helpers/pq/fc_set_gap.py. The core validators with a committee in slots 37
+justified checkpoint is still before it. Layout in
+helpers/pq/upgrade_siblings.py. The core validators with a committee in slots 37
 and 38 vote for A; the others vote for B, which B2 justifies.
 
 - exit: those A voters exit in the common prefix, so they sit in the
@@ -15,7 +14,7 @@ and 38 vote for A; the others vote for B, which B2 justifies.
 
 from eth_consensus_specs.test.context import ForkMeta, never_bls, with_fork_metas, with_presets
 from eth_consensus_specs.test.helpers.constants import HEZE, MINIMAL, PQ
-from eth_consensus_specs.test.helpers.pq.fc_set_gap import (
+from eth_consensus_specs.test.helpers.pq.upgrade_siblings import (
     add_block,
     branch,
     build_prefix,
@@ -69,7 +68,9 @@ def ebs(state, indices):
 @with_fork_metas(FORK_META)
 @with_presets([MINIMAL], reason="64 validators with a core of 32")
 @never_bls
-def test_f_weights_exited_phantoms(state, fork_epoch, spec, post_spec, pre_tag, post_tag):
+def test_upgrade_epoch_weights_exited_phantoms(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
     pre, post = setup(spec, post_spec, state)
     voters = late_core(pre, post, state)
     run = siblings(pre, post, state, voters, voters)
@@ -89,7 +90,9 @@ def test_f_weights_exited_phantoms(state, fork_epoch, spec, post_spec, pre_tag, 
 @with_fork_metas(FORK_META)
 @with_presets([MINIMAL], reason="64 validators with a core of 32")
 @never_bls
-def test_f_weights_whole_core_exits(state, fork_epoch, spec, post_spec, pre_tag, post_tag):
+def test_upgrade_epoch_weights_whole_core_exits(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
     pre, post = setup(spec, post_spec, state)
     voters = late_core(pre, post, state)
     seated, _ = chain_core(pre, post, state)
@@ -104,7 +107,7 @@ def test_f_weights_whole_core_exits(state, fork_epoch, spec, post_spec, pre_tag,
 @with_fork_metas(FORK_META)
 @with_presets([MINIMAL], reason="64 validators with a core of 32")
 @never_bls
-def test_f_weights_withheld_block_at_first_slot(
+def test_upgrade_epoch_weights_withheld_block_at_first_slot(
     state, fork_epoch, spec, post_spec, pre_tag, post_tag
 ):
     pre, post = setup(spec, post_spec, state)
