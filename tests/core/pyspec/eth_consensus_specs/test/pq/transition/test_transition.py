@@ -6,6 +6,7 @@ from eth_consensus_specs.test.context import (
     spec_with_config_overrides,
     with_fork_metas,
 )
+from eth_consensus_specs.test.helpers.attestations import state_transition_with_full_block
 from eth_consensus_specs.test.helpers.block import (
     build_empty_block,
     build_empty_block_for_next_slot,
@@ -13,7 +14,10 @@ from eth_consensus_specs.test.helpers.block import (
 )
 from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.deposits import prepare_deposit_request
-from eth_consensus_specs.test.helpers.fork_transition import state_transition_across_slots
+from eth_consensus_specs.test.helpers.fork_transition import (
+    _state_transition_and_sign_block_at_slot,
+    state_transition_across_slots,
+)
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.attestations import next_epoch_with_attestations
 from eth_consensus_specs.test.helpers.pq.fork import register_xmss_pubkeys
@@ -361,5 +365,65 @@ def test_transition_merged_target_above_electra_cap_attests(
     assert state.balances[target] > pre_balance
     for index in merged:
         assert state.balances[index] == 0
+    yield "blocks", blocks
+    yield "post", state
+
+
+@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=3)])
+@never_bls
+def test_transition_epoch_before_upgrade_stays_unjustified(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
+    """
+    Only the registered half of the validators, the attesting set from the
+    upgrade on, votes in the epoch before the upgrade, so Heze does not justify
+    it. Its votes are all of the attesting set's stake, but the attesting set
+    starts at the upgrade, and the upgrade clears the flags, so the epoch stays
+    unjustified at the end of the upgrade epoch, and nothing is finalized.
+    """
+    post_spec, _ = spec_with_config_overrides(
+        get_copy_of_spec(post_spec), {"PQ_FORK_EPOCH": fork_epoch}
+    )
+    registered = range(len(state.validators) // 2)
+    register_xmss_pubkeys(spec, state, registered)
+    yield "pre", state
+
+    last_epoch = fork_epoch - 1
+
+    def participation_fn(slot, index, committee):
+        if spec.compute_epoch_at_slot(slot) < last_epoch:
+            return committee
+        return [member for member in committee if member in registered]
+
+    blocks = []
+    fork_slot = spec.compute_start_slot_at_epoch(fork_epoch)
+    while state.slot < fork_slot - 1:
+        blocks.append(
+            pre_tag(
+                state_transition_with_full_block(
+                    spec,
+                    state,
+                    fill_cur_epoch=True,
+                    fill_prev_epoch=False,
+                    participation_fn=participation_fn,
+                )
+            )
+        )
+    spec.process_slots(state, fork_slot)
+    assert state.current_justified_checkpoint.epoch == last_epoch - 1
+    assert any(flags != 0 for flags in state.previous_epoch_participation)
+
+    state = post_spec.upgrade_to_pq(state)
+    attesting = post_spec.get_active_validator_indices(state, fork_epoch)
+    assert set(attesting) == set(registered)
+    blocks.append(post_tag(_state_transition_and_sign_block_at_slot(post_spec, state)))
+    next_epoch_slot = post_spec.compute_start_slot_at_epoch(fork_epoch + 1)
+    while state.slot < next_epoch_slot:
+        block = build_empty_block_for_next_slot(post_spec, state)
+        blocks.append(post_tag(state_transition_and_sign_block(post_spec, state, block)))
+
+    assert state.current_justified_checkpoint.epoch == last_epoch - 1
+    assert state.finalized_checkpoint.epoch == spec.GENESIS_EPOCH
+
     yield "blocks", blocks
     yield "post", state
