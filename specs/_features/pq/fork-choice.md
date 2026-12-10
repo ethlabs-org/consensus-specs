@@ -27,10 +27,17 @@
   - [New `get_fork_choice_indices`](#new-get_fork_choice_indices)
   - [New `is_after_upgrade_first_slot`](#new-is_after_upgrade_first_slot)
   - [New `is_message_before_upgrade`](#new-is_message_before_upgrade)
+  - [New `is_upgrade_weighting`](#new-is_upgrade_weighting)
+  - [New `get_justified_effective_balance`](#new-get_justified_effective_balance)
+  - [New `get_upgrade_target_state`](#new-get_upgrade_target_state)
+  - [New `get_upgrade_voters`](#new-get_upgrade_voters)
+  - [New `calculate_fork_choice_committee_fraction`](#new-calculate_fork_choice_committee_fraction)
   - [New `get_attestation_score_by_target`](#new-get_attestation_score_by_target)
   - [Modified `get_attestation_score`](#modified-get_attestation_score)
   - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
   - [Modified `is_head_weak`](#modified-is_head_weak)
+  - [Modified `is_parent_strong`](#modified-is_parent_strong)
+  - [Modified `get_proposer_score`](#modified-get_proposer_score)
   - [Modified `get_slot_committee`](#modified-get_slot_committee)
   - [Modified `get_node_support_between_slots`](#modified-get_node_support_between_slots)
   - [Modified `compute_committee_weight_between_slots`](#modified-compute_committee_weight_between_slots)
@@ -776,23 +783,118 @@ def is_message_before_upgrade(store: Store, index: ValidatorIndex) -> bool:
     )
 ```
 
-### New `get_attestation_score_by_target`
+### New `is_upgrade_weighting`
 
 *[New in PQ]*
 
 *Note*: From the second slot of the upgrade epoch until the justified checkpoint
-reaches it, the justified state holds the sets of a state from before the
+reaches it, the justified state holds the core of a state from before the
 upgrade, which can miss everything the blocks after the justified block changed.
-A vote of the upgrade epoch or later is then weighed by its own target
-checkpoint state, which `on_attestation` stored when it took the vote: the vote
-counts if fork choice counts its validator in that state, the core of the vote's
-epoch, and it is not slashed there, at its effective balance there.
+Fork choice then takes each branch's voters from that branch's own checkpoint
+state of the upgrade epoch, the core the branch's committees draw from, but
+weighs them at their effective balances in the justified state. A branch's
+consolidations then cannot raise a voter's weight, and the honest branch's own
+registrations, merges and exits cannot cost it voters that a sibling keeps.
+
+```python
+def is_upgrade_weighting(store: Store) -> bool:
+    """
+    Return whether fork choice takes its voters from the checkpoint states of
+    the upgrade epoch, at the justified state's effective balances.
+    """
+    return is_after_upgrade_first_slot(store) and store.justified_checkpoint.epoch < PQ_FORK_EPOCH
+```
+
+### New `get_justified_effective_balance`
+
+*[New in PQ]*
+
+```python
+def get_justified_effective_balance(store: Store, index: ValidatorIndex) -> Gwei:
+    """
+    Return the effective balance of the validator at ``index`` in the
+    justified checkpoint state, zero if that state does not hold it.
+    """
+    justified_state = store.checkpoint_states[store.justified_checkpoint]
+    if index >= len(justified_state.validators):
+        return Gwei(0)
+    return justified_state.validators[index].effective_balance
+```
+
+### New `get_upgrade_target_state`
+
+*[New in PQ]*
+
+```python
+def get_upgrade_target_state(store: Store, root: Root) -> BeaconState:
+    """
+    Return the checkpoint state of the upgrade epoch on the chain of ``root``.
+    """
+    checkpoint = Checkpoint(
+        epoch=PQ_FORK_EPOCH, root=get_checkpoint_block(store, root, PQ_FORK_EPOCH)
+    )
+    if checkpoint in store.checkpoint_states:
+        return store.checkpoint_states[checkpoint]
+    state = store.block_states[checkpoint.root].copy()
+    if state.slot < compute_start_slot_at_epoch(PQ_FORK_EPOCH):
+        process_slots(state, compute_start_slot_at_epoch(PQ_FORK_EPOCH))
+    return state
+```
+
+### New `get_upgrade_voters`
+
+*[New in PQ]*
+
+```python
+def get_upgrade_voters(store: Store, root: Root) -> set[ValidatorIndex]:
+    """
+    Return the unslashed core of the upgrade epoch's checkpoint state on the
+    chain of ``root``.
+    """
+    target_state = get_upgrade_target_state(store, root)
+    return {
+        index
+        for index in get_fork_choice_indices(target_state)
+        if not target_state.validators[index].slashed
+    }
+```
+
+### New `calculate_fork_choice_committee_fraction`
+
+*[New in PQ]*
+
+*Note*: While fork choice takes its voters from the upgrade epoch's checkpoint
+states, the proposer boost and the reorg thresholds are fractions of the same
+voters' stake on the chain of `root`, at the justified effective balances.
+
+```python
+def calculate_fork_choice_committee_fraction(
+    store: Store, root: Root, committee_percent: Uint64
+) -> Gwei:
+    if not is_upgrade_weighting(store):
+        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        return calculate_committee_fraction(justified_state, committee_percent)
+    total_balance = sum(
+        get_justified_effective_balance(store, index) for index in get_upgrade_voters(store, root)
+    )
+    committee_weight = total_balance // Uint64(SLOTS_PER_EPOCH)
+    return Gwei((committee_weight * committee_percent) // 100)
+```
+
+### New `get_attestation_score_by_target`
+
+*[New in PQ]*
+
+*Note*: A vote of the upgrade epoch counts if its validator is in the core of
+its target checkpoint state, which `on_attestation` stored when it took the
+vote, and not slashed there, at its effective balance in the justified state.
 
 ```python
 def get_attestation_score_by_target(store: Store, node: ForkChoiceNode) -> Gwei:
     """
     Return the weight of the votes of the upgrade epoch or later that support
-    ``node``, each weighed by its target checkpoint state.
+    ``node``, each counted by its target checkpoint state and weighed by the
+    justified state.
     """
     score = Gwei(0)
     for index, message in store.latest_messages.items():
@@ -802,9 +904,11 @@ def get_attestation_score_by_target(store: Store, node: ForkChoiceNode) -> Gwei:
         if not is_ancestor(store, get_supported_node(store, message), node):
             continue
         target_state = store.checkpoint_states[get_checkpoint_for_block(store, message.root, epoch)]
-        validator = target_state.validators[index]
-        if index in get_fork_choice_indices(target_state) and not validator.slashed:
-            score += validator.effective_balance
+        if (
+            index in get_fork_choice_indices(target_state)
+            and not target_state.validators[index].slashed
+        ):
+            score += get_justified_effective_balance(store, index)
     return score
 ```
 
@@ -815,7 +919,7 @@ def get_attestation_score_by_target(store: Store, node: ForkChoiceNode) -> Gwei:
 ```python
 def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState) -> Gwei:
     # [New in PQ]
-    if is_after_upgrade_first_slot(store) and store.justified_checkpoint.epoch < PQ_FORK_EPOCH:
+    if is_upgrade_weighting(store):
         return get_attestation_score_by_target(store, node)
     unslashed_and_active_indices = [
         index
@@ -868,7 +972,10 @@ def calculate_committee_fraction(state: BeaconState, committee_percent: Uint64) 
 def is_head_weak(store: Store, head_root: Root) -> bool:
     # Calculate weight threshold for weak head
     justified_state = store.checkpoint_states[store.justified_checkpoint]
-    reorg_threshold = calculate_committee_fraction(justified_state, REORG_HEAD_WEIGHT_THRESHOLD)
+    # [Modified in PQ]
+    reorg_threshold = calculate_fork_choice_committee_fraction(
+        store, head_root, REORG_HEAD_WEIGHT_THRESHOLD
+    )
 
     # Compute head weight including equivocations
     head_state = store.block_states[head_root]
@@ -877,7 +984,10 @@ def is_head_weak(store: Store, head_root: Root) -> bool:
     head_node = ForkChoiceNode(root=head_root, payload_status=PAYLOAD_STATUS_PENDING)
     head_weight = get_attestation_score(store, head_node, justified_state)
     # [New in PQ]
-    voters = get_fork_choice_indices(justified_state)
+    if is_upgrade_weighting(store):
+        voters = get_upgrade_voters(store, head_root)
+    else:
+        voters = get_fork_choice_indices(justified_state)
     # No validator attests before the upgrade
     committee_count = (
         0 if epoch < PQ_FORK_EPOCH else get_committee_count_per_slot(head_state, epoch)
@@ -886,7 +996,8 @@ def is_head_weak(store: Store, head_root: Root) -> bool:
         committee = get_beacon_committee(head_state, head_block.slot, CommitteeIndex(index))
         head_weight += Gwei(
             sum(
-                justified_state.validators[index].effective_balance
+                # [Modified in PQ]
+                get_justified_effective_balance(store, index)
                 for index in committee
                 # [Modified in PQ]
                 if index in store.equivocating_indices and index in voters
@@ -894,6 +1005,35 @@ def is_head_weak(store: Store, head_root: Root) -> bool:
         )
 
     return head_weight < reorg_threshold
+```
+
+### Modified `is_parent_strong`
+
+*[Modified in PQ]*
+
+```python
+def is_parent_strong(store: Store, root: Root) -> bool:
+    justified_state = store.checkpoint_states[store.justified_checkpoint]
+    # [Modified in PQ]
+    parent_threshold = calculate_fork_choice_committee_fraction(
+        store, root, REORG_PARENT_WEIGHT_THRESHOLD
+    )
+    parent_root = store.blocks[root].parent_root
+    parent_node = ForkChoiceNode(root=parent_root, payload_status=PAYLOAD_STATUS_PENDING)
+    parent_weight = get_attestation_score(store, parent_node, justified_state)
+    return parent_weight > parent_threshold
+```
+
+### Modified `get_proposer_score`
+
+*[Modified in PQ]*
+
+```python
+def get_proposer_score(store: Store) -> Gwei:
+    # [Modified in PQ]
+    return calculate_fork_choice_committee_fraction(
+        store, store.proposer_boost_root, PROPOSER_SCORE_BOOST
+    )
 ```
 
 ### Modified `get_slot_committee`
