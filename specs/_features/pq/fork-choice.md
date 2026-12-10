@@ -25,6 +25,9 @@
   - [New `has_payload_vote_margin`](#new-has_payload_vote_margin)
   - [Modified `should_extend_payload`](#modified-should_extend_payload)
   - [New `get_fork_choice_indices`](#new-get_fork_choice_indices)
+  - [New `is_after_upgrade_first_slot`](#new-is_after_upgrade_first_slot)
+  - [New `is_message_before_upgrade`](#new-is_message_before_upgrade)
+  - [New `get_attestation_score_by_target`](#new-get_attestation_score_by_target)
   - [Modified `get_attestation_score`](#modified-get_attestation_score)
   - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
   - [Modified `is_head_weak`](#modified-is_head_weak)
@@ -736,12 +739,84 @@ def get_fork_choice_indices(state: BeaconState) -> set[ValidatorIndex]:
     return set(get_attesting_set(state, get_current_epoch(state)).core)
 ```
 
+### New `is_after_upgrade_first_slot`
+
+*[New in PQ]*
+
+```python
+def is_after_upgrade_first_slot(store: Store) -> bool:
+    """
+    Return whether the store is past the first slot of the upgrade epoch.
+    """
+    return get_current_slot(store) > compute_start_slot_at_epoch(PQ_FORK_EPOCH)
+```
+
+### New `is_message_before_upgrade`
+
+*[New in PQ]*
+
+*Note*: From the second slot of the upgrade epoch, a latest message whose target
+epoch is before the upgrade carries no weight; `validate_on_attestation` refuses
+such votes from the first. Its validator may have left the chain's sets in the
+blocks after the justified block, and it has no vote of the upgrade epoch yet to
+replace the message. In the first slot no vote of the upgrade epoch exists, so
+dropping them then would leave every block without weight and let the tie-break
+pick among the branches of the epoch before; they count until then, as the votes
+of the upgrade epoch's first slot arrive.
+
+```python
+def is_message_before_upgrade(store: Store, index: ValidatorIndex) -> bool:
+    """
+    Return whether the latest message of ``index`` has a target epoch before
+    the upgrade while the store is past the upgrade epoch's first slot.
+    """
+    return (
+        is_after_upgrade_first_slot(store)
+        and get_latest_message_epoch(store.latest_messages[index]) < PQ_FORK_EPOCH
+    )
+```
+
+### New `get_attestation_score_by_target`
+
+*[New in PQ]*
+
+*Note*: From the second slot of the upgrade epoch until the justified checkpoint
+reaches it, the justified state holds the sets of a state from before the
+upgrade, which can miss everything the blocks after the justified block changed.
+A vote of the upgrade epoch or later is then weighed by its own target
+checkpoint state, which `on_attestation` stored when it took the vote: the vote
+counts if fork choice counts its validator in that state, the core of the vote's
+epoch, and it is not slashed there, at its effective balance there.
+
+```python
+def get_attestation_score_by_target(store: Store, node: ForkChoiceNode) -> Gwei:
+    """
+    Return the weight of the votes of the upgrade epoch or later that support
+    ``node``, each weighed by its target checkpoint state.
+    """
+    score = Gwei(0)
+    for index, message in store.latest_messages.items():
+        epoch = get_latest_message_epoch(message)
+        if epoch < PQ_FORK_EPOCH or index in store.equivocating_indices:
+            continue
+        if not is_ancestor(store, get_supported_node(store, message), node):
+            continue
+        target_state = store.checkpoint_states[get_checkpoint_for_block(store, message.root, epoch)]
+        validator = target_state.validators[index]
+        if index in get_fork_choice_indices(target_state) and not validator.slashed:
+            score += validator.effective_balance
+    return score
+```
+
 ### Modified `get_attestation_score`
 
 *[Modified in PQ]*
 
 ```python
 def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState) -> Gwei:
+    # [New in PQ]
+    if is_after_upgrade_first_slot(store) and store.justified_checkpoint.epoch < PQ_FORK_EPOCH:
+        return get_attestation_score_by_target(store, node)
     unslashed_and_active_indices = [
         index
         # [Modified in PQ]
@@ -755,6 +830,8 @@ def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState
             if (
                 index in store.latest_messages
                 and index not in store.equivocating_indices
+                # [New in PQ]
+                and not is_message_before_upgrade(store, index)
                 and is_ancestor(
                     store, get_supported_node(store, store.latest_messages[index]), node
                 )
@@ -897,6 +974,8 @@ def get_node_support_between_slots(
             # and has not been slashed
             if (
                 index in store.latest_messages
+                # [New in PQ]
+                and not is_message_before_upgrade(store, index)
                 and get_supported_node(store, store.latest_messages[index]) in nodes
                 and index not in store.equivocating_indices
             )
