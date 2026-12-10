@@ -18,6 +18,7 @@
   - [New `upgrade_store_states`](#new-upgrade_store_states)
   - [Modified `update_checkpoints`](#modified-update_checkpoints)
   - [Modified `compute_shuffling_lookahead_start_slot`](#modified-compute_shuffling_lookahead_start_slot)
+  - [Modified `get_proposer_head`](#modified-get_proposer_head)
   - [Modified `validate_on_attestation`](#modified-validate_on_attestation)
   - [Modified `payload_timeliness`](#modified-payload_timeliness)
   - [Modified `payload_data_availability`](#modified-payload_data_availability)
@@ -474,6 +475,71 @@ def compute_shuffling_lookahead_start_slot(epoch: Epoch) -> Slot:
         return compute_start_slot_at_epoch(epoch)
     lookahead_epoch = saturating_sub(epoch, MIN_SEED_LOOKAHEAD)
     return compute_start_slot_at_epoch(lookahead_epoch)
+```
+
+### Modified `get_proposer_head`
+
+*[Modified in PQ]*
+
+*Note*: The proposer of the first slot of the upgrade epoch builds on the head,
+since `update_proposer_boost_root` would not boost a block on its parent.
+
+```python
+def get_proposer_head(store: Store, head_node: ForkChoiceNode, slot: Slot) -> ForkChoiceNode:
+    # [New in PQ]
+    # A block of the upgrade epoch's first slot on the head's parent
+    # would not be boosted, see `compute_shuffling_lookahead_start_slot`
+    if slot == compute_start_slot_at_epoch(PQ_FORK_EPOCH) and PQ_FORK_EPOCH != GENESIS_EPOCH:
+        return head_node
+    head_block = store.blocks[head_node.root]
+    parent_root = head_block.parent_root
+    parent_block = store.blocks[parent_root]
+    # [Modified in Gloas:EIP7732]
+    parent_payload_status = get_parent_payload_status(store, head_block)
+    parent_node = ForkChoiceNode(root=parent_root, payload_status=parent_payload_status)
+
+    # Only re-org the head block if it arrived later than the attestation deadline.
+    head_late = is_head_late(store, head_node.root)
+
+    # Ensure that the FFG information of the new head will be competitive with the current head.
+    ffg_competitive = is_ffg_competitive(store, head_node.root, parent_root)
+
+    # Do not re-org if the chain is not finalizing with acceptable frequency.
+    finalization_ok = is_finalization_ok(store, slot)
+
+    # Only re-org if we are proposing on-time.
+    proposing_on_time = is_proposing_on_time(store)
+
+    # Only re-org a single slot at most.
+    parent_slot_ok = parent_block.slot + 1 == head_block.slot
+    current_time_ok = head_block.slot + 1 == slot
+    single_slot_reorg = parent_slot_ok and current_time_ok
+
+    # Check that the head has few enough votes to be overpowered by our proposer boost.
+    assert store.proposer_boost_root != head_node.root  # ensure boost has worn off
+    head_weak = is_head_weak(store, head_node.root)
+
+    # Check that the missing votes are assigned to the parent and not being hoarded.
+    parent_strong = is_parent_strong(store, head_node.root)
+
+    # Re-org more aggressively if there is a proposer equivocation in the previous slot.
+    proposer_equivocation = is_proposer_equivocation(store, head_node.root)
+
+    if all([
+        head_late,
+        ffg_competitive,
+        finalization_ok,
+        proposing_on_time,
+        single_slot_reorg,
+        head_weak,
+        parent_strong,
+    ]):
+        # We can re-org the current head by building upon its parent node.
+        return parent_node
+    elif all([head_weak, current_time_ok, proposer_equivocation]):
+        return parent_node
+    else:
+        return head_node
 ```
 
 ### Modified `validate_on_attestation`
