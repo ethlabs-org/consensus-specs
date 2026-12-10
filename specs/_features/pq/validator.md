@@ -435,10 +435,10 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
     builder_exits = BuilderExitRequests()
     validator_pq_registrations = ValidatorPQRegistrationRequests()
     builder_pq_registrations = BuilderPQRegistrationRequests()
-    # [New in PQ]
-    voluntary_exits = VoluntaryExitRequests()
     # [New in PQ:EIP8205]
     validator_preregistrations = ValidatorPreregistrationRequests()
+    # [New in PQ]
+    voluntary_exits = VoluntaryExitRequests()
 
     request_types = [
         DEPOSIT_REQUEST_TYPE,
@@ -500,10 +500,10 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         builder_exits=builder_exits,
         validator_pq_registrations=validator_pq_registrations,
         builder_pq_registrations=builder_pq_registrations,
-        # [New in PQ]
-        voluntary_exits=voluntary_exits,
         # [New in PQ:EIP8205]
         validator_preregistrations=validator_preregistrations,
+        # [New in PQ]
+        voluntary_exits=voluntary_exits,
     )
 ```
 
