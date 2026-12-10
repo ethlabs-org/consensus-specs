@@ -159,6 +159,10 @@ def run_fork_test(post_spec, pre_state):
         validator = post_state.validators[proposer_index]
         assert post_spec.is_registered_validator(post_state, proposer_index)
         assert post_spec.is_active_validator(validator, proposer_epoch)
+    # The committees of the upgrade epoch take another seed than Heze's
+    assert post_spec.get_seed(
+        post_state, epoch, post_spec.DOMAIN_ATTESTER_SEED
+    ) != post_spec.get_seed(pre_state, epoch, post_spec.DOMAIN_BEACON_ATTESTER)
     assert not hasattr(post_state, "current_sync_committee")
     assert not hasattr(post_state, "next_sync_committee")
     # The preregistrations start empty
