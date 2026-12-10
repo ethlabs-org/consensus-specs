@@ -64,17 +64,25 @@ Heze: in the upgraded state no validator attests in it, so the committees a
 later state computes for it are empty, and no attestation whose target is before
 the upgrade epoch can be included in a block after the upgrade. Its BLS votes
 count in justification only through the processing of that epoch, before the
-upgrade; if it is not justified then, it never is. At the end of the upgrade
-epoch no validator is rewarded for it, and only a slashed validator is
-penalized: its participation flags are not counted, and the reserve reward for
-it, weighed by the participation of an empty attesting set, rounds to nothing.
-The committees of the epoch before the upgrade, of the upgrade epoch and of the
-next change at the upgrade, after their seeds are fixed, so duties, committees
-and committee caches for them must be computed from the upgraded state. Fast
+upgrade; if it is not justified then, it never is. The processing at the end of
+the upgrade epoch counts no target vote and pays no reward, penalty or
+inactivity update, as at the end of the genesis epoch, see
+[`process_justification_and_finalization`](./beacon-chain.md#modified-process_justification_and_finalization).
+So nothing then reads the participation flags of the epoch before the upgrade,
+or a participation total or total active balance that an implementation carried
+across the upgrade: the flags need not be cleared at the upgrade, and no
+implementation needs to compute such totals again from the upgraded state. The
+upgrade epoch is justified at the end of the next epoch at the earliest, by its
+own votes counted as previous epoch votes, and the first checkpoint at or after
+the upgrade epoch is finalized at the end of the epoch after that. The
+committees of the epoch before the upgrade, of the upgrade epoch and of the next
+change at the upgrade, after their seeds are fixed, so duties, committees and
+committee caches for them must be computed from the upgraded state. Fast
 confirmation reads the committees of up to two epochs before the current one
 from the head state, and those before the upgrade are empty, so it should not
 confirm a block across the upgrade until the justified checkpoint is at or after
-the upgrade epoch.
+the upgrade epoch, which is from the start of the second epoch after the upgrade
+at the earliest.
 
 A builder that did not register has no key to bid with. It keeps its balance and
 leaves with a builder exit request, which names it by its BLS public key.

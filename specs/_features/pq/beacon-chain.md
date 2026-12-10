@@ -99,6 +99,9 @@
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
+    - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
+    - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
+    - [Modified `process_rewards_and_penalties`](#modified-process_rewards_and_penalties)
     - [New `process_reserve_rewards`](#new-process_reserve_rewards)
     - [Modified `process_registry_updates`](#modified-process_registry_updates)
     - [New `prune_attester_records`](#new-prune_attester_records)
@@ -1817,16 +1820,109 @@ def process_epoch(state: BeaconState) -> None:
     process_preregistration_expiry(state)
 ```
 
+#### Modified `process_justification_and_finalization`
+
+*[Modified in PQ]*
+
+*Note*: At the end of the upgrade epoch no target vote is counted, as at the end
+of the genesis epoch, so nothing then reads a participation total or the total
+active balance that an implementation might have carried across the upgrade. The
+justification bits and checkpoints still rotate, so each bit keeps the epoch it
+was set for. The votes of the upgrade epoch count at the end of the next, as
+previous epoch votes.
+
+```python
+def process_justification_and_finalization(state: BeaconState) -> None:
+    # Initial FFG checkpoint values have a `0x00` stub for `root`.
+    # Skip FFG updates in the first two epochs to avoid corner cases that might result in modifying this stub.
+    if get_current_epoch(state) <= GENESIS_EPOCH + 1:
+        return
+    total_active_balance = get_total_active_balance(state)
+    # [New in PQ]
+    if get_current_epoch(state) == PQ_FORK_EPOCH:
+        weigh_justification_and_finalization(state, total_active_balance, Gwei(0), Gwei(0))
+        return
+    previous_indices = get_unslashed_participating_indices(
+        state, TIMELY_TARGET_FLAG_INDEX, get_previous_epoch(state)
+    )
+    current_indices = get_unslashed_participating_indices(
+        state, TIMELY_TARGET_FLAG_INDEX, get_current_epoch(state)
+    )
+    previous_target_balance = get_total_balance(state, previous_indices)
+    current_target_balance = get_total_balance(state, current_indices)
+    weigh_justification_and_finalization(
+        state, total_active_balance, previous_target_balance, current_target_balance
+    )
+```
+
+#### Modified `process_inactivity_updates`
+
+*[Modified in PQ]*
+
+*Note*: Inactivity scores are not updated at the end of the upgrade epoch, whose
+previous epoch has no attesting set.
+
+```python
+def process_inactivity_updates(state: BeaconState) -> None:
+    # Skip the genesis epoch as score updates are based on the previous epoch participation
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+    # [New in PQ]
+    if get_current_epoch(state) == PQ_FORK_EPOCH:
+        return
+
+    for index in get_eligible_validator_indices(state):
+        # Increase the inactivity score of inactive validators
+        if index in get_unslashed_participating_indices(
+            state, TIMELY_TARGET_FLAG_INDEX, get_previous_epoch(state)
+        ):
+            state.inactivity_scores[index] = saturating_sub(state.inactivity_scores[index], 1)
+        else:
+            state.inactivity_scores[index] += INACTIVITY_SCORE_BIAS
+        # Decrease the inactivity score of all eligible validators during a leak-free epoch
+        if not is_in_inactivity_leak(state):
+            state.inactivity_scores[index] = saturating_sub(
+                state.inactivity_scores[index], INACTIVITY_SCORE_RECOVERY_RATE
+            )
+```
+
+#### Modified `process_rewards_and_penalties`
+
+*[Modified in PQ]*
+
+*Note*: No rewards or penalties are applied at the end of the upgrade epoch,
+whose previous epoch has no attesting set.
+
+```python
+def process_rewards_and_penalties(state: BeaconState) -> None:
+    # No rewards are applied at the end of `GENESIS_EPOCH` because rewards are for work done in the previous epoch
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+    # [New in PQ]
+    if get_current_epoch(state) == PQ_FORK_EPOCH:
+        return
+
+    flag_deltas = [
+        get_flag_index_deltas(state, flag_index)
+        for flag_index in range(len(PARTICIPATION_FLAG_WEIGHTS))
+    ]
+    deltas = flag_deltas + [get_inactivity_penalty_deltas(state)]
+    for rewards, penalties in deltas:
+        for index in range(len(state.validators)):
+            increase_balance(state, ValidatorIndex(index), rewards[index])
+            decrease_balance(state, ValidatorIndex(index), penalties[index])
+```
+
 #### New `process_reserve_rewards`
 
 *[New in PQ]*
 
 *Note*: A validator in the reserve is paid each flag's reward of a validator
 that attested in the previous epoch, on its own effective balance, less
-`1 / RESERVE_REWARD_QUOTIENT` of it. It is paid nothing in a leak or in the
-genesis epoch, and never penalized. A flag's participating balance is
-`get_total_balance`, which is at least `EFFECTIVE_BALANCE_INCREMENT` even when
-nobody attested.
+`1 / RESERVE_REWARD_QUOTIENT` of it. It is paid nothing in a leak, at the end of
+the genesis epoch or of the upgrade epoch, and never penalized. A flag's
+participating balance is `get_total_balance`, which is at least
+`EFFECTIVE_BALANCE_INCREMENT` even when nobody attested.
 
 *Note*: A validator of the reserve that did not register is paid this share too,
 until a later upgrade ends it together with registrations. It is its only pay: a
@@ -1838,8 +1934,9 @@ reward.
 
 ```python
 def process_reserve_rewards(state: BeaconState) -> None:
-    # No rewards are paid in the genesis epoch, as in `process_rewards_and_penalties`
-    if get_current_epoch(state) == GENESIS_EPOCH:
+    # No rewards are paid in the genesis epoch or the upgrade epoch, as in
+    # `process_rewards_and_penalties`
+    if get_current_epoch(state) in (GENESIS_EPOCH, PQ_FORK_EPOCH):
         return
     if is_in_inactivity_leak(state):
         return
