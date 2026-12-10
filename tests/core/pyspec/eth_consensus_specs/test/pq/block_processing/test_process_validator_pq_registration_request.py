@@ -53,8 +53,8 @@ def test_late_registration(spec, state):
     yield from run_registration(spec, state, prepare_request(spec, state, INDEX, pq_data))
 
     validator = state.validators[INDEX]
-    assert spec.get_validator_xmss_pubkey(state, INDEX) == pq_data[:32]
-    assert spec.get_validator_vrf_root(state, INDEX) == pq_data[32:]
+    assert spec.get_validator_xmss_pubkey(state, INDEX) == pq_data[:36]
+    assert spec.get_validator_vrf_root(state, INDEX) == pq_data[36:]
     assert validator.activation_eligibility_epoch == epoch + 1
     # Still in the reserve, and neither a seat nor a proposal until finalized
     assert spec.is_reserve_validator(state, INDEX, epoch)
@@ -123,10 +123,10 @@ def test_late_registration_key_in_pending_deposit(spec, state):
     pq_data = unused_pq_data(spec, state)
     state.pending_deposits.append(
         spec.PendingDeposit(
-            pubkey=spec.XMSS_DEPOSIT_PREFIX + pq_data[:32],
+            pubkey=spec.XMSS_DEPOSIT_PREFIX + pq_data[:36],
             withdrawal_credentials=spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x33" * 20,
             amount=spec.MIN_ACTIVATION_BALANCE,
-            signature=pq_data[32:] + b"\x00" * 64,
+            signature=pq_data[36:] + b"\x00" * 60,
             slot=state.slot,
         )
     )
@@ -156,4 +156,4 @@ def test_late_registration_eth1_credentials(spec, state):
 
     yield from run_registration(spec, state, prepare_request(spec, state, INDEX, pq_data))
 
-    assert spec.get_validator_xmss_pubkey(state, INDEX) == pq_data[:32]
+    assert spec.get_validator_xmss_pubkey(state, INDEX) == pq_data[:36]
