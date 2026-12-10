@@ -1175,6 +1175,11 @@ def get_attesting_set(state: BeaconState, epoch: Epoch) -> AttestingSet:
 not from Heze's active validators, but with the same RANDAO mix. The seed of the
 committees takes a new domain, so that it differs from the seed under which a
 client may have cached the committees that a Heze state gives for that epoch.
+The domain follows the fork of the state that computes the committees, not their
+epoch: a state from before the upgrade keeps Heze's seed for every epoch,
+including the upgrade epoch, since a Heze state computing the upgrade epoch's
+committees under the new seed would fill the cache entry the new domain is meant
+to keep apart.
 
 ```python
 def get_beacon_committee(
