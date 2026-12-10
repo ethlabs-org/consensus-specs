@@ -256,8 +256,9 @@ def honest_f_on_b(post, run):
     can propose), then every committee member of the slot votes for the tip,
     and the votes reach the store at the next slot. Returns per-slot rows
     (slot, head branch, weight of A, weight of B, expected weight of B from
-    the chain's core and the votes of the upgrade epoch so far, the voters
-    in the chain's core so far).
+    the votes of the upgrade epoch so far by validators in both the chain's
+    core and the justified core, at their justified balances, and those
+    voters).
     """
     store, ra, rb, ch = run["store"], run["ra"], run["rb"], run["ch_b"]
     st, tip = ch.copy(), rb
@@ -270,10 +271,14 @@ def honest_f_on_b(post, run):
         signed = pq_block(post, st, s, b"Bf")
         if signed is not None:
             tip = add_block(post, store, signed)
+        # Counted: voters in both the chain's core and the justified core, at
+        # their justified effective balances
+        justified_state = store.checkpoint_states[store.justified_checkpoint]
+        counted = voted & chain_core & core(post, justified_state)
         expected = sum(
-            int(ch.validators[i].effective_balance)
-            for i in voted & chain_core
-            if not ch.validators[i].slashed
+            int(justified_state.validators[i].effective_balance)
+            for i in counted
+            if not ch.validators[i].slashed and not justified_state.validators[i].slashed
         )
         head = post.get_head(store).root
         rows.append(
@@ -283,7 +288,7 @@ def honest_f_on_b(post, run):
                 weight(post, store, ra),
                 weight(post, store, rb),
                 expected,
-                voted & chain_core,
+                counted,
             )
         )
         pend, who = pq_votes(post, store, tip, s)

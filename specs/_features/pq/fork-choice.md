@@ -27,7 +27,7 @@
   - [New `get_fork_choice_indices`](#new-get_fork_choice_indices)
   - [New `is_after_upgrade_first_slot`](#new-is_after_upgrade_first_slot)
   - [New `is_message_before_upgrade`](#new-is_message_before_upgrade)
-  - [New `get_attestation_score_by_target`](#new-get_attestation_score_by_target)
+  - [New `is_in_target_core`](#new-is_in_target_core)
   - [Modified `get_attestation_score`](#modified-get_attestation_score)
   - [Modified `calculate_committee_fraction`](#modified-calculate_committee_fraction)
   - [Modified `is_head_weak`](#modified-is_head_weak)
@@ -776,36 +776,41 @@ def is_message_before_upgrade(store: Store, index: ValidatorIndex) -> bool:
     )
 ```
 
-### New `get_attestation_score_by_target`
+### New `is_in_target_core`
 
 *[New in PQ]*
 
 *Note*: From the second slot of the upgrade epoch until the justified checkpoint
-reaches it, the justified state holds the sets of a state from before the
+reaches it, the justified state holds the core of a state from before the
 upgrade, which can miss everything the blocks after the justified block changed.
-A vote of the upgrade epoch or later is then weighed by its own target
-checkpoint state, which `on_attestation` stored when it took the vote: the vote
-counts if fork choice counts its validator in that state, the core of the vote's
-epoch, and it is not slashed there, at its effective balance there.
+A vote of the upgrade epoch then counts only if its validator is in the core of
+both the justified state and the vote's own target checkpoint state, which
+`on_attestation` stored when it took the vote, and not slashed in either, at its
+effective balance in the justified state. A branch can then only lose voters,
+through the exits and slashings in its blocks, and never gain them through
+registrations or consolidations that only it carries. The proposer boost and the
+reorg thresholds stay fractions of the justified state's core, the stake the
+counted votes are drawn from.
 
 ```python
-def get_attestation_score_by_target(store: Store, node: ForkChoiceNode) -> Gwei:
+def is_in_target_core(store: Store, index: ValidatorIndex) -> bool:
     """
-    Return the weight of the votes of the upgrade epoch or later that support
-    ``node``, each weighed by its target checkpoint state.
+    Return whether the latest message of ``index`` counts as far as its target
+    checkpoint state goes: always, except from the second slot of the upgrade
+    epoch until the justified checkpoint reaches it, when its validator must be
+    in the core of that state and not slashed there.
     """
-    score = Gwei(0)
-    for index, message in store.latest_messages.items():
-        epoch = get_latest_message_epoch(message)
-        if epoch < PQ_FORK_EPOCH or index in store.equivocating_indices:
-            continue
-        if not is_ancestor(store, get_supported_node(store, message), node):
-            continue
-        target_state = store.checkpoint_states[get_checkpoint_for_block(store, message.root, epoch)]
-        validator = target_state.validators[index]
-        if index in get_fork_choice_indices(target_state) and not validator.slashed:
-            score += validator.effective_balance
-    return score
+    if not is_after_upgrade_first_slot(store):
+        return True
+    if store.justified_checkpoint.epoch >= PQ_FORK_EPOCH:
+        return True
+    message = store.latest_messages[index]
+    epoch = get_latest_message_epoch(message)
+    target_state = store.checkpoint_states[get_checkpoint_for_block(store, message.root, epoch)]
+    return (
+        index in get_fork_choice_indices(target_state)
+        and not target_state.validators[index].slashed
+    )
 ```
 
 ### Modified `get_attestation_score`
@@ -814,9 +819,6 @@ def get_attestation_score_by_target(store: Store, node: ForkChoiceNode) -> Gwei:
 
 ```python
 def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState) -> Gwei:
-    # [New in PQ]
-    if is_after_upgrade_first_slot(store) and store.justified_checkpoint.epoch < PQ_FORK_EPOCH:
-        return get_attestation_score_by_target(store, node)
     unslashed_and_active_indices = [
         index
         # [Modified in PQ]
@@ -832,6 +834,7 @@ def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState
                 and index not in store.equivocating_indices
                 # [New in PQ]
                 and not is_message_before_upgrade(store, index)
+                and is_in_target_core(store, index)
                 and is_ancestor(
                     store, get_supported_node(store, store.latest_messages[index]), node
                 )

@@ -49,17 +49,22 @@ def late_core(pre, post, state):
     return sorted((committee_members(pre, base, 37) | committee_members(pre, base, 38)) & seated)
 
 
-def assert_lock_clears_at_second_slot(rows, phantom_weight):
+def assert_lock_clears_at_second_slot(rows, phantom_weight, counted=True):
     # F's first slot: the votes from before the upgrade still count, weighed by
     # the justified state, and the core voters of 37 and 38 all voted for A
     slot, head, w_a, w_b, _, _ = rows[0]
     assert (slot, head) == (F_SLOT, "A")
     assert w_a == phantom_weight
-    # Later slots: only votes of the upgrade epoch count, weighed by the chain's core
+    # Later slots: only votes of the upgrade epoch count, by validators in both
+    # the chain's core and the justified core
     for slot, head, w_a, w_b, expected, _ in rows[1:]:
-        assert head == "B", slot
         assert w_a == 0, slot
-        assert w_b == expected > 0, slot
+        assert w_b == expected, slot
+        assert (expected > 0) == counted, slot
+        # With no voter counted, only proposer boost and the root order pick
+        # the head
+        if counted:
+            assert head == "B", slot
 
 
 def ebs(state, indices):
@@ -82,8 +87,8 @@ def test_f_weights_exited_phantoms(state, fork_epoch, spec, post_spec, pre_tag, 
     assert len(newcomers) == len(voters)
     rows = honest_f_on_b(post, run)
     assert_lock_clears_at_second_slot(rows, ebs(justified_state, voters))
-    # The newcomers' votes of the upgrade epoch count
-    assert newcomers & rows[-1][5]
+    # The newcomers are in the chain's core only, so their votes do not count
+    assert not newcomers & rows[-1][5]
 
 
 @with_fork_metas(FORK_META)
@@ -98,7 +103,10 @@ def test_f_weights_whole_core_exits(state, fork_epoch, spec, post_spec, pre_tag,
     tick(post, store, F_SLOT)
     justified_state = store.checkpoint_states[store.justified_checkpoint]
     assert core(post, run["ch_b"]).isdisjoint(seated)
-    assert_lock_clears_at_second_slot(honest_f_on_b(post, run), ebs(justified_state, voters))
+    # No voter is in both cores, so no vote of the upgrade epoch counts
+    assert_lock_clears_at_second_slot(
+        honest_f_on_b(post, run), ebs(justified_state, voters), counted=False
+    )
 
 
 @with_fork_metas(FORK_META)
