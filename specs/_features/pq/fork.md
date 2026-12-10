@@ -82,8 +82,8 @@ epoch and of the next change at the upgrade, after their seeds are fixed. So a
 client computes the attestation committees, shufflings and payload timeliness
 committees of any epoch from `PQ_FORK_EPOCH` on only from a state processed
 through the upgrade, and it must not use a cached entry for such an epoch that
-it wrote from a state before the upgrade, whatever the entry's key. Clients have
-reached such an entry by several paths: a head state from before the upgrade
+it wrote from a state before the upgrade, whatever the entry's key. A client can
+reach such an entry by several paths: a head state from before the upgrade
 chosen to compute the committees of a target in the upgrade epoch, a cache keyed
 by the seed, from whose Heze entries `DOMAIN_ATTESTER_SEED` keeps the committees
 of the upgrade epoch out, since no Heze state produces their seed, so that the
