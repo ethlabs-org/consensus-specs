@@ -81,11 +81,13 @@ state processed through the upgrade, and it must not use a cached entry for such
 an epoch that it wrote from a state before the upgrade, whatever the entry's
 key. Clients have reached such an entry by several paths: a head state from
 before the upgrade chosen to compute the committees of a target in the upgrade
-epoch, a cache keyed by the seed, which the upgrade does not change, and a cache
-keyed by the dependent root, which can be the same block before and after the
-upgrade. Fast confirmation reads the committees of slots before the upgrade from
-upgraded states, in which they are empty, so it confirms nothing until the
-justified checkpoint reaches the upgrade epoch, see `on_fast_confirmation` in
+epoch, a cache keyed by the seed, from whose Heze entries `DOMAIN_ATTESTER_SEED`
+keeps the committees of the upgrade epoch out, since no Heze state produces
+their seed, so that the rule only backs it up, and a cache keyed by the
+dependent root, which can be the same block before and after the upgrade. Fast
+confirmation reads the committees of slots before the upgrade from upgraded
+states, in which they are empty, so it confirms nothing until the justified
+checkpoint reaches the upgrade epoch, see `on_fast_confirmation` in
 [fork choice](./fork-choice.md).
 
 A builder that did not register has no key to bid with, so the upgrade exits it,
