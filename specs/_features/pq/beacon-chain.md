@@ -1365,7 +1365,7 @@ the seat an exit frees refills.
 def get_core_entry_churn_limit(state: BeaconState) -> Gwei:
     """
     Return the effective balance that may enter the core per epoch by
-    displacing its lowest-balance validators.
+    displacing its last-ranked validators.
     """
     return get_consolidation_churn_limit(state) // 2
 ```
@@ -1714,7 +1714,7 @@ def update_core(
     """
     Return the core of ``epoch``: the previous core, less the validators that
     are no longer candidates, with the entrants that fill its free seats or
-    outrank its lowest-balance validators, within the entry budget.
+    outrank its last-ranked validators, within the entry budget.
     """
     previous = get_attesting_set(state, Epoch(epoch - 1)).core
     core = set(previous) & set(candidates)
@@ -1903,8 +1903,8 @@ them, funded by its effective balance, see `update_core`; the validator that
 left is slashable already. So two conflicting finalized checkpoints make at
 least a third of the core's stake slashable, less what churned between them. The
 orbit is drawn anew each epoch, so counting its votes would subtract up to its
-weight from that bound. Its votes still count in fork choice, and are still
-paid.
+weight from that bound. Its votes are still paid, and count neither here nor in
+fork choice.
 
 ```python
 def process_justification_and_finalization(state: BeaconState) -> None:
