@@ -105,6 +105,16 @@ def test_fork_merges_validators_sharing_a_key(spec, phases, state):
         assert index not in get_core(post_spec, post_state, post_state.fork.epoch)
         assert not is_outside_core(post_spec, post_state, index, epoch)
         assert index not in post_state.proposer_lookahead[post_spec.SLOTS_PER_EPOCH :]
+    # Their proposals in the upgrade epoch, drawn by Heze, go to 3
+    slots = post_spec.SLOTS_PER_EPOCH
+    pre_proposers = list(state.proposer_lookahead[:slots])
+    # On the minimal genesis Heze draws at least one of them in that epoch
+    if post_spec.config.PRESET_BASE == "minimal":
+        assert any(index in (5, 9) for index in pre_proposers)
+    for pre_index, post_index in zip(
+        pre_proposers, post_state.proposer_lookahead[:slots], strict=True
+    ):
+        assert post_index == (3 if pre_index in (5, 9) else pre_index)
     pubkeys = [registration.pq_data[:32] for registration in post_state.validator_pq_registrations]
     assert pubkeys.count(xmss_pubkeys[3]) == 1
     # The queued consolidation and withdrawal now name 3
