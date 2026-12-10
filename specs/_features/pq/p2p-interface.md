@@ -465,8 +465,8 @@ def validate_proposer_preferences_gossip(
         raise GossipIgnore("proposal epoch is pre-gloas")
 
     # [New in PQ]
-    # [IGNORE] The proposal epoch is not the upgrade epoch, whose proposers the
-    # upgrade draws again from the state at its start
+    # [IGNORE] The proposal epoch is not the upgrade epoch, whose dependent block
+    # is the last block before the upgrade
     if proposal_epoch == PQ_FORK_EPOCH and PQ_FORK_EPOCH != GENESIS_EPOCH:
         raise GossipIgnore("proposal epoch is the upgrade epoch")
 

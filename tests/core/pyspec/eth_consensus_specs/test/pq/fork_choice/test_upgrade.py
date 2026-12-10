@@ -349,8 +349,8 @@ def test_fork_choice_block_at_upgrade_slot(state, fork_epoch, spec, post_spec, p
     spec.process_slots(state, fork_slot)
     state = post_spec.upgrade_to_pq(state)
 
-    # Proposer preferences are ignored for the upgrade epoch, whose proposers
-    # the upgrade draws again, and accepted for the next epoch
+    # Proposer preferences are ignored for the upgrade epoch, whose dependent
+    # block is the last block before the upgrade, and accepted for the next epoch
     for proposal_slot, expected in (
         (fork_slot + 1, "ignore"),
         (fork_slot + spec.SLOTS_PER_EPOCH, "valid"),
@@ -486,11 +486,11 @@ def test_fork_choice_upgrade_epoch_dependent_root(
     state, fork_epoch, spec, post_spec, pre_tag, post_tag
 ):
     """
-    The upgrade draws the proposers of its epoch again from the state at its
-    start, so their shuffling dependent block is the last block before the
-    upgrade. A timely block at the first slot of the upgrade epoch that skips
-    the head's last Heze block has another dependent block than the head, and
-    gets no proposer boost.
+    The upgrade draws the attesting set of its epoch, and with it its
+    committees, again from the state at its start, so its shuffling dependent
+    block is the last block before the upgrade. A timely block at the first
+    slot of the upgrade epoch that skips the head's last Heze block has another
+    dependent block than the head, and gets no proposer boost.
     """
     post_spec, store, anchor_block = setup(spec, post_spec, state, fork_epoch)
     yield "anchor_state", state

@@ -246,8 +246,9 @@ All validator responsibilities remain unchanged other than those noted below.
 *[Modified in PQ]*
 
 *Note*: No proposer preferences are broadcast for the upgrade epoch, whose
-proposers are known only at its start. Its proposers build their own payloads or
-take bids sent to them directly.
+dependent block is the last block before the upgrade, so its preferences could
+be sent only from its start. Its proposers build their own payloads or take bids
+sent to them directly.
 
 ```python
 def get_signed_proposer_preferences(
