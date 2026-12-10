@@ -395,7 +395,11 @@ match the range those contracts use.
 | `XMSS_DEPOSIT_PREFIX` | `Bytes16()` |
 
 *Note*: A compressed BLS public key always has the top bit of its first byte
-set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
+set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`. The prefix and a
+32-byte XMSS public key fill the 48-byte deposit public key, so a larger XMSS
+public key, such as one of 36 bytes at the 144-bit security level, does not fit
+in it; as in EIP-8530, a later upgrade that changes the key size must name new
+validators differently.
 
 ### Execution-layer triggered requests
 
@@ -607,11 +611,15 @@ after the upgrade is verified against, and the VRF roots of the validators.
 epochs, at the position of the epoch modulo `ATTESTING_SET_EPOCHS`;
 `process_attesting_set_update` writes the epoch after next over the oldest.
 `core_entry_balance` is the effective balance that waiting core entrants have
-accumulated, see `update_core`.
+accumulated, see `update_core`. They follow two gaps, kept for the
+`builder_preregistrations` and `aggregation_committee_window` fields of EIP-8205
+and EIP-8530, so a later upgrade that adds those keeps every generalized index.
+A later upgrade that removes the attesting sets must still read the previous
+epoch's set for the rewards at the end of its first epoch.
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=51, gaps=(8, 9, 10, 22, 23, 28))
+    ACTIVE_FIELDS = active_fields(width=53, gaps=(8, 9, 10, 22, 23, 28, 49, 50))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -761,10 +769,13 @@ class ValidatorPreregistration(Container):
 
 *Note*: The attesting set of `epoch`: the validators of the core and of the
 orbit, each in the order of their indices, and the number of candidates the
-orbit was drawn from, which scales its rewards.
+orbit was drawn from, which scales its rewards. It is a progressive container,
+so a field added later keeps the generalized indices of these.
 
 ```python
-class AttestingSet(Container):
+class AttestingSet(ProgressiveContainer):
+    ACTIVE_FIELDS = active_fields(width=4)
+
     epoch: Epoch
     core: AttestingSetIndices
     orbit: AttestingSetIndices
