@@ -1713,7 +1713,7 @@ def process_epoch(state: BeaconState) -> None:
 of the current epoch. The core changes within the churn limits, as the active
 set does upstream, except that the seat of a slashed validator refills outside
 them, funded by its effective balance, see `update_core`; the validator that
-left is slashable already. So two conflicting finalized checkpoints make at
+left is already penalised. So two conflicting finalized checkpoints make at
 least a third of the core's stake slashable, less what churned between them. The
 orbit is drawn anew each epoch, so counting its votes would subtract up to its
 weight from that bound. Its votes still count in fork choice, and are still
