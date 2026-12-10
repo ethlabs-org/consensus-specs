@@ -65,11 +65,12 @@ the upgrade. The two sets differ by the validators that the registrations in
 between move into or out of the core, and that can be all of them: the upgrade
 forms the core with no entry budget, and the registrations of one epoch, up to
 1,024 a payload, can replace the whole attesting set. Votes of validators that
-join only at the upgrade then weigh nothing, nor do those of the chain's orbits,
-which the justified state does not draw, so fork choice counts only the core,
-see `get_fork_choice_indices`, and proposer boost alone can decide the head. An
-upgrade that activates only once an epoch shortly before it is finalized limits
-the difference to the registrations of those last epochs.
+join only at the upgrade then weigh nothing, nor do most of those of the chain's
+orbits, which the justified state draws from its own pool and seeds, so fork
+choice counts only the core, see `get_fork_choice_indices`, and proposer boost
+alone can decide the head. An upgrade that activates only once an epoch shortly
+before it is finalized limits the difference to the registrations of those last
+epochs.
 
 ## Handlers
 
@@ -610,12 +611,16 @@ previous epoch is then also counted by its core only, which is sound if at least
 half of the weight of the previous epoch's orbit is honest and voted. Until the
 justified checkpoint reaches the upgrade epoch, fork choice counts only the
 core. The justified checkpoint state is then a state from before the upgrade,
-upgraded, whose orbits are drawn from its own seed and pool, not from those of
-the chain at the upgrade, so its orbit members are mostly not the ones that
-attest; its core is the registered validators with the largest effective
-balances in the justified block's state, as the chain's core at the upgrade is,
-up to the registrations in between. Committees, justification, rewards and the
-payload timeliness committee still count the whole attesting set.
+upgraded at the upgrade epoch. Its core is the registered validators with the
+largest effective balances in the justified block's state, as the chain's core
+at the upgrade is, up to the registrations in between. Its orbits are drawn from
+its own pool and from seeds that lack the RANDAO reveals after the justified
+block: when the justified checkpoint is the epoch before the upgrade, the orbit
+of the upgrade epoch is the chain's, up to the registrations in between, but
+that of the next epoch is not, and further back neither is. Counting the core
+alone is one rule that is safe for every justified epoch before the upgrade.
+Committees, justification, rewards and the payload timeliness committee still
+count the whole attesting set.
 
 ```python
 def get_fork_choice_indices(store: Store, state: BeaconState) -> set[ValidatorIndex]:
