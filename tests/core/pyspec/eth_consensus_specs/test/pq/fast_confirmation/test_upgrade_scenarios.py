@@ -1,11 +1,10 @@
 """
-Scenario 1 of RC65 (pq-cl investigations/reviews/fc-across-f-e2e.md): fast
-confirmation run end to end from genesis through F + 2 (F = 5, minimal, BLS
-off). Each test yields a fast_confirmation-format vector (fork_choice steps plus checks of the fast
+Fast confirmation run end to end from genesis through F + 2, where F = 5 is
+the upgrade epoch (minimal, BLS off). Each test yields a fast_confirmation-format vector (fork_choice steps plus checks of the fast
 confirmation store after each on_fast_confirmation call).
 
 - 1a: full participation, a block every slot.
-- 1b: RC49 P4 on a chain: full participation before F, no votes from F on.
+- 1b: full participation before F, no votes from F on.
 - 1c: from F on only the chain's core votes; the orbit is offline.
 - 1d: from F on the core votes for the chain and 12 orbit validators (25% of
   the attesting set's stake) vote for a sibling branch built on the last Heze
