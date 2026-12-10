@@ -46,6 +46,11 @@ def attempt(fn):
         return None, f"AssertionError {error!r}"[:120]
 
 
+def config_part(post):
+    """The per-case config.yaml part, as upstream emits overridden configs."""
+    return "config", "cfg", spec_with_config_overrides(get_copy_of_spec(post), OVERRIDES)[1]
+
+
 def prepare(spec, post_spec, state):
     post, _ = spec_with_config_overrides(get_copy_of_spec(post_spec), OVERRIDES)
     register_xmss_pubkeys(spec, state)
