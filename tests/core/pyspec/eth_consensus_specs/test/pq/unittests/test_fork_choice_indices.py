@@ -202,10 +202,10 @@ FORK_EPOCH = 2
 
 def upgrade_epoch_store(spec, state, justified_epoch, store_epoch):
     """
-    A store with the justified checkpoint of ``justified_epoch`` and the clock
-    in ``store_epoch``, and a state holding the attesting sets of the upgrade
-    epoch and the next. The rule reads only the justified epoch, so the state
-    stands in for the justified checkpoint state.
+    A store whose justified checkpoint state is upgraded at the upgrade epoch,
+    as fork choice upgrades a checkpoint state of an epoch before it, with the
+    justified checkpoint of ``justified_epoch`` and the clock in
+    ``store_epoch``.
     """
     for _ in range(FORK_EPOCH):
         next_epoch(spec, state)
@@ -236,8 +236,8 @@ def upgrade_epoch_store(spec, state, justified_epoch, store_epoch):
 @with_state
 def test_pre_upgrade_justified_two_epochs_back_counts_core(spec, phases, state):
     """
-    With the justified checkpoint two epochs before the upgrade, the justified
-    state holds no orbit of the chain; fork choice counts its core only.
+    With the justified checkpoint two epochs before the upgrade, its state is
+    upgraded at the upgrade epoch; fork choice counts its core only.
     """
     store = upgrade_epoch_store(spec, state, FORK_EPOCH - 2, FORK_EPOCH)
     assert spec.get_fork_choice_indices(store, state) == set(CORE_J)
@@ -251,8 +251,8 @@ def test_pre_upgrade_justified_two_epochs_back_counts_core(spec, phases, state):
 def test_pre_upgrade_justified_previous_epoch_counts_core(spec, phases, state):
     """
     With the justified checkpoint at the epoch before the upgrade, fork choice
-    still counts the core only, though justification is on time: one rule for
-    every justified epoch before the upgrade is safe. Once justification reaches
+    still counts the core only, though justification is on time: the orbits of
+    the upgraded state are not those of the chain. Once justification reaches
     the upgrade epoch it counts both sets.
     """
     store = upgrade_epoch_store(spec, state, FORK_EPOCH - 1, FORK_EPOCH)
