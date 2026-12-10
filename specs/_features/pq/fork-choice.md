@@ -70,12 +70,19 @@ formed from the registrations up to the justified block, not from those up to
 the upgrade. The two sets differ by the validators that the registrations in
 between move into or out of the core, and that can be all of them: the upgrade
 forms the core with no entry budget, and the registrations of one epoch, up to
-1,024 a payload, can replace the whole attesting set. They also differ by what
-the votes of the epoch two before the upgrade that only later blocks include
-change in the last Heze epoch transition, its rewards and effective balances,
-which can move a validator across the core boundary; that only drops voters of
-the chain from fork choice, only while the justified checkpoint is before the
-upgrade, and leaves justification, which counts the chain's core, unchanged.
+1,024 a payload, can replace the whole attesting set. They also differ by
+everything else the blocks after the justified block change at the core
+boundary: slashings, exits, withdrawal and consolidation requests and switches
+to compounding they carry, and the rewards and effective balances that their
+votes of the epoch two before the upgrade change in the last Heze epoch
+transition. At mainnet that can be over a thousand seats from exits and requests
+alone. Fork choice then counts no vote of the upgrade epoch that the chain does
+not, only fewer, so an honest chain keeps the same head; with split votes, the
+head and `get_proposer_head` can differ from what the chain's sets would give.
+Fork choice also still weighs latest messages from the epoch before the upgrade
+by validators the chain has since slashed or exited, as the justified state lags
+the head at any time. This lasts only while the justified checkpoint is before
+the upgrade, and leaves justification, which counts the chain's core, unchanged.
 Votes of validators that join the core only at the upgrade then weigh nothing,
 and proposer boost alone can decide the head. An upgrade that activates only
 once an epoch shortly before it is finalized limits the difference to the
