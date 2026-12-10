@@ -175,6 +175,11 @@ decision root, or a cache carried through the upgrade, and computes them again
 from the upgraded state. After the upgrade, no attestation whose target is
 before the upgrade epoch is included in a block. The PTC window is carried over.
 
+A consolidation entry registered in Heze is merged at the upgrade only if a Heze
+block applied it. One in the last Heze payload before the upgrade is applied
+after it and ignored, so tooling should not send consolidation entries in the
+last epochs before the upgrade.
+
 The upgrade draws the proposers of the upgrade epoch again, from the validators
 registered at its start, so a validator learns whether it proposes in that epoch
 only near the end of the epoch before, by processing its head state through the

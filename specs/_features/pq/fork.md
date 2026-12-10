@@ -38,7 +38,13 @@ one.
 Validators that registered a consolidation entry are first consolidated into
 their targets, with no churn, see
 [`merge_consolidation_registrations`](#new-merge_consolidation_registrations).
-Every registration left then holds a key.
+Every registration left then holds a key. Only the entries in the state the
+upgrade starts from are consolidated. The execution requests of a payload are
+applied by the block that builds on it, so those of the last Heze payload before
+the upgrade are applied after it, where a consolidation entry is ignored and its
+merge does not happen; a key registration in that payload still takes effect, as
+a late registration. Consolidation entries should therefore not be sent in the
+last epochs before the upgrade.
 
 The registered validators that are active at the upgrade form the attesting set,
 up to `MAX_ACTIVE_VALIDATORS`, by effective balance, ties broken by the lower
@@ -292,7 +298,12 @@ def compute_attester_records(pre: heze.BeaconState) -> AttesterRecords:
 
 ### Fork trigger
 
-The fork is triggered at epoch `PQ_FORK_EPOCH`.
+The fork is triggered at epoch `PQ_FORK_EPOCH`. The execution layer upgrade that
+adds validator preregistration and voluntary exit requests activates at the
+timestamp of the first slot of `PQ_FORK_EPOCH`, not earlier: a payload of a Heze
+slot cannot carry them, since the Heze `ExecutionRequests` has no field for
+them, and the first block after the upgrade does not accept a parent payload
+that does.
 
 ### Upgrading the state
 
