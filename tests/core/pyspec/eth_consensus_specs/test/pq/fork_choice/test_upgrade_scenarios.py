@@ -5,7 +5,9 @@ fork_choice-format vector; where a proposer is asked, the checks carry
 `get_proposer_head`.
 
 - 2a: epoch F - 1 has no block; the head is in F - 2 at the end of F - 1
-  and at F's first slots (the is_head_weak guard's case).
+  and at F's first slots (the is_head_weak guard's case). Its vector's
+  get_proposer_head check at F's first slot is what fails without the guard;
+  the pytest run passes either way, since the harness records the assertion.
 - 2b: the same calls with a block in every slot of F - 1.
 - 3-k: the block of slot k is late and slot k's committee votes for its
   parent; the proposer of k + 1 asks get_proposer_head. Then a timely block
