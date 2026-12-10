@@ -19,7 +19,9 @@ builder" to implement PQ.
 A builder signs its bids and envelopes with the XMSS key it registered in Heze,
 at a new leaf each time, see the
 [honest validator guide](./validator.md#protection-best-practices). A builder
-that did not register is exited at the upgrade.
+that did not register is exited at the upgrade. A new builder names its key in
+its deposit, as `XMSS_DEPOSIT_PREFIX` followed by the key, and MUST NOT use a key
+that a validator or another builder uses.
 
 ## Builder activities
 
