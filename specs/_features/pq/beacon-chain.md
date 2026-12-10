@@ -79,6 +79,7 @@
     - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
     - [New `get_attester_base_reward`](#new-get_attester_base_reward)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
+    - [New `is_registered_xmss_pubkey`](#new-is_registered_xmss_pubkey)
   - [Beacon state mutators](#beacon-state-mutators)
     - [Modified `initiate_validator_exit`](#modified-initiate_validator_exit)
     - [Modified `initiate_validator_consolidation`](#modified-initiate_validator_consolidation)
@@ -117,6 +118,8 @@
       - [Modified `process_attestation`](#modified-process_attestation)
       - [Deposit requests](#deposit-requests)
         - [Modified `process_deposit_request`](#modified-process_deposit_request)
+      - [Builder deposit requests](#builder-deposit-requests)
+        - [Modified `process_builder_deposit_request`](#modified-process_builder_deposit_request)
       - [Consolidation requests](#consolidation-requests)
         - [Modified `is_valid_switch_to_compounding_request`](#modified-is_valid_switch_to_compounding_request)
       - [Validator preregistration requests](#validator-preregistration-requests)
@@ -197,17 +200,19 @@ EIP-8530. A deposit carries no signature, so anyone who sees a deposit for a new
 XMSS public key can get a deposit for the same key with its own withdrawal
 credentials applied first; the later deposit then tops up that validator. As in
 EIP-8530, only a preregistration, described below, protects against this, so a
-deposit made without one stays exposed. Builder deposits continue as before. A
-builder created after the upgrade has no XMSS key, so it cannot bid; its builder
-exit request still withdraws it.
+deposit made without one stays exposed. A builder deposit names its key in
+the same format, as in EIP-8530, and the new builder is registered with that
+key, so it can bid. A new builder named by a BLS public key has no key, so it
+cannot bid; its builder exit request still withdraws it. No key is registered
+for both a validator and a builder.
 
 **Preregistrations.** As in EIP-8205, the holder of a key can first bind the key
 to its withdrawal credentials and VRF root, with a preregistration signed by the
 key. The system contract verifies the signature, so the preregistration request
 it emits carries none. While the binding is active, a deposit for the key is
 discarded unless it matches the binding, and the deposit that matches consumes
-it. Builders do not preregister, since a builder created after the upgrade
-cannot bid.
+it. Builders do not preregister, so a builder deposit without a binding stays
+exposed in the same way.
 
 **Removed.** Sync committees are removed, since their aggregate signatures are
 BLS signatures, and with them the light client protocol, which this upgrade does
@@ -1348,6 +1353,20 @@ def get_validator_preregistration(
     return None
 ```
 
+#### New `is_registered_xmss_pubkey`
+
+*[New in PQ]*
+
+```python
+def is_registered_xmss_pubkey(state: BeaconState, pubkey: XMSSPubkey) -> bool:
+    """
+    Check if a validator or a builder registered ``pubkey``.
+    """
+    return any(
+        registration.pq_data[:32] == pubkey for registration in state.validator_pq_registrations
+    ) or any(registration.pq_data == pubkey for registration in state.builder_pq_registrations)
+```
+
 ### Beacon state mutators
 
 #### Modified `initiate_validator_exit`
@@ -1734,9 +1753,9 @@ activated as before the upgrade, and is a candidate of the attesting set once
 active. A deposit carries no signature, so it is not verified; the VRF root is
 the first 32 bytes of its signature field. Every other new validator has no key,
 so it is exited at once, as in EIP-8530. That includes one whose XMSS key
-another validator already registered: EIP-8530 tops up the holder of the key,
-but here validators are named by their BLS public keys, so the deposit cannot
-name the holder.
+another validator or a builder already registered: EIP-8530 tops up the holder
+of the key, but here validators are named by their BLS public keys, so the
+deposit cannot name the holder.
 
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
@@ -1765,10 +1784,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
     add_validator_to_registry(state, deposit.pubkey, deposit.withdrawal_credentials, deposit.amount)
     # [New in PQ:EIP8530]
     xmss_pubkey = XMSSPubkey(deposit.pubkey[16:])
-    registered_pubkeys = [
-        XMSSPubkey(registration.pq_data[:32]) for registration in state.validator_pq_registrations
-    ]
-    if is_xmss_deposit and xmss_pubkey not in registered_pubkeys:
+    if is_xmss_deposit and not is_registered_xmss_pubkey(state, xmss_pubkey):
         pq_data = Bytes64(xmss_pubkey + deposit.signature[:32])
         state.validator_pq_registrations.append(
             ValidatorPQRegistration(validator_index=index, pq_data=pq_data)
@@ -2288,6 +2304,62 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
             slot=state.slot,
         )
     )
+```
+
+##### Builder deposit requests
+
+###### Modified `process_builder_deposit_request`
+
+*[Modified in PQ]*
+
+*Note*: A new builder named by `XMSS_DEPOSIT_PREFIX` is registered with its key,
+as in EIP-8530, unless a validator or a builder already registered the key, in
+which case it is exited at once. Its deposit carries no signature, so it is not
+verified. A new builder named by a BLS public key is created as before the
+upgrade, with no key.
+
+```python
+def process_builder_deposit_request(state: BeaconState, request: BuilderDepositRequest) -> None:
+    # Ignore deposits with unexpected withdrawal credential prefixes
+    if not is_builder_withdrawal_credential(request.withdrawal_credentials):
+        return
+
+    builder_pubkeys = [builder.pubkey for builder in state.builders]
+    if request.pubkey not in builder_pubkeys:
+        # [New in PQ]
+        is_xmss_deposit = request.pubkey[:16] == XMSS_DEPOSIT_PREFIX
+        # [Modified in PQ]
+        if is_xmss_deposit or is_valid_builder_deposit_signature(request):
+            # [New in PQ]
+            builder_index = get_index_for_new_builder(state)
+            add_builder_to_registry(
+                state,
+                request.pubkey,
+                PAYLOAD_BUILDER_VERSION,
+                ExecutionAddress(request.withdrawal_credentials[12:]),
+                request.amount,
+                state.slot,
+            )
+            # [New in PQ:EIP8530]
+            if is_xmss_deposit:
+                xmss_pubkey = XMSSPubkey(request.pubkey[16:])
+                if is_registered_xmss_pubkey(state, xmss_pubkey):
+                    initiate_builder_exit(state, builder_index)
+                else:
+                    state.builder_pq_registrations.append(
+                        BuilderPQRegistration(builder_pubkey=request.pubkey, pq_data=xmss_pubkey)
+                    )
+    else:
+        builder_index = BuilderIndex(builder_pubkeys.index(request.pubkey))
+        builder = state.builders[builder_index]
+
+        # If exited and swept, reset the withdrawable epoch
+        if builder.withdrawable_epoch != FAR_FUTURE_EPOCH and builder.balance == 0:
+            epoch = get_current_epoch(state)
+            builder.withdrawable_epoch = epoch + MIN_BUILDER_WITHDRAWABILITY_DELAY
+
+        # Increase balance by deposit amount
+        builder.balance += request.amount
 ```
 
 ##### Consolidation requests
