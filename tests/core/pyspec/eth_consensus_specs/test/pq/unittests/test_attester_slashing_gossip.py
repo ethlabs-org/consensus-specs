@@ -20,15 +20,15 @@ MAX_SIGNATURES = 16
 @contextmanager
 def signature_limit(spec, max_signatures):
     """
-    Lower the per-block signature limit, which the gossip rule and block
-    processing both read.
+    Lower the per-block limit on attester slashing signatures, which the
+    gossip rule and block processing both read.
     """
-    saved = spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK
-    spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK = max_signatures
+    saved = spec.MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
+    spec.MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK = max_signatures
     try:
         yield
     finally:
-        spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK = saved
+        spec.MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK = saved
 
 
 def validate(spec, state, attester_slashing):
@@ -76,8 +76,25 @@ def test_trimmed_attester_slashing_accepted_and_included(spec, state):
 
         block = build_empty_block_for_next_slot(spec, state)
         block.body.attester_slashings.append(attester_slashing)
-        assert spec.get_attestation_signature_count(block.body) == MAX_SIGNATURES
+        assert spec.get_attester_slashing_signature_count(block.body) == MAX_SIGNATURES
         state_transition_and_sign_block(spec, state, block)
 
     for index in indices:
         assert state.validators[index].slashed
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_attester_slashings_beyond_limit_not_representable(spec, state):
+    """
+    A block body holds at most ``MAX_ATTESTER_SLASHINGS_PQ`` attester
+    slashings, so one more cannot be added or decoded.
+    """
+    block = build_empty_block_for_next_slot(spec, state)
+    for _ in range(spec.MAX_ATTESTER_SLASHINGS_PQ):
+        block.body.attester_slashings.append(spec.AttesterSlashing())
+    try:
+        block.body.attester_slashings.append(spec.AttesterSlashing())
+    except ValueError:
+        return
+    raise AssertionError("an attester slashing beyond the limit was added")

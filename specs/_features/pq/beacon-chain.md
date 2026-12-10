@@ -15,6 +15,7 @@
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
   - [New `AttesterRecords`](#new-attesterrecords)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
+  - [Modified `AttesterSlashings`](#modified-attesterslashings)
   - [Modified `PayloadTimelinessCommittee`](#modified-payloadtimelinesscommittee)
 - [Constants](#constants)
   - [XMSS](#xmss)
@@ -84,6 +85,7 @@
     - [New `get_top_seat_candidates`](#new-get_top_seat_candidates)
     - [New `get_effective_balance_cap`](#new-get_effective_balance_cap)
     - [New `get_attestation_signature_count`](#new-get_attestation_signature_count)
+    - [New `get_attester_slashing_signature_count`](#new-get_attester_slashing_signature_count)
     - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
   - [Beacon state mutators](#beacon-state-mutators)
@@ -172,8 +174,10 @@ forged.
 XMSS signatures of its attesters concatenated, in the order of their validator
 indices, as in an indexed attestation. A block carries at most
 `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` attestation signatures, counting those of
-its attester slashings. There are no aggregators: the proposer builds the
-attestations of its block from the single attestations it receives.
+its attester slashings, of which at most
+`MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` are in attester slashings. There
+are no aggregators: the proposer builds the attestations of its block from the
+single attestations it receives.
 
 **Attesting set.** Only the validators of the attesting set attest, which bounds
 the signatures a slot needs. It has `MAX_ACTIVE_VALIDATORS` seats. The state
@@ -356,6 +360,20 @@ class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
     LIMIT = MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD
 ```
 
+### Modified `AttesterSlashings`
+
+*[Modified in PQ]*
+
+```python
+class AttesterSlashings(ProgressiveList[AttesterSlashing]):
+    """
+    The attester slashings included in a beacon block.
+    """
+
+    # [Modified in PQ]
+    LIMIT = MAX_ATTESTER_SLASHINGS_PQ
+```
+
 ### Modified `PayloadTimelinessCommittee`
 
 *[Modified in PQ]*
@@ -448,9 +466,11 @@ one keeps `MAX_EFFECTIVE_BALANCE_ELECTRA`.
 
 *[New in PQ]*
 
-| Name                                   | Value                     |
-| -------------------------------------- | ------------------------- |
-| `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**10)` (= 1,024) |
+| Name                                         | Value                     |
+| -------------------------------------------- | ------------------------- |
+| `MAX_ATTESTATION_SIGNATURES_PER_BLOCK`       | `Uint64(2**10)` (= 1,024) |
+| `MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` | `Uint64(2**7)` (= 128)    |
+| `MAX_ATTESTER_SLASHINGS_PQ`                  | `2**6` (= 64)             |
 
 *Note*: `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` is two slots of a full active
 set, `2 * MAX_ACTIVE_VALIDATORS // SLOTS_PER_EPOCH` on mainnet, so a block after
@@ -458,6 +478,11 @@ a missed slot carries both slots' attestations. It bounds the attestation
 signatures of a block, those of attester slashings included, to about 1.85 MiB,
 however votes split across heads. `MAX_ATTESTATIONS_ELECTRA` attestations leave
 room for several distinct votes per slot in such a block.
+
+*Note*: Of these, at most `MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` are in
+attester slashings, so slashing evidence cannot crowd out a block's attestations
+or make it much larger. A slashing carries at least one signature in each of its
+indexed attestations, so `MAX_ATTESTER_SLASHINGS_PQ` is half that budget.
 
 ### Execution
 
@@ -1517,7 +1542,22 @@ def get_attestation_signature_count(body: BeaconBlockBody) -> Uint64:
     """
     return Uint64(
         sum(get_set_bit_count(attestation.aggregation_bits) for attestation in body.attestations)
-        + sum(
+        + get_attester_slashing_signature_count(body)
+    )
+```
+
+#### New `get_attester_slashing_signature_count`
+
+*[New in PQ]*
+
+```python
+def get_attester_slashing_signature_count(body: BeaconBlockBody) -> Uint64:
+    """
+    Return the number of attestation signatures that the attester slashings of
+    ``body`` carry.
+    """
+    return Uint64(
+        sum(
             len(attester_slashing.attestation_1.attesting_indices)
             + len(attester_slashing.attestation_2.attesting_indices)
             for attester_slashing in body.attester_slashings
@@ -2530,6 +2570,8 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
 
     # [New in PQ]
     assert get_attestation_signature_count(body) <= MAX_ATTESTATION_SIGNATURES_PER_BLOCK
+    # [New in PQ]
+    assert get_attester_slashing_signature_count(body) <= MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
 
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)

@@ -12,6 +12,9 @@ from eth_consensus_specs.test.context import (
     with_presets,
 )
 from eth_consensus_specs.test.helpers.attestations import build_attestation_data
+from eth_consensus_specs.test.helpers.attester_slashings import (
+    get_valid_attester_slashing_by_indices,
+)
 from eth_consensus_specs.test.helpers.block import build_empty_block_for_next_slot
 from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
 from eth_consensus_specs.test.helpers.pq.attestations import (
@@ -282,6 +285,53 @@ def test_invalid_attestation_signatures_over_limit(spec, state):
     per_slot = [31, 31, 31, 31, 5]
     assert sum(per_slot) == spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK + 1
     yield from run_block_with_attestation_bits(spec, state, per_slot, valid=False)
+
+
+def run_block_with_attester_slashings(spec, state, index_sets, valid=True):
+    """
+    Apply a block with one attester slashing of each set of ``index_sets``.
+    """
+    block = build_empty_block_for_next_slot(spec, state)
+    for indices in index_sets:
+        block.body.attester_slashings.append(
+            get_valid_attester_slashing_by_indices(
+                spec, state, indices, signed_1=True, signed_2=True
+            )
+        )
+    yield "pre", state
+    signed_block = state_transition_and_sign_block(spec, state, block, expect_fail=not valid)
+    yield "blocks", [signed_block]
+    yield "post", state if valid else None
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_attester_slashings_one_validator_each_at_limit(spec, state):
+    """
+    A block with ``MAX_ATTESTER_SLASHINGS_PQ`` attester slashings of one
+    validator each, which carry exactly
+    ``MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK`` signatures, is valid.
+    """
+    count = spec.MAX_ATTESTER_SLASHINGS_PQ
+    assert 2 * count == spec.MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
+    yield from run_block_with_attester_slashings(spec, state, [[index] for index in range(count)])
+    assert all(state.validators[index].slashed for index in range(count))
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_invalid_attester_slashing_signatures_over_limit(spec, state):
+    """
+    A block with two attester slashings that carry two signatures more than
+    ``MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK``, far below
+    ``MAX_ATTESTATION_SIGNATURES_PER_BLOCK``, is invalid.
+    """
+    half = spec.MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK // 4
+    index_sets = [list(range(half)), list(range(half, 2 * half + 1))]
+    signatures = 2 * sum(len(indices) for indices in index_sets)
+    assert signatures == spec.MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK + 2
+    assert signatures <= spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK
+    yield from run_block_with_attester_slashings(spec, state, index_sets, valid=False)
 
 
 @with_phases([PQ])
