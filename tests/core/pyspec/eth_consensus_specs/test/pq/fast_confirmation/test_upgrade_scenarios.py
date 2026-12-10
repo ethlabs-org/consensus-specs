@@ -22,10 +22,10 @@ from eth_consensus_specs.test.context import (
 from eth_consensus_specs.test.helpers.constants import HEZE, MINIMAL, PQ
 from eth_consensus_specs.test.helpers.pq.upgrade_scenarios import (
     Chain,
+    config_part,
     FORK_EPOCH,
     h,
     Node,
-    OVERRIDES,
     prepare,
     run_slots,
 )
@@ -52,7 +52,7 @@ def fcr_scenario(label, spec, post_spec, state, pre_tag, voters_fn, rival=None):
     node.fast_confirm()
     node.state_line()
     assert node.reorged_confirmations() == []
-    yield "config_overrides", "meta", OVERRIDES
+    yield config_part(post)
     yield from node.artefacts()
 
 
@@ -150,5 +150,5 @@ def test_fcr_1d_orbit_rival(state, fork_epoch, spec, post_spec, pre_tag, post_ta
     node.fast_confirm()
     node.state_line()
     assert node.reorged_confirmations() == []
-    yield "config_overrides", "meta", OVERRIDES
+    yield config_part(post)
     yield from node.artefacts()
