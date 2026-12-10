@@ -682,7 +682,11 @@ def is_head_weak(store: Store, head_root: Root) -> bool:
     head_weight = get_attestation_score(store, head_node, justified_state)
     # [New in PQ]
     voters = get_fork_choice_indices(justified_state)
-    for index in range(get_committee_count_per_slot(head_state, epoch)):
+    # No validator attests before the upgrade
+    committee_count = (
+        0 if epoch < PQ_FORK_EPOCH else get_committee_count_per_slot(head_state, epoch)
+    )
+    for index in range(committee_count):
         committee = get_beacon_committee(head_state, head_block.slot, CommitteeIndex(index))
         head_weight += Gwei(
             sum(
@@ -719,6 +723,9 @@ def get_slot_committee(store: Store, slot: Slot) -> set[ValidatorIndex]:
     """
     # [Modified in PQ]
     epoch = compute_epoch_at_slot(slot)
+    # No validator attests before the upgrade
+    if epoch < PQ_FORK_EPOCH:
+        return set()
     ancestor = get_ancestor(store, get_head(store), slot)
     shuffling_source = store.block_states[ancestor.root]
     if get_current_epoch(shuffling_source) < epoch:
