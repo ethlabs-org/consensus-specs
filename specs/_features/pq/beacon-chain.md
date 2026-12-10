@@ -100,6 +100,7 @@
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
+    - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
     - [Modified `process_rewards_and_penalties`](#modified-process_rewards_and_penalties)
     - [New `scale_orbit_deltas`](#new-scale_orbit_deltas)
     - [New `process_attesting_set_update`](#new-process_attesting_set_update)
@@ -1805,15 +1806,17 @@ def process_epoch(state: BeaconState) -> None:
 *[Modified in PQ]*
 
 *Note*: Only the target votes of the core count, against the stake of the core
-of the current epoch. The core changes within the churn limits, as the active
-set does upstream: a slashed core validator keeps its seat, and counts in the
-core's stake, until its exit epoch, as a slashed validator stays active
-upstream, so its seat refills like any exit's, see `update_core`. Its own votes
-no longer count. So two conflicting finalized checkpoints make at least a third
-of the core's stake slashable, less what churned between them. The orbit is
-drawn anew each epoch, so counting its votes would subtract up to its weight
-from that bound. Its votes are still paid, and count neither here nor in fork
-choice.
+of the current epoch. At the end of the upgrade epoch none counts, as at the end
+of the genesis epoch; the bits and checkpoints still rotate, so each bit keeps
+the epoch it was set for, and the votes of the upgrade epoch count at the end of
+the next. The core changes within the churn limits, as the active set does
+upstream: a slashed core validator keeps its seat, and counts in the core's
+stake, until its exit epoch, as a slashed validator stays active upstream, so
+its seat refills like any exit's, see `update_core`. Its own votes no longer
+count. So two conflicting finalized checkpoints make at least a third of the
+core's stake slashable, less what churned between them. The orbit is drawn anew
+each epoch, so counting its votes would subtract up to its weight from that
+bound. Its votes are still paid, and count neither here nor in fork choice.
 
 ```python
 def process_justification_and_finalization(state: BeaconState) -> None:
@@ -1822,6 +1825,11 @@ def process_justification_and_finalization(state: BeaconState) -> None:
     if get_current_epoch(state) <= GENESIS_EPOCH + 1:
         return
     # [Modified in PQ]
+    total_core_balance = get_total_core_balance(state)
+    # No target vote counts at the end of the upgrade epoch; the bits still rotate
+    if get_current_epoch(state) == PQ_FORK_EPOCH:
+        weigh_justification_and_finalization(state, total_core_balance, Gwei(0), Gwei(0))
+        return
     previous_epoch = get_previous_epoch(state)
     current_epoch = get_current_epoch(state)
     previous_indices = get_unslashed_participating_indices(
@@ -1830,12 +1838,42 @@ def process_justification_and_finalization(state: BeaconState) -> None:
     current_indices = get_unslashed_participating_indices(
         state, TIMELY_TARGET_FLAG_INDEX, current_epoch
     ) & set(get_attesting_set(state, current_epoch).core)
-    total_core_balance = get_total_core_balance(state)
     previous_target_balance = get_total_balance(state, previous_indices)
     current_target_balance = get_total_balance(state, current_indices)
     weigh_justification_and_finalization(
         state, total_core_balance, previous_target_balance, current_target_balance
     )
+```
+
+#### Modified `process_inactivity_updates`
+
+*[Modified in PQ]*
+
+*Note*: Inactivity scores are not updated at the end of the upgrade epoch, whose
+previous epoch has no attesting set.
+
+```python
+def process_inactivity_updates(state: BeaconState) -> None:
+    # Skip the genesis epoch as score updates are based on the previous epoch participation
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+    # [New in PQ]
+    if get_current_epoch(state) == PQ_FORK_EPOCH:
+        return
+
+    for index in get_eligible_validator_indices(state):
+        # Increase the inactivity score of inactive validators
+        if index in get_unslashed_participating_indices(
+            state, TIMELY_TARGET_FLAG_INDEX, get_previous_epoch(state)
+        ):
+            state.inactivity_scores[index] = saturating_sub(state.inactivity_scores[index], 1)
+        else:
+            state.inactivity_scores[index] += INACTIVITY_SCORE_BIAS
+        # Decrease the inactivity score of all eligible validators during a leak-free epoch
+        if not is_in_inactivity_leak(state):
+            state.inactivity_scores[index] = saturating_sub(
+                state.inactivity_scores[index], INACTIVITY_SCORE_RECOVERY_RATE
+            )
 ```
 
 #### Modified `process_rewards_and_penalties`
@@ -1856,6 +1894,10 @@ validator loses.
 def process_rewards_and_penalties(state: BeaconState) -> None:
     # No rewards are applied at the end of `GENESIS_EPOCH` because rewards are for work done in the previous epoch
     if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+    # [New in PQ]
+    # Nor at the end of the upgrade epoch, whose previous epoch has no attesting set
+    if get_current_epoch(state) == PQ_FORK_EPOCH:
         return
 
     flag_deltas = [
