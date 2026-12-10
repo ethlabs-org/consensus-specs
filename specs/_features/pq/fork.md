@@ -85,14 +85,18 @@ validator, and is then applied without consuming churn, so the validator sweep
 withdraws it. Every other pending deposit is applied as a deposit made after the
 upgrade is.
 
-The exit and consolidation queues start again at the upgrade, as at the Electra
-upgrade. Every validator that was exiting, including the source of every pending
-consolidation, did not register, since Heze removes the registration on an exit
-or a consolidation, so the upgrade exits it at the upgrade epoch. The queues
-therefore hold no exit that is still to come, and a pending consolidation waits
-only for its source to become withdrawable, not for the queue. Without the
-reset, later exits, partial withdrawals, consolidations and seat entries would
-wait behind exits that already happened.
+The exit queue starts again at the upgrade, as at the Electra upgrade. Every
+validator that was exiting did not register, since Heze removes the registration
+on an exit, so the upgrade exits it at the upgrade epoch. The exit queue
+therefore holds no exit that is still to come, and without the reset later exits
+and partial withdrawals would wait behind exits that already happened. The
+consolidation queue is carried. Pending consolidations are processed in order,
+and each waits until its source is withdrawable, so a consolidation requested
+after the upgrade must complete after those queued before it: with the queue
+reset, its source could become withdrawable while it still waits, and the
+validator sweep would withdraw the source's balance before the consolidation
+moves it. Seat entries, which are charged to consolidation churn, then also wait
+behind the carried consolidations.
 
 The registrations are taken from the state the upgrade starts from, including
 those processed in epochs that are not yet finalized, with no further finality
@@ -341,10 +345,8 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         exit_balance_to_consume=Gwei(0),
         # [Modified in PQ]
         earliest_exit_epoch=compute_activation_exit_epoch(epoch),
-        # [Modified in PQ]
-        consolidation_balance_to_consume=Gwei(0),
-        # [Modified in PQ]
-        earliest_consolidation_epoch=compute_activation_exit_epoch(epoch),
+        consolidation_balance_to_consume=pre.consolidation_balance_to_consume,
+        earliest_consolidation_epoch=pre.earliest_consolidation_epoch,
         pending_deposits=pre.pending_deposits,
         pending_partial_withdrawals=pre.pending_partial_withdrawals,
         pending_consolidations=pre.pending_consolidations,
@@ -380,9 +382,8 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
     )
 
     # [New in PQ]
-    # The exit and consolidation queues start again, as at the Electra upgrade
+    # The exit queue starts again, as at the Electra upgrade
     post.exit_balance_to_consume = get_exit_churn_limit(post)
-    post.consolidation_balance_to_consume = get_consolidation_churn_limit(post)
 
     return post
 ```
