@@ -42,7 +42,7 @@ def run_get_signature_test(
     if is_post_pq(spec):
         # From PQ onwards, signatures are XMSS signatures at a leaf
         signature = get_signature_fn(state, obj, privkey, XMSS_TEST_LEAF_INDEX)
-        assert xmss.Verify(xmss.SkToPk(privkey), signing_root, signature)
+        assert spec.xmss_verify(xmss.SkToPk(privkey), signing_root, signature)
         return
     signature = get_signature_fn(state, obj, privkey)
     assert bls.Verify(pubkey, signing_root, signature)

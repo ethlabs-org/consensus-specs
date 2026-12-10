@@ -53,7 +53,6 @@
     - [New `xmss_sign`](#new-xmss_sign)
     - [New `xmss_verify`](#new-xmss_verify)
   - [Misc](#misc-1)
-    - [Modified `compute_signing_root`](#modified-compute_signing_root)
     - [New `bytes_to_uint16`](#new-bytes_to_uint16)
     - [Modified `compute_balance_weighted_selection`](#modified-compute_balance_weighted_selection)
     - [Modified `compute_ptc`](#modified-compute_ptc)
@@ -828,12 +827,17 @@ def shake256(data: bytes) -> Bytes36:
 messages at the same leaf, see the
 [honest validator guide](./validator.md#protection-best-practices).
 
+*Note*: leanXMSS signs 36-byte messages, so a 32-byte signing root is padded
+with zero bytes. The padding is applied here and in `xmss_verify`, not in
+`compute_signing_root`, so the BLS signatures still verified after the upgrade,
+those of deposits that name a BLS public key, keep their 32-byte signing root.
+
 ```python
-def xmss_sign(privkey: Bytes32, leaf_index: Uint64, message: Bytes36) -> XMSSSignature:
+def xmss_sign(privkey: Bytes32, leaf_index: Uint64, message: Bytes32) -> XMSSSignature:
     """
     Return the signature of ``message`` at ``leaf_index``.
     """
-    return XMSSSignature(xmss.Sign(privkey, leaf_index, message))
+    return XMSSSignature(xmss.Sign(privkey, leaf_index, Bytes36(message + Bytes4())))
 ```
 
 #### New `xmss_verify`
@@ -847,7 +851,7 @@ so a second message signed at one of them would let anyone forge signatures at
 it.
 
 ```python
-def xmss_verify(pubkey: XMSSPubkey, message: Bytes36, signature: XMSSSignature) -> bool:
+def xmss_verify(pubkey: XMSSPubkey, message: Bytes32, signature: XMSSSignature) -> bool:
     """
     Return ``True`` only if ``signature`` is a signature of ``message`` by
     ``pubkey`` at the leaf that ``signature`` carries, which is not reserved.
@@ -855,30 +859,10 @@ def xmss_verify(pubkey: XMSSPubkey, message: Bytes36, signature: XMSSSignature) 
     # [New in PQ]
     if xmss.LeafIndex(signature) < XMSS_RESERVED_LEAVES:
         return False
-    return xmss.Verify(pubkey, message, signature)
+    return xmss.Verify(pubkey, Bytes36(message + Bytes4()), signature)
 ```
 
 ### Misc
-
-#### Modified `compute_signing_root`
-
-*[Modified in PQ]*
-
-```python
-def compute_signing_root(ssz_object: SSZObject, domain: Domain) -> Bytes36:
-    """
-    Return the signing root for the corresponding signing data, padded with
-    zero bytes to the 36 bytes that leanXMSS signs.
-    """
-    signing_root = hash_tree_root(
-        SigningData(
-            object_root=hash_tree_root(ssz_object),
-            domain=domain,
-        )
-    )
-    # [Modified in PQ]
-    return Bytes36(signing_root + Bytes4())
-```
 
 #### New `bytes_to_uint16`
 

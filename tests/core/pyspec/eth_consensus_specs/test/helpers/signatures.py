@@ -1,6 +1,6 @@
 from eth_consensus_specs.test.helpers.forks import is_post_pq
 from eth_consensus_specs.test.helpers.keys import xmss_privkey_of_builder_privkey
-from eth_consensus_specs.utils import bls, xmss
+from eth_consensus_specs.utils import bls
 
 # The leaf at which tests sign every XMSS message. Verification accepts a
 # signature at any leaf that is not reserved, and signing at a single leaf keeps
@@ -21,9 +21,7 @@ def sign(spec, privkey, signing_root):
     Sign ``signing_root`` with BLS, or from PQ onwards with XMSS.
     """
     if is_post_pq(spec):
-        return spec.XMSSSignature(
-            xmss.Sign(get_xmss_privkey(privkey), XMSS_TEST_LEAF_INDEX, signing_root)
-        )
+        return spec.xmss_sign(get_xmss_privkey(privkey), XMSS_TEST_LEAF_INDEX, signing_root)
     return bls.Sign(privkey, signing_root)
 
 

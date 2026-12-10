@@ -1,4 +1,5 @@
 from eth_consensus_specs.test.context import (
+    always_bls,
     spec_configured_state_test,
     spec_state_test,
     with_phases,
@@ -6,12 +7,13 @@ from eth_consensus_specs.test.context import (
 from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.helpers.deposits import prepare_pending_deposit
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
-from eth_consensus_specs.test.helpers.keys import get_vrf_root, pubkeys, xmss_pubkeys
+from eth_consensus_specs.test.helpers.keys import get_vrf_root, privkeys, pubkeys, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.reserve import (
     move_to_reserve,
     prepare_xmss_deposit,
     set_fork_in_past,
 )
+from eth_consensus_specs.utils import bls
 
 
 def run_process_pending_deposits(spec, state):
@@ -44,6 +46,38 @@ def test_new_validator_deposit_not_registered(spec, state):
     assert spec.get_validator_xmss_pubkey(state, index) == spec.XMSSPubkey()
     assert state.balances[index] == amount
     assert len(state.pending_deposits) == 0
+
+
+@with_phases([PQ])
+@spec_state_test
+@always_bls
+def test_new_validator_deposit_bls_signature_over_32_byte_root(spec, state):
+    """
+    A pending deposit that names a new validator by a BLS public key carries
+    a BLS signature over the 32-byte signing root of its deposit message, as
+    deposit tools and deposits made before the upgrade sign it. It verifies,
+    so the validator is created and its balance kept.
+    """
+    index = len(state.validators)
+    amount = spec.MIN_ACTIVATION_BALANCE
+    deposit = prepare_pending_deposit(spec, index, amount)
+    deposit_message = spec.DepositMessage(
+        pubkey=deposit.pubkey,
+        withdrawal_credentials=deposit.withdrawal_credentials,
+        amount=deposit.amount,
+    )
+    signing_data = spec.SigningData(
+        object_root=spec.hash_tree_root(deposit_message),
+        domain=spec.compute_domain(spec.DOMAIN_DEPOSIT),
+    )
+    deposit.signature = bls.Sign(privkeys[index], spec.hash_tree_root(signing_data))
+    state.pending_deposits.append(deposit)
+
+    yield from run_process_pending_deposits(spec, state)
+
+    assert len(state.validators) == index + 1
+    assert state.validators[index].pubkey == pubkeys[index]
+    assert state.balances[index] == amount
 
 
 @with_phases([PQ])
