@@ -354,8 +354,8 @@ def test_fork_moves_validators_beyond_cap_to_reserve(spec, phases, state):
     state.validators[5].effective_balance = 40 * increment
     # One scheduled to activate after the fork is not ranked
     state.validators[11].activation_epoch = spec.get_current_epoch(state) + 2
-    # Validators 12 and 13 did not register: 12 has an execution withdrawal
-    # address, 13 is exiting
+    # Validators 12 and 13 did not register, so they are exited: 12 has an
+    # execution withdrawal address, 13 is exiting
     spec.initiate_validator_exit(state, 13)
     register_xmss_pubkeys(spec, state, registered)
 
@@ -365,10 +365,11 @@ def test_fork_moves_validators_beyond_cap_to_reserve(spec, phases, state):
     epoch = post_state.fork.epoch
     # By balance, then the lowest indices of the 32 ETH ones
     signers = [9, 3, 7, 5, 0, 1]
-    inactive = [2, 4, 6, 8, 10, 11, 12]
+    inactive = [2, 4, 6, 8, 10, 11]
     for index in range(14):
         assert post_spec.is_reserve_validator(post_state, index, epoch) == (index in inactive)
         assert post_spec.is_attesting_validator(post_state, index, epoch) == (index in signers)
+    assert post_state.validators[12].exit_epoch == epoch
     assert post_state.validators[13].exit_epoch == epoch
     for later in range(8):
         assert set(post_spec.get_active_validator_indices(post_state, epoch + later)) <= set(

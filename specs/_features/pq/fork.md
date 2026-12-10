@@ -28,12 +28,11 @@ execution layer requests.
 
 A validator that did not register has no key to sign with. It is exited at the
 upgrade and becomes withdrawable `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`
-epochs later, unless it was already due to become withdrawable sooner, or it
-joins the reserve as described below. A slashed validator keeps its withdrawable
-epoch, so `process_slashings` still applies its slashing penalty before the
-sweep. A validator with `0x00` withdrawal credentials has no withdrawal address,
-so its balance stays locked until a later upgrade adds a quantum-safe way to set
-one.
+epochs later, unless it was already due to become withdrawable sooner. A slashed
+validator keeps its withdrawable epoch, so `process_slashings` still applies its
+slashing penalty before the sweep. A validator with `0x00` withdrawal
+credentials has no withdrawal address, so its balance stays locked until a later
+upgrade adds a quantum-safe way to set one.
 
 Validators that registered a consolidation entry are first consolidated into
 their targets, with no churn, see
@@ -45,13 +44,12 @@ up to `MAX_ACTIVE_VALIDATORS`, by effective balance, ties broken by the lower
 index: each gets an attester record from the upgrade epoch, with no exit. No
 registered validator is exiting or slashed, since Heze removes the registration
 of a validator that initiates an exit or a consolidation, and slashing initiates
-an exit. Every other validator that stays is in the reserve: a registered
-validator beyond the cap or not yet active, and a validator that did not
-register but was active and not exiting, with an execution withdrawal address.
-Its validator record does not change, except that a registered validator that
-was not yet active is activated at the upgrade if its eligibility epoch is
-finalized, as an activation before the upgrade needs. So it stays active, keeps
-its balance and is paid a share of an attesting validator's reward, see
+an exit. Every other registered validator is in the reserve: one beyond the cap
+or not yet active. Its validator record does not change, except that a
+registered validator that was not yet active is activated at the upgrade if its
+eligibility epoch is finalized, as an activation before the upgrade needs. So it
+stays active, keeps its balance and is paid a share of an attesting validator's
+reward, see
 [`is_reserve_validator`](./beacon-chain.md#new-is_reserve_validator). A
 registered validator whose eligibility epoch is not finalized keeps waiting, as
 a validator that entered by deposit after the upgrade does: once its eligibility
@@ -222,8 +220,8 @@ def merge_consolidation_registrations(pre: heze.BeaconState) -> None:
 ```python
 def compute_validators(pre: heze.BeaconState) -> Validators:
     """
-    Return the validators, with those that registered active, and the other
-    validators that did not register exited unless they stay in the reserve.
+    Return the validators, with those that registered active, and those that
+    did not register exited.
     """
     epoch = heze.get_current_epoch(pre)
     # A registered validator is not exiting or slashed and has execution
@@ -237,13 +235,6 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             # finalized; otherwise it waits as an entrant
             if validator.activation_eligibility_epoch <= pre.finalized_checkpoint.epoch:
                 validator.activation_epoch = min(validator.activation_epoch, epoch)
-        elif (
-            heze.is_active_validator(validator, epoch)
-            and validator.exit_epoch == FAR_FUTURE_EPOCH
-            and heze.has_execution_withdrawal_credential(validator)
-        ):
-            # Active, in the reserve
-            pass
         else:
             # Exited
             validator.exit_epoch = min(validator.exit_epoch, epoch)

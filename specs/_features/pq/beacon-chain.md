@@ -129,8 +129,6 @@
         - [Modified `process_deposit_request`](#modified-process_deposit_request)
       - [Builder deposit requests](#builder-deposit-requests)
         - [Modified `process_builder_deposit_request`](#modified-process_builder_deposit_request)
-      - [Validator PQ registration requests](#validator-pq-registration-requests)
-        - [Modified `process_validator_pq_registration_request`](#modified-process_validator_pq_registration_request)
       - [Validator preregistration requests](#validator-preregistration-requests)
         - [New `process_validator_preregistration_request`](#new-process_validator_preregistration_request)
       - [Voluntary exit requests](#voluntary-exit-requests)
@@ -151,11 +149,9 @@ From the upgrade on, every signature that a validator or builder makes is an
 XMSS signature, verified against its registered key. A validator or builder that
 did not register has no XMSS key, so it cannot sign. The BLS public key stays in
 the registry as the name of a validator or builder, so execution layer requests
-keep their formats. An active validator that did not register can still register
-after the upgrade, with a key that no validator holds, until a later upgrade
-removes registrations; it can propose or take a seat once the epoch after its
-registration is finalized. Builders no longer register, and no validator changes
-its key.
+keep their formats. Registration ends at the upgrade: a validator that did not
+register is exited at the upgrade, builders no longer register, and no validator
+changes its key.
 
 **RANDAO.** XMSS signatures are not unique, so a proposer could grind a
 signature-based RANDAO reveal. A validator's registration therefore also holds
@@ -186,18 +182,17 @@ Everything that weighs votes, and every churn limit, counts only the attesting
 set; only the base reward counts all active stake (see
 `get_active_validator_indices`). An active validator outside the attesting set
 is in the reserve. At the upgrade, the registered validators with the largest
-effective balances form the attesting set, up to the cap. Every other validator
-that stays is in the reserve: a registered validator beyond the cap or not yet
-active, and a validator that did not register but was active and not exiting,
-with an execution withdrawal address. A validator in the reserve is otherwise
-active as before: a registered one proposes, any can be slashed, and each exits,
-withdraws and consolidates as an active validator does. Its effective balance
-does not rise. Each epoch the seats go to the registered validators with the
-largest effective balances, in the attesting set or in the reserve, at the pace
-of consolidation churn: a validator in the reserve takes a seat that an exit
-frees, or that of a smaller attesting validator, which joins the reserve. Other
-validators enter only by deposit, as described below. A validator in the reserve
-is paid the attestation reward of a validator that attested, less
+effective balances form the attesting set, up to the cap. Every other registered
+validator is in the reserve, beyond the cap or not yet active, and a validator
+that did not register is exited. A validator in the reserve is otherwise active
+as before: it proposes, can be slashed, and each exits, withdraws and
+consolidates as an active validator does. Its effective balance does not rise.
+Each epoch the seats go to the registered validators with the largest effective
+balances, in the attesting set or in the reserve, at the pace of consolidation
+churn: a validator in the reserve takes a seat that an exit frees, or that of a
+smaller attesting validator, which joins the reserve. Other validators enter
+only by deposit, as described below. A validator in the reserve is paid the
+attestation reward of a validator that attested, less
 `1 / RESERVE_REWARD_QUOTIENT` of it.
 
 **Deposits.** Deposits continue, but a new validator enters only by winning a
@@ -1396,7 +1391,7 @@ def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerInd
         and ValidatorIndex(index) in registered
         and not validator.slashed
         # [New in PQ]
-        # A late registration proposes once it is finalized
+        # A validator that entered by deposit proposes once its entry is finalized
         and validator.activation_eligibility_epoch <= state.finalized_checkpoint.epoch
     ]
     seed = get_seed(state, epoch, DOMAIN_BEACON_PROPOSER)
@@ -1829,14 +1824,6 @@ that attested in the previous epoch, on its own effective balance, less
 genesis epoch, and never penalized. A flag's participating balance is
 `get_total_balance`, which is at least `EFFECTIVE_BALANCE_INCREMENT` even when
 nobody attested.
-
-*Note*: A validator of the reserve that did not register is paid this share too,
-until a later upgrade ends it together with registrations. It is its only pay: a
-validator that did not register never proposes, see
-[`get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices), so it
-earns no proposer reward for attestations or slashings, no execution layer fees
-and no builder payments, and the reserve earns no inclusion or sync committee
-reward.
 
 ```python
 def process_reserve_rewards(state: BeaconState) -> None:
@@ -2277,10 +2264,9 @@ hash. It is called by `process_parent_execution_payload` during block processing
 and by the validator during block production before computing withdrawals.
 
 *Note*: Builder PQ registration requests are no longer processed, even those of
-a full parent from before the upgrade. They are still part of the payload's
-execution requests, whose root the bid commits to. Validator PQ registration
-requests are processed as late registrations, see
-[`process_validator_pq_registration_request`](#modified-process_validator_pq_registration_request).
+a full parent from before the upgrade, nor are validator PQ registration
+requests: registration ends at the upgrade. They are still part of the payload's
+execution requests, whose root the bid commits to.
 
 ```python
 def apply_parent_execution_payload(
@@ -2321,7 +2307,8 @@ def apply_parent_execution_payload(
     for_ops(requests.consolidations, process_consolidation_request)
     for_ops(requests.builder_deposits, process_builder_deposit_request)
     for_ops(requests.builder_exits, process_builder_exit_request)
-    for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
+    # [Modified in PQ]
+    # Removed `process_validator_pq_registration_request`
     # [Modified in PQ]
     # Removed `process_builder_pq_registration_request`
     # [New in PQ:EIP8205]
@@ -2644,90 +2631,6 @@ def process_builder_deposit_request(state: BeaconState, request: BuilderDepositR
         builder.balance += request.amount
 ```
 
-##### Validator PQ registration requests
-
-###### Modified `process_validator_pq_registration_request`
-
-*[Modified in PQ]*
-
-*Note*: An active validator that did not register and is not exiting can
-register, from its withdrawal address, as in Heze, until a later upgrade removes
-registrations. It cannot register a consolidation entry, which carries no proof
-of possession and is processed only at the upgrade. Its key must be held by no
-validator, preregistration or pending deposit, so no key is shared after the
-upgrade, and a registered validator cannot change its key or VRF root, which
-would let it grind RANDAO. Its activation eligibility epoch moves to the next
-epoch, which affects no active validator except through the finality checks of
-[`is_refill_candidate`](#new-is_refill_candidate) and
-[`get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices): it can
-take a seat or propose only once the registration is finalized. Otherwise its
-owner could register different keys on two branches and equivocate across them
-with neither key slashable on the other branch.
-
-*Note*: Registrations have no deadline, which is an accepted risk: whoever
-controls a withdrawal address, including someone who breaks its ECDSA key, can
-attach a key of their own to an unregistered validator and so gain attesting
-weight through refill, not only withdraw its balance.
-
-```python
-def process_validator_pq_registration_request(
-    state: BeaconState, request: ValidatorPQRegistrationRequest
-) -> None:
-    current_epoch = get_current_epoch(state)
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
-    if request.validator_pubkey not in validator_pubkeys:
-        return
-    validator_index = ValidatorIndex(validator_pubkeys.index(request.validator_pubkey))
-    validator = state.validators[validator_index]
-
-    # [Modified in PQ]
-    # Verify the validator is active, not exiting and not registered
-    if not is_active_validator(validator, current_epoch):
-        return
-    if validator.exit_epoch != FAR_FUTURE_EPOCH:
-        return
-    if is_registered_validator(state, validator_index):
-        return
-
-    # Verify the validator has execution withdrawal credentials
-    if not has_execution_withdrawal_credential(validator):
-        return
-
-    # Verify the request comes from the validator's withdrawal address
-    if validator.withdrawal_credentials[12:] != request.source_address:
-        return
-
-    # [Modified in PQ]
-    # Consolidation entries are processed only at the upgrade, and carry no
-    # proof of possession
-    if request.pq_data[:24] == PQ_CONSOLIDATION_PREFIX:
-        return
-
-    # [Modified in PQ]
-    # Verify no validator, preregistration or pending deposit holds the key
-    pubkey = XMSSPubkey(request.pq_data[:36])
-    for registration in state.validator_pq_registrations:
-        if registration.pq_data[:36] == pubkey:
-            return
-    if get_validator_preregistration(state, pubkey) is not None:
-        return
-    deposit_pubkey = BLSPubkey(XMSS_DEPOSIT_PREFIX + pubkey)
-    if deposit_pubkey in validator_pubkeys:
-        return
-    if deposit_pubkey in [deposit.pubkey for deposit in state.pending_deposits]:
-        return
-
-    state.validator_pq_registrations.append(
-        ValidatorPQRegistration(
-            validator_index=validator_index,
-            pq_data=request.pq_data,
-        )
-    )
-    # [New in PQ]
-    # It can take a seat or propose once the registration is finalized
-    validator.activation_eligibility_epoch = current_epoch + 1
-```
-
 ##### Validator preregistration requests
 
 ###### New `process_validator_preregistration_request`
@@ -2774,9 +2677,7 @@ def process_validator_preregistration_request(
 
 *[New in PQ]*
 
-*Note*: The request names the validator by the XMSS public key it registered, so
-a validator in the reserve that did not register cannot use it; its withdrawal
-address can still ask for a full exit.
+*Note*: The request names the validator by the XMSS public key it registered.
 
 ```python
 def process_voluntary_exit_request(state: BeaconState, request: VoluntaryExitRequest) -> None:
