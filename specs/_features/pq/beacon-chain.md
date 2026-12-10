@@ -1568,10 +1568,10 @@ plus `get_core_entry_churn_limit`, plus the effective balance of the core
 validators that left by exiting or consolidating, a slashed one at its exit
 epoch: what leaves the core funds only the seats it frees, which fill first, and
 an entrant larger than that waits for the excess. A slashed validator keeps its
-seat until then, but its penalties can make it the lowest-balance validator of
-the core, and an entrant can displace it earlier within the churn, as any other.
-A displacement draws only on the churn and on a carry from an update that left
-the core full: a carry from one that left seats free, such as the balance banked
+seat until then, but its penalties can make it the last-ranked validator of the
+core, and an entrant can displace it earlier within the churn, as any other. A
+displacement draws only on the churn and on a carry from an update that left the
+core full: a carry from one that left seats free, such as the balance banked
 during a leak, may hold what left, so it funds only seats. One that does not fit
 keeps the budget for the next epoch, so a validator of up to
 `MAX_EFFECTIVE_BALANCE_PQ` enters in time; once no entrant waits, nothing

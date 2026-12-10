@@ -638,10 +638,17 @@ def test_slashed_core_validator_keeps_seat_until_exit(spec, state):
     while target_epoch(spec, state) < exit_epoch:
         next_epoch(spec, state)
     epoch = target_epoch(spec, state)
-    entrant = next(
-        index
-        for index in outside
-        if state.validators[index].effective_balance <= state.validators[slashed].effective_balance
+    entrant = min(
+        (
+            index
+            for index in outside
+            if state.validators[index].effective_balance
+            <= state.validators[slashed].effective_balance
+        ),
+        key=lambda index: (
+            -int(state.validators[index].effective_balance),
+            tie_rank(spec, state, epoch, index),
+        ),
     )
     next_epoch(spec, state)
     core = get_core(spec, state, epoch)
