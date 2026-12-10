@@ -537,7 +537,7 @@ def test_departed_balance_funds_only_freed_seats(spec, state):
     With no churn, a 100 ETH core validator exits and two 40 ETH candidates
     wait. The first fills the freed seat from what left; the second cannot
     displace a 32 ETH core validator, since a displacement draws only on the
-    carry and the churn.
+    carry and the churn. The two enter in their order of rank.
     """
     next_epoch(spec, state)
     outside = list(range(CAP, len(state.validators)))
@@ -548,6 +548,8 @@ def test_departed_balance_funds_only_freed_seats(spec, state):
     set_effective_balance(spec, state, first, 40)
     set_effective_balance(spec, state, second, 40)
     epoch = target_epoch(spec, state)
+    # The tied candidates enter in their order of rank
+    first, second = sorted((first, second), key=lambda i: tie_rank(spec, state, epoch, i))
     previous = set(get_core(spec, state, epoch - 1))
     state.validators[leaver].exit_epoch = epoch
 
@@ -589,6 +591,8 @@ def test_departed_balance_banked_in_leak_funds_only_freed_seats(spec, state):
     state.finalized_checkpoint.epoch = spec.get_previous_epoch(state)
     previous = set(get_core(spec, state, epoch))
     epoch = target_epoch(spec, state)
+    # The tied candidates enter in their order of rank
+    first, second = sorted((first, second), key=lambda i: tie_rank(spec, state, epoch, i))
 
     yield from run_attesting_set_update(spec, state)
 
