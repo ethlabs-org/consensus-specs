@@ -60,18 +60,18 @@ the upgrade epoch can be included in a block after the upgrade. Its BLS votes
 count in justification only through the processing of that epoch, before the
 upgrade; if it is not justified then, it never is. At the end of the upgrade
 epoch no validator is rewarded for it, and only a slashed validator is
-penalized: its participation flags are not counted. They stay in the upgraded
-state as the previous epoch's participation, and a client must weigh them only
-against the empty attesting set of that epoch, never against that of the upgrade
-epoch, which would justify the epoch before the upgrade when the spec does not.
-A committee cache must also accept an empty attesting set, since every committee
-of the epoch before the upgrade is empty. The committees of the epoch before the
-upgrade, of the upgrade epoch and of the next change at the upgrade, after their
-seeds are fixed, so duties, committees and committee caches for them must be
-computed from the upgraded state. Fast confirmation reads the committees of
-slots before the upgrade from upgraded states, in which they are empty, so it
-should not confirm a block across the upgrade until the justified checkpoint is
-at or after the upgrade epoch.
+penalized: its participation flags are not counted. The upgrade therefore resets
+the participation flags, which changes nothing in the state transition but
+leaves no flags of the epoch before the upgrade for a client to count against
+the attesting set of the upgrade epoch; a client must likewise drop any
+participation totals and committee caches it carries across the upgrade, since
+the committees of that epoch are empty, and accept an empty attesting set. The
+committees of the epoch before the upgrade, of the upgrade epoch and of the next
+change at the upgrade, after their seeds are fixed, so duties, committees and
+committee caches for them must be computed from the upgraded state. Fast
+confirmation reads the committees of slots before the upgrade from upgraded
+states, in which they are empty, so it should not confirm a block across the
+upgrade until the justified checkpoint is at or after the upgrade epoch.
 
 A builder that did not register has no key to bid with, so the upgrade exits it,
 as in EIP-8530: it becomes withdrawable at the upgrade epoch, and the builder
@@ -409,8 +409,14 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         balances=pre.balances,
         randao_mixes=pre.randao_mixes,
         slashings=pre.slashings,
-        previous_epoch_participation=pre.previous_epoch_participation,
-        current_epoch_participation=pre.current_epoch_participation,
+        # [Modified in PQ]
+        previous_epoch_participation=EpochParticipation(
+            data=[ParticipationFlags(0)] * len(pre.validators)
+        ),
+        # [Modified in PQ]
+        current_epoch_participation=EpochParticipation(
+            data=[ParticipationFlags(0)] * len(pre.validators)
+        ),
         justification_bits=pre.justification_bits,
         previous_justified_checkpoint=pre.previous_justified_checkpoint,
         current_justified_checkpoint=pre.current_justified_checkpoint,
