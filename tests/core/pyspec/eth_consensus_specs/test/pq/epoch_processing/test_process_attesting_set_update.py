@@ -110,7 +110,7 @@ def test_entry_budget_accumulates_while_entrant_waits(spec, state):
     previous = spec.get_previous_epoch(state) % spec.ATTESTING_SET_EPOCHS
     previous_set = state.attesting_sets[previous].copy()
     for epochs in (1, 2):
-        spec.process_attesting_set_update(state)
+        spec.process_attesting_set_update(state, spec.get_core_entry_churn_limit(state))
         assert outside[0] not in get_core(spec, state, epoch)
         assert state.core_entry_balance == epochs * churn
     state.attesting_sets[previous] = previous_set
@@ -526,3 +526,32 @@ def test_departed_balance_banked_in_leak_funds_only_freed_seats(spec, state):
     assert second not in core
     assert previous <= core
     assert len(core) == CAP
+
+
+@with_phases([PQ])
+@spec_configured_state_test({**NO_ORBIT, **CHURN, "CORE_SIZE": CAP})
+def test_core_entry_churn_read_before_effective_balance_updates(spec, state):
+    """
+    The core entry churn is read at the start of the epoch's processing. Core
+    validators whose effective balances step down in the epoch lower the total
+    after the updates, so a churn read then would be smaller; an entrant whose
+    effective balance equals the churn at the start enters.
+    """
+    next_epoch(spec, state)
+    outside = list(range(CAP, len(state.validators)))
+    outside_core(spec, state, outside)
+    churn = int(spec.get_core_entry_churn_limit(state))
+    entrant = outside[0]
+    set_max_balance(spec, state, entrant, churn // ETH)
+    # Four core validators' balances fall, so their effective balances step down
+    for index in range(4):
+        state.balances[index] = 20 * ETH
+    after = state.copy()
+    spec.process_effective_balance_updates(after)
+    assert int(spec.get_core_entry_churn_limit(after)) < churn
+    epoch = target_epoch(spec, state)
+
+    yield from run_attesting_set_update(spec, state)
+
+    assert state.validators[entrant].effective_balance == churn
+    assert entrant in get_core(spec, state, epoch)

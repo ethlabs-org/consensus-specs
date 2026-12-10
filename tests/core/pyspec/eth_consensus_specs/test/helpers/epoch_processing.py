@@ -42,12 +42,30 @@ def get_process_calls(spec):
     ]
 
 
-def run_epoch_processing_to(spec, state, process_name: str, enable_slots_processing=True):
+def get_epoch_processing_args(spec, state):
+    """
+    Arguments that ``process_epoch`` computes at its start and passes to its
+    sub-transitions, keyed by sub-transition name.
+    """
+    if hasattr(spec, "process_attesting_set_update"):
+        return {"process_attesting_set_update": (spec.get_core_entry_churn_limit(state),)}
+    return {}
+
+
+def run_epoch_step(spec, state, name, args):
+    getattr(spec, name)(state, *args.get(name, ()))
+
+
+def run_epoch_processing_to(
+    spec, state, process_name: str, enable_slots_processing=True, args=None
+):
     """
     Processes to the next epoch transition, up to, but not including, the sub-transition named ``process_name``
     """
     if enable_slots_processing:
         run_process_slots_up_to_epoch_boundary(spec, state)
+    if args is None:
+        args = get_epoch_processing_args(spec, state)
 
     # process components of epoch transition before final-updates
     for name in get_process_calls(spec):
@@ -55,7 +73,7 @@ def run_epoch_processing_to(spec, state, process_name: str, enable_slots_process
             break
         # only run when present. Later phases introduce more to the epoch-processing.
         if hasattr(spec, name):
-            getattr(spec, name)(state)
+            run_epoch_step(spec, state, name, args)
 
 
 def run_process_slots_up_to_epoch_boundary(spec, state):
@@ -72,7 +90,7 @@ def run_process_slots_up_to_epoch_boundary(spec, state):
     spec.process_slot(state)
 
 
-def run_epoch_processing_from(spec, state, process_name: str):
+def run_epoch_processing_from(spec, state, process_name: str, args=None):
     """
     Processes to the next epoch transition, from, but not including, the sub-transition named ``process_name``
     """
@@ -85,7 +103,7 @@ def run_epoch_processing_from(spec, state, process_name: str):
             continue
         # only run when present. Later phases introduce more to the epoch-processing.
         if processing and hasattr(spec, name):
-            getattr(spec, name)(state)
+            run_epoch_step(spec, state, name, args or {})
 
 
 def run_epoch_processing_with(spec, state, process_name: str):
@@ -98,11 +116,12 @@ def run_epoch_processing_with(spec, state, process_name: str):
     The state passed by reference will be modified to be the ``process_name``post state.
     """
     run_process_slots_up_to_epoch_boundary(spec, state)
+    args = get_epoch_processing_args(spec, state)
     yield "pre_epoch", state
-    run_epoch_processing_to(spec, state, process_name, enable_slots_processing=False)
+    run_epoch_processing_to(spec, state, process_name, enable_slots_processing=False, args=args)
     yield "pre", state
-    getattr(spec, process_name)(state)
+    run_epoch_step(spec, state, process_name, args)
     yield "post", state
     continue_state = state.copy()
-    run_epoch_processing_from(spec, continue_state, process_name)
+    run_epoch_processing_from(spec, continue_state, process_name, args)
     yield "post_epoch", continue_state

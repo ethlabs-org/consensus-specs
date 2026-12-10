@@ -1490,7 +1490,10 @@ left, less what the entrants bring.
 
 ```python
 def update_core(
-    state: BeaconState, epoch: Epoch, candidates: Sequence[ValidatorIndex]
+    state: BeaconState,
+    epoch: Epoch,
+    candidates: Sequence[ValidatorIndex],
+    core_entry_churn: Gwei,
 ) -> Sequence[ValidatorIndex]:
     """
     Return the core of ``epoch``: the previous core, less the validators that
@@ -1507,7 +1510,7 @@ def update_core(
             state.core_entry_balance + departed, MAX_EFFECTIVE_BALANCE_PQ
         )
         return sorted(core)
-    budget = state.core_entry_balance + get_core_entry_churn_limit(state) + departed
+    budget = state.core_entry_balance + core_entry_churn + departed
     # A carry from an update that left seats free funds only seats
     carry = state.core_entry_balance if len(previous) >= CORE_SIZE else Gwei(0)
     for index in get_core_entrants(state, core, candidates):
@@ -1515,7 +1518,7 @@ def update_core(
             break
         # What left funds only the seats it freed
         if len(core) >= CORE_SIZE:
-            budget = min(budget, carry + get_core_entry_churn_limit(state))
+            budget = min(budget, carry + core_entry_churn)
         balance = state.validators[index].effective_balance
         # Keep the budget for the entrant that waits
         if balance > budget:
@@ -1654,10 +1657,15 @@ def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) 
 
 *Note*: `process_attesting_set_update` runs once effective balances are final,
 and before `process_ptc_window`, which reads the committees of the epoch after
-next.
+next. Its core entry churn is read at the start of the epoch's processing,
+before effective balances change, as every upstream churn read is, so a cache of
+the total active balance taken at the start of the epoch gives it.
 
 ```python
 def process_epoch(state: BeaconState) -> None:
+    # [New in PQ]
+    # The core entry churn of this epoch, from the effective balances at its start
+    core_entry_churn = get_core_entry_churn_limit(state)
     process_justification_and_finalization(state)
     process_inactivity_updates(state)
     process_rewards_and_penalties(state)
@@ -1675,7 +1683,7 @@ def process_epoch(state: BeaconState) -> None:
     # Removed `process_sync_committee_updates`
     process_proposer_lookahead(state)
     # [New in PQ]
-    process_attesting_set_update(state)
+    process_attesting_set_update(state, core_entry_churn)
     process_ptc_window(state)
     # [New in PQ:EIP8205]
     process_preregistration_expiry(state)
@@ -1781,13 +1789,13 @@ known an epoch ahead, as its proposers are, and caches keyed by the seed or the
 dependent root stay correct.
 
 ```python
-def process_attesting_set_update(state: BeaconState) -> None:
+def process_attesting_set_update(state: BeaconState, core_entry_churn: Gwei) -> None:
     """
     Fix the attesting set of the epoch after next.
     """
     epoch = Epoch(get_current_epoch(state) + MIN_SEED_LOOKAHEAD + 1)
     candidates = get_attesting_candidates(state, epoch)
-    core = update_core(state, epoch, candidates)
+    core = update_core(state, epoch, candidates, core_entry_churn)
     state.attesting_sets[epoch % ATTESTING_SET_EPOCHS] = compute_attesting_set(
         state, epoch, core, candidates
     )
