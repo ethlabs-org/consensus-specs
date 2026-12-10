@@ -196,8 +196,13 @@ wrong committee, and its slashing protection can then refuse its correct
 attestation for the upgrade epoch. During the upgrade epoch its head events name
 that block as the dependent root of the current epoch's duties, so a validator
 client fetches its attester duties again whenever that block changes. Proposer
-and payload timeliness committee duties of the upgrade epoch that are requested
-during it name the same block, which still fixes them.
+and payload timeliness committee duties of the upgrade epoch requested during
+the epoch before keep the usual dependent root, the last block of the epoch two
+before, which fixes them; requested during the upgrade epoch they name the last
+block before the upgrade, which descends from it, so a client that refetches
+them gets the same duties. Payload timeliness committee duties of the upgrade
+epoch list only the `PTC_SIZE_PQ` members of each committee that the upgraded
+state keeps.
 
 A validator attests in an epoch only if it is in that epoch's attesting set,
 `get_attesting_set(state, epoch)`, in its core or its orbit. The set of the next
