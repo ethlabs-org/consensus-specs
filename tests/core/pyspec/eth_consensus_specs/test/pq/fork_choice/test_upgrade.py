@@ -1,4 +1,5 @@
 from eth_consensus_specs.test.context import (
+    always_bls,
     config_fork_epoch_overrides,
     ForkMeta,
     get_copy_of_spec,
@@ -35,8 +36,13 @@ from eth_consensus_specs.test.helpers.fork_transition import (
     _state_transition_and_sign_block_at_slot,
 )
 from eth_consensus_specs.test.helpers.gossip import get_seen, run_validate_gossip
+from eth_consensus_specs.test.helpers.keys import builder_privkeys, privkeys
 from eth_consensus_specs.test.helpers.pq.attestations import state_transition_with_attestations
-from eth_consensus_specs.test.helpers.pq.fork import register_xmss_pubkeys
+from eth_consensus_specs.test.helpers.pq.fork import (
+    register_builder_xmss_pubkeys,
+    register_xmss_pubkeys,
+)
+from eth_consensus_specs.test.helpers.signatures import get_execution_payload_bid_signature
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
 
 FORK_EPOCH = 3
@@ -522,5 +528,107 @@ def test_fork_choice_upgrade_epoch_dependent_root(
     assert signed.message.parent_root == branch_root
     yield from tick_and_add_block(post_spec, store, signed, test_steps)
     assert store.proposer_boost_root == post_spec.Root()
+
+    yield "steps", test_steps
+
+
+@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=5)])
+@with_presets([MINIMAL], reason="too slow")
+@always_bls
+def test_fork_choice_upgrade_epoch_bid_ignored_after_heze_preferences(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
+    """
+    The epoch before the upgrade has no block, so the preferences that Heze
+    rules accept for a slot of the upgrade epoch during it are keyed by the
+    same dependent block as a bid for that slot. They are cached, and the bid,
+    validly signed by a registered builder that is active once an epoch after
+    its deposit is finalized, is still ignored.
+    """
+    # Gossip validation reads the fork epochs before the upgrade
+    overrides = config_fork_epoch_overrides(spec, state)
+    spec, _ = spec_with_config_overrides(get_copy_of_spec(spec), overrides)
+    register_builder_xmss_pubkeys(spec, state)
+    post_spec, store, anchor_block = setup(spec, post_spec, state, fork_epoch)
+    post_spec, _ = spec_with_config_overrides(post_spec, overrides)
+    yield "anchor_state", state
+    yield "anchor_block", anchor_block
+    test_steps = []
+    fork_slot = spec.compute_start_slot_at_epoch(fork_epoch)
+
+    # Blocks through the epoch two before the upgrade; none in the epoch before
+    while state.slot < fork_slot - spec.SLOTS_PER_EPOCH - 1:
+        signed = state_transition_with_full_block(
+            spec, state, fill_cur_epoch=True, fill_prev_epoch=True
+        )
+        yield from tick_and_add_block(spec, store, pre_tag(signed), test_steps)
+    head_root = signed.message.hash_tree_root()
+    seen = get_seen(post_spec)
+
+    # During the epoch before, Heze rules accept preferences for a slot of the
+    # upgrade epoch from the proposer that Heze drew for it
+    tick_to_slot(spec, store, fork_slot - spec.SLOTS_PER_EPOCH, test_steps)
+    proposal_slot = fork_slot + 1
+    heze_state = state.copy()
+    spec.process_slots(heze_state, fork_slot - spec.SLOTS_PER_EPOCH)
+    proposer_index = heze_state.proposer_lookahead[proposal_slot - heze_state.slot]
+    preferences = spec.ProposerPreferences(
+        dependent_root=spec.get_shuffling_dependent_root(store, head_root, fork_epoch),
+        proposal_slot=proposal_slot,
+        validator_index=proposer_index,
+        fee_recipient=spec.ExecutionAddress(b"\x11" * 20),
+        target_gas_limit=state.latest_execution_payload_bid.gas_limit,
+    )
+    domain = spec.get_domain(heze_state, spec.DOMAIN_PROPOSER_PREFERENCES, fork_epoch)
+    signed_preferences = spec.SignedProposerPreferences(
+        message=preferences,
+        signature=spec.bls.Sign(
+            privkeys[proposer_index], spec.compute_signing_root(preferences, domain)
+        ),
+    )
+    spec.validate_proposer_preferences_gossip(seen, store, signed_preferences, store.time_ms)
+    assert (proposal_slot, preferences.dependent_root) in seen.proposer_preferences
+
+    # At the first slot of the upgrade epoch, after the payload attestation
+    # deadline, a bid for the next slot builds on the head and shares the key
+    tick_to_slot(post_spec, store, fork_slot, test_steps)
+    time_ms = store.time_ms + post_spec.get_payload_attestation_due_ms()
+    on_tick_and_append_step(post_spec, store, time_ms, test_steps)
+    assert post_spec.get_shuffling_dependent_root(store, head_root, fork_epoch) == (
+        preferences.dependent_root
+    )
+    parent_state = store.block_states[head_root]
+    head_bid = store.blocks[head_root].body.signed_execution_payload_bid.message
+    bid = post_spec.ExecutionPayloadBid(
+        parent_block_hash=head_bid.parent_block_hash,
+        parent_block_root=head_root,
+        block_hash=post_spec.Hash32(b"\x02" * 32),
+        prev_randao=post_spec.get_randao_mix(
+            parent_state, post_spec.get_current_epoch(parent_state)
+        ),
+        fee_recipient=preferences.fee_recipient,
+        gas_limit=preferences.target_gas_limit,
+        builder_index=0,
+        slot=proposal_slot,
+        value=post_spec.Gwei(1),
+        execution_payment=post_spec.Gwei(0),
+        execution_requests_root=post_spec.hash_tree_root(post_spec.ExecutionRequests()),
+    )
+    signed_bid = post_spec.SignedExecutionPayloadBid(
+        message=bid,
+        signature=get_execution_payload_bid_signature(
+            post_spec, parent_state, bid, builder_privkeys[0]
+        ),
+    )
+    seen.execution_payloads[bid.parent_block_hash] = post_spec.ExecutionPayload(
+        block_hash=bid.parent_block_hash, gas_limit=bid.gas_limit
+    )
+    assert run_validate_gossip(
+        post_spec,
+        seen=seen,
+        store=store,
+        signed_execution_payload_bid=signed_bid,
+        current_time_ms=store.time_ms,
+    ) == ("ignore", "bid's slot is in the upgrade epoch")
 
     yield "steps", test_steps
