@@ -261,7 +261,6 @@ def test_fork_restarts_exit_queue_and_carries_consolidation_queue(spec, phases, 
 @spec_test
 @_with_config_overrides_emit(
     {
-        "MAX_ACTIVE_VALIDATORS": CAP,
         "SHARD_COMMITTEE_PERIOD": 0,
         "MIN_VALIDATOR_WITHDRAWABILITY_DELAY": 2,
         # Enough consolidation churn on the minimal genesis to accept a request
