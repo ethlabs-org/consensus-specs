@@ -261,9 +261,9 @@ def get_beacon_proposer_index_and_threshold(spec, state) -> tuple[Uint64, Uint64
     along with the threshold for that index.
     """
     epoch = spec.get_current_epoch(state)
-    seed = spec.sha256(
-        spec.get_seed(state, epoch, spec.DOMAIN_BEACON_PROPOSER) + spec.uint_to_bytes(state.slot)
-    )
+    # PQ proposers take their own seed domain
+    domain = spec.DOMAIN_PROPOSER_SEED if is_post_pq(spec) else spec.DOMAIN_BEACON_PROPOSER
+    seed = spec.sha256(spec.get_seed(state, epoch, domain) + spec.uint_to_bytes(state.slot))
     indices = spec.get_active_validator_indices(state, epoch)
     return electra_compute_proposer_index_and_threshold(spec, state, indices, seed)
 
