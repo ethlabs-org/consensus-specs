@@ -110,17 +110,18 @@ on a finalized epoch would cover it.
 The proposers of the upgrade epoch stay as Heze drew them at the end of the
 epoch two before, so they, and the proposer duties that name them, depend on no
 later block, as in every other epoch, even though the upgrade draws the
-attesting set of that epoch again. A slot that Heze gave to a validator that did
-not register, or that consolidated into another at the upgrade, is missed, in
-the upgrade epoch only: about the share of Heze's active stake that did not
-register. The proposers of the next epoch are drawn again from the upgraded
-state, with the same seed, so from then on every proposer is a registered
-validator, active or in the reserve, and no slot goes to a validator that did
-not register and is exited at the upgrade. The upgrade needs at least one
-registered validator, as every later epoch does. The PTC window is kept, so the
-votes it assigns to validators that did not register are missed. Each committee
-in it keeps only its first `PTC_SIZE_PQ` members, which are the members that
-`compute_ptc` selects for the smaller committee.
+attesting set of that epoch again. A slot that Heze gave to a validator that
+consolidated into another at the upgrade goes to the target, which holds the
+source's stake from the upgrade on. A slot that Heze gave to a validator that
+did not register is missed, in the upgrade epoch only: about the share of Heze's
+active stake that did not register. The proposers of the next epoch are drawn
+again from the upgraded state, with the same seed, so from then on every
+proposer is a registered validator, active or in the reserve, and no slot goes
+to a validator that did not register and is exited at the upgrade. The upgrade
+needs at least one registered validator, as every later epoch does. The PTC
+window is kept, so the votes it assigns to validators that did not register are
+missed. Each committee in it keeps only its first `PTC_SIZE_PQ` members, which
+are the members that `compute_ptc` selects for the smaller committee.
 
 ## Configs
 
@@ -151,12 +152,15 @@ drawn by the consolidated stake. The sweep withdraws any balance above its
 effective balance. The source is exited at the upgrade with no balance and no
 churn. Consolidations into a source and partial withdrawals from it move to the
 target, and a deposit for a source is applied to it and returned by the sweep.
-Every entry is then removed, so each registration left holds a key. A
-consolidation entry holds no VRF root, so the target keeps the VRF root of its
-own registration.
+Every entry is then removed, so each registration left holds a key. The map from
+each source to its target is returned, so that the upgrade gives a source's
+proposals in the upgrade epoch to its target. A consolidation entry holds no VRF
+root, so the target keeps the VRF root of its own registration.
 
 ```python
-def merge_consolidation_registrations(pre: heze.BeaconState) -> None:
+def merge_consolidation_registrations(
+    pre: heze.BeaconState,
+) -> dict[ValidatorIndex, ValidatorIndex]:
     """
     Consolidate each validator that registered a consolidation entry into its
     target, and remove every consolidation entry.
@@ -218,6 +222,7 @@ def merge_consolidation_registrations(pre: heze.BeaconState) -> None:
     for withdrawal in pre.pending_partial_withdrawals:
         if withdrawal.validator_index in target_of:
             withdrawal.validator_index = target_of[withdrawal.validator_index]
+    return target_of
 ```
 
 ### New `compute_validators`
@@ -309,7 +314,7 @@ is made to upgrade to PQ.
 def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
     epoch = heze.get_current_epoch(pre)
     # [New in PQ]
-    merge_consolidation_registrations(pre)
+    target_of = merge_consolidation_registrations(pre)
 
     post = BeaconState(
         genesis_time=pre.genesis_time,
@@ -377,10 +382,11 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
     )
 
     # [New in PQ]
-    # The proposers of the upgrade epoch stay as Heze drew them, and those of
-    # the next epochs are drawn from the signers
+    # The proposers of the upgrade epoch stay as Heze drew them, a source's
+    # slots going to its target, and those of the next epochs are drawn from
+    # the signers
     post.proposer_lookahead = ProposerLookahead(
-        data=list(pre.proposer_lookahead[:SLOTS_PER_EPOCH])
+        data=[target_of.get(index, index) for index in pre.proposer_lookahead[:SLOTS_PER_EPOCH]]
         + [
             proposer_index
             for i in range(1, MIN_SEED_LOOKAHEAD + 1)
