@@ -309,3 +309,32 @@ def test_builder_preregistration_expires(spec, state):
     spec.process_preregistration_expiry(state)
     assert spec.get_builder_preregistration(state, pubkey) is None
     yield "post", None
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_validator_deposit_cannot_take_a_builder_preregistered_key(spec, state):
+    """
+    A validator deposit for a key that a builder preregistered, which only the
+    key's holder can do, is not registered and is exited, and the builder's
+    binding stays.
+    """
+    pubkey = fresh_key(state)
+    preregister_builder(spec, state, pubkey)
+    deposit = spec.PendingDeposit(
+        pubkey=spec.XMSS_DEPOSIT_PREFIX + pubkey,
+        withdrawal_credentials=spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + OTHER_ADDRESS,
+        amount=spec.MIN_ACTIVATION_BALANCE,
+        signature=b"\x00" * 96,
+        slot=state.slot,
+    )
+    index = spec.get_index_for_new_validator(state)
+
+    yield "pre", state
+    spec.apply_pending_deposit(state, deposit)
+    spec.exit_unseated_entrants(state)
+    yield "post", state
+
+    assert spec.get_validator_xmss_pubkey(state, index) == spec.XMSSPubkey()
+    assert state.validators[index].exit_epoch < spec.FAR_FUTURE_EPOCH
+    assert spec.get_builder_preregistration(state, pubkey) is not None

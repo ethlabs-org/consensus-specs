@@ -2151,8 +2151,10 @@ def exit_unseated_entrants(state: BeaconState) -> None:
 
 *[Modified in PQ:EIP8530]*
 
-*Note*: A new validator named by `XMSS_DEPOSIT_PREFIX` is registered if its key
-is not already registered and it holds at least `MIN_ACTIVATION_BALANCE`.
+*Note*: A new validator named by `XMSS_DEPOSIT_PREFIX` is registered if no
+validator or builder registered its key, no builder preregistration binds it,
+and it holds at least `MIN_ACTIVATION_BALANCE`. Only the holder of a key can
+preregister it, so refusing a key a builder bound blocks no honest validator.
 `process_registry_updates` then gives it an eligibility epoch, as before the
 upgrade, and it competes for a seat once that epoch is finalized. As in
 EIP-8530, no deposit for a new validator is verified, whatever key it names; the
@@ -2187,6 +2189,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
         xmss_pubkey = XMSSPubkey(deposit.pubkey[12:])
         if (
             not is_registered_xmss_pubkey(state, xmss_pubkey)
+            and get_builder_preregistration(state, xmss_pubkey) is None
             and state.validators[index].effective_balance >= MIN_ACTIVATION_BALANCE
         ):
             pq_data = Bytes72(xmss_pubkey + deposit.signature[:36])
