@@ -8,6 +8,10 @@
 - [Configs](#configs)
 - [Helpers](#helpers)
   - [New `set_max_effective_balance`](#new-set_max_effective_balance)
+  - [New `get_consolidation_targets`](#new-get_consolidation_targets)
+  - [New `apply_upgrade_consolidation`](#new-apply_upgrade_consolidation)
+  - [New `settle_consolidation_target`](#new-settle_consolidation_target)
+  - [New `retarget_pending_operations`](#new-retarget_pending_operations)
   - [New `merge_consolidation_registrations`](#new-merge_consolidation_registrations)
   - [New `get_validator_pq_registrations`](#new-get_validator_pq_registrations)
   - [New `get_builder_pq_registrations`](#new-get_builder_pq_registrations)
@@ -17,6 +21,7 @@
   - [New `compute_builder_pending_withdrawals`](#new-compute_builder_pending_withdrawals)
   - [New `compute_builder_pending_payments`](#new-compute_builder_pending_payments)
   - [New `compute_upgrade_attesting_set`](#new-compute_upgrade_attesting_set)
+  - [New `initialize_attesting_sets`](#new-initialize_attesting_sets)
 - [Fork to PQ](#fork-to-pq)
   - [Fork trigger](#fork-trigger)
   - [Upgrading the state](#upgrading-the-state)
@@ -27,133 +32,30 @@
 
 This document describes the process of the PQ upgrade.
 
-Validators and builders registered their XMSS public keys in Heze. As in
-EIP-8530, the upgrade puts each registered key in place of the BLS public key of
-its validator or builder, with a validator's VRF root next to it, and removes
-the registrations from the state. Validators and builders keep their indices.
-
-A validator that did not register gets a key derived from its BLS public key,
-which no one can sign with. It is exited at the upgrade and becomes withdrawable
-`UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs later, unless it was
-already due to become withdrawable sooner, as in EIP-8530. The exits consume no
-churn. A slashed validator keeps its withdrawable epoch, so `process_slashings`
-still applies its slashing penalty before the sweep. A validator with `0x00`
-withdrawal credentials has no withdrawal address, so its balance stays locked
-until a later upgrade adds a quantum-safe way to set one.
-
-Validators that registered a consolidation entry are first consolidated into
-their targets, with no churn, see
+As in EIP-8530, the upgrade puts each XMSS public key registered in Heze in
+place of the BLS public key of its validator or builder, with a validator's VRF
+root, and removes the registrations from the state. A validator or builder that
+did not register gets a key derived from its BLS public key, which no one can
+sign with, and is exited at the upgrade without consuming churn. Validators that
+registered a consolidation entry are first consolidated into their targets, see
 [`merge_consolidation_registrations`](#new-merge_consolidation_registrations).
-Every registration left then holds a key.
 
-The registered validators that are active in an epoch are the candidates of its
-attesting set: those active at the upgrade for the upgrade epoch, and also those
-activated at the next epoch for the next. The core of the upgrade epoch is the
-`CORE_SIZE` largest, ties broken by the upgrade epoch's seed, see
-`get_core_rank`, with no entry budget. The next epoch keeps that core, less any
-validator that is no longer a candidate then, so a validator activated at the
-next epoch can be drawn into its orbit but enters the core only through
-`update_core`, within the entry budget. Each orbit is drawn from the other
-candidates of its epoch. No registered validator is exiting or slashed, since
-Heze removes the registration of a validator that initiates an exit or a
-consolidation, and slashing initiates an exit. Every other registered validator
-is active outside the attesting set. Its validator record does not change: a
-registered validator that was not yet active keeps waiting, and is activated as
-before the upgrade.
+Attesting sets have `MIN_SEED_LOOKAHEAD` epochs of lookahead, so the upgrade
+computes those of the upgrade epoch and the next, and recomputes the proposer
+lookahead, from the upgraded state. The epoch before the upgrade gets an empty
+attesting set.
 
-The attesting set starts at the upgrade epoch, so the epoch before it is left to
-Heze: in the upgraded state no validator attests in it, so the committees a
-later state computes for it are empty, and no attestation whose target is before
-the upgrade epoch can be included in a block after the upgrade. Its BLS votes
-count in justification only through the processing of that epoch, before the
-upgrade; if it is not justified then, it never is. At the end of the upgrade
-epoch no validator is rewarded for it, and only a slashed validator is
-penalized: its participation flags are not counted. The upgrade therefore resets
-the participation flags, which changes nothing in the state transition but
-leaves no flags of the epoch before the upgrade for a client to count against
-the attesting set of the upgrade epoch. Resetting the flags is not enough for a
-client that keeps precomputed totals: at the upgrade it must rebuild every
-participation total, of either epoch, and the total active balance from the
-upgraded state, and not carry them from the processing of the epoch before,
-whose totals count Heze's votes and Heze's active stake rather than the
-attesting set and its core. It must likewise drop the committee caches it
-carries across the upgrade, since the committees of the epoch before are empty,
-and accept an empty attesting set. The committees of the epoch before the
-upgrade, of the upgrade epoch and of the next change at the upgrade, after their
-seeds are fixed. So a client computes the attestation committees, shufflings and
-payload timeliness committees of any epoch from `PQ_FORK_EPOCH` on only from a
-state processed through the upgrade, and it must not use a cached entry for such
-an epoch that it wrote from a state before the upgrade, whatever the entry's
-key. A client can reach such an entry by several paths: a head state from before
-the upgrade chosen to compute the committees of a target in the upgrade epoch, a
-cache keyed by the seed, which the upgrade does not change, and a cache keyed by
-the dependent root, which can be the same block before and after the upgrade.
-Fast confirmation reads the committees of slots before the upgrade from upgraded
-states, in which they are empty, so it confirms nothing until the justified
-checkpoint reaches the upgrade epoch, see `on_fast_confirmation` in
-[fork choice](./fork-choice.md).
+The exit queue starts again at the upgrade, as at the Electra upgrade. The PTC
+window keeps the first `PTC_SIZE_PQ` members of each committee, which assumes
+`PTC_SIZE_PQ <= PTC_SIZE`, and gives a merged source's seats to its target.
 
-A builder that did not register gets a derived key too, so the upgrade exits it,
-as in EIP-8530: it becomes withdrawable at the upgrade epoch, and the builder
-sweep withdraws its balance. Its pending payments that reached the quorum are
-paid, as withdrawals, and its other pending payments are cleared, since it can
-no longer sign the envelope that would settle them.
+The upgrade resets the participation flags. A client rebuilds its participation
+totals and total active balance from the upgraded state, and computes committees
+of the upgrade epoch and later only from a state processed through the upgrade,
+whatever key it cached them under.
 
-Pending deposits are kept. A deposit for an existing validator is renamed to its
-XMSS public key, so it stays a top-up; a deposit for a new validator keeps its
-BLS public key, so the validator it creates is exited at once. A top-up for a
-validator that did not register and is exited is postponed until the validator
-is withdrawable, as for any exiting validator, and is then applied without
-consuming churn, so the validator sweep withdraws it. Every other pending
-deposit is applied as a deposit made after the upgrade is.
-
-The exit queue starts again at the upgrade, as at the Electra upgrade. Every
-validator that was exiting did not register, since Heze removes the registration
-on an exit or a consolidation, so the upgrade exits it at the upgrade epoch, and
-the queue holds no exit that is still to come. Without the reset, later exits
-and partial withdrawals would wait behind exits that already happened. The
-consolidation queue is carried, as in EIP-8530: a pending consolidation applies
-in queue order once its source is withdrawable, and the upgrade can leave a
-source withdrawable up to `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs
-later. A reset queue would make a later consolidation's source withdrawable
-first, so the sweep would withdraw its balance while it waits behind that
-source, and the consolidation would move nothing.
-
-The registrations are taken from the state the upgrade starts from, including
-those processed in epochs that are not yet finalized, with no further finality
-check: the validators they name attest and propose from the upgrade epoch on.
-Another branch can carry different registrations, or different keys for the same
-validator. A registration rewritten after the last finalized checkpoint before
-the upgrade can therefore name different keys on two branches, and since no
-validator registers after the upgrade, nothing ends the difference. A conflict
-whose last shared finalized checkpoint is before the upgrade does not hold the
-stake of those validators accountable; a conflict whose last shared finalized
-checkpoint is at or after the upgrade does. This is accepted. Heze stores no
-epoch for a registration, so a check would need new state; an upgrade that
-activates only on a finalized epoch closes it.
-
-Registration ends at the upgrade. A validator that did not register is exited,
-as in EIP-8530, and cannot register later: it is withdrawable
-`UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs after the upgrade. A
-registration request in the payload of the last block before the upgrade reaches
-the beacon chain only in the first block after it, see
-`apply_parent_execution_payload`, which no longer processes registrations, so it
-is dropped and its validator is exited. A consolidation entry in that payload is
-dropped too: a source that holds no key is exited and not merged, and a source
-that holds a key stays unmerged. A validator should register, and register its
-consolidation entry, well before the upgrade, so that the registration is in the
-state the upgrade starts from, and registration tooling should not send requests
-in the last epochs before it.
-
-The proposer lookahead is computed again from the upgraded state, as at the Fulu
-upgrade, with the same seeds. So every proposer of the upgrade epoch and the
-next is a registered validator, in the attesting set or not, as in every later
-epoch, and no slot goes to a validator that did not register and is exited at
-the upgrade. The upgrade needs at least one registered validator, as every later
-epoch does. The PTC window is kept, so the votes it assigns to validators that
-did not register are missed. Each committee in it keeps only its first
-`PTC_SIZE_PQ` members, which are the members that `compute_ptc` selects for the
-smaller committee. This assumes `PTC_SIZE_PQ <= PTC_SIZE`.
+Registration requests and consolidation entries in the payload of the last block
+before the upgrade are processed only after it, so they are dropped.
 
 ## Configs
 
@@ -183,28 +85,113 @@ def set_max_effective_balance(validator: heze.Validator, max_effective_balance: 
     )
 ```
 
+### New `get_consolidation_targets`
+
+*[New in PQ]*
+
+```python
+def get_consolidation_targets(
+    pre: heze.BeaconState,
+    key_holders: set[ValidatorIndex],
+    consolidation_entries: Sequence[heze.ValidatorPQRegistration],
+) -> dict[ValidatorIndex, ValidatorIndex]:
+    """
+    Return the qualifying target of each consolidation entry in
+    ``consolidation_entries``.
+    """
+    validator_indices = {
+        validator.pubkey: ValidatorIndex(index) for index, validator in enumerate(pre.validators)
+    }
+    target_of: dict[ValidatorIndex, ValidatorIndex] = {}
+    for entry in consolidation_entries:
+        target_pubkey = BLSPubkey(entry.pq_data[24:])
+        if target_pubkey not in validator_indices:
+            continue
+        target = validator_indices[target_pubkey]
+        if target not in key_holders:
+            continue
+        source = entry.validator_index
+        target_validator = pre.validators[target]
+        source_validator = pre.validators[source]
+        if not heze.has_compounding_withdrawal_credential(target_validator):
+            continue
+        if (
+            target_validator.withdrawal_credentials[12:]
+            != source_validator.withdrawal_credentials[12:]
+        ):
+            continue
+        target_of[source] = target
+    return target_of
+```
+
+### New `apply_upgrade_consolidation`
+
+*[New in PQ]*
+
+```python
+def apply_upgrade_consolidation(
+    pre: heze.BeaconState, source: ValidatorIndex, target: ValidatorIndex
+) -> None:
+    """
+    Move ``source``'s balance into ``target`` and exit ``source`` at the
+    upgrade epoch.
+    """
+    epoch = heze.get_current_epoch(pre)
+    heze.increase_balance(pre, target, pre.balances[source])
+    pre.balances[source] = Gwei(0)
+    source_validator = pre.validators[source]
+    source_validator.effective_balance = Gwei(0)
+    source_validator.exit_epoch = epoch
+    source_validator.withdrawable_epoch = epoch
+```
+
+### New `settle_consolidation_target`
+
+*[New in PQ]*
+
+```python
+def settle_consolidation_target(pre: heze.BeaconState, target: ValidatorIndex) -> None:
+    """
+    Set ``target``'s effective balance from its balance, raising its stored cap
+    to ``MAX_EFFECTIVE_BALANCE_PQ`` when above ``MAX_EFFECTIVE_BALANCE_ELECTRA``.
+    """
+    balance = pre.balances[target]
+    target_validator = pre.validators[target]
+    target_validator.effective_balance = min(
+        balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
+    )
+    if target_validator.effective_balance > MAX_EFFECTIVE_BALANCE_ELECTRA:
+        set_max_effective_balance(target_validator, MAX_EFFECTIVE_BALANCE_PQ)
+```
+
+### New `retarget_pending_operations`
+
+*[New in PQ]*
+
+```python
+def retarget_pending_operations(
+    pre: heze.BeaconState, target_of: dict[ValidatorIndex, ValidatorIndex]
+) -> None:
+    """
+    Move pending consolidations into a merged source and pending partial
+    withdrawals from a merged source to its target.
+    """
+    for consolidation in pre.pending_consolidations:
+        if consolidation.target_index in target_of:
+            consolidation.target_index = target_of[consolidation.target_index]
+    for withdrawal in pre.pending_partial_withdrawals:
+        if withdrawal.validator_index in target_of:
+            withdrawal.validator_index = target_of[withdrawal.validator_index]
+```
+
 ### New `merge_consolidation_registrations`
 
 *[New in PQ]*
 
-*Note*: Heze lets a validator register, in place of a key, PQ data that starts
-with `PQ_CONSOLIDATION_PREFIX` and names a target by its BLS public key. The
-upgrade consolidates it into that target, with no churn, if the target holds a
-key registration, has compounding withdrawal credentials and the same withdrawal
-address. An entry whose target does not qualify, for example one that exited or
-replaced its own key with such an entry, is dropped, so only one hop is
-followed. The target takes the source's balance, and its effective balance is
-set from its new balance at once, up to `MAX_EFFECTIVE_BALANCE_PQ`, which it
-takes as its maximum effective balance if the consolidation takes it above
-`MAX_EFFECTIVE_BALANCE_ELECTRA`, so the attesting set and the proposers are
-drawn by the consolidated stake. The sweep withdraws any balance above its
-effective balance. The source is exited at the upgrade with no balance and no
-churn. Consolidations into a source and partial withdrawals from it move to the
-target, and a deposit for a source is applied to it and returned by the sweep.
-Every entry is then removed, so each registration left holds a key. The map from
-each source to its target is returned, so that the upgrade gives a source's
-seats in the PTC window to its target. A consolidation entry holds no VRF root,
-so the target keeps the VRF root of its own registration.
+*Note*: Only one hop is followed, without consuming churn, and any entry whose
+target does not qualify is dropped. A pending deposit for a merged source stays
+on the source to be withdrawn by the sweep, and the target keeps its own VRF
+root.
 
 ```python
 def merge_consolidation_registrations(
@@ -214,63 +201,26 @@ def merge_consolidation_registrations(
     Consolidate each validator that registered a consolidation entry into its
     target, and remove every consolidation entry.
     """
-    epoch = heze.get_current_epoch(pre)
-    validator_pubkeys = [validator.pubkey for validator in pre.validators]
-    key_holders = [
-        registration.validator_index
-        for registration in pre.validator_pq_registrations
-        if registration.pq_data[:24] != PQ_CONSOLIDATION_PREFIX
-    ]
-    target_of: dict[ValidatorIndex, ValidatorIndex] = {}
+    key_registrations: list[heze.ValidatorPQRegistration] = []
+    key_holders: set[ValidatorIndex] = set()
+    consolidation_entries: list[heze.ValidatorPQRegistration] = []
     for registration in pre.validator_pq_registrations:
-        if registration.pq_data[:24] != PQ_CONSOLIDATION_PREFIX:
-            continue
-        target_pubkey = BLSPubkey(registration.pq_data[24:])
-        if target_pubkey not in validator_pubkeys:
-            continue
-        target = ValidatorIndex(validator_pubkeys.index(target_pubkey))
-        source = registration.validator_index
-        target_validator = pre.validators[target]
-        source_validator = pre.validators[source]
-        if target not in key_holders:
-            continue
-        if not heze.has_compounding_withdrawal_credential(target_validator):
-            continue
-        if (
-            target_validator.withdrawal_credentials[12:]
-            != source_validator.withdrawal_credentials[12:]
-        ):
-            continue
-        heze.increase_balance(pre, target, pre.balances[source])
-        pre.balances[source] = Gwei(0)
-        source_validator.effective_balance = Gwei(0)
-        source_validator.exit_epoch = epoch
-        source_validator.withdrawable_epoch = epoch
-        target_of[source] = target
+        if registration.pq_data[:24] == PQ_CONSOLIDATION_PREFIX:
+            consolidation_entries.append(registration)
+        else:
+            key_registrations.append(registration)
+            key_holders.add(registration.validator_index)
 
-    for target in set(target_of.values()):
-        balance = pre.balances[target]
-        target_validator = pre.validators[target]
-        target_validator.effective_balance = min(
-            balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
-        )
-        # A target consolidated above the default cap keeps its effective balance
-        if target_validator.effective_balance > MAX_EFFECTIVE_BALANCE_ELECTRA:
-            set_max_effective_balance(target_validator, MAX_EFFECTIVE_BALANCE_PQ)
+    target_of = get_consolidation_targets(pre, key_holders, consolidation_entries)
+    targets: set[ValidatorIndex] = set()
+    for source, target in target_of.items():
+        apply_upgrade_consolidation(pre, source, target)
+        targets.add(target)
+    for target in targets:
+        settle_consolidation_target(pre, target)
 
-    pre.validator_pq_registrations = heze.ValidatorPQRegistrations(
-        data=[
-            registration
-            for registration in pre.validator_pq_registrations
-            if registration.pq_data[:24] != PQ_CONSOLIDATION_PREFIX
-        ]
-    )
-    for consolidation in pre.pending_consolidations:
-        if consolidation.target_index in target_of:
-            consolidation.target_index = target_of[consolidation.target_index]
-    for withdrawal in pre.pending_partial_withdrawals:
-        if withdrawal.validator_index in target_of:
-            withdrawal.validator_index = target_of[withdrawal.validator_index]
+    pre.validator_pq_registrations = heze.ValidatorPQRegistrations(data=key_registrations)
+    retarget_pending_operations(pre, target_of)
     return target_of
 ```
 
@@ -501,11 +451,8 @@ def compute_builder_pending_payments(pre: heze.BeaconState) -> BuilderPendingPay
 
 *[New in PQ]*
 
-*Note*: The next epoch keeps the core of the upgrade epoch, ranked with the
-upgrade epoch's seed, less any validator that is no longer a candidate then.
-With no entry budget at the upgrade, ranking the next epoch's core anew would
-let a validator activated at the next epoch, or one tied at the cut under
-another seed, take a seat without the budget.
+*Note*: The next epoch keeps the core of the upgrade epoch, less any validator
+that is no longer a candidate, since the upgrade has no entry budget.
 
 ```python
 def compute_upgrade_attesting_set(post: BeaconState, epoch: Epoch) -> AttestingSet:
@@ -521,6 +468,30 @@ def compute_upgrade_attesting_set(post: BeaconState, epoch: Epoch) -> AttestingS
     candidates = get_attesting_candidates(post, epoch)
     core = [index for index in upgrade_core if index in candidates]
     return compute_attesting_set(post, epoch, sorted(core), candidates)
+```
+
+### New `initialize_attesting_sets`
+
+*[New in PQ]*
+
+```python
+def initialize_attesting_sets(state: BeaconState) -> None:
+    """
+    Set an empty attesting set for the epoch before the upgrade, and compute
+    the attesting sets of the upgrade epoch and the next.
+    """
+    epoch = get_current_epoch(state)
+    if epoch > GENESIS_EPOCH:
+        previous_epoch = Epoch(epoch - 1)
+        state.attesting_sets[previous_epoch % ATTESTING_SET_EPOCHS] = AttestingSet(
+            epoch=previous_epoch,
+            core=AttestingSetIndices(),
+            orbit=AttestingSetIndices(),
+            orbit_candidate_count=Uint64(0),
+        )
+    for next_epoch in (epoch, epoch + 1):
+        attesting_set = compute_upgrade_attesting_set(state, Epoch(next_epoch))
+        state.attesting_sets[next_epoch % ATTESTING_SET_EPOCHS] = attesting_set
 ```
 
 ## Fork to PQ
@@ -630,29 +601,13 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
     )
 
     # [New in PQ]
-    # The epoch before the upgrade is left to Heze: no validator attests in it
-    if epoch > GENESIS_EPOCH:
-        previous_epoch = Epoch(epoch - 1)
-        post.attesting_sets[previous_epoch % ATTESTING_SET_EPOCHS] = AttestingSet(
-            epoch=previous_epoch,
-            core=AttestingSetIndices(),
-            orbit=AttestingSetIndices(),
-            orbit_candidate_count=Uint64(0),
-        )
-    # The attesting sets of the upgrade epoch and the next
-    for next_epoch in (epoch, epoch + 1):
-        attesting_set = compute_upgrade_attesting_set(post, Epoch(next_epoch))
-        post.attesting_sets[next_epoch % ATTESTING_SET_EPOCHS] = attesting_set
+    initialize_attesting_sets(post)
 
     # [New in PQ]
-    # The proposers of the upgrade epoch and the next are drawn from the signers
-    post.proposer_lookahead = ProposerLookahead(
-        data=[
-            proposer_index
-            for i in range(MIN_SEED_LOOKAHEAD + 1)
-            for proposer_index in get_beacon_proposer_indices(post, Epoch(epoch + i))
-        ]
-    )
+    lookahead: list[ValidatorIndex] = []
+    for i in range(MIN_SEED_LOOKAHEAD + 1):
+        lookahead.extend(get_beacon_proposer_indices(post, Epoch(epoch + i)))
+    post.proposer_lookahead = ProposerLookahead(data=lookahead)
 
     # [New in PQ]
     # The exit queue starts again, as at the Electra upgrade
