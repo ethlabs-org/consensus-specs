@@ -66,6 +66,7 @@ EIP8198_FORK_EPOCH: 18446744073709551615
 # [customized] PQ
 PQ_FORK_VERSION: 0xef000001
 PQ_FORK_EPOCH: 18446744073709551615
+PQ_REGISTRATION_CUTOFF_EPOCH: 18446744073709551615
 
 # Time parameters
 # ---------------------------------------------------------------

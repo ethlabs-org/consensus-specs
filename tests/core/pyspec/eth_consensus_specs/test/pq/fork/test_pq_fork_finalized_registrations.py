@@ -1,4 +1,5 @@
 from eth_consensus_specs.test.context import (
+    _with_config_overrides_emit,
     spec_test,
     with_phases,
     with_state,
@@ -6,8 +7,8 @@ from eth_consensus_specs.test.context import (
 from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.fork import (
-    PQ_FORK_TEST_META_TAGS,
     get_registration_pq_data,
+    PQ_FORK_TEST_META_TAGS,
     run_fork_test,
 )
 from eth_consensus_specs.test.helpers.state import next_epoch
@@ -77,6 +78,34 @@ def test_fork_drops_unfinalized_registrations(spec, phases, state):
     epoch = post_state.fork.epoch
     assert post_state.validators[1].pubkey == xmss_pubkeys[1]
     assert post_state.validators[1].exit_epoch == spec.FAR_FUTURE_EPOCH
+    validator = post_state.validators[2]
+    assert validator.pubkey == post_spec.compute_legacy_xmss_pubkey(state.validators[2].pubkey)
+    assert validator.exit_epoch == epoch
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@_with_config_overrides_emit({"PQ_REGISTRATION_CUTOFF_EPOCH": FINALIZED_EPOCH - 1}, emitted_fork=PQ)
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_drops_registrations_after_cutoff(spec, phases, state):
+    finalize_at(spec, state, FINALIZED_EPOCH)
+    cutoff_slot = spec.compute_start_slot_at_epoch(FINALIZED_EPOCH - 1)
+    for index in range(len(state.validators)):
+        if index == 1:
+            # At the cutoff slot itself: counts
+            register(spec, state, index, cutoff_slot)
+        elif index == 2:
+            # One slot later: finalized, but after the cutoff
+            register(spec, state, index, cutoff_slot + 1)
+        else:
+            register(spec, state, index, cutoff_slot - 1)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_fork_test(post_spec, state)
+
+    epoch = post_state.fork.epoch
+    assert post_state.validators[1].pubkey == xmss_pubkeys[1]
     validator = post_state.validators[2]
     assert validator.pubkey == post_spec.compute_legacy_xmss_pubkey(state.validators[2].pubkey)
     assert validator.exit_epoch == epoch

@@ -224,12 +224,14 @@ def run_fork_test(post_spec, pre_state):
     # effective balance, largest first, ties by the epoch's tie-break (see
     # ``core_tie_rank``), and the orbit is
     # drawn from the others. Every validator without a finalized registration
-    # is exited.
-    finalized_slot = post_spec.compute_start_slot_at_epoch(pre_state.finalized_checkpoint.epoch)
+    # made by the cutoff is exited.
+    cutoff_slot = post_spec.compute_start_slot_at_epoch(
+        min(pre_state.finalized_checkpoint.epoch, post_spec.config.PQ_REGISTRATION_CUTOFF_EPOCH)
+    )
     registered = {
         int(registration.validator_index): registration.pq_data
         for registration in pre_state.validator_pq_registrations
-        if registration.slot <= finalized_slot
+        if registration.slot <= cutoff_slot
     }
     fork_epoch = post_state.fork.epoch
 
