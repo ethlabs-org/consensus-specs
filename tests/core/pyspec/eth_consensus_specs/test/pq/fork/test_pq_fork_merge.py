@@ -338,3 +338,28 @@ def test_fork_ptc_redrawn_without_merged_sources(spec, phases, state):
         for index in ptc:
             assert index not in sources
             assert post_state.validators[index].pubkey == xmss_pubkeys[index]
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_cap_ignores_unswept_balance_and_keeps_stored_cap(spec, phases, state):
+    set_compounding_credentials(spec, state)
+    # 0 keeps 2,048 but holds 2.5 ETH of unswept rewards or a top-up; 1 stores
+    # a cap of 4,096 from its deposit and registers no valid threshold
+    state.validators[0].effective_balance = 2048 * ETH
+    state.balances[0] = 2050 * ETH + 500_000_000
+    state.validators[1].withdrawal_credentials = compounding(spec, cap_eth=4096)
+    register_xmss_pubkeys(spec, state)
+    get_registration(state, 0).sweep_threshold = 2048
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert post_state.validators[0].withdrawal_credentials == compounding(spec)
+    assert post_state.validators[0].effective_balance == 2048 * ETH
+    assert post_spec.is_partially_withdrawable_validator(
+        post_state.validators[0], post_state.balances[0]
+    )
+    assert post_state.validators[1].withdrawal_credentials == compounding(spec, cap_eth=4096)

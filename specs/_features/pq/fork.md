@@ -137,33 +137,37 @@ def apply_upgrade_consolidation(
 
 *[New in PQ]*
 
-*Note*: A sweep threshold more than `EFFECTIVE_BALANCE_INCREMENT` below the
-balance is raised to the balance, so that a registration cannot be used to
-withdraw without consuming churn. Only a balance above
-`MAX_EFFECTIVE_BALANCE_PQ` leaves an excess to the sweep.
+*Note*: A sweep threshold below the effective balance is raised to it, so that a
+registration cannot be used to withdraw without consuming churn. A threshold out
+of range, including zero, keeps the maximum stored in the credentials.
+\[Recommended: raise against the effective balance, not the balance, so that
+unswept rewards and top-ups do not change the cap, and keep a stored maximum
+rather than the Heze one.\]
 
 ```python
 def get_upgrade_max_effective_balance(
-    pre: heze.BeaconState, registration: heze.ValidatorPQRegistration
+    pre: heze.BeaconState,
+    registration: heze.ValidatorPQRegistration,
+    effective_balance: Gwei,
 ) -> Gwei:
     """
     Return the maximum effective balance for the validator of ``registration``:
-    its sweep threshold, or the maximum it had when that is out of range,
-    raised to its balance when more than one increment below it.
+    its sweep threshold, or the maximum it stores when that is out of range,
+    raised to ``effective_balance`` when below it.
     """
-    index = registration.validator_index
+    validator = pre.validators[registration.validator_index]
     max_effective_balance = Gwei(registration.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
     if (
         max_effective_balance < MIN_ACTIVATION_BALANCE
         or max_effective_balance > MAX_EFFECTIVE_BALANCE_PQ
     ):
-        max_effective_balance = heze.get_max_effective_balance(pre.validators[index])
-    balance = pre.balances[index]
-    if max_effective_balance + EFFECTIVE_BALANCE_INCREMENT < balance:
-        max_effective_balance = min(
-            balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
-        )
-    return max_effective_balance
+        max_effective_balance = heze.get_max_effective_balance(validator)
+        if heze.has_compounding_withdrawal_credential(validator):
+            increments = bytes_to_uint16(validator.withdrawal_credentials[1:3])
+            stored = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
+            if MIN_ACTIVATION_BALANCE <= stored <= MAX_EFFECTIVE_BALANCE_PQ:
+                max_effective_balance = stored
+    return max(max_effective_balance, min(effective_balance, MAX_EFFECTIVE_BALANCE_PQ))
 ```
 
 ### New `remove_unfinalized_registrations`
@@ -227,7 +231,14 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
     for registration in get_validator_pq_registrations(pre):
         index = registration.validator_index
         validator = pre.validators[index]
-        max_effective_balance = get_upgrade_max_effective_balance(pre, registration)
+        # A target counts its consolidated balance at once
+        effective_balance = validator.effective_balance
+        if index in targets:
+            balance = pre.balances[index]
+            effective_balance = balance - balance % EFFECTIVE_BALANCE_INCREMENT
+        max_effective_balance = get_upgrade_max_effective_balance(
+            pre, registration, effective_balance
+        )
         # [Recommended] A `0x01` validator switches only for a maximum above
         # `MIN_ACTIVATION_BALANCE`
         if (
@@ -244,11 +255,7 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
                 set_max_effective_balance(validator, Gwei(0))
             else:
                 set_max_effective_balance(validator, max_effective_balance)
-        # A target counts its consolidated balance at once
-        if index in targets:
-            balance = pre.balances[index]
-            validator.effective_balance = balance - balance % EFFECTIVE_BALANCE_INCREMENT
-        validator.effective_balance = min(validator.effective_balance, max_effective_balance)
+        validator.effective_balance = min(effective_balance, max_effective_balance)
 ```
 
 ### New `get_validator_pq_registrations`
