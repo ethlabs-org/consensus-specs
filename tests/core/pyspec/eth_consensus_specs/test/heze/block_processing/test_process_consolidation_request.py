@@ -155,9 +155,9 @@ def test_process_consolidation_request__keeps_pq_consolidations_into_source(spec
     target_index = spec.get_active_validator_indices(state, current_epoch)[1]
     pq_source_index = spec.get_active_validator_indices(state, current_epoch)[2]
     source_address = b"\x22" * 20
-    set_eth1_withdrawal_credential_with_balance(spec, state, source_index, address=source_address)
+    set_compounding_withdrawal_credential(spec, state, source_index, address=source_address)
     set_compounding_withdrawal_credential(spec, state, target_index)
-    set_compounding_withdrawal_credential(spec, state, pq_source_index)
+    set_compounding_withdrawal_credential(spec, state, pq_source_index, address=source_address)
     spec.process_validator_pq_registration_request(
         state, prepare_validator_pq_registration_request(spec, state, source_index, b"\x33" * 72)
     )

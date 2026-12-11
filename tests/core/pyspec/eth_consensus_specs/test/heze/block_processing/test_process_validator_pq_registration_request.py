@@ -459,12 +459,8 @@ def test_process_validator_pq_registration_request__consolidation_different_with
         spec, state, 0, b"\x22" * 72, target_index=1
     )
 
-    yield from run_validator_pq_registration_request_processing(spec, state, request)
-
-    assert get_validator_pq_registrations(state) == [
-        (1, 1, b"\x22" * 72, 32),
-        (0, 1, b"\x22" * 72, 32),
-    ]
+    # [Recommended] A target at another withdrawal address is rejected
+    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
 
 
 @with_all_phases_from_except(HEZE, [PQ])
@@ -601,7 +597,10 @@ def test_process_validator_pq_registration_request__consolidation_different_swee
         spec, state, 0, b"\x22" * 72, target_index=1, sweep_threshold=64
     )
 
-    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+    # [Recommended] The sweep threshold is the target's, so it is not compared
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+    assert get_validator_pq_registrations(state)[-1] == (0, 1, b"\x22" * 72, 64)
 
 
 @with_all_phases_from_except(HEZE, [PQ])
@@ -895,3 +894,61 @@ def test_process_validator_pq_registration_request__repeated_registration_keeps_
 
     assert len(state.validator_pq_registrations) == 1
     assert state.validator_pq_registrations[0].slot == first_slot
+
+
+@with_all_phases_from_except(HEZE, [PQ])
+@spec_state_test
+def test_process_validator_pq_registration_request__consolidation_eth1_target(spec, state):
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    state.validators[1].withdrawal_credentials = (
+        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x11" * 20
+    )
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 72)
+    )
+    request = prepare_validator_pq_registration_request(
+        spec, state, 0, b"\x22" * 72, target_index=1
+    )
+
+    # [Recommended] A `0x01` target is rejected
+    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+
+
+@with_all_phases_from_except(HEZE, [PQ])
+@spec_state_test
+def test_process_validator_pq_registration_request__consolidation_pending_target(spec, state):
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    set_compounding_withdrawal_address(spec, state, 1, b"\x11" * 20)
+    state.validators[1].activation_epoch = spec.FAR_FUTURE_EPOCH
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 72)
+    )
+    request = prepare_validator_pq_registration_request(
+        spec, state, 0, b"\x22" * 72, target_index=1
+    )
+
+    # [Recommended] A target that is not active is rejected
+    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+
+
+@with_all_phases_from_except(HEZE, [PQ])
+@spec_state_test
+def test_process_validator_pq_registration_request__consolidation_source_pending_withdrawal(
+    spec, state
+):
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    set_compounding_withdrawal_address(spec, state, 1, b"\x11" * 20)
+    state.pending_partial_withdrawals.append(
+        spec.PendingPartialWithdrawal(
+            validator_index=0, amount=spec.Gwei(10**9), withdrawable_epoch=spec.Epoch(1)
+        )
+    )
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 72)
+    )
+    request = prepare_validator_pq_registration_request(
+        spec, state, 0, b"\x22" * 72, target_index=1
+    )
+
+    # [Recommended] A source with pending partial withdrawals is rejected
+    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)

@@ -765,12 +765,25 @@ def process_validator_pq_registration_request(
             if pending_consolidation.target_index == source_index:
                 return
 
-        # Verify the target has registered the same PQ data and sweep threshold
+        # [Recommended] Verify the target has the source's withdrawal address,
+        # compounding credentials, and is active, as in EIP-7251
+        target_validator = state.validators[target_index]
+        if target_validator.withdrawal_credentials[12:] != request.source_address:
+            return
+        if not has_compounding_withdrawal_credential(target_validator):
+            return
+        if not is_active_validator(target_validator, get_current_epoch(state)):
+            return
+        # [Recommended] Verify the source has no pending partial withdrawals
+        if get_pending_balance_to_withdraw(state, source_index) > 0:
+            return
+
+        # Verify the target has registered the same PQ data
+        # [Recommended] The sweep threshold is the target's, so it is not compared
         if not any(
             registration.validator_index == target_index
             and registration.target_index == target_index
             and registration.pq_data == request.pq_data
-            and registration.sweep_threshold == request.sweep_threshold
             for registration in state.validator_pq_registrations
         ):
             return
