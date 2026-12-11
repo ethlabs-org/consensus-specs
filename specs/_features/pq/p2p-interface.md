@@ -542,9 +542,10 @@ def validate_payload_attestation_message_gossip(
     data = payload_attestation_message.data
     validator_index = payload_attestation_message.validator_index
 
-    # [REJECT] The payload attestation's slot is at or after the Gloas fork
-    if compute_epoch_at_slot(data.slot) < GLOAS_FORK_EPOCH:
-        raise GossipReject("payload attestation's slot is pre-gloas")
+    # [Modified in PQ]
+    # [REJECT] The payload attestation's slot is at or after the PQ fork
+    if compute_epoch_at_slot(data.slot) < PQ_FORK_EPOCH:
+        raise GossipReject("payload attestation's slot is pre-pq")
 
     # [Modified in PQ]
     # [IGNORE] This is the first valid payload attestation from this validator
@@ -571,7 +572,8 @@ def validate_payload_attestation_message_gossip(
     if store.blocks[data.beacon_block_root].slot != data.slot:
         raise GossipIgnore("payload attestation's block is not at the assigned slot")
 
-    state = store.block_states[get_head(store).root]
+    # [Modified in PQ]
+    state = get_head_state(store)
 
     # [REJECT] The validator index is valid
     if validator_index >= len(state.validators):
@@ -902,6 +904,11 @@ def validate_beacon_attestation_gossip(
     # [REJECT] The attestation's epoch matches its target
     if target_epoch != compute_epoch_at_slot(data.slot):
         raise GossipReject("attestation epoch does not match target epoch")
+
+    # [New in PQ]
+    # [IGNORE] The attestation is for the upgrade epoch or later
+    if target_epoch < PQ_FORK_EPOCH:
+        raise GossipIgnore("attestation epoch is before the PQ upgrade")
 
     # [Modified in PQ]
     # The committees of the target epoch, from the head state processed to it
