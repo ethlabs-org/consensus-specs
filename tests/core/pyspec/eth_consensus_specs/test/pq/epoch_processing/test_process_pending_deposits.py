@@ -171,8 +171,8 @@ def setup_replacement(spec, state, smallest=5, smallest_eth=31):
     validator of the core.
     """
     outside = (1, 2, 3, 4)
-    # Holding the least from genesis on, they are the validators that a full
-    # core leaves out, and they do not rotate into it
+    # Holding the least from genesis on, they are left out of a full core (on
+    # the minimal preset, they are the only ones), and they do not rotate into it
     for index in outside:
         state.validators[index].effective_balance = 24 * spec.EFFECTIVE_BALANCE_INCREMENT
         state.balances[index] = 24 * spec.EFFECTIVE_BALANCE_INCREMENT

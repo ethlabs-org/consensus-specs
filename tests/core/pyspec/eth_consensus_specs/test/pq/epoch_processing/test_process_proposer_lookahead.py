@@ -23,8 +23,8 @@ def test_proposers_exclude_slashed(spec, state):
     attesting candidates, which 4, slashed, is not.
     """
     outside = (1, 2, 3, 4)
-    # Holding the least from genesis on, they are the validators that a full
-    # core leaves out, and they do not rotate into it
+    # Holding the least from genesis on, they are left out of a full core (on
+    # the minimal preset, they are the only ones), and they do not rotate into it
     for index in outside:
         state.validators[index].effective_balance = 31 * spec.EFFECTIVE_BALANCE_INCREMENT
         state.balances[index] = 31 * spec.EFFECTIVE_BALANCE_INCREMENT
