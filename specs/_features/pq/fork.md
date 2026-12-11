@@ -12,6 +12,7 @@
   - [New `apply_upgrade_consolidation`](#new-apply_upgrade_consolidation)
   - [New `settle_consolidation_target`](#new-settle_consolidation_target)
   - [New `retarget_pending_operations`](#new-retarget_pending_operations)
+  - [New `remove_unfinalized_registrations`](#new-remove_unfinalized_registrations)
   - [New `merge_consolidation_registrations`](#new-merge_consolidation_registrations)
   - [New `get_validator_pq_registrations`](#new-get_validator_pq_registrations)
   - [New `get_builder_pq_registrations`](#new-get_builder_pq_registrations)
@@ -35,14 +36,18 @@ As in EIP-8530, the upgrade puts each XMSS public key registered in Heze in
 place of the BLS public key of its validator or builder, with a validator's VRF
 root, and removes the registrations from the state. A validator or builder that
 did not register gets a key derived from its BLS public key, which no one can
-sign with, and is exited at the upgrade without consuming churn. Validators that
-registered a consolidation entry are first consolidated into their targets, see
+sign with, and is exited at the upgrade without consuming churn. Only finalized
+registrations count, see
+[`remove_unfinalized_registrations`](#new-remove_unfinalized_registrations).
+Validators that registered a consolidation entry are first consolidated into
+their targets, see
 [`merge_consolidation_registrations`](#new-merge_consolidation_registrations).
 
 Attesting sets have `MIN_SEED_LOOKAHEAD` epochs of lookahead, so the upgrade
 computes those of the upgrade epoch and the next, and recomputes the proposer
-lookahead, from the upgraded state. The upgrade needs at least one registered
-validator. The epoch before the upgrade gets an empty attesting set.
+lookahead, from the upgraded state. The upgrade needs at least one validator
+whose registration is finalized. The epoch before the upgrade gets an empty
+attesting set.
 
 The PTC window keeps the first `PTC_SIZE_PQ` members of each committee, which
 assumes `PTC_SIZE_PQ <= PTC_SIZE`.
@@ -172,6 +177,33 @@ def retarget_pending_operations(
     for withdrawal in pre.pending_partial_withdrawals:
         if withdrawal.validator_index in target_of:
             withdrawal.validator_index = target_of[withdrawal.validator_index]
+```
+
+### New `remove_unfinalized_registrations`
+
+*[New in PQ]*
+
+*Note*: A registration counts only once finalized, as a pending deposit is
+processed only once finalized. Branches that agree on finality then give each
+validator index the same key, or the derived key on one of them, never two keys
+anyone can sign with. A validator whose registration was last written after the
+finalized slot counts as unregistered, even if an earlier version of it was
+finalized.
+
+```python
+def remove_unfinalized_registrations(pre: heze.BeaconState) -> None:
+    """
+    Remove every validator registration last written after the finalized slot
+    of ``pre``.
+    """
+    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
+    pre.validator_pq_registrations = heze.ValidatorPQRegistrations(
+        data=[
+            registration
+            for registration in pre.validator_pq_registrations
+            if registration.slot <= finalized_slot
+        ]
+    )
 ```
 
 ### New `merge_consolidation_registrations`
@@ -495,6 +527,8 @@ is made to upgrade to PQ.
 ```python
 def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
     epoch = heze.get_current_epoch(pre)
+    # [New in PQ]
+    remove_unfinalized_registrations(pre)
     # [New in PQ]
     merge_consolidation_registrations(pre)
     # [Modified in PQ:EIP8530]
