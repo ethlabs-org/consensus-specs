@@ -150,7 +150,7 @@ def pq_votes(post, store, root, slot):
     for c in range(int(post.get_committee_count_per_slot(st, epoch))):
         singles += get_single_attestations(post, st, data, post.CommitteeIndex(c))
     voters = {int(s.attester_index) for s in singles}
-    return list(post.compute_block_attestations(st, singles)), voters
+    return list(post.compute_block_attestations(st, singles, [])), voters
 
 
 def weight(post, store, root):
