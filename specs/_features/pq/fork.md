@@ -13,6 +13,7 @@
   - [New `apply_upgrade_consolidation`](#new-apply_upgrade_consolidation)
   - [New `remove_unfinalized_registrations`](#new-remove_unfinalized_registrations)
   - [New `merge_consolidation_registrations`](#new-merge_consolidation_registrations)
+  - [New `settle_pending_consolidations`](#new-settle_pending_consolidations)
   - [New `get_validator_pq_registrations`](#new-get_validator_pq_registrations)
   - [New `get_builder_pq_registrations`](#new-get_builder_pq_registrations)
   - [New `compute_validators`](#new-compute_validators)
@@ -220,6 +221,40 @@ def merge_consolidation_registrations(pre: heze.BeaconState) -> None:
         balance = pre.balances[target]
         pre.validators[target].effective_balance = balance - balance % EFFECTIVE_BALANCE_INCREMENT
     pre.validator_pq_registrations = heze.ValidatorPQRegistrations(data=key_registrations)
+```
+
+### New `settle_pending_consolidations`
+
+*[New in PQ]*
+
+*Note*: The upgrade settles every pending EIP-7251 consolidation at once,
+without waiting for the source to become withdrawable, as for the consolidations
+registered in Heze. A slashed source is skipped, as in
+`process_pending_consolidations`. The churn charged when each request was made
+stays charged.
+
+```python
+def settle_pending_consolidations(pre: heze.BeaconState) -> None:
+    """
+    Move the effective balance of each pending consolidation's source to its
+    target, make the source withdrawable, and empty the queue.
+    """
+    epoch = heze.get_current_epoch(pre)
+    for consolidation in pre.pending_consolidations:
+        source = pre.validators[consolidation.source_index]
+        if source.slashed:
+            continue
+        amount = min(pre.balances[consolidation.source_index], source.effective_balance)
+        heze.decrease_balance(pre, consolidation.source_index, amount)
+        heze.increase_balance(pre, consolidation.target_index, amount)
+        source.effective_balance = Gwei(0)
+        source.exit_epoch = min(source.exit_epoch, epoch)
+        source.withdrawable_epoch = min(source.withdrawable_epoch, epoch)
+        balance = pre.balances[consolidation.target_index]
+        pre.validators[consolidation.target_index].effective_balance = (
+            balance - balance % EFFECTIVE_BALANCE_INCREMENT
+        )
+    pre.pending_consolidations = PendingConsolidations()
 ```
 
 ### New `get_validator_pq_registrations`
@@ -510,6 +545,8 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
     remove_unfinalized_registrations(pre)
     # [New in PQ]
     merge_consolidation_registrations(pre)
+    # [New in PQ]
+    settle_pending_consolidations(pre)
     # [Modified in PQ:EIP8530]
     validators = compute_validators(pre)
     # [New in PQ]

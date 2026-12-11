@@ -337,3 +337,41 @@ def test_fork_deposit_to_merged_validator(spec, phases, state):
     assert post_spec.is_fully_withdrawable_validator(
         post_state.validators[5], post_state.balances[5], post_spec.get_current_epoch(post_state)
     )
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_settles_pending_consolidations(spec, phases, state):
+    set_compounding_credentials(spec, state)
+    set_balance(state, 5, 1000)
+    current_epoch = spec.get_current_epoch(state)
+    # 40 and 41 consolidate into 5 through EIP-7251 and wait in the queue; 41
+    # was slashed meanwhile
+    for index in (40, 41):
+        source = state.validators[index]
+        source.exit_epoch = spec.compute_activation_exit_epoch(current_epoch) + 100
+        source.withdrawable_epoch = (
+            source.exit_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+        )
+        state.pending_consolidations.append(
+            spec.PendingConsolidation(source_index=index, target_index=5)
+        )
+    state.validators[41].slashed = True
+    state.balances[40] += 1 * ETH
+    register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i not in (40, 41)])
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    epoch = post_state.fork.epoch
+    assert len(post_state.pending_consolidations) == 0
+    assert post_state.balances[5] == 1032 * ETH
+    assert post_state.validators[5].effective_balance == 1032 * ETH
+    # The source's excess stays for the sweep, which can take it at once
+    assert post_state.balances[40] == 1 * ETH
+    assert post_state.validators[40].withdrawable_epoch == epoch
+    # The slashed source keeps its balance and its withdrawable epoch
+    assert post_state.balances[41] == state.balances[41]
+    assert post_state.validators[41].withdrawable_epoch == state.validators[41].withdrawable_epoch
