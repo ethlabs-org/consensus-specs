@@ -143,8 +143,10 @@ def test_process_parent_execution_payload__deposit_and_pq_registration(spec, sta
         validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
             spec.ValidatorPQRegistrationRequest(
                 source_address=address,
-                validator_pubkey=pubkeys[validator_index],
+                source_pubkey=pubkeys[validator_index],
+                target_pubkey=pubkeys[validator_index],
                 pq_data=b"\x33" * 72,
+                sweep_threshold=32,
             )
         ),
     )

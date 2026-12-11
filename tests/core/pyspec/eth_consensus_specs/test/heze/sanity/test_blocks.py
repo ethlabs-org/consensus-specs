@@ -16,7 +16,7 @@ from eth_consensus_specs.test.helpers.withdrawals import (
     set_parent_block_full,
 )
 from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_registration_request import (
-    consolidation_pq_data,
+    get_validator_pq_registrations,
     prepare_validator_pq_registration_request,
 )
 
@@ -77,8 +77,10 @@ def test_bls_to_execution_change_and_parent_payload_pq_registration(spec, state)
         validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
             spec.ValidatorPQRegistrationRequest(
                 source_address=address,
-                validator_pubkey=validator.pubkey,
+                source_pubkey=validator.pubkey,
+                target_pubkey=validator.pubkey,
                 pq_data=b"\x33" * 72,
+                sweep_threshold=32,
             )
         ),
     )
@@ -143,7 +145,6 @@ def test_parent_payload_pq_registration_then_consolidation(spec, state):
     source_index, target_index = 0, 1
     set_compounding_withdrawal_credential(spec, state, source_index)
     set_compounding_withdrawal_credential(spec, state, target_index)
-    consolidation_data = consolidation_pq_data(spec, state.validators[target_index].pubkey)
 
     yield from run_parent_payload_pq_registrations(
         spec,
@@ -151,17 +152,14 @@ def test_parent_payload_pq_registration_then_consolidation(spec, state):
         [
             prepare_validator_pq_registration_request(spec, state, target_index, b"\x33" * 72),
             prepare_validator_pq_registration_request(
-                spec, state, source_index, consolidation_data
+                spec, state, source_index, b"\x33" * 72, target_index=target_index
             ),
         ],
     )
 
-    assert [
-        (registration.validator_index, registration.pq_data)
-        for registration in state.validator_pq_registrations
-    ] == [
-        (target_index, b"\x33" * 72),
-        (source_index, consolidation_data),
+    assert get_validator_pq_registrations(state) == [
+        (target_index, target_index, b"\x33" * 72, 32),
+        (source_index, target_index, b"\x33" * 72, 32),
     ]
 
 
@@ -176,23 +174,19 @@ def test_parent_payload_pq_consolidation_then_registration(spec, state):
     source_index, target_index = 0, 1
     set_compounding_withdrawal_credential(spec, state, source_index)
     set_compounding_withdrawal_credential(spec, state, target_index)
-    consolidation_data = consolidation_pq_data(spec, state.validators[target_index].pubkey)
 
     yield from run_parent_payload_pq_registrations(
         spec,
         state,
         [
             prepare_validator_pq_registration_request(
-                spec, state, source_index, consolidation_data
+                spec, state, source_index, b"\x33" * 72, target_index=target_index
             ),
             prepare_validator_pq_registration_request(spec, state, target_index, b"\x33" * 72),
         ],
     )
 
-    assert [
-        (registration.validator_index, registration.pq_data)
-        for registration in state.validator_pq_registrations
-    ] == [(target_index, b"\x33" * 72)]
+    assert get_validator_pq_registrations(state) == [(target_index, target_index, b"\x33" * 72, 32)]
 
 
 @with_all_phases_from_except(HEZE, [PQ])
