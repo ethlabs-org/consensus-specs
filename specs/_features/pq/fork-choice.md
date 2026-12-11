@@ -283,6 +283,11 @@ class Store:
 
 *[Modified in PQ:EIP8530]*
 
+*Note*: A node whose anchor is before the upgrade starts from Heze's
+`get_forkchoice_store`, whose payload vote lists have `PTC_SIZE` entries, and
+the upgrade converts its states from the upgrade epoch on, see
+`upgrade_store_states`.
+
 ```python
 def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -> Store:
     assert anchor_block.state_root == hash_tree_root(anchor_state)

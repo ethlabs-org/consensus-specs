@@ -1376,10 +1376,6 @@ def get_eligible_validator_indices(state: BeaconState) -> Sequence[ValidatorInde
 
 *[New in PQ]*
 
-*Note*: Every active validator holds an XMSS key: the upgrade exits the
-validators that did not register, and a deposit naming a BLS public key exits
-its validator.
-
 ```python
 def get_attesting_candidates(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
     """
@@ -1916,8 +1912,9 @@ def process_attesting_set_update(state: BeaconState) -> None:
     """
     epoch = Epoch(get_current_epoch(state) + MIN_SEED_LOOKAHEAD + 1)
     core = compute_core_indices_and_update_churn(state, epoch)
+    core_indices = set(core)
     orbit_candidates = [
-        index for index in get_attesting_candidates(state, epoch) if index not in core
+        index for index in get_attesting_candidates(state, epoch) if index not in core_indices
     ]
     state.attesting_sets[epoch % ATTESTING_SET_EPOCHS] = AttestingSet(
         epoch=epoch,
@@ -2166,7 +2163,8 @@ def apply_parent_execution_payload(
 *[Modified in PQ:EIP8205:EIP8530:EIP8531]*
 
 *Note*: The bid of a full parent from before the upgrade commits to the Heze
-`ExecutionRequests`.
+`ExecutionRequests`, so it carries no voluntary exit or preregistration
+requests. The upgrade assumes `HEZE_FORK_EPOCH < PQ_FORK_EPOCH`.
 
 ```python
 def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> None:
