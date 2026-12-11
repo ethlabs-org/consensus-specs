@@ -363,3 +363,26 @@ def test_fork_cap_ignores_unswept_balance_and_keeps_stored_cap(spec, phases, sta
         post_state.validators[0], post_state.balances[0]
     )
     assert post_state.validators[1].withdrawal_credentials == compounding(spec, cap_eth=4096)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_clears_stale_cap_of_unregistered(spec, phases, state):
+    set_compounding_credentials(spec, state)
+    # 0 does not register, and its credentials carry 64 in bytes 1 and 2
+    state.validators[0].withdrawal_credentials = compounding(spec, cap_eth=64)
+    set_balance(state, 0, 2048)
+    register_xmss_pubkeys(spec, state, range(1, len(state.validators)))
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    validator = post_state.validators[0]
+    assert validator.withdrawal_credentials == compounding(spec)
+    # A top-up cannot lower its effective balance to 64 and sweep the rest
+    post_state.balances[0] += 2 * ETH
+    post_spec.process_effective_balance_updates(post_state)
+    assert post_state.validators[0].effective_balance == 2048 * ETH
+    assert validator.withdrawable_epoch > post_state.fork.epoch

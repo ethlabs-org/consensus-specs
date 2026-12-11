@@ -313,6 +313,11 @@ def get_builder_pq_registrations(
 *Note*: A slashed validator without a PQ registration keeps its withdrawable
 epoch, so `process_slashings` still applies its penalty.
 
+*Note*: An unregistered `0x02` validator has bytes 1 and 2 of its credentials
+cleared. Heze never required them to be zero, and a value from
+`MIN_ACTIVATION_BALANCE` up would otherwise become a maximum below its balance,
+which the sweep would withdraw before its withdrawable epoch.
+
 ```python
 def compute_validators(pre: heze.BeaconState) -> Validators:
     """
@@ -333,9 +338,16 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             vrf_root = VRFRoot(pq_data[36:])
             exit_epoch = validator.exit_epoch
             withdrawable_epoch = validator.withdrawable_epoch
+            withdrawal_credentials = validator.withdrawal_credentials
         else:
             pubkey = compute_legacy_xmss_pubkey(validator.pubkey)
             vrf_root = compute_legacy_vrf_root(validator.pubkey)
+            # [Recommended] Clear a maximum that no registration chose
+            withdrawal_credentials = validator.withdrawal_credentials
+            if heze.has_compounding_withdrawal_credential(validator):
+                withdrawal_credentials = Bytes32(
+                    withdrawal_credentials[:1] + b"\x00\x00" + withdrawal_credentials[3:]
+                )
             exit_epoch = min(validator.exit_epoch, epoch)
             if validator.slashed:
                 withdrawable_epoch = validator.withdrawable_epoch
@@ -348,7 +360,7 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             Validator(
                 pubkey=pubkey,
                 vrf_root=vrf_root,
-                withdrawal_credentials=validator.withdrawal_credentials,
+                withdrawal_credentials=withdrawal_credentials,
                 effective_balance=validator.effective_balance,
                 slashed=validator.slashed,
                 activation_eligibility_epoch=validator.activation_eligibility_epoch,

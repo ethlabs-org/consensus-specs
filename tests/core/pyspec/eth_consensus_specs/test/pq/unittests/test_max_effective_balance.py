@@ -76,6 +76,21 @@ def test_switch_request_from_eth1_credentials_keeps_default_cap(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
+def test_switch_request_clears_stale_cap(spec, state):
+    index = 0
+    # `0x01` credentials whose bytes 1 and 2 carry 64
+    state.validators[index].withdrawal_credentials = spec.Bytes32(
+        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + (64).to_bytes(2, "little") + b"\x00" * 9 + ADDRESS
+    )
+    spec.process_consolidation_request(state, switch_request(spec, state, index))
+
+    validator = state.validators[index]
+    assert validator.withdrawal_credentials == compounding_credentials(spec)
+    assert spec.get_max_effective_balance(validator) == 2048 * ETH
+
+
+@with_phases([PQ])
+@spec_state_test
 def test_deposit_chooses_cap(spec, state):
     validator = spec.get_validator_from_deposit(
         state.validators[0].pubkey,

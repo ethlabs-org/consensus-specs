@@ -106,6 +106,7 @@
     - [New `get_builder_preregistration`](#new-get_builder_preregistration)
   - [Beacon state mutators](#beacon-state-mutators)
     - [Modified `queue_excess_active_balance`](#modified-queue_excess_active_balance)
+    - [Modified `switch_to_compounding_validator`](#modified-switch_to_compounding_validator)
     - [Modified `initiate_validator_exit`](#modified-initiate_validator_exit)
     - [Modified `initiate_validator_consolidation`](#modified-initiate_validator_consolidation)
     - [Modified `initiate_builder_exit`](#modified-initiate_builder_exit)
@@ -1641,6 +1642,24 @@ def queue_excess_active_balance(state: BeaconState, index: ValidatorIndex) -> No
                 slot=GENESIS_SLOT,
             )
         )
+```
+
+#### Modified `switch_to_compounding_validator`
+
+*[Modified in PQ]*
+
+*Note*: [Recommended] The switch clears bytes 1 and 2, which hold the maximum
+effective balance of compounding credentials, so a validator starts from the
+default.
+
+```python
+def switch_to_compounding_validator(state: BeaconState, index: ValidatorIndex) -> None:
+    validator = state.validators[index]
+    validator.withdrawal_credentials = Bytes32(
+        # [Modified in PQ]
+        COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00\x00" + validator.withdrawal_credentials[3:]
+    )
+    queue_excess_active_balance(state, index)
 ```
 
 #### Modified `initiate_validator_exit`
