@@ -1525,7 +1525,7 @@ def test_is_one_confirmed_passes_with_precise_committee_weight(spec, state):
 
 
 @only_generator("too slow")
-@with_all_phases_from_except(ELECTRA, [PQ])
+@with_electra_and_later
 @with_presets([MINIMAL], reason="too slow")
 @with_custom_state(
     balances_fn=(
@@ -1547,7 +1547,7 @@ def test_is_one_confirmed_fails_with_precise_committee_weight(spec, state):
     1. Custom state with one large validator and 63 small validators.
     2. Run chain through epoch 1 and 2 with 100% participation.
     3. Find slot s in epoch 3 containing the large validator, with s+1 and s+2
-       also in epoch 3.
+       also in epoch 3, or in the first later epoch that has such a slot.
     4. Build block B at slot s and attest with ONLY the large validator.
     5. Advance 3 slots without additional attestations.
     6. At slot s+3, assert is_one_confirmed FAILS with precise computation
@@ -1570,6 +1570,17 @@ def test_is_one_confirmed_fails_with_precise_committee_weight(spec, state):
         if _large_validator_index in committee:
             target_s = spec.Slot(s)
             break
+
+    # If the shuffling leaves no such slot in that epoch,
+    # run epoch by epoch to the first later epoch that has one
+    while target_s is None and fcr.current_epoch() < 10:
+        fcr.run_slots_with_blocks_and_fast_confirmation(S, participation_rate=100)
+        epoch_start = spec.compute_start_slot_at_epoch(fcr.current_epoch() + 1)
+        for s in range(epoch_start, epoch_start + S - 2):
+            committee = spec.get_slot_committee(store, spec.Slot(s))
+            if _large_validator_index in committee:
+                target_s = spec.Slot(s)
+                break
 
     assert target_s is not None
 
