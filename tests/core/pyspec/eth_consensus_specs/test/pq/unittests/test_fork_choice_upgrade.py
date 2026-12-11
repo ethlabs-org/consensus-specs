@@ -166,8 +166,7 @@ def test_fast_confirmation_helpers_across_the_upgrade(spec, phases, state):
     """
     With a Heze head block at the start of the upgrade epoch,
     ``get_pulled_up_head_state`` advances it to the upgrade epoch,
-    ``get_slot_committee`` returns no members for pre-upgrade slots, where no
-    validator attests, even though the Heze state has a committee there, and
+    ``get_slot_committee`` returns the Heze committee for pre-upgrade slots and
     the PQ committee for upgrade-epoch slots, and the FCR balance-source
     accessors return PQ states even while observed justified checkpoints
     precede the upgrade.
@@ -183,13 +182,13 @@ def test_fast_confirmation_helpers_across_the_upgrade(spec, phases, state):
     pre_slot = post_spec.Slot(fork_slot - 1)
     heze_state = store.block_states[root].copy()
     spec.process_slots(heze_state, spec.compute_start_slot_at_epoch(FORK_EPOCH - 1))
-    heze_members = {
+    expected_heze_members = {
         index
         for i in range(spec.get_committee_count_per_slot(heze_state, FORK_EPOCH - 1))
         for index in spec.get_beacon_committee(heze_state, pre_slot, i)
     }
-    assert len(heze_members) > 0
-    assert post_spec.get_slot_committee(store, pre_slot) == set()
+    assert post_spec.get_slot_committee(store, pre_slot) == expected_heze_members
+    assert len(expected_heze_members) > 0
     fork_members = post_spec.get_slot_committee(store, fork_slot)
     assert len(fork_members) > 0
     assert fork_members <= set(post_spec.get_active_validator_indices(pulled, FORK_EPOCH))
