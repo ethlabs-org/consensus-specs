@@ -22,8 +22,8 @@
   - [Modified `PayloadTimelinessCommittee`](#modified-payloadtimelinesscommittee)
 - [Constants](#constants)
   - [XMSS](#xmss)
-  - [Domain types](#domain-types)
   - [Incentivization weights](#incentivization-weights)
+  - [Domains](#domains)
   - [VRF](#vrf)
   - [Deposits](#deposits)
   - [Legacy domains](#legacy-domains)
@@ -181,21 +181,11 @@ that EIP or derived from it:
   Post-Quantum Consensus Signatures, without aggregation
 - [EIP-8531](https://github.com/frisitano/EIPs/blob/2bf5d81f7350f936619cea70e623af2d41388630/EIPS/eip-8531.md):
   EL-Triggered Validator Voluntary Exits
+- [EIP-8558](https://github.com/terencechain/EIPs/blob/7dc0f412235acd46153076de9a1a9cb707a538ae/EIPS/eip-8558.md):
+  Post-Quantum Consensus Without Aggregation
 
 *Note*: These EIPs are in draft and may change or be removed. Each link above
 points to the specific version targeted by this specification.
-
-Items tagged `PQ` alone are specific to this upgrade:
-
-- **Attesting set:** only the validators of an epoch's attesting set attest. The
-  set is a core of up to `CORE_SIZE` validators with the largest effective
-  balances, whose target votes alone justify, and an orbit of up to `ORBIT_SIZE`
-  other validators drawn uniformly each epoch, whose rewards are scaled to
-  compensate.
-- **Attestations:** an attestation carries a list of the XMSS signatures of its
-  attesters, in the order of their validator indices. There are no aggregators.
-- **Removed:** sync committees, `BLSToExecutionChange`, and payload attestations
-  in blocks.
 
 *Note*: This specification is built upon [Heze](../../heze/beacon-chain.md).
 
@@ -203,7 +193,7 @@ Items tagged `PQ` alone are specific to this upgrade:
 
 ### Modified `Attestations`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8558]*
 
 ```python
 class Attestations(ProgressiveList[Attestation]):
@@ -211,7 +201,7 @@ class Attestations(ProgressiveList[Attestation]):
     The attestations included in a beacon block.
     """
 
-    # [Modified in PQ:EIP8530]
+    # [Modified in PQ:EIP8558]
     LIMIT = MAX_ATTESTATIONS_PQ
 ```
 
@@ -241,7 +231,7 @@ class XMSSSignature(ByteVector):
 
 ### New `XMSSSignatures`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 ```python
 class XMSSSignatures(ProgressiveList[XMSSSignature]):
@@ -333,7 +323,7 @@ class BuilderPreregistrations(ProgressiveList[BuilderPreregistration]):
 
 ### New `AttestingSetIndices`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 ```python
 class AttestingSetIndices(ProgressiveList[ValidatorIndex]):
@@ -346,7 +336,7 @@ class AttestingSetIndices(ProgressiveList[ValidatorIndex]):
 
 ### New `AttestingSets`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 ```python
 class AttestingSets(Vector[AttestingSet]):
@@ -395,19 +385,9 @@ class PayloadTimelinessCommittee(Vector[ValidatorIndex]):
 | --------------------- | -------------- |
 | `XMSS_SIGNATURE_SIZE` | `Uint64(1894)` |
 
-### Domain types
-
-*[New in PQ]*
-
-| Name                   | Value                      |
-| ---------------------- | -------------------------- |
-| `DOMAIN_ORBIT`         | `DomainType("0x12000000")` |
-| `DOMAIN_ATTESTER_SEED` | `DomainType("0x13000000")` |
-| `DOMAIN_PROPOSER_SEED` | `DomainType("0x14000000")` |
-
 ### Incentivization weights
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8558]*
 
 | Name                   | Value        |
 | ---------------------- | ------------ |
@@ -420,6 +400,16 @@ class PayloadTimelinessCommittee(Vector[ValidatorIndex]):
 
 *Note*: Sync committees are removed, so their weight moves to the source and
 head flags. The weights still sum to `WEIGHT_DENOMINATOR`.
+
+### Domains
+
+*[New in PQ:EIP8558]*
+
+| Name                   | Value                      |
+| ---------------------- | -------------------------- |
+| `DOMAIN_ORBIT`         | `DomainType("0x12000000")` |
+| `DOMAIN_ATTESTER_SEED` | `DomainType("0x13000000")` |
+| `DOMAIN_PROPOSER_SEED` | `DomainType("0x14000000")` |
 
 ### VRF
 
@@ -459,7 +449,7 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | `VALIDATOR_PREREGISTRATION_REQUEST_TYPE` | `Bytes1("0x07")` |
 | `BUILDER_PREREGISTRATION_REQUEST_TYPE`   | `Bytes1("0x08")` |
 
-*[New in PQ:EIP8205]*
+*[New in PQ:EIP8531]*
 
 | Name                          | Value            |
 | ----------------------------- | ---------------- |
@@ -471,9 +461,14 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 
 *[New in PQ:EIP8530]*
 
+| Name          | Value                 |
+| ------------- | --------------------- |
+| `PTC_SIZE_PQ` | `Uint64(2**5)` (= 32) |
+
+*[New in PQ:EIP8558]*
+
 | Name                   | Value                      |
 | ---------------------- | -------------------------- |
-| `PTC_SIZE_PQ`          | `Uint64(2**5)` (= 32)      |
 | `ATTESTING_SET_EPOCHS` | `Uint64(3)`                |
 | `ATTESTING_SET_LIMIT`  | `Uint64(2**14)` (= 16,384) |
 
@@ -481,7 +476,7 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 
 ### Gwei values
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 | Name                       | Value                                       |
 | -------------------------- | ------------------------------------------- |
@@ -492,7 +487,7 @@ for how a validator sets its maximum effective balance.
 
 ### Max operations per block
 
-*[New in PQ:EIP8530]*
+*[New in PQ:EIP8558]*
 
 | Name                                         | Value                     |
 | -------------------------------------------- | ------------------------- |
@@ -507,13 +502,11 @@ attestations and attester slashings, and attester slashings take at most
 `2 * (CORE_SIZE + ORBIT_SIZE) // SLOTS_PER_EPOCH` more than that, so that a
 block can include two slots of attestations beside its attester slashings.
 
+*Note*: `MAX_ATTESTER_SLASHINGS_PQ` was raised to allow a block to fill
+`MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` with attester slashings of one
+validator each, which carry two signatures.
+
 ### Execution
-
-*[New in PQ:EIP8205]*
-
-| Name                                      | Value                 |
-| ----------------------------------------- | --------------------- |
-| `MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD` | `Uint64(2**4)` (= 16) |
 
 *[New in PQ:EIP8205]*
 
@@ -523,6 +516,12 @@ block can include two slots of attestations beside its attester slashings.
 | `MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD`   | `Uint64(2**2)` (= 4)        |
 | `PREREGISTRATIONS_LIMIT`                             | `Uint64(2**19)` (= 524,288) |
 | `PREREGISTRATION_EXPIRY_EPOCHS`                      | `Epoch(2**13)` (= 8,192)    |
+
+*[New in PQ:EIP8531]*
+
+| Name                                      | Value                 |
+| ----------------------------------------- | --------------------- |
+| `MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD` | `Uint64(2**4)` (= 16) |
 
 ## Configs
 
@@ -536,12 +535,12 @@ block can include two slots of attestations beside its attester slashings.
 
 ### Attesting set
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
-| Name         | Value                     |
-| ------------ | ------------------------- |
-| `CORE_SIZE`  | `Uint64(6144)`            |
-| `ORBIT_SIZE` | `Uint64(2**11)` (= 2,048) |
+| Name         | Value                         |
+| ------------ | ----------------------------- |
+| `CORE_SIZE`  | `Uint64(6 * 2**10)` (= 6,144) |
+| `ORBIT_SIZE` | `Uint64(2 * 2**10)` (= 2,048) |
 
 ## Containers
 
@@ -549,7 +548,7 @@ block can include two slots of attestations beside its attester slashings.
 
 #### `Attestation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:EIP8558]*
 
 *Note*: `signature` holds one XMSS signature for each attester, in the order of
 their validator indices.
@@ -560,14 +559,14 @@ class Attestation(ProgressiveContainer):
 
     aggregation_bits: AggregationBits
     data: AttestationData
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530:EIP8558]
     signature: XMSSSignatures
     committee_bits: CommitteeBits
 ```
 
 #### `IndexedAttestation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:EIP8558]*
 
 *Note*: `signature` holds one XMSS signature for each of `attesting_indices`, in
 the same order.
@@ -578,7 +577,7 @@ class IndexedAttestation(ProgressiveContainer):
 
     attesting_indices: AttestingIndices
     data: AttestationData
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530:EIP8558]
     signature: XMSSSignatures
 ```
 
@@ -597,7 +596,7 @@ class SingleAttestation(Container):
 
 #### `AttesterSlashings`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8558]*
 
 ```python
 class AttesterSlashings(ProgressiveList[AttesterSlashing]):
@@ -605,7 +604,7 @@ class AttesterSlashings(ProgressiveList[AttesterSlashing]):
     The attester slashings included in a beacon block.
     """
 
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8558]
     LIMIT = MAX_ATTESTER_SLASHINGS_PQ
 ```
 
@@ -663,7 +662,7 @@ class ExecutionRequests(ProgressiveContainer):
 
 #### `BeaconState`
 
-*[Modified in PQ:EIP8205:EIP8530]*
+*[Modified in PQ:EIP8205:EIP8530:EIP8558]*
 
 *Note*: `attesting_sets` holds the attesting sets of the previous, current and
 next epochs, at the position of the epoch modulo `ATTESTING_SET_EPOCHS`.
@@ -725,9 +724,9 @@ class BeaconState(ProgressiveContainer):
     validator_preregistrations: ValidatorPreregistrations
     # [New in PQ:EIP8205]
     builder_preregistrations: BuilderPreregistrations
-    # [New in PQ]
+    # [New in PQ:EIP8558]
     attesting_sets: AttestingSets
-    # [New in PQ]
+    # [New in PQ:EIP8558]
     core_entry_balance: Gwei
 ```
 
@@ -957,7 +956,7 @@ class BuilderPreregistration(Container):
 
 #### `AttestingSet`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 *Note*: `core` is in core rank order, best first, as of the last update that
 ranked it. `orbit` is sorted by validator index. `orbit_candidate_count` is the
@@ -1052,7 +1051,7 @@ def compute_signing_root(ssz_object: SSZObject, domain: Domain) -> Bytes36:
 
 #### New `bytes_to_uint16`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 ```python
 def bytes_to_uint16(data: bytes) -> Uint16:
@@ -1064,7 +1063,7 @@ def bytes_to_uint16(data: bytes) -> Uint16:
 
 #### Modified `compute_balance_weighted_selection`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8558]*
 
 *Note*: Proposers and the payload timeliness committee are drawn in proportion
 to effective balances up to `MAX_EFFECTIVE_BALANCE_PQ`.
@@ -1098,7 +1097,7 @@ def compute_balance_weighted_selection(
             next_index = compute_shuffled_index(next_index, total, seed)
         weight = effective_balances[next_index] * MAX_RANDOM_VALUE
         random_value = bytes_to_uint64(random_bytes[offset : offset + 2])
-        # [Modified in PQ]
+        # [Modified in PQ:EIP8558]
         threshold = MAX_EFFECTIVE_BALANCE_PQ * random_value
         if weight >= threshold:
             selected.append(indices[next_index])
@@ -1233,7 +1232,7 @@ def compute_pre_fork_execution_requests_root(requests: ExecutionRequests) -> Roo
 
 #### Modified `get_max_effective_balance`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8558]*
 
 *Note*: Bytes 1 and 2 of compounding withdrawal credentials hold the maximum
 effective balance in ETH, little-endian, as in EIP-8148. A value outside
@@ -1246,7 +1245,7 @@ def get_max_effective_balance(validator: Validator) -> Gwei:
     Get max effective balance for ``validator``.
     """
     if has_compounding_withdrawal_credential(validator):
-        # [New in PQ]
+        # [New in PQ:EIP8558]
         increments = bytes_to_uint16(validator.withdrawal_credentials[1:3])
         max_effective_balance = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
         if MAX_EFFECTIVE_BALANCE_ELECTRA <= max_effective_balance <= MAX_EFFECTIVE_BALANCE_PQ:
@@ -1315,7 +1314,7 @@ def is_pending_validator(
 
 #### Modified `is_valid_indexed_attestation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8530:EIP8558]*
 
 ```python
 def is_valid_indexed_attestation(
@@ -1328,13 +1327,15 @@ def is_valid_indexed_attestation(
     indices = indexed_attestation.attesting_indices
     if len(indices) == 0 or list(indices) != sorted(set(indices)):
         return False
-    # [Modified in PQ]
+    # [New in PQ:EIP8558]
     # Verify one signature for each index
     if len(indexed_attestation.signature) != len(indices):
         return False
     domain = get_domain(state, DOMAIN_BEACON_ATTESTER, indexed_attestation.data.target.epoch)
     signing_root = compute_signing_root(indexed_attestation.data, domain)
+    # [Modified in PQ:EIP8558]
     for index, signature in zip(indices, indexed_attestation.signature, strict=True):
+        # [Modified in PQ:EIP8530]
         if not xmss_verify(state.validators[index].pubkey, signing_root, signature):
             return False
     return True
@@ -1344,7 +1345,7 @@ def is_valid_indexed_attestation(
 
 #### New `get_attesting_set`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 *Note*: The assertion rejects an epoch whose attesting set the state does not
 hold.
@@ -1387,7 +1388,7 @@ def get_beacon_committee(
 
 #### Modified `get_active_validator_indices`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8558]*
 
 *Note*: `get_total_active_stake` gives the stake of all active validators.
 
@@ -1396,24 +1397,24 @@ def get_active_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[V
     """
     Return the attesting set (core and orbit) of ``epoch``.
     """
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8558]
     attesting_set = get_attesting_set(state, epoch)
     return sorted(list(attesting_set.core) + list(attesting_set.orbit))
 ```
 
 #### Modified `get_eligible_validator_indices`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8558]*
 
 ```python
 def get_eligible_validator_indices(state: BeaconState) -> Sequence[ValidatorIndex]:
     previous_epoch = get_previous_epoch(state)
-    # [New in PQ]
+    # [New in PQ:EIP8558]
     attesting_indices = set(get_active_validator_indices(state, previous_epoch))
     return [
         ValidatorIndex(index)
         for index, validator in enumerate(state.validators)
-        # [Modified in PQ]
+        # [Modified in PQ:EIP8558]
         if index in attesting_indices
         or (validator.slashed and previous_epoch + 1 < validator.withdrawable_epoch)
     ]
@@ -1421,7 +1422,7 @@ def get_eligible_validator_indices(state: BeaconState) -> Sequence[ValidatorInde
 
 #### New `get_attesting_candidates`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 ```python
 def get_attesting_candidates(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
@@ -1437,7 +1438,7 @@ def get_attesting_candidates(state: BeaconState, epoch: Epoch) -> Sequence[Valid
 
 #### New `get_total_active_stake`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 ```python
 def get_total_active_stake(state: BeaconState) -> Gwei:
@@ -1458,7 +1459,7 @@ def get_total_active_stake(state: BeaconState) -> Gwei:
 
 #### New `get_total_core_balance`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 ```python
 def get_total_core_balance(state: BeaconState) -> Gwei:
@@ -1470,7 +1471,7 @@ def get_total_core_balance(state: BeaconState) -> Gwei:
 
 #### Modified `get_beacon_proposer_indices`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8558]*
 
 *Note*: Proposers are drawn from all attesting candidates, not only the
 attesting set, with a new seed domain, so that the proposers the upgrade draws
@@ -1481,7 +1482,7 @@ def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerInd
     """
     Return the proposer indices for the given ``epoch``.
     """
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8558]
     indices = get_attesting_candidates(state, epoch)
     seed = get_seed(state, epoch, DOMAIN_PROPOSER_SEED)
     return compute_proposer_indices(state, epoch, seed, indices)
@@ -1489,7 +1490,7 @@ def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerInd
 
 #### New `get_core_entry_churn_limit`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 *Note*: See `compute_core_indices_and_update_churn` for the full entry budget.
 
@@ -1503,7 +1504,7 @@ def get_core_entry_churn_limit(state: BeaconState) -> Gwei:
 
 #### New `get_core_rank`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 *Note*: Ties in effective balance are broken by a per-epoch hash so tied
 validators rotate through the core.
@@ -1525,7 +1526,7 @@ def get_core_rank(
 
 #### New `get_attestation_signature_count`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 ```python
 def get_attestation_signature_count(body: BeaconBlockBody) -> Uint64:
@@ -1541,7 +1542,7 @@ def get_attestation_signature_count(body: BeaconBlockBody) -> Uint64:
 
 #### New `get_attester_slashing_signature_count`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 ```python
 def get_attester_slashing_signature_count(body: BeaconBlockBody) -> Uint64:
@@ -1560,7 +1561,7 @@ def get_attester_slashing_signature_count(body: BeaconBlockBody) -> Uint64:
 
 #### New `has_valid_signature_counts`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 *Note*: Block processing and the `beacon_block` gossip topic both check a block
 with this function.
@@ -1580,7 +1581,7 @@ def has_valid_signature_counts(body: BeaconBlockBody) -> bool:
 
 #### Modified `get_base_reward_per_increment`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8558]*
 
 *Note*: The base reward is computed from all active stake, not only the
 attesting set.
@@ -1590,14 +1591,14 @@ def get_base_reward_per_increment(state: BeaconState) -> Gwei:
     return Gwei(
         EFFECTIVE_BALANCE_INCREMENT
         * BASE_REWARD_FACTOR
-        # [Modified in PQ]
+        # [Modified in PQ:EIP8558]
         // integer_squareroot(get_total_active_stake(state))
     )
 ```
 
 #### New `get_attester_base_reward`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 *Note*: The proposer reward for an orbit validator's attestation is scaled as
 that validator's flag rewards are, see `get_flag_index_deltas`.
@@ -1741,7 +1742,7 @@ def initiate_builder_exit(state: BeaconState, builder_index: BuilderIndex) -> No
 
 #### New `compute_core_indices_and_update_churn`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 *Note*: The target core is the top `CORE_SIZE` by `get_core_rank` of the core
 and the non-exiting candidates. Its validators outside the core enter in rank
@@ -1802,7 +1803,7 @@ def compute_core_indices_and_update_churn(
 
 #### New `compute_orbit_indices`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 ```python
 def compute_orbit_indices(
@@ -1877,7 +1878,7 @@ def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) 
 
 #### Modified `process_epoch`
 
-*[Modified in PQ:EIP8205:EIP8530]*
+*[Modified in PQ:EIP8205:EIP8530:EIP8558]*
 
 *Note*: `process_attesting_set_update` runs after
 `process_effective_balance_updates` and before `process_ptc_window`, which reads
@@ -1901,7 +1902,7 @@ def process_epoch(state: BeaconState) -> None:
     # [Modified in PQ:EIP8530]
     # Removed `process_sync_committee_updates`
     process_proposer_lookahead(state)
-    # [New in PQ]
+    # [New in PQ:EIP8558]
     process_attesting_set_update(state)
     process_ptc_window(state)
     # [New in PQ:EIP8205]
@@ -1910,7 +1911,7 @@ def process_epoch(state: BeaconState) -> None:
 
 #### Modified `process_justification_and_finalization`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8558]*
 
 *Note*: Only target votes of the core count, against the stake of the current
 epoch's core.
@@ -1921,7 +1922,7 @@ def process_justification_and_finalization(state: BeaconState) -> None:
     # Skip FFG updates in the first two epochs to avoid corner cases that might result in modifying this stub.
     if get_current_epoch(state) <= GENESIS_EPOCH + 1:
         return
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8558]
     total_core_balance = get_total_core_balance(state)
     # No target vote counts at the end of the upgrade epoch; the bits still rotate
     if get_current_epoch(state) == PQ_FORK_EPOCH:
@@ -2001,7 +2002,7 @@ def process_rewards_and_penalties(state: BeaconState) -> None:
 
 #### Modified `get_flag_index_deltas`
 
-*[Modified in PQ]*
+*[Modified in PQ:EIP8558]*
 
 *Note*: Participation in the previous epoch is weighed against the stake of the
 previous epoch's attesting set. The rewards and penalties of an orbit validator
@@ -2026,7 +2027,7 @@ def get_flag_index_deltas(
     unslashed_participating_increments = (
         unslashed_participating_balance // EFFECTIVE_BALANCE_INCREMENT
     )
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8558]
     previous_attesting_balance = get_total_balance(
         state, set(get_active_validator_indices(state, previous_epoch))
     )
@@ -2039,7 +2040,7 @@ def get_flag_index_deltas(
                 rewards[index] += reward_numerator // (active_increments * WEIGHT_DENOMINATOR)
         elif flag_index != TIMELY_HEAD_FLAG_INDEX:
             penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
-    # [New in PQ]
+    # [New in PQ:EIP8558]
     attesting_set = get_attesting_set(state, previous_epoch)
     orbit = attesting_set.orbit
     count = attesting_set.orbit_candidate_count
@@ -2051,7 +2052,7 @@ def get_flag_index_deltas(
 
 #### New `process_attesting_set_update`
 
-*[New in PQ]*
+*[New in PQ:EIP8558]*
 
 *Note*: Attesting sets have `MIN_SEED_LOOKAHEAD` epochs of lookahead. Caches of
 an attesting set and its committees are keyed by the dependent root, not the
@@ -2485,7 +2486,7 @@ def process_execution_payload_bid(
 
 ##### Modified `process_operations`
 
-*[Modified in PQ:EIP8530:EIP8531]*
+*[Modified in PQ:EIP8530:EIP8531:EIP8558]*
 
 ```python
 def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: Slot) -> None:
@@ -2493,7 +2494,7 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
         for operation in operations:
             fn(state, operation, *args)
 
-    # [New in PQ]
+    # [New in PQ:EIP8558]
     assert has_valid_signature_counts(body)
 
     for_ops(body.proposer_slashings, process_proposer_slashing)
@@ -2539,7 +2540,7 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
 
 ##### Modified `process_attestation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8558]*
 
 *Note*: The proposer reward counts each attester's base reward through
 `get_attester_base_reward`. The target epoch is the current or the previous one,
@@ -2605,7 +2606,7 @@ def process_attestation(
                 epoch_participation[index], flag_index
             ):
                 epoch_participation[index] = add_flag(epoch_participation[index], flag_index)
-                # [Modified in PQ]
+                # [Modified in PQ:EIP8558]
                 proposer_reward_numerator += (
                     get_attester_base_reward(state, index, data.target.epoch) * weight
                 )
