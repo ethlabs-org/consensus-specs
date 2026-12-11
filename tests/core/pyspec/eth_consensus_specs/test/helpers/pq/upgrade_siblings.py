@@ -25,7 +25,10 @@ from eth_consensus_specs.test.helpers.fork_choice import (
     get_genesis_forkchoice_store_and_block,
 )
 from eth_consensus_specs.test.helpers.pq.attestations import get_single_attestations
-from eth_consensus_specs.test.helpers.pq.fork import register_xmss_pubkeys
+from eth_consensus_specs.test.helpers.pq.fork import (
+    enable_cross_fork_dispatch,
+    register_xmss_pubkeys,
+)
 from eth_consensus_specs.test.helpers.voluntary_exits import prepare_signed_exits
 
 ETH = 10**9
@@ -50,6 +53,7 @@ def setup(spec, post_spec, state):
         v.effective_balance = tier_eb(i) * ETH
         state.balances[i] = tier_eb(i) * ETH + ETH // 2
     register_xmss_pubkeys(spec, state, list(range(len(state.validators))))
+    enable_cross_fork_dispatch(pre, post)
     return pre, post
 
 
@@ -155,7 +159,7 @@ def pq_votes(post, store, root, slot):
 
 def weight(post, store, root):
     """Vote weight of ``root`` and its descendants, without proposer boost."""
-    justified_state = store.checkpoint_states[store.justified_checkpoint]
+    justified_state = post.get_checkpoint_state(store, store.justified_checkpoint)
     return int(post.get_attestation_score(store, pending(post, root), justified_state))
 
 

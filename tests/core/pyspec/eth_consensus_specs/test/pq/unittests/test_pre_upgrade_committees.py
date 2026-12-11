@@ -36,9 +36,10 @@ def test_slot_committee_before_upgrade_is_empty(spec, phases, state):
 @with_state
 def test_head_before_upgrade_is_weak_without_committees(spec, phases, state):
     """
-    A head from two epochs before the upgrade has a block state upgraded at
-    the upgrade epoch, which no longer holds the head's epoch: its committees
-    are empty, so with no votes the head is weak, without reading them.
+    No validator attests before the upgrade, so the committees of a head from
+    two epochs before it are not read: with no votes the head is weak, even
+    from a block state processed to the upgrade epoch, which no longer holds
+    the head's epoch.
     """
     store = get_genesis_forkchoice_store(spec, state)
     head_root = spec.get_head(store).root

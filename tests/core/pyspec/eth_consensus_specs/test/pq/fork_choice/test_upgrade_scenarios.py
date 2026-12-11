@@ -63,7 +63,7 @@ def proposer_line(node, slot, emit=True, detail=False):
         )
     if detail:
         parent_root = store.blocks[head.root].parent_root
-        js = store.checkpoint_states[store.justified_checkpoint]
+        js = sp.get_checkpoint_state(store, store.justified_checkpoint)
         parts = {
             "head_late": lambda: sp.is_head_late(store, head.root),
             "ffg_competitive": lambda: sp.is_ffg_competitive(store, head.root, parent_root),
