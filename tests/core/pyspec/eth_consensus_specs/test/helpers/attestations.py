@@ -25,6 +25,12 @@ def get_attestation_subnet_count(spec):
     return spec.config.ATTESTATION_SUBNET_COUNT
 
 
+def get_subnets_per_node(spec):
+    if is_post_pq(spec):
+        return spec.config.SUBNETS_PER_NODE_PQ
+    return spec.config.SUBNETS_PER_NODE
+
+
 def get_parent_slot(state):
     return state.latest_block_header.slot
 
@@ -559,7 +565,9 @@ def cached_prepare_state_with_attestations(spec, state):
 
 
 def get_max_attestations(spec):
-    if is_post_electra(spec):
+    if is_post_pq(spec):
+        return spec.MAX_ATTESTATIONS_PQ
+    elif is_post_electra(spec):
         return spec.MAX_ATTESTATIONS_ELECTRA
     else:
         return spec.MAX_ATTESTATIONS
