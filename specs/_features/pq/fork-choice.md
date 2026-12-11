@@ -282,7 +282,7 @@ def on_payload_attestation_message(
     # Verify the signature
     domain = get_domain(state, DOMAIN_PTC_ATTESTER, compute_epoch_at_slot(data.slot))
     signing_root = compute_signing_root(data, domain)
-    pubkey = get_validator_xmss_pubkey(state, ptc_message.validator_index)
+    pubkey = state.validators[ptc_message.validator_index].pubkey
     assert xmss_verify(pubkey, signing_root, ptc_message.signature)
 
     # Update the votes for the block
@@ -462,15 +462,15 @@ def update_checkpoints(
 
 *[Modified in PQ]*
 
-*Note*: The upgrade draws the attesting set of its epoch, and with it its
-committees, again from the state at its start, so they depend on the blocks of
-the epoch before. Their shuffling dependent block is therefore the last block
-before the upgrade, as it is for the epoch after. So
-`update_proposer_boost_root` boosts a timely block of the upgrade epoch only if
-its last block before the upgrade is the head's. This costs no honest reorg:
-`get_proposer_head` cannot reorg a weak head at the first slot of the upgrade
-epoch, since its parent can then hold only the votes of the slot two before, as
-votes with a target before the upgrade are not counted.
+*Note*: The upgrade draws the proposers and the attesting set of its epoch again
+from the state at its start, so they depend on the blocks of the epoch before.
+Their shuffling dependent block is therefore the last block before the upgrade,
+as it is for the epoch after. So `update_proposer_boost_root` boosts a timely
+block of the upgrade epoch only if its last block before the upgrade is the
+head's. This costs no honest reorg: `get_proposer_head` cannot reorg a weak head
+at the first slot of the upgrade epoch, since its parent can then hold only the
+votes of the slot two before, as votes with a target before the upgrade are not
+counted.
 
 ```python
 def compute_shuffling_lookahead_start_slot(epoch: Epoch) -> Slot:
