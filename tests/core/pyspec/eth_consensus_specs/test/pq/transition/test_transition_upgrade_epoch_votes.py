@@ -31,19 +31,8 @@ def _includable_duties(spec, state, epoch, members):
     for the slots whose votes a block includes before the end of ``epoch``.
     """
     start = spec.compute_start_slot_at_epoch(epoch)
-    end = start + spec.SLOTS_PER_EPOCH
-    # In the upgrade epoch, slots whose proposer did not register are missed
-    proposed = [
-        slot
-        for slot in range(start, end)
-        if not hasattr(spec, "get_validator_xmss_pubkey")
-        or spec.get_validator_xmss_pubkey(state, state.proposer_lookahead[slot - start])
-        != spec.XMSSPubkey()
-    ]
     duties = {}
-    for slot in range(start, end):
-        if not any(slot < later for later in proposed):
-            continue
+    for slot in range(start, start + spec.SLOTS_PER_EPOCH - spec.MIN_ATTESTATION_INCLUSION_DELAY):
         for committee_index in range(spec.get_committee_count_per_slot(state, epoch)):
             for index in spec.get_beacon_committee(state, slot, committee_index):
                 if index in members:
@@ -151,30 +140,18 @@ def test_transition_upgrade_epoch_justified_by_own_votes_against_attesting_set(
     assert 3 * voted_stake >= 2 * attesting_stake
     assert 3 * voted_stake < 2 * heze_stake
     end_slot = post_spec.compute_start_slot_at_epoch(fork_epoch + 1)
-    pending = []
     while state.slot < end_slot:
+        block = build_empty_block_for_next_slot(post_spec, state)
         slot = state.slot
-        # The votes of this slot, included by the next block that is proposed
-        if post_spec.compute_epoch_at_slot(slot) == fork_epoch and slot + 1 < end_slot:
+        if post_spec.compute_epoch_at_slot(slot) == fork_epoch and block.slot < end_slot:
             data = build_attestation_data(post_spec, state, slot, 0)
+            singles = []
             for committee_index in range(post_spec.get_committee_count_per_slot(state, fork_epoch)):
-                pending += get_single_attestations(
+                singles += get_single_attestations(
                     post_spec, state, data, post_spec.CommitteeIndex(committee_index), voters
                 )
-        # A slot that Heze gave to a validator that did not register is missed
-        future_state = state.copy()
-        post_spec.process_slots(future_state, state.slot + 1)
-        proposer_index = post_spec.get_beacon_proposer_index(future_state)
-        if (
-            post_spec.get_validator_xmss_pubkey(future_state, proposer_index)
-            == post_spec.XMSSPubkey()
-        ):
-            post_spec.process_slots(state, state.slot + 1)
-            continue
-        block = build_empty_block_for_next_slot(post_spec, state)
-        for attestation in post_spec.compute_block_attestations(state, pending):
-            block.body.attestations.append(attestation)
-        pending = []
+            for attestation in post_spec.compute_block_attestations(state, singles):
+                block.body.attestations.append(attestation)
         blocks.append(post_tag(state_transition_and_sign_block(post_spec, state, block)))
 
     assert post_spec.get_current_epoch(state) == fork_epoch + 1
