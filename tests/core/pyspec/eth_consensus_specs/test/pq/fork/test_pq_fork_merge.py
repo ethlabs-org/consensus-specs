@@ -92,9 +92,9 @@ def test_fork_merges_validators_into_target(spec, phases, state):
 
     epoch = post_state.fork.epoch
     assert sum(post_state.balances) == total_balance
-    # 3 takes the balances of 5 and 9, above the old cap, and attests
-    assert post_state.balances[3] == 3200 * ETH
-    assert post_state.validators[3].effective_balance == 3200 * ETH
+    # 40's pending EIP-7251 consolidation into 5 settles first, then 5 and 9 merge into 3
+    assert post_state.balances[3] == 3232 * ETH
+    assert post_state.validators[3].effective_balance == 3232 * ETH
     assert post_spec.get_max_effective_balance(post_state.validators[3]) == 8192 * ETH
     credentials = post_state.validators[3].withdrawal_credentials
     assert credentials[1:3] == (8192).to_bytes(2, "little")
@@ -118,8 +118,9 @@ def test_fork_merges_validators_into_target(spec, phases, state):
             assert index not in ptc
     pubkeys = [validator.pubkey for validator in post_state.validators]
     assert pubkeys.count(xmss_pubkeys[3]) == 1
-    assert post_state.pending_consolidations[0].source_index == 40
-    assert post_state.pending_consolidations[0].target_index == 3
+    assert len(post_state.pending_consolidations) == 0
+    assert post_state.balances[40] == 0
+    assert post_state.validators[40].effective_balance == 0
     assert post_state.pending_partial_withdrawals[0].validator_index == 3
     assert post_state.pending_partial_withdrawals[0].amount == 10 * ETH
     # A validator that was not merged keeps the old cap, and so its sweep
@@ -416,3 +417,51 @@ def test_fork_unregistered_dirty_credential_bytes_cleared(spec, phases, state):
 
     assert post_state.validators[0].withdrawal_credentials[1:3] == b"\x00\x00"
     assert post_spec.get_max_effective_balance(post_state.validators[0]) == 2048 * ETH
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_settles_pending_consolidations_and_skips_slashed(spec, phases, state):
+    """
+    Unslashed pending EIP-7251 consolidations settle at the fork (moving only
+    source_effective_balance and leaving excess on source), raising target's
+    effective balance and sweep threshold if needed; slashed sources are skipped.
+    """
+    set_compounding_credentials(spec, state)
+    # 0 -> 2: unslashed with excess balance (1500.5 ETH, EB 1500 ETH); target 2 starts at 1000 ETH
+    set_balance(state, 0, 1500)
+    state.balances[0] += 500_000_000
+    set_balance(state, 2, 1000)
+    # 1 -> 3: slashed source, must be skipped
+    set_balance(state, 1, 500)
+    set_balance(state, 3, 1000)
+    state.validators[1].slashed = True
+    epoch = spec.get_current_epoch(state)
+    for src in (0, 1):
+        state.validators[src].exit_epoch = epoch + 10
+        state.validators[src].withdrawable_epoch = epoch + 100
+    state.pending_consolidations.append(spec.PendingConsolidation(source_index=0, target_index=2))
+    state.pending_consolidations.append(spec.PendingConsolidation(source_index=1, target_index=3))
+    state.earliest_consolidation_epoch = epoch + 50
+    state.consolidation_balance_to_consume = 123
+
+    register_xmss_pubkeys(spec, state, range(2, len(state.validators)))
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert len(post_state.pending_consolidations) == 0
+    assert post_state.earliest_consolidation_epoch == post_spec.GENESIS_EPOCH
+    assert post_state.consolidation_balance_to_consume == 0
+    # 0 -> 2 settled: 1500 ETH moved, 0.5 ETH excess stays on 0, 2's threshold raised to 2500 ETH
+    assert post_state.balances[0] == 500_000_000
+    assert post_state.validators[0].effective_balance == 0
+    assert post_state.balances[2] == 2500 * ETH
+    assert post_state.validators[2].effective_balance == 2500 * ETH
+    assert post_spec.get_max_effective_balance(post_state.validators[2]) == 2500 * ETH
+    # 1 -> 3 skipped: slashed source keeps its balance and withdrawable_epoch
+    assert post_state.balances[1] == 500 * ETH
+    assert post_state.validators[1].withdrawable_epoch == epoch + 100
+    assert post_state.balances[3] == 1000 * ETH

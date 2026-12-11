@@ -150,7 +150,6 @@ def run_fork_test(post_spec, pre_state):
         "historical_summaries",
         "deposit_balance_to_consume",
         "pending_partial_withdrawals",
-        "pending_consolidations",
         "next_withdrawal_builder_index",
         "execution_payload_availability",
         "latest_execution_payload_bid",
@@ -191,13 +190,13 @@ def run_fork_test(post_spec, pre_state):
     assert list(post_state.builder_pending_withdrawals) == (
         list(pre_state.builder_pending_withdrawals) + paid
     )
-    # The exit and consolidation queues are carried
+    # The exit queue is carried; pending consolidations are settled and the
+    # consolidation queue is reset.
     assert post_state.earliest_exit_epoch == pre_state.earliest_exit_epoch
     assert post_state.exit_balance_to_consume == pre_state.exit_balance_to_consume
-    assert post_state.earliest_consolidation_epoch == pre_state.earliest_consolidation_epoch
-    assert post_state.consolidation_balance_to_consume == (
-        pre_state.consolidation_balance_to_consume
-    )
+    assert len(post_state.pending_consolidations) == 0
+    assert post_state.earliest_consolidation_epoch == post_spec.GENESIS_EPOCH
+    assert post_state.consolidation_balance_to_consume == 0
     # Pending deposits for existing validators are renamed to their XMSS keys
     pre_pubkeys = [validator.pubkey for validator in pre_state.validators]
     assert len(post_state.pending_deposits) == len(pre_state.pending_deposits)

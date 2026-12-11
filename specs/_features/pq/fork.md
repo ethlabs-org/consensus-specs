@@ -15,6 +15,7 @@
   - [New `get_consolidation_targets`](#new-get_consolidation_targets)
   - [New `apply_upgrade_consolidation`](#new-apply_upgrade_consolidation)
   - [New `apply_sweep_threshold`](#new-apply_sweep_threshold)
+  - [New `settle_pending_consolidations`](#new-settle_pending_consolidations)
   - [New `retarget_pending_operations`](#new-retarget_pending_operations)
   - [New `merge_consolidation_registrations`](#new-merge_consolidation_registrations)
   - [New `compute_validators`](#new-compute_validators)
@@ -269,6 +270,43 @@ def apply_sweep_threshold(
         set_max_effective_balance(validator, threshold)
 ```
 
+### New `settle_pending_consolidations`
+
+*[New in PQ]*
+
+*Note*: Unslashed EIP-7251 pending consolidations are settled at the upgrade so
+their active balance joins their targets before PQ consolidation merges and core
+ranking instead of sitting inactive behind the pre-upgrade queue. Slashed
+sources are skipped, preserving their slashing penalties.
+
+```python
+def settle_pending_consolidations(pre: heze.BeaconState) -> set[ValidatorIndex]:
+    """
+    Settle all unslashed EIP-7251 pending consolidations at the upgrade and
+    reset the consolidation queue. Return the set of targets that received
+    balance.
+    """
+    settled_targets: set[ValidatorIndex] = set()
+    for pending_consolidation in pre.pending_consolidations:
+        source_index = pending_consolidation.source_index
+        target_index = pending_consolidation.target_index
+        source_validator = pre.validators[source_index]
+        if source_validator.slashed:
+            continue
+        source_effective_balance = min(
+            pre.balances[source_index], source_validator.effective_balance
+        )
+        heze.decrease_balance(pre, source_index, source_effective_balance)
+        heze.increase_balance(pre, target_index, source_effective_balance)
+        source_validator.effective_balance = Gwei(0)
+        settled_targets.add(target_index)
+
+    pre.pending_consolidations = heze.PendingConsolidations()
+    pre.earliest_consolidation_epoch = GENESIS_EPOCH
+    pre.consolidation_balance_to_consume = Gwei(0)
+    return settled_targets
+```
+
 ### New `retarget_pending_operations`
 
 *[New in PQ]*
@@ -280,16 +318,11 @@ def retarget_pending_operations(
     merged_balances: dict[ValidatorIndex, Gwei],
 ) -> None:
     """
-    Move pending consolidations into a merged source to its target, and
-    retarget same-address pending partial withdrawals from a merged source to
+    Retarget same-address pending partial withdrawals from a merged source to
     its target up to the balance the source contributed. Cross-address pending
     partial withdrawals from a merged source are dropped so a source cannot
     drain its target.
     """
-    for consolidation in pre.pending_consolidations:
-        if consolidation.target_index in target_of:
-            consolidation.target_index = target_of[consolidation.target_index]
-
     remaining = dict(merged_balances)
     updated_withdrawals: list[heze.PendingPartialWithdrawal] = []
     for withdrawal in pre.pending_partial_withdrawals:
@@ -321,20 +354,24 @@ def retarget_pending_operations(
 
 *[New in PQ]*
 
-*Note*: Only one hop is followed, without consuming churn, and any entry whose
-target does not hold a qualifying finalized self-registration with matching PQ
-data is dropped (its source is treated as unregistered). A pending deposit for a
-merged source stays on the source to be withdrawn by the sweep, and the target
-keeps its own VRF root. Sweep thresholds are applied to all registered
-compounding validators before core ranking.
+*Note*: Pending EIP-7251 consolidations are settled first, then finalized PQ
+consolidation registrations are merged (one hop only, without consuming churn).
+Any consolidation entry whose target does not hold a qualifying finalized
+self-registration with matching PQ data is dropped (its source is treated as
+unregistered). A pending deposit for a merged source stays on the source to be
+withdrawn by the sweep, and the target keeps its own VRF root. Sweep thresholds
+are applied to all registered compounding validators before core ranking.
 
 ```python
 def merge_consolidation_registrations(pre: heze.BeaconState) -> None:
     """
-    Consolidate each validator with a finalized consolidation registration into
-    its target, apply sweep thresholds to registered compounding validators,
-    and remove every consolidation entry.
+    Settle pending EIP-7251 consolidations, consolidate each validator with a
+    finalized PQ consolidation registration into its target, apply sweep
+    thresholds to registered compounding validators, and remove every
+    consolidation entry.
     """
+    settled_targets = settle_pending_consolidations(pre)
+
     finalized_epoch = pre.finalized_checkpoint.epoch
     valid_self_registrations = get_validator_pq_registrations(pre)
     self_registrations = {
@@ -360,7 +397,7 @@ def merge_consolidation_registrations(pre: heze.BeaconState) -> None:
             pre,
             index,
             registration.sweep_threshold,
-            update_effective_balance=index in merged_targets,
+            update_effective_balance=index in merged_targets or index in settled_targets,
         )
 
     pre.validator_pq_registrations = heze.ValidatorPQRegistrations(data=valid_self_registrations)
