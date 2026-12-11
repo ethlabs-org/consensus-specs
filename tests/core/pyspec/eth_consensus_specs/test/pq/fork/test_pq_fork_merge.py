@@ -30,14 +30,26 @@ def set_balance(state, index, eth):
     state.balances[index] = eth * ETH
 
 
+def get_registration(state, index):
+    return next(r for r in state.validator_pq_registrations if r.validator_index == index)
+
+
+def set_sweep_threshold(state, index, eth):
+    get_registration(state, index).sweep_threshold = eth
+
+
 def register_consolidation(spec, state, source, target):
     """
-    Register for ``source`` a consolidation entry that names ``target``.
+    Register for ``source`` a consolidation into ``target``, repeating the
+    target's PQ data and sweep threshold.
     """
+    target_registration = get_registration(state, target)
     state.validator_pq_registrations.append(
         spec.ValidatorPQRegistration(
             validator_index=source,
-            pq_data=spec.PQ_CONSOLIDATION_PREFIX + state.validators[target].pubkey,
+            target_index=target,
+            pq_data=target_registration.pq_data,
+            sweep_threshold=target_registration.sweep_threshold,
         )
     )
 
@@ -74,6 +86,7 @@ def test_fork_merges_validators_sharing_a_key(spec, phases, state):
     register_xmss_pubkeys(
         spec, state, [i for i in range(len(state.validators)) if i not in (5, 9, 40)]
     )
+    set_sweep_threshold(state, 3, 8192)
     register_consolidation(spec, state, 5, 3)
     register_consolidation(spec, state, 9, 3)
     total_balance = sum(state.balances)
@@ -126,6 +139,7 @@ def test_fork_merge_above_cap(spec, phases, state):
     set_balance(state, 0, 6000)
     set_balance(state, 1, 6000)
     register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i != 1])
+    set_sweep_threshold(state, 0, 8192)
     register_consolidation(spec, state, 1, 0)
 
     post_spec = phases[PQ]
@@ -177,18 +191,18 @@ def test_fork_merge_eth1_source(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_invalid_consolidation_entries_dropped(spec, phases, state):
+def test_fork_consolidations_dropped_or_kept(spec, phases, state):
     set_compounding_credentials(spec, state)
-    # 11 names a target at another address, 12 a target with `0x01`
-    # credentials, 13 a target that registered a consolidation entry itself,
-    # and 14 a public key that is not a validator's
+    # 11 names a target at another address and 12 a target with `0x01`
+    # credentials, both kept as in Heze; 13 names 15, which registered a
+    # consolidation itself; 14 and 16 repeat stale PQ data or sweep threshold
     state.validators[3].withdrawal_credentials = (
         spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x44" * 20
     )
     state.validators[4].withdrawal_credentials = (
         spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
     )
-    sources = [11, 12, 13, 14, 15]
+    sources = [11, 12, 13, 14, 15, 16]
     register_xmss_pubkeys(
         spec, state, [i for i in range(len(state.validators)) if i not in sources]
     )
@@ -196,28 +210,68 @@ def test_fork_invalid_consolidation_entries_dropped(spec, phases, state):
     register_consolidation(spec, state, 12, 4)
     register_consolidation(spec, state, 15, 5)
     register_consolidation(spec, state, 13, 15)
-    state.validator_pq_registrations.append(
-        spec.ValidatorPQRegistration(
-            validator_index=14, pq_data=spec.PQ_CONSOLIDATION_PREFIX + b"\x99" * 48
-        )
-    )
+    register_consolidation(spec, state, 14, 6)
+    register_consolidation(spec, state, 16, 6)
+    get_registration(state, 14).pq_data = b"\x99" * 72
+    get_registration(state, 16).sweep_threshold = 4096
 
     post_spec = phases[PQ]
     post_state = yield from run_upgrade(post_spec, state)
 
     epoch = post_state.fork.epoch
-    for index in [11, 12, 13, 14]:
+    for index in [13, 14, 16]:
         # Not consolidated: it keeps its balance, holds no key, and is exited
         assert post_state.balances[index] == state.balances[index]
         assert post_state.validators[index].pubkey == post_spec.compute_legacy_xmss_pubkey(
             state.validators[index].pubkey
         )
         assert post_state.validators[index].exit_epoch == epoch
-    for index in [3, 4]:
-        assert post_state.balances[index] == state.balances[index]
-    # 15's own entry is valid, so only one hop is followed
-    assert post_state.balances[15] == 0
-    assert post_state.balances[5] == state.balances[5] + state.balances[15]
+    for source, target in [(11, 3), (12, 4), (15, 5)]:
+        assert post_state.balances[source] == 0
+        assert post_state.balances[target] == state.balances[target] + state.balances[source]
+    # The `0x01` target keeps 32 ETH effective, and the sweep takes the rest
+    assert post_state.validators[4].effective_balance == 32 * ETH
+    assert (
+        post_state.validators[4].withdrawal_credentials
+        == state.validators[4].withdrawal_credentials
+    )
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_applies_sweep_thresholds(spec, phases, state):
+    set_compounding_credentials(spec, state)
+    set_balance(state, 0, 2048)
+    # 1 is `0x01` and chooses 2,048, so it switches to `0x02`
+    state.validators[1].withdrawal_credentials = (
+        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+    )
+    register_xmss_pubkeys(spec, state)
+    # 0 lowers its maximum to 32 ETH below its balance; 2 asks for 2,048,
+    # which it already has; 3 asks for a value out of range
+    set_sweep_threshold(state, 0, 32)
+    set_sweep_threshold(state, 1, 2048)
+    set_sweep_threshold(state, 2, 2048)
+    set_sweep_threshold(state, 3, 9000)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert post_state.validators[0].effective_balance == 32 * ETH
+    assert post_spec.get_max_effective_balance(post_state.validators[0]) == 32 * ETH
+    assert post_state.balances[0] == 2048 * ETH
+    assert post_spec.is_partially_withdrawable_validator(
+        post_state.validators[0], post_state.balances[0]
+    )
+    assert post_spec.has_compounding_withdrawal_credential(post_state.validators[1])
+    assert post_spec.get_max_effective_balance(post_state.validators[1]) == 2048 * ETH
+    for index in (2, 3):
+        assert (
+            post_state.validators[index].withdrawal_credentials
+            == state.validators[index].withdrawal_credentials
+        )
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])

@@ -72,6 +72,7 @@ def register_xmss_pubkeys(spec, state, indices=None):
         state.validator_pq_registrations.append(
             spec.ValidatorPQRegistration(
                 validator_index=index,
+                target_index=index,
                 pq_data=get_registration_pq_data(xmss_pubkeys[index], get_vrf_root(index)),
             )
         )
