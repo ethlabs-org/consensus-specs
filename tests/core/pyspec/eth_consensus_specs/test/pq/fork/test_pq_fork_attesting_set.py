@@ -68,12 +68,11 @@ def test_fork_rank_cut_with_ties(spec, phases, state):
 @_with_config_overrides_emit({"CORE_SIZE": CAP}, emitted_fork=PQ)
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_keeps_upgrade_epoch_proposers(spec, phases, state):
+def test_fork_proposers_are_registered(spec, phases, state):
     """
-    The upgrade keeps the proposers that Heze drew for the upgrade epoch, so a
-    slot there can go to a validator that did not register, which misses it.
-    It draws the proposers of the next epoch from the registered validators
-    again, in the attesting set or not.
+    The upgrade draws the proposers of the upgrade epoch and the next from the
+    registered validators again, in the attesting set or not, so no slot goes to a
+    validator that did not register and is exited at the upgrade.
     """
     count = len(state.validators)
     set_credentials(spec, state, range(count), spec.COMPOUNDING_WITHDRAWAL_PREFIX)
@@ -89,12 +88,9 @@ def test_fork_keeps_upgrade_epoch_proposers(spec, phases, state):
     post_spec = phases[PQ]
     ranked = sorted(registered, key=lambda i: core_tie_rank(post_spec, post_state, epoch, i))
     assert set(get_core(post_spec, post_state, epoch)) == set(ranked[:CAP])
-    slots = spec.SLOTS_PER_EPOCH
-    assert list(post_state.proposer_lookahead[:slots]) == list(state.proposer_lookahead[:slots])
-    assert any(index not in registered for index in post_state.proposer_lookahead[:slots])
-    assert set(post_state.proposer_lookahead[slots:]) <= set(registered)
-    assert list(post_state.proposer_lookahead[slots:]) == list(
-        post_spec.get_beacon_proposer_indices(post_state, epoch + 1)
+    assert set(post_state.proposer_lookahead) <= set(registered)
+    assert list(post_state.proposer_lookahead[: spec.SLOTS_PER_EPOCH]) == list(
+        post_spec.get_beacon_proposer_indices(post_state, epoch)
     )
 
 
@@ -131,7 +127,7 @@ def test_fork_registered_outside_core_and_unregistered_exited(spec, phases, stat
         assert index not in inactive
         assert index not in active
     for index in inactive:
-        assert post_spec.get_validator_xmss_pubkey(post_state, index) != post_spec.XMSSPubkey()
+        assert post_state.validators[index].pubkey != post_spec.XMSSPubkey()
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
@@ -306,8 +302,8 @@ def test_fork_post_upgrade_consolidation_not_swept_while_queued(spec, phases, st
     validator = state.validators[source]
     request = post_spec.ConsolidationRequest(
         source_address=validator.withdrawal_credentials[12:],
-        source_pubkey=validator.pubkey,
-        target_pubkey=state.validators[target].pubkey,
+        source_pubkey=post_spec.XMSS_DEPOSIT_PREFIX + validator.pubkey,
+        target_pubkey=post_spec.XMSS_DEPOSIT_PREFIX + state.validators[target].pubkey,
     )
     post_spec.process_consolidation_request(state, request)
     assert [int(p.source_index) for p in state.pending_consolidations] == [early_source, source]

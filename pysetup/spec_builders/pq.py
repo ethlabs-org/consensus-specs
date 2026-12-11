@@ -67,6 +67,7 @@ get_attesting_indices = cache_this(
             "DOMAIN_SYNC_COMMITTEE",
             "DOMAIN_SYNC_COMMITTEE_SELECTION_PROOF",
             "DOMAIN_VOLUNTARY_EXIT",
+            "G2_POINT_AT_INFINITY",
             "MAX_REQUEST_LIGHT_CLIENT_UPDATES",
             "NEXT_SYNC_COMMITTEE_GINDEX_GLOAS",
             "SYNC_COMMITTEE_SUBNET_COUNT",
@@ -78,6 +79,7 @@ get_attesting_indices = cache_this(
     def deprecate_presets(cls) -> set[str]:
         return {
             "EPOCHS_PER_SYNC_COMMITTEE_PERIOD",
+            "MAX_ATTESTATIONS_ELECTRA",
             "MAX_BLS_TO_EXECUTION_CHANGES",
             "MAX_PAYLOAD_ATTESTATIONS",
             "MAX_VOLUNTARY_EXITS",
@@ -92,6 +94,7 @@ get_attesting_indices = cache_this(
         return {
             "AGGREGATE_DUE_BPS_GLOAS",
             "CONTRIBUTION_DUE_BPS_GLOAS",
+            "SUBNETS_PER_NODE",
             "SYNC_MESSAGE_DUE_BPS_GLOAS",
         }
 
@@ -101,6 +104,8 @@ get_attesting_indices = cache_this(
             "AggregateAndProof",
             "BLSToExecutionChange",
             "BLSToExecutionChanges",
+            "BuilderPQRegistration",
+            "BuilderPQRegistrations",
             "ContributionAndProof",
             "CurrentSyncCommitteeBranch",
             "ExecutionBranch",
@@ -130,6 +135,9 @@ get_attesting_indices = cache_this(
             "SyncCommitteeMessage",
             "SyncCommitteePubkeys",
             "SyncSubcommitteeBits",
+            "Syncnets",
+            "ValidatorPQRegistration",
+            "ValidatorPQRegistrations",
             "VoluntaryExit",
             "VoluntaryExits",
         }
@@ -151,6 +159,8 @@ get_attesting_indices = cache_this(
             "current_sync_committee_gindex_at_slot",
             "eth_aggregate_pubkeys",
             "eth_fast_aggregate_verify",
+            "is_valid_builder_deposit_signature",
+            "is_valid_deposit_signature",
             "finalized_root_gindex_at_slot",
             "get_aggregate_and_proof",
             "get_epoch_signature",
@@ -183,6 +193,7 @@ get_attesting_indices = cache_this(
             "is_valid_light_client_header",
             "next_sync_committee_gindex_at_slot",
             "notify_ptc_messages",
+            "onboard_builders_from_pending_deposits",
             "process_bls_to_execution_change",
             "process_builder_pq_registration_request",
             "process_light_client_finality_update",
@@ -193,6 +204,7 @@ get_attesting_indices = cache_this(
             "process_sync_aggregate",
             "process_sync_committee_contributions",
             "process_sync_committee_updates",
+            "process_validator_pq_registration_request",
             "process_voluntary_exit",
             "remove_builder_pq_registration",
             "remove_validator_pq_registration",
