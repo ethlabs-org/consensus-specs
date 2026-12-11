@@ -96,7 +96,6 @@
     - [Modified `get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices)
     - [New `get_core_entry_churn_limit`](#new-get_core_entry_churn_limit)
     - [New `get_core_rank`](#new-get_core_rank)
-    - [New `sort_by_core_rank`](#new-sort_by_core_rank)
     - [New `get_attestation_signature_count`](#new-get_attestation_signature_count)
     - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
     - [New `get_attester_base_reward`](#new-get_attester_base_reward)
@@ -936,8 +935,9 @@ class BuilderPreregistration(Container):
 
 *[New in PQ]*
 
-*Note*: `core` and `orbit` are sorted by validator index.
-`orbit_candidate_count` is the number of candidates the orbit was drawn from.
+*Note*: `core` is in core rank order, best first, as of the last update that
+ranked it. `orbit` is sorted by validator index. `orbit_candidate_count` is the
+number of candidates the orbit was drawn from.
 
 ```python
 class AttestingSet(Container):
@@ -1479,20 +1479,6 @@ def get_core_rank(
     )
 ```
 
-#### New `sort_by_core_rank`
-
-*[New in PQ]*
-
-```python
-def sort_by_core_rank(
-    state: BeaconState, epoch: Epoch, indices: set[ValidatorIndex]
-) -> Sequence[ValidatorIndex]:
-    """
-    Return ``indices`` ordered by rank for the core of ``epoch``, best first.
-    """
-    return sorted(indices, key=lambda index: get_core_rank(state, epoch, index))
-```
-
 #### New `get_attestation_signature_count`
 
 *[New in PQ]*
@@ -1705,14 +1691,14 @@ def compute_core_indices_and_update_churn(
         state.core_entry_balance = min(
             state.core_entry_balance + departed_balance, MAX_EFFECTIVE_BALANCE_PQ
         )
-        return sorted(core)
+        return [index for index in previous_core if index in core]
     budget = state.core_entry_balance + get_core_entry_churn_limit(state) + departed_balance
 
     # The target core is the top of the core and the non-exiting candidates
     eligible = core.union(
         index for index in candidates if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
     )
-    target = sort_by_core_rank(state, epoch, eligible)[:CORE_SIZE]
+    target = sorted(eligible, key=lambda index: get_core_rank(state, epoch, index))[:CORE_SIZE]
     # Target validators outside the core enter in rank order while the budget lasts
     entrants = [index for index in target if index not in core]
     admitted: list[ValidatorIndex] = []
@@ -1725,7 +1711,8 @@ def compute_core_indices_and_update_churn(
     # The leftover budget is kept only while an entrant waits
     state.core_entry_balance = budget if len(admitted) < len(entrants) else Gwei(0)
     # Each entrant takes a free seat or displaces the lowest-ranked core validator
-    return sorted(sort_by_core_rank(state, epoch, core.union(admitted))[:CORE_SIZE])
+    ranked = sorted(core.union(admitted), key=lambda index: get_core_rank(state, epoch, index))
+    return ranked[:CORE_SIZE]
 ```
 
 #### New `compute_orbit_indices`

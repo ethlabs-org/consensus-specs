@@ -462,10 +462,11 @@ def initialize_attesting_sets(state: BeaconState) -> None:
         for index in get_attesting_candidates(state, epoch)
         if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
     }
-    upgrade_core = sort_by_core_rank(state, epoch, eligible)[:CORE_SIZE]
+    ranked = sorted(eligible, key=lambda index: get_core_rank(state, epoch, index))
+    upgrade_core = ranked[:CORE_SIZE]
     for next_epoch in (epoch, Epoch(epoch + 1)):
         candidates = get_attesting_candidates(state, next_epoch)
-        core = sorted(index for index in upgrade_core if index in candidates)
+        core = [index for index in upgrade_core if index in candidates]
         orbit_candidates = [index for index in candidates if index not in core]
         state.attesting_sets[next_epoch % ATTESTING_SET_EPOCHS] = AttestingSet(
             epoch=next_epoch,
