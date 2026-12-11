@@ -16,7 +16,6 @@ from eth_consensus_specs.test.context import (
     with_presets,
 )
 from eth_consensus_specs.test.helpers.constants import (
-    ALTAIR,
     ELECTRA,
     PQ,
 )
@@ -1441,7 +1440,7 @@ def test_is_one_confirmed_with_empty_slot_and_attester_in_two_consecutive_slots_
 
 
 @only_generator("too slow")
-@with_all_phases_from_except(ELECTRA, [PQ])
+@with_electra_and_later
 @with_presets([MINIMAL], reason="too slow")
 @with_custom_state(
     balances_fn=(
@@ -1932,7 +1931,7 @@ def test_compute_committee_weight_between_slots_matches_fork_choice_weight_withi
 
 
 @only_generator("too slow")
-@with_all_phases_from_except(ALTAIR, [PQ])
+@with_altair_and_later
 @with_presets([MINIMAL], reason="too slow")
 @with_custom_state(
     balances_fn=misc_balances,
@@ -1961,7 +1960,7 @@ def test_compute_committee_weight_between_slots_matches_fork_choice_weight_acros
 
 
 @only_generator("too slow")
-@with_all_phases_from_except(ALTAIR, [PQ])
+@with_altair_and_later
 @with_presets([MINIMAL], reason="too slow")
 @with_custom_state(
     balances_fn=misc_balances,
@@ -1982,7 +1981,7 @@ def test_compute_committee_weight_between_slots_matches_fork_choice_weight_full_
 
 
 @only_generator("too slow")
-@with_all_phases_from_except(ELECTRA, [PQ])
+@with_electra_and_later
 @with_presets([MINIMAL], reason="too slow")
 @with_custom_state(
     balances_fn=default_balances,
