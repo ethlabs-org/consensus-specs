@@ -143,12 +143,12 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
     # Add new state for this block to the store
     store.block_states[block_root] = state
     # Add a new PTC voting for this block to the store
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     store.payload_timeliness_vote[block_root] = [None] * PTC_SIZE_PQ
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     store.payload_data_availability_vote[block_root] = [None] * PTC_SIZE_PQ
 
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Removed `notify_ptc_messages`
 
     record_block_timeliness(store, block_root)
@@ -209,7 +209,7 @@ it exits; its votes are verified but not counted.
 def on_payload_attestation_message(
     store: Store,
     ptc_message: PayloadAttestationMessage,
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Removed `is_from_block`
 ) -> None:
     """
@@ -236,7 +236,7 @@ def on_payload_attestation_message(
     # Check that the attester is from the PTC
     assert len(ptc_indices) > 0
 
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Check that the attestation is for the current slot
     assert data.slot == get_current_slot(store)
     # Verify the signature
@@ -338,9 +338,9 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         latest_messages={},
         unrealized_justifications={anchor_root: justified_checkpoint},
         payloads={},
-        # [Modified in PQ]
+        # [Modified in PQ:EIP8530]
         payload_timeliness_vote={anchor_root: [None] * PTC_SIZE_PQ},
-        # [Modified in PQ]
+        # [Modified in PQ:EIP8530]
         payload_data_availability_vote={anchor_root: [None] * PTC_SIZE_PQ},
         # [New in PQ]
         pre_upgrade_block_states={},
@@ -654,7 +654,9 @@ def is_head_weak(store: Store, head_root: Root) -> bool:
 
 *Note*: A state holds only three epochs of attesting sets, so the committees of
 a slot are read from the head's ancestor at that slot, processed to the slot's
-epoch if needed. Slots before the upgrade have empty committees.
+epoch if needed. Slots before the upgrade read as empty from upgraded states, so
+a client should not fast-confirm a block across the upgrade until the justified
+checkpoint reaches the upgrade epoch.
 
 ```python
 def get_slot_committee(store: Store, slot: Slot) -> set[ValidatorIndex]:
