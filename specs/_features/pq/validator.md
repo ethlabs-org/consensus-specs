@@ -28,6 +28,8 @@
       - [Sync committee](#sync-committee)
       - [BLS to execution changes](#bls-to-execution-changes)
       - [Payload attestations](#payload-attestations)
+      - [Signed execution payload bid](#signed-execution-payload-bid)
+      - [Parent execution requests](#parent-execution-requests)
       - [Execution requests](#execution-requests)
     - [Packaging into a `SignedBeaconBlock`](#packaging-into-a-signedbeaconblock)
       - [State root](#state-root)
@@ -50,9 +52,8 @@
 This document represents the changes to be made in the code of an "honest
 validator" to implement PQ.
 
-A validator signs with the XMSS key it registered in Heze, or that its deposit
-named if it entered after the upgrade, and reveals the VRF proofs of the VRF
-root registered with it. There is no aggregation and there are no sync
+A validator signs with the XMSS key in its validator record and reveals the VRF
+proofs of its VRF root. There is no aggregation and there are no sync
 committees, so a validator has no aggregation or sync committee duties.
 
 ## Constants
@@ -205,15 +206,18 @@ attesting validator can.
 
 A new validator deposits to the deposit contract with `XMSS_DEPOSIT_PREFIX`
 followed by its XMSS public key as the public key, and its VRF root as the first
-36 bytes of the signature, the rest of which is ignored. It is registered if its
-key is not registered, whatever the amount; it is then activated as before the
-upgrade, once it holds `MIN_ACTIVATION_BALANCE`, and becomes a candidate of the
-attesting set. Its withdrawal credentials must have the `0x01` or `0x02` prefix,
-since a deposit with `0x00` credentials for a new validator is dropped. The
-deposit is not signed, so another deposit with the same public key that is
-applied first creates the validator with its own withdrawal credentials. A
-depositor should preregister its key, or otherwise send its deposit privately,
-so that it is not copied first.
+36 bytes of the signature, followed by 60 zero bytes. A deposit whose key a
+validator already holds tops up that validator; any other creates a validator
+with that key, whatever the amount, which is activated as before the upgrade,
+once it holds `MIN_ACTIVATION_BALANCE`, and becomes a candidate of the attesting
+set. Execution layer requests name the validator the same way, by
+`XMSS_DEPOSIT_PREFIX` followed by its XMSS public key. Its withdrawal
+credentials must have the `0x01` or `0x02` prefix, since a deposit with `0x00`
+credentials for a new validator is dropped. The deposit is not signed, so
+another deposit with the same public key that is applied first creates the
+validator with its own withdrawal credentials. A depositor should preregister
+its key, or otherwise send its deposit privately, so that it is not copied
+first.
 
 To protect its deposit, a new validator can first preregister, binding its XMSS
 public key to its withdrawal credentials and VRF root. It signs the binding at
@@ -222,10 +226,10 @@ the signature and emits a `ValidatorPreregistrationRequest` without it. The
 validator waits until its binding is in `state.validator_preregistrations`, then
 submits its deposit before the binding's `expiry_epoch`. Until then, a deposit
 for the key is discarded unless its withdrawal credentials and VRF root match
-the binding. If the binding is not stored, the key may already be registered or
-in a deposit, so the validator generates a new key and preregisters that one
-instead. Anyone can resubmit an expired binding, so a validator that wants
-different credentials or VRF root uses a new key.
+the binding. If the binding is not stored, a validator may already hold the key,
+or it may be in a deposit, so the validator generates a new key and preregisters
+that one instead. Anyone can resubmit an expired binding, so a validator that
+wants different credentials or VRF root uses a new key.
 
 ## Beacon chain responsibilities
 
@@ -327,14 +331,14 @@ def compute_block_attestations(
             continue
         domain = get_domain(state, DOMAIN_BEACON_ATTESTER, data.target.epoch)
         if not xmss_verify(
-            get_validator_xmss_pubkey(state, attester_index),
+            state.validators[attester_index].pubkey,
             compute_signing_root(data, domain),
             single_attestation.signature,
         ):
             continue
         data_root = hash_tree_root(data)
         if data_root not in groups:
-            if len(groups) == MAX_ATTESTATIONS_ELECTRA:
+            if len(groups) == MAX_ATTESTATIONS_PQ:
                 continue
             groups[data_root] = {}
         group = groups[data_root]
@@ -365,7 +369,7 @@ def compute_block_attestations(
     return attestations
 ```
 
-A block holds at most `MAX_ATTESTATIONS_ELECTRA` attestations, one per data, and
+A block holds at most `MAX_ATTESTATIONS_PQ` attestations, one per data, and
 `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` signatures. After missed slots, the
 single attestations of several slots wait for one block and can exceed these
 limits. A signature costs the same block space whatever it earns, so the
@@ -425,12 +429,31 @@ Sync committees are removed, so the block body has no `sync_aggregate`.
 The block body has no `payload_attestations`. The payload timeliness committee
 still broadcasts its votes, which fork choice uses.
 
+##### Signed execution payload bid
+
+*[Modified in PQ:EIP8530]*
+
+For self-builds, the signature MUST be the empty `XMSSSignature()`, which is all
+zero bytes, and the `bid.value` MUST be zero. All other conditions on
+`signed_execution_payload_bid` are unchanged.
+
+##### Parent execution requests
+
+*[Modified in PQ:EIP8530]*
+
+When building on a full parent from before the fork,
+`store.payloads[head.root].execution_requests` has the Heze `ExecutionRequests`
+type. The proposer converts it to the PQ type by copying its request lists and
+leaving the preregistration and voluntary exit request lists empty, both for
+`parent_execution_requests` and for the call to `apply_parent_execution_payload`
+in `prepare_execution_payload`.
+
 ##### Execution requests
 
 *[Modified in PQ:EIP8205:EIP8531]*
 
-*Note*: The function `get_execution_requests` is modified to parse the voluntary
-exit and validator preregistration requests.
+*Note*: The function `get_execution_requests` is modified to parse validator
+preregistration, builder preregistration, and voluntary exit requests.
 
 ```python
 def get_execution_requests(execution_requests_list: Sequence[bytes]) -> ExecutionRequests:
@@ -655,8 +678,8 @@ record must survive restarts and move with the key. It covers every message the
 key signs, including its preregistration and its voluntary exit.
 
 A key MUST NOT be used both as a validator's and as a builder's. Their signers
-keep separate leaf records, so they would sign at the same leaves. The beacon
-chain does not check this across validators and builders.
+keep separate leaf records, so they would sign at the same leaves. As in
+EIP-8530, the beacon chain does not check this across validators and builders.
 
 The leaves below `XMSS_RESERVED_LEAVES` are reserved for the messages that
 system contracts verify, each at a fixed leaf, so that a signer does not need to
