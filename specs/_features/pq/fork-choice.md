@@ -8,7 +8,6 @@
 - [Handlers](#handlers)
   - [Modified `on_block`](#modified-on_block)
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
-  - [Modified `on_fast_confirmation`](#modified-on_fast_confirmation)
 - [Helpers](#helpers)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [Modified `get_checkpoint_state`](#modified-get_checkpoint_state)
@@ -175,24 +174,6 @@ def on_payload_attestation_message(
     for ptc_index in ptc_indices:
         payload_timeliness_vote[ptc_index] = data.payload_present
         payload_data_availability_vote[ptc_index] = data.blob_data_available
-```
-
-### Modified `on_fast_confirmation`
-
-*[Modified in PQ]*
-
-*Note*: Fast confirmation confirms only the finalized block while the justified
-checkpoint is before the upgrade.
-
-```python
-def on_fast_confirmation(fcr_store: FastConfirmationStore) -> None:
-    update_fast_confirmation_variables(fcr_store)
-    # [New in PQ]
-    store = fcr_store.store
-    if store.justified_checkpoint.epoch < PQ_FORK_EPOCH:
-        fcr_store.confirmed_root = store.finalized_checkpoint.root
-        return
-    fcr_store.confirmed_root = get_latest_confirmed(fcr_store)
 ```
 
 ## Helpers
@@ -545,9 +526,6 @@ def get_slot_committee(store: Store, slot: Slot) -> set[ValidatorIndex]:
     """
     # [Modified in PQ]
     epoch = compute_epoch_at_slot(slot)
-    # No validator attests before the upgrade
-    if epoch < PQ_FORK_EPOCH:
-        return set()
     ancestor = get_ancestor(store, get_head(store), slot)
     shuffling_source = store.block_states[ancestor.root]
     if get_current_epoch(shuffling_source) < epoch:
