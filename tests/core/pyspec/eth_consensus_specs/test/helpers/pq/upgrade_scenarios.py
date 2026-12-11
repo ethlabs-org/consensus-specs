@@ -108,7 +108,7 @@ class Chain:
                 singles += get_single_attestations(
                     self.post, st, data, self.post.CommitteeIndex(ci), voters
                 )
-            return list(self.post.compute_block_attestations(st, singles)) if singles else []
+            return list(self.post.compute_block_attestations(st, singles, [])) if singles else []
 
         def fn(_slot, _index, committee):
             return committee if voters is None else {v for v in committee if v in voters}
