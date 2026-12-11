@@ -1587,7 +1587,7 @@ def compute_funded_core_entrants(
     state: BeaconState,
     qualified_entrants: Sequence[ValidatorIndex],
     budget: Gwei,
-    free_seats: uint64,
+    free_seats: Uint64,
     displacement_budget: Gwei,
 ) -> tuple[Sequence[ValidatorIndex], Gwei]:
     """
@@ -1853,7 +1853,6 @@ def update_core(
     Update ``state.core_entry_balance`` and return the core of ``epoch``.
     """
     previous_core = get_attesting_set(state, Epoch(epoch - 1)).core
-    candidate_set = set(candidates)
     # A slashed validator keeps its seat until it exits, as it stays active
     staying_core = [
         index for index in previous_core if is_active_validator(state.validators[index], epoch)
