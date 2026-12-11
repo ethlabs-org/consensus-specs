@@ -105,6 +105,7 @@
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
     - [New `get_builder_preregistration`](#new-get_builder_preregistration)
   - [Beacon state mutators](#beacon-state-mutators)
+    - [Modified `switch_to_compounding_validator`](#modified-switch_to_compounding_validator)
     - [Modified `queue_excess_active_balance`](#modified-queue_excess_active_balance)
     - [Modified `initiate_validator_exit`](#modified-initiate_validator_exit)
     - [Modified `initiate_validator_consolidation`](#modified-initiate_validator_consolidation)
@@ -1233,8 +1234,8 @@ def compute_pre_fork_execution_requests_root(requests: ExecutionRequests) -> Roo
 
 *Note*: Bytes 1 and 2 of compounding withdrawal credentials hold the maximum
 effective balance in ETH, little-endian, as in EIP-8148. A value outside
-`[MAX_EFFECTIVE_BALANCE_ELECTRA, MAX_EFFECTIVE_BALANCE_PQ]`, including zero,
-means `MAX_EFFECTIVE_BALANCE_ELECTRA`.
+`[MIN_ACTIVATION_BALANCE, MAX_EFFECTIVE_BALANCE_PQ]`, including zero, means
+`MAX_EFFECTIVE_BALANCE_ELECTRA`.
 
 ```python
 def get_max_effective_balance(validator: Validator) -> Gwei:
@@ -1245,7 +1246,7 @@ def get_max_effective_balance(validator: Validator) -> Gwei:
         # [New in PQ]
         increments = bytes_to_uint16(validator.withdrawal_credentials[1:3])
         max_effective_balance = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
-        if MAX_EFFECTIVE_BALANCE_ELECTRA <= max_effective_balance <= MAX_EFFECTIVE_BALANCE_PQ:
+        if MIN_ACTIVATION_BALANCE <= max_effective_balance <= MAX_EFFECTIVE_BALANCE_PQ:
             return max_effective_balance
         return MAX_EFFECTIVE_BALANCE_ELECTRA
     else:
@@ -1622,6 +1623,24 @@ def get_builder_preregistration(
 ```
 
 ### Beacon state mutators
+
+#### Modified `switch_to_compounding_validator`
+
+*[Modified in PQ]*
+
+*Note*: Clear bytes 1 and 2 of the withdrawal credentials so a validator
+switching from `0x01` credentials starts at the default threshold
+(`MAX_EFFECTIVE_BALANCE_ELECTRA`), regardless of any pre-existing non-zero bytes
+in its credentials.
+
+```python
+def switch_to_compounding_validator(state: BeaconState, index: ValidatorIndex) -> None:
+    validator = state.validators[index]
+    validator.withdrawal_credentials = Bytes32(
+        COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00\x00" + validator.withdrawal_credentials[3:]
+    )
+    queue_excess_active_balance(state, index)
+```
 
 #### Modified `queue_excess_active_balance`
 

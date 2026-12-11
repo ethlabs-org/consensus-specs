@@ -136,16 +136,17 @@ def test_fork_builder_shares_validator_pubkey(spec, phases, state):
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_no_registrations(spec, phases, state):
-    # Only the last validator registers, so the upgrade has a proposer
-    signer = len(state.validators) - 1
-    register_xmss_pubkeys(spec, state, [signer])
+    # Only the last SLOTS_PER_EPOCH validators register, so every slot has a
+    # committee for PTC selection and the upgrade has proposers
+    signers = set(range(len(state.validators) - int(spec.SLOTS_PER_EPOCH), len(state.validators)))
+    register_xmss_pubkeys(spec, state, sorted(signers))
 
     post_state = yield from run_fork_test(phases[PQ], state)
 
     post_spec = phases[PQ]
     epoch = post_spec.get_current_epoch(post_state)
     for index, validator in enumerate(post_state.validators):
-        if index == signer:
+        if index in signers:
             continue
         assert index not in post_spec.get_active_validator_indices(post_state, epoch)
         assert validator.exit_epoch == epoch
@@ -314,27 +315,30 @@ def test_fork_next_epoch_with_block(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_ptc_window_matches_smaller_selection(spec, phases, state):
+def test_fork_ptc_window_redrawn_from_upgraded_state(spec, phases, state):
     """
-    The cut PTC window holds the committees that the pre-fork rule draws with
-    ``PTC_SIZE_PQ`` members.
+    The upgrade keeps the previous epoch's PTC window cut to ``PTC_SIZE_PQ``
+    and redraws the upgrade epoch and the next from the upgraded state, so no
+    unregistered validator sits in the post-upgrade PTC.
     """
-    register_xmss_pubkeys(spec, state)
+    registered = list(range(0, len(state.validators), 2))
+    register_xmss_pubkeys(spec, state, registered)
     post_spec = phases[PQ]
     assert post_spec.PTC_SIZE_PQ < spec.PTC_SIZE
     post_state = yield from run_fork_test(post_spec, state)
 
-    epoch = spec.get_current_epoch(state)
-    start_slot = spec.compute_start_slot_at_epoch(epoch)
+    epoch = post_state.fork.epoch
+    # Previous epoch stays truncated from pre.ptc_window
     for offset in range(spec.SLOTS_PER_EPOCH):
-        slot = spec.Slot(start_slot + offset)
-        seed = spec.sha256(
-            spec.get_seed(state, epoch, spec.DOMAIN_PTC_ATTESTER) + spec.uint_to_bytes(slot)
+        assert list(post_state.ptc_window[offset]) == list(
+            state.ptc_window[offset][: post_spec.PTC_SIZE_PQ]
         )
-        indices = []
-        for index in range(spec.get_committee_count_per_slot(state, epoch)):
-            indices.extend(spec.get_beacon_committee(state, slot, spec.CommitteeIndex(index)))
-        expected = spec.compute_balance_weighted_selection(
-            state, indices, seed, size=post_spec.PTC_SIZE_PQ, shuffle_indices=False
-        )
-        assert list(post_state.ptc_window[spec.SLOTS_PER_EPOCH + offset]) == list(expected)
+    # Upgrade epoch and next epoch are redrawn via compute_ptc on post_state
+    registered_set = set(registered)
+    for i in range(int(post_spec.MIN_SEED_LOOKAHEAD) + 1):
+        start_slot = post_spec.compute_start_slot_at_epoch(post_spec.Epoch(epoch + i))
+        for offset in range(int(post_spec.SLOTS_PER_EPOCH)):
+            slot = post_spec.Slot(start_slot + offset)
+            ptc = post_state.ptc_window[(i + 1) * int(post_spec.SLOTS_PER_EPOCH) + offset]
+            assert list(ptc) == list(post_spec.compute_ptc(post_state, slot))
+            assert set(ptc) <= registered_set

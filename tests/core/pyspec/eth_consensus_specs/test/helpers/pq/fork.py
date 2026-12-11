@@ -62,31 +62,40 @@ def get_registration_pq_data(xmss_pubkey, vrf_root):
     return xmss_pubkey + vrf_root
 
 
-def register_xmss_pubkeys(spec, state, indices=None):
+def register_xmss_pubkeys(spec, state, indices=None, sweep_threshold=0, epoch=None):
     """
-    Add a PQ registration of each validator's XMSS public key and VRF root.
+    Add a PQ self-registration of each validator's XMSS public key and VRF root.
     """
     if indices is None:
         indices = range(len(state.validators))
+    if epoch is None:
+        epoch = state.finalized_checkpoint.epoch
     for index in indices:
         state.validator_pq_registrations.append(
             spec.ValidatorPQRegistration(
                 validator_index=index,
+                target_index=index,
                 pq_data=get_registration_pq_data(xmss_pubkeys[index], get_vrf_root(index)),
+                sweep_threshold=sweep_threshold,
+                epoch=epoch,
             )
         )
 
 
-def register_builder_xmss_pubkeys(spec, state, indices=None):
+def register_builder_xmss_pubkeys(spec, state, indices=None, epoch=None):
     """
     Add a PQ registration of each builder's XMSS public key.
     """
     if indices is None:
         indices = range(len(state.builders))
+    if epoch is None:
+        epoch = state.finalized_checkpoint.epoch
     for index in indices:
         state.builder_pq_registrations.append(
             spec.BuilderPQRegistration(
-                builder_pubkey=state.builders[index].pubkey, pq_data=xmss_builder_pubkeys[index]
+                builder_pubkey=state.builders[index].pubkey,
+                pq_data=xmss_builder_pubkeys[index],
+                epoch=epoch,
             )
         )
 
@@ -317,10 +326,23 @@ def run_fork_test(post_spec, pre_state):
         assert set(attesting_set.orbit) <= others
         assert len(attesting_set.orbit) == min(len(others), post_spec.config.ORBIT_SIZE)
 
-    # Each committee in the PTC window keeps its first members
+    # The previous epoch's PTC window entries keep their first members;
+    # the upgrade epoch and next epoch are redrawn from the upgraded state.
     assert len(post_state.ptc_window) == len(pre_state.ptc_window)
-    for pre_ptc, post_ptc in zip(pre_state.ptc_window, post_state.ptc_window, strict=True):
+    slots_per_epoch = int(post_spec.SLOTS_PER_EPOCH)
+    for pre_ptc, post_ptc in zip(
+        pre_state.ptc_window[:slots_per_epoch],
+        post_state.ptc_window[:slots_per_epoch],
+        strict=True,
+    ):
         assert list(post_ptc) == list(pre_ptc)[: post_spec.PTC_SIZE_PQ]
+    fork_epoch = post_spec.get_current_epoch(post_state)
+    for i in range(int(post_spec.MIN_SEED_LOOKAHEAD) + 1):
+        start_slot = int(post_spec.compute_start_slot_at_epoch(post_spec.Epoch(fork_epoch + i)))
+        for offset in range(slots_per_epoch):
+            window_index = slots_per_epoch * (i + 1) + offset
+            expected = post_spec.compute_ptc(post_state, post_spec.Slot(start_slot + offset))
+            assert list(post_state.ptc_window[window_index]) == list(expected)
 
     assert pre_state.fork.current_version == post_state.fork.previous_version
     assert post_state.fork.current_version == post_spec.config.PQ_FORK_VERSION

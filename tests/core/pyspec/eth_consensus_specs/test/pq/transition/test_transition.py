@@ -141,8 +141,10 @@ def test_transition_full_last_pre_fork_payload_with_pq_key_change(
         data=[
             spec.ValidatorPQRegistrationRequest(
                 source_address=ADDRESS,
-                validator_pubkey=state.validators[validator_index].pubkey,
+                source_pubkey=state.validators[validator_index].pubkey,
+                target_pubkey=state.validators[validator_index].pubkey,
                 pq_data=new_pubkey + b"\x33" * 36,
+                sweep_threshold=32,
             )
         ]
     )
@@ -277,8 +279,10 @@ def test_transition_full_last_pre_fork_payload_registration_ignored(
         data=[
             spec.ValidatorPQRegistrationRequest(
                 source_address=ADDRESS,
-                validator_pubkey=state.validators[validator_index].pubkey,
+                source_pubkey=state.validators[validator_index].pubkey,
+                target_pubkey=state.validators[validator_index].pubkey,
                 pq_data=pq_data,
+                sweep_threshold=32,
             )
         ]
     )
@@ -329,12 +333,16 @@ def test_transition_merged_target_above_electra_cap_attests(
     for index in [target] + merged:
         state.validators[index].effective_balance = 1000 * spec.EFFECTIVE_BALANCE_INCREMENT
         state.balances[index] = 1000 * spec.EFFECTIVE_BALANCE_INCREMENT
+    target_pq_data = xmss_pubkeys[target] + get_vrf_root(target)
     register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i not in merged])
     for index in merged:
         state.validator_pq_registrations.append(
             spec.ValidatorPQRegistration(
                 validator_index=index,
-                pq_data=spec.PQ_CONSOLIDATION_PREFIX + state.validators[target].pubkey,
+                target_index=target,
+                pq_data=target_pq_data,
+                sweep_threshold=0,
+                epoch=state.finalized_checkpoint.epoch,
             )
         )
     yield "pre", state

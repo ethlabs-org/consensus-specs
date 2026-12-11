@@ -25,9 +25,10 @@ def test_max_effective_balance_from_credentials(spec, state):
     for cap_eth, expected_eth in [
         # Zero is the default
         (0, 2048),
-        # Below the default is the default
-        (32, 2048),
-        (2047, 2048),
+        # Custom thresholds down to MIN_ACTIVATION_BALANCE
+        (32, 32),
+        (128, 128),
+        (2047, 2047),
         (2048, 2048),
         (4096, 4096),
         (8192, 8192),
@@ -71,6 +72,21 @@ def test_switch_request_from_eth1_credentials_keeps_default_cap(spec, state):
 
     validator = state.validators[index]
     assert spec.has_compounding_withdrawal_credential(validator)
+    assert spec.get_max_effective_balance(validator) == 2048 * ETH
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_switch_request_from_eth1_credentials_clears_dirty_cap_bytes(spec, state):
+    index = 0
+    state.validators[index].withdrawal_credentials = spec.Bytes32(
+        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + (64).to_bytes(2, "little") + b"\x00" * 9 + ADDRESS
+    )
+    spec.process_consolidation_request(state, switch_request(spec, state, index))
+
+    validator = state.validators[index]
+    assert spec.has_compounding_withdrawal_credential(validator)
+    assert validator.withdrawal_credentials[1:3] == b"\x00\x00"
     assert spec.get_max_effective_balance(validator) == 2048 * ETH
 
 
