@@ -878,3 +878,20 @@ def test_process_validator_pq_registration_request__pq_data_registered_by_consol
         (0, 1, b"\x22" * 72, 32),
         (2, 2, b"\x22" * 72, 32),
     ]
+
+
+@with_all_phases_from_except(HEZE, [PQ])
+@spec_state_test
+def test_process_validator_pq_registration_request__repeated_registration_keeps_slot(spec, state):
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 72)
+    )
+    first_slot = state.slot
+    state.slot += 3
+    request = prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 72)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+    assert len(state.validator_pq_registrations) == 1
+    assert state.validator_pq_registrations[0].slot == first_slot

@@ -714,6 +714,9 @@ ignored if its source is the target of a pending consolidation. A later request
 replaces the registration of its source, whether or not either is a
 consolidation.
 
+*Note*: A request identical to the registration of its source changes nothing,
+so a repeated transaction does not move the registration past finality.
+
 *Note*: A request only changes the registration of its source. If a validator
 changes its PQ data or sweep threshold, registers a consolidation, or initiates
 an exit, the consolidations into it are kept, and this specification does not
@@ -775,6 +778,13 @@ def process_validator_pq_registration_request(
     # Overwrite an existing registration for the source
     for registration in state.validator_pq_registrations:
         if registration.validator_index == source_index:
+            # [Recommended] Repeating a registration keeps the slot it was written in
+            if (
+                registration.target_index == target_index
+                and registration.pq_data == request.pq_data
+                and registration.sweep_threshold == request.sweep_threshold
+            ):
+                return
             registration.target_index = target_index
             registration.pq_data = request.pq_data
             registration.sweep_threshold = request.sweep_threshold
