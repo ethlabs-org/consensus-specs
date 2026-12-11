@@ -215,17 +215,8 @@ def _run(case, state, fork_epoch, spec, post_spec, pre_tag, post_tag):
     assert t < s
     expected = _check_before_end_of_f(case, post_spec, state, t, s)
 
-    missed = {
-        start_f + offset
-        for offset, index in enumerate(state.proposer_lookahead[: spec.SLOTS_PER_EPOCH])
-        if index
-        not in {registration.validator_index for registration in state.validator_pq_registrations}
-    }
     pre_balance = int(state.balances[SLASHED])
     while post_spec.get_current_epoch(state) == fork_epoch:
-        if state.slot + 1 in missed:
-            post_spec.process_slots(state, state.slot + 1)
-            continue
         block = build_empty_block_for_next_slot(post_spec, state)
         blocks.append(post_tag(state_transition_and_sign_block(post_spec, state, block)))
 
@@ -241,7 +232,8 @@ def _run(case, state, fork_epoch, spec, post_spec, pre_tag, post_tag):
         assert 0 <= other < spec.EFFECTIVE_BALANCE_INCREMENT // 100
     elif case == "pending_deposits":
         assert [deposit.pubkey for deposit in state.pending_deposits] == [
-            state.validators[index].pubkey for index in TOPPED_UP[3:]
+            post_spec.XMSS_DEPOSIT_PREFIX + state.validators[index].pubkey
+            for index in TOPPED_UP[3:]
         ]
     elif case == "builder_quorum":
         assert [

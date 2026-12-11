@@ -12,6 +12,7 @@
   - [Modified `compute_fork_version`](#modified-compute_fork_version)
   - [Modified `compute_attestation_subnet_prefix_bits`](#modified-compute_attestation_subnet_prefix_bits)
   - [Modified `compute_subscribed_subnet`](#modified-compute_subscribed_subnet)
+  - [Modified `compute_subscribed_subnets`](#modified-compute_subscribed_subnets)
 - [MetaData](#metadata)
 - [The gossip domain: gossipsub](#the-gossip-domain-gossipsub)
   - [Topics and messages](#topics-and-messages)
@@ -21,11 +22,14 @@
       - [Modified `attester_slashing`](#modified-attester_slashing)
       - [Modified `proposer_slashing`](#modified-proposer_slashing)
       - [Modified `payload_attestation_message`](#modified-payload_attestation_message)
+      - [Modified `execution_payload_bid`](#modified-execution_payload_bid)
       - [Modified `proposer_preferences`](#modified-proposer_preferences)
     - [Attestation subnets](#attestation-subnets)
       - [Modified `beacon_attestation_{subnet_id}`](#modified-beacon_attestation_subnet_id)
 - [The Req/Resp domain](#the-reqresp-domain)
   - [Messages](#messages)
+    - [ExecutionPayloadEnvelopesByRange v1](#executionpayloadenvelopesbyrange-v1)
+      - [Modified `verify_backfilled_execution_payload_envelope_signature`](#modified-verify_backfilled_execution_payload_envelope_signature)
     - [GetMetaData v4](#getmetadata-v4)
 - [The discovery domain: discv5](#the-discovery-domain-discv5)
   - [ENR structure](#enr-structure)
@@ -41,12 +45,12 @@ The specification of these changes continues in the same format as the network
 specifications of previous upgrades, and assumes them as pre-requisite.
 
 Every topic whose message carries a validator or builder signature carries an
-XMSS signature, verified against the signer's registered XMSS public key.
-Aggregation is removed: the `beacon_aggregate_and_proof` topic is no longer
-used, and a proposer builds the attestations of its block from the
-`SingleAttestation` messages of the one attestation subnet. Sync committees are
-removed, and with them the sync committee topics and the light client protocol.
-The `bls_to_execution_change` and `voluntary_exit` topics are no longer used.
+XMSS signature, verified against the signer's XMSS public key. Aggregation is
+removed: the `beacon_aggregate_and_proof` topic is no longer used, and a
+proposer builds the attestations of its block from the `SingleAttestation`
+messages of the one attestation subnet. Sync committees are removed, and with
+them the sync committee topics and the light client protocol. The
+`bls_to_execution_change` and `voluntary_exit` topics are no longer used.
 
 ## Configs
 
@@ -55,6 +59,7 @@ The `bls_to_execution_change` and `voluntary_exit` topics are no longer used.
 | Name                          | Value       |
 | ----------------------------- | ----------- |
 | `ATTESTATION_SUBNET_COUNT_PQ` | `Uint64(1)` |
+| `SUBNETS_PER_NODE_PQ`         | `Uint64(1)` |
 
 *Note*: There is one attestation subnet, `beacon_attestation_0`, which every
 node subscribes to (see [attestation subnets](#attestation-subnets)).
@@ -137,6 +142,18 @@ def compute_subscribed_subnet(node_id: NodeID, epoch: Epoch, index: int) -> Subn
     )
     # [Modified in PQ]
     return SubnetID((permutated_prefix + index) % ATTESTATION_SUBNET_COUNT_PQ)
+```
+
+### Modified `compute_subscribed_subnets`
+
+*[Modified in PQ:EIP8530]*
+
+```python
+def compute_subscribed_subnets(node_id: NodeID, epoch: Epoch) -> Sequence[SubnetID]:
+    # [Modified in PQ:EIP8530]
+    return [
+        compute_subscribed_subnet(node_id, epoch, index) for index in range(SUBNETS_PER_NODE_PQ)
+    ]
 ```
 
 ## MetaData
@@ -241,7 +258,7 @@ def validate_beacon_block_gossip(
 
     # [Modified in PQ]
     # [REJECT] The proposer signature is valid
-    pubkey = get_validator_xmss_pubkey(state, block.proposer_index)
+    pubkey = state.validators[block.proposer_index].pubkey
     domain = get_domain(state, DOMAIN_BEACON_PROPOSER, compute_epoch_at_slot(block.slot))
     signing_root = compute_signing_root(block, domain)
     if not xmss_verify(pubkey, signing_root, signed_beacon_block.signature):
@@ -357,6 +374,24 @@ def validate_attester_slashing_gossip(
     if any(index >= len(state.validators) for index in attestation_2.attesting_indices):
         raise GossipReject("validator index out of range in indexed attestation 2")
 
+    for number, indexed_attestation in enumerate((attestation_1, attestation_2), start=1):
+        indices = indexed_attestation.attesting_indices
+
+        # [New in PQ:EIP8530]
+        # [REJECT] The indexed attestation has at least one index
+        if len(indices) == 0:
+            raise GossipReject(f"indexed attestation {number} has no indices")
+
+        # [New in PQ:EIP8530]
+        # [REJECT] The indexed attestation indices are sorted and unique
+        if list(indices) != sorted(set(indices)):
+            raise GossipReject(f"indexed attestation {number} indices are not sorted and unique")
+
+        # [New in PQ]
+        # [REJECT] The indexed attestation has one signature for each index
+        if len(indexed_attestation.signature) != len(indices) * XMSS_SIGNATURE_SIZE:
+            raise GossipReject(f"indexed attestation {number} has the wrong signature length")
+
     # [Modified in PQ:EIP8530]
     # [REJECT] At least one validator in the intersection is slashable
     current_epoch = get_current_epoch(state)
@@ -365,8 +400,7 @@ def validate_attester_slashing_gossip(
         raise GossipReject("no slashable validators in intersection")
 
     # [Modified in PQ:EIP8530]
-    # [REJECT] Both indexed attestations have valid properties, checked last since
-    # verifying their signatures costs the most
+    # [REJECT] Both indexed attestations have valid signatures
     if not is_valid_indexed_attestation(state, attestation_1):
         raise GossipReject("invalid indexed attestation 1")
     if not is_valid_indexed_attestation(state, attestation_2):
@@ -423,7 +457,7 @@ def validate_proposer_slashing_gossip(
 
     # [Modified in PQ]
     # [REJECT] The signatures are valid
-    pubkey = get_validator_xmss_pubkey(state, proposer_index)
+    pubkey = state.validators[proposer_index].pubkey
     for signed_header in (proposer_slashing.signed_header_1, proposer_slashing.signed_header_2):
         domain = get_domain(
             state, DOMAIN_BEACON_PROPOSER, compute_epoch_at_slot(signed_header.message.slot)
@@ -506,7 +540,7 @@ def validate_payload_attestation_message_gossip(
 
     # [Modified in PQ]
     # [REJECT] The signature is valid
-    pubkey = get_validator_xmss_pubkey(state, validator_index)
+    pubkey = state.validators[validator_index].pubkey
     domain = get_domain(state, DOMAIN_PTC_ATTESTER, compute_epoch_at_slot(data.slot))
     signing_root = compute_signing_root(data, domain)
     if not xmss_verify(pubkey, signing_root, payload_attestation_message.signature):
@@ -514,6 +548,148 @@ def validate_payload_attestation_message_gossip(
 
     # Mark this payload_attestation as seen
     seen.payload_attestation_validators.add(payload_attestation_key)
+```
+
+##### Modified `execution_payload_bid`
+
+*[Modified in PQ:EIP8530]*
+
+```python
+def validate_execution_payload_bid_gossip(
+    seen: Seen,
+    store: Store,
+    signed_execution_payload_bid: SignedExecutionPayloadBid,
+    current_time_ms: Uint64,
+) -> None:
+    """
+    Validate a SignedExecutionPayloadBid for gossip propagation.
+    Raises GossipIgnore or GossipReject on validation failure.
+    """
+    bid = signed_execution_payload_bid.message
+
+    # [IGNORE] This is the highest value bid seen for the slot and parent
+    best_bid_key = (bid.slot, bid.parent_block_hash, bid.parent_block_root)
+    if best_bid_key in seen.best_execution_payload_bid:
+        if bid.value <= seen.best_execution_payload_bid[best_bid_key]:
+            raise GossipIgnore("bid is not the highest value bid seen for this slot and parent")
+
+    # [IGNORE] The bid's slot is the current slot or the next slot
+    if not is_current_or_next_slot(store, bid.slot, current_time_ms):
+        raise GossipIgnore("bid's slot is not the current or next slot")
+
+    # [IGNORE] The bid is received after the payload attestation deadline of the previous slot
+    previous_slot_time_ms = compute_time_at_slot_ms(store.genesis_time_ms, bid.slot - 1)
+    payload_attestation_due_time_ms = previous_slot_time_ms + get_payload_attestation_due_ms()
+    if current_time_ms < payload_attestation_due_time_ms:
+        raise GossipIgnore("bid is received before the payload attestation deadline")
+
+    # [REJECT] The bid's execution payment is zero
+    if bid.execution_payment != 0:
+        raise GossipReject("bid's execution payment must be zero")
+
+    # [REJECT] The bid's block hash is not equal to its parent block hash
+    if bid.block_hash == bid.parent_block_hash:
+        raise GossipReject("bid's block hash equals its parent block hash")
+
+    # [REJECT] The bid's blob KZG commitment count is within the per-epoch limit
+    proposal_epoch = compute_epoch_at_slot(bid.slot)
+    max_blobs = get_blob_parameters(proposal_epoch).max_blobs_per_block
+    if len(bid.blob_kzg_commitments) > max_blobs:
+        raise GossipReject("too many blob kzg commitments")
+
+    # [IGNORE] The bid's parent block root is a known beacon block
+    # (MAY be queued until parent is retrieved)
+    if bid.parent_block_root not in store.blocks:
+        raise GossipIgnore("bid's parent block root is not a known beacon block")
+
+    # [REJECT] The bid is for a higher slot than its parent block
+    if bid.slot <= store.blocks[bid.parent_block_root].slot:
+        raise GossipReject("bid's slot is not higher than its parent's slot")
+
+    # [IGNORE] The bid's parent block has been imported
+    # (MAY be queued until parent is imported)
+    if bid.parent_block_root not in store.block_states:
+        raise GossipIgnore("bid's parent block post-state is unavailable")
+
+    state = store.block_states[bid.parent_block_root]
+
+    # [IGNORE] The bid's slot is within the parent's proposer lookahead
+    if proposal_epoch > get_current_epoch(state) + MIN_SEED_LOOKAHEAD:
+        raise GossipIgnore("bid's slot is past the parent's proposer lookahead")
+
+    # [IGNORE] The matching proposer preferences have been seen
+    dependent_root = get_shuffling_dependent_root(store, bid.parent_block_root, proposal_epoch)
+    prefs_key = (bid.slot, dependent_root)
+    if prefs_key not in seen.proposer_preferences:
+        raise GossipIgnore("matching proposer preferences have not been seen")
+
+    proposer_preferences = seen.proposer_preferences[prefs_key]
+
+    # [IGNORE] The bid's fee recipient matches the proposer's preference
+    if bid.fee_recipient != proposer_preferences.fee_recipient:
+        raise GossipIgnore("bid's fee recipient does not match the proposer's preference")
+
+    # [IGNORE] The bid's parent block hash is the hash of a known execution payload
+    if bid.parent_block_hash not in seen.execution_payloads:
+        raise GossipIgnore("bid's parent block hash is not a known execution payload")
+
+    # [IGNORE] The bid's gas limit is compatible with the proposer's target gas limit
+    parent_gas_limit = seen.execution_payloads[bid.parent_block_hash].gas_limit
+    if not is_gas_limit_target_compatible(
+        parent_gas_limit, bid.gas_limit, proposer_preferences.target_gas_limit
+    ):
+        raise GossipIgnore("bid's gas limit is not compatible with the proposer's target")
+
+    # [IGNORE] The bid is compatible with the current head branch
+    if not is_bid_compatible_with_head(store, bid):
+        raise GossipIgnore("bid is not compatible with the current head branch")
+
+    # [REJECT] The bid's previous randao is correct
+    if bid.prev_randao != get_randao_mix(state, get_current_epoch(state)):
+        raise GossipReject("bid's previous randao is incorrect")
+
+    state = state.copy()
+    process_slots(state, bid.slot)
+
+    # [REJECT] The builder index is valid
+    if bid.builder_index >= len(state.builders):
+        raise GossipReject("builder index out of range")
+
+    builder = state.builders[bid.builder_index]
+
+    # [REJECT] The builder is a payload builder
+    if builder.version != PAYLOAD_BUILDER_VERSION:
+        raise GossipReject("builder is not a payload builder")
+
+    # [REJECT] The builder is active
+    if not is_active_builder(state, bid.builder_index):
+        raise GossipReject("builder is not active")
+
+    # [IGNORE] The builder has not reached its bid limit for this slot and parent
+    bid_key = (bid.slot, bid.parent_block_hash, bid.parent_block_root, bid.builder_index)
+    bid_limit = get_builder_bid_limit(state, bid.builder_index)
+    if seen.execution_payload_bid_counts[bid_key] >= bid_limit:
+        raise GossipIgnore("builder has reached its bid limit for this slot and parent")
+
+    # [IGNORE] The builder can cover the bid
+    if not can_builder_cover_bid(state, bid.builder_index, bid.value):
+        raise GossipIgnore("builder cannot cover bid value")
+
+    # [IGNORE] The parent's payload does not try to exit the builder
+    if bid.parent_block_hash == state.latest_execution_payload_bid.block_hash:
+        envelope = store.payloads[bid.parent_block_root]
+        for request in envelope.execution_requests.builder_exits:
+            # [Modified in PQ:EIP8530]
+            if XMSSPubkey(request.pubkey[12:]) == builder.pubkey:
+                if request.source_address == builder.execution_address:
+                    raise GossipIgnore("builder may exit")
+
+    # [REJECT] The bid signature is valid
+    if not verify_execution_payload_bid_signature(state, signed_execution_payload_bid):
+        raise GossipReject("invalid bid signature")
+
+    seen.execution_payload_bid_counts[bid_key] += 1
+    seen.best_execution_payload_bid[best_bid_key] = bid.value
 ```
 
 ##### Modified `proposer_preferences`
@@ -587,7 +763,7 @@ def validate_proposer_preferences_gossip(
 
     # [Modified in PQ]
     # [REJECT] The signature is valid
-    pubkey = get_validator_xmss_pubkey(state, preferences.validator_index)
+    pubkey = state.validators[preferences.validator_index].pubkey
     domain = compute_domain(
         DOMAIN_PROPOSER_PREFERENCES,
         compute_fork_version(proposal_epoch),
@@ -707,7 +883,7 @@ def validate_beacon_attestation_gossip(
 
     # [Modified in PQ]
     # [REJECT] The attestation signature is valid
-    pubkey = get_validator_xmss_pubkey(state, attester_index)
+    pubkey = state.validators[attester_index].pubkey
     domain = get_domain(state, DOMAIN_BEACON_ATTESTER, target_epoch)
     signing_root = compute_signing_root(data, domain)
     if not xmss_verify(pubkey, signing_root, attestation.signature):
@@ -735,6 +911,45 @@ def validate_beacon_attestation_gossip(
 ## The Req/Resp domain
 
 ### Messages
+
+#### ExecutionPayloadEnvelopesByRange v1
+
+##### Modified `verify_backfilled_execution_payload_envelope_signature`
+
+*[Modified in PQ:EIP8530]*
+
+*Note*: The envelopes of blocks before the fork are signed with BLS keys, which
+the state no longer holds, so their signatures are not verified.
+
+```python
+def verify_backfilled_execution_payload_envelope_signature(
+    state: BeaconState,
+    block: BeaconBlock,
+    signed_envelope: SignedExecutionPayloadEnvelope,
+) -> None:
+    """
+    Verify the signature of the backfilled ``signed_envelope`` of ``block`` when
+    the signer's public key is known. ``state`` may be any state at or after
+    ``block``.
+    """
+    # [New in PQ:EIP8530]
+    if compute_epoch_at_slot(block.slot) < PQ_FORK_EPOCH:
+        return
+
+    envelope = signed_envelope.message
+    if envelope.builder_index == BUILDER_INDEX_SELF_BUILD:
+        pubkey = state.validators[block.proposer_index].pubkey
+    elif is_original_builder(state, envelope.builder_index, block.slot):
+        pubkey = state.builders[envelope.builder_index].pubkey
+    else:
+        return
+
+    fork_version = compute_fork_version(compute_epoch_at_slot(block.slot))
+    domain = compute_domain(DOMAIN_BEACON_BUILDER, fork_version, state.genesis_validators_root)
+    signing_root = compute_signing_root(envelope, domain)
+    # [Modified in PQ:EIP8530]
+    assert xmss_verify(pubkey, signing_root, signed_envelope.signature)
+```
 
 #### GetMetaData v4
 
