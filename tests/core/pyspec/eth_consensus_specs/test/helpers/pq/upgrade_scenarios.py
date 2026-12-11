@@ -173,11 +173,8 @@ class Node:
                 data=attestation.data,
                 committee_bits=attestation.committee_bits,
                 signature=self.post.XMSSSignatures(
-                    data=b"\x00"
-                    * (
-                        sum(1 for bit in attestation.aggregation_bits if bit)
-                        * self.post.XMSS_SIGNATURE_SIZE
-                    )
+                    data=[self.post.XMSSSignature()]
+                    * sum(1 for bit in attestation.aggregation_bits if bit)
                 ),
             )
         name = get_attestation_file_name(attestation)
