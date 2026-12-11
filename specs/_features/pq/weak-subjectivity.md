@@ -16,6 +16,8 @@
 
 #### Modified `compute_weak_subjectivity_period`
 
+*[Modified in PQ]*
+
 *Note*: The total is the stake of the core, whose votes justify. Core entry and
 exit churn count at weight 1, since each changes the core.
 

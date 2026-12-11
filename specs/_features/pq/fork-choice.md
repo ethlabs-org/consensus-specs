@@ -163,7 +163,8 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
 
 ```python
 def on_execution_payload_envelope(
-    store: Store, signed_envelope: SignedExecutionPayloadEnvelope
+    store: Store,
+    signed_envelope: SignedExecutionPayloadEnvelope,
 ) -> None:
     """
     Run ``on_execution_payload_envelope`` upon receiving a new execution payload envelope.
@@ -232,10 +233,12 @@ def on_payload_attestation_message(
     # [Modified in PQ:EIP8530]
     # Check that the attestation is for the current slot
     assert data.slot == get_current_slot(store)
+    # [New in PQ:EIP8530]
     # Verify the signature
     domain = get_domain(state, DOMAIN_PTC_ATTESTER, compute_epoch_at_slot(data.slot))
     signing_root = compute_signing_root(data, domain)
     pubkey = state.validators[ptc_message.validator_index].pubkey
+    # [Modified in PQ:EIP8530]
     assert xmss_verify(pubkey, signing_root, ptc_message.signature)
 
     # Update the votes for the block
@@ -387,7 +390,9 @@ def process_pre_upgrade_block(store: Store, signed_block: SignedBeaconBlock) -> 
 
 ```python
 def update_checkpoints(
-    store: Store, justified_checkpoint: Checkpoint, finalized_checkpoint: Checkpoint
+    store: Store,
+    justified_checkpoint: Checkpoint,
+    finalized_checkpoint: Checkpoint,
 ) -> None:
     """
     Update checkpoints in store if necessary
@@ -704,7 +709,10 @@ includes the orbit.
 
 ```python
 def compute_committee_weight_between_slots(
-    store: Store, balance_source: BeaconState, start_slot: Slot, end_slot: Slot
+    store: Store,
+    balance_source: BeaconState,
+    start_slot: Slot,
+    end_slot: Slot,
 ) -> Gwei:
     """
     Compute total weight of committees
@@ -812,7 +820,8 @@ def get_current_target_score(store: Store) -> Gwei:
 
 ```python
 def get_core_participants_till_now(
-    store: Store, balance_source: BeaconState
+    store: Store,
+    balance_source: BeaconState,
 ) -> set[ValidatorIndex]:
     """
     Return the core validators of the committees of the current epoch up to,
