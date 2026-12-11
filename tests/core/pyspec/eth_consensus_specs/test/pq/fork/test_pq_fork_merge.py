@@ -170,8 +170,8 @@ def test_fork_merge_to_exactly_electra_cap(spec, phases, state):
 
     target = post_state.validators[0]
     assert target.effective_balance == 2048 * ETH
-    # The default threshold is written into the credentials
-    assert target.withdrawal_credentials == compounding(spec, cap_eth=2048)
+    # The default is stored as zero: the credentials do not change
+    assert target.withdrawal_credentials == compounding(spec)
     assert post_spec.get_max_effective_balance(target) == 2048 * ETH
 
 
@@ -204,7 +204,7 @@ def test_fork_merge_other_address_and_eth1(spec, phases, state):
     assert post_state.validators[4].withdrawal_credentials == compounding(spec, cap_eth=64)
     assert post_state.validators[4].effective_balance == 64 * ETH
     assert post_state.validators[3].withdrawal_credentials == compounding(
-        spec, address=b"\x44" * 20, cap_eth=2048
+        spec, address=b"\x44" * 20
     )
     assert post_state.validators[3].effective_balance == 64 * ETH
 
@@ -271,14 +271,15 @@ def test_fork_applies_sweep_thresholds(spec, phases, state):
 
     validators = post_state.validators
     # A threshold more than one increment below the balance is raised to it
-    assert validators[0].withdrawal_credentials == compounding(spec, cap_eth=2048)
+    assert validators[0].withdrawal_credentials == compounding(spec)
     assert validators[0].effective_balance == 2048 * ETH
-    assert validators[1].withdrawal_credentials == compounding(spec, cap_eth=2048)
-    assert validators[2].withdrawal_credentials == compounding(spec, cap_eth=2048)
+    # The `0x01` validator asking for 2,048 switches, with the default stored
+    assert validators[1].withdrawal_credentials == compounding(spec)
+    assert validators[2].withdrawal_credentials == compounding(spec)
     # Out of range falls back to the maximum the validator had
-    assert validators[3].withdrawal_credentials == compounding(spec, cap_eth=2048)
-    # Every registered `0x01` validator becomes `0x02`
-    assert validators[4].withdrawal_credentials == compounding(spec, cap_eth=32)
+    assert validators[3].withdrawal_credentials == compounding(spec)
+    # A `0x01` validator keeping 32 stays `0x01`
+    assert validators[4].withdrawal_credentials == eth1(spec)
     assert validators[5].withdrawal_credentials == compounding(spec, cap_eth=4096)
 
 

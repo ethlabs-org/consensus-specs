@@ -260,17 +260,7 @@ def run_fork_test(post_spec, pre_state):
         zip(pre_state.validators, post_state.validators, strict=True)
     ):
         credentials = pre_validator.withdrawal_credentials
-        if index in registered and post_spec.has_execution_withdrawal_credential(pre_validator):
-            # A registered validator gets compounding credentials that store its
-            # maximum effective balance
-            increments = post_spec.get_max_effective_balance(post_validator) // (
-                post_spec.EFFECTIVE_BALANCE_INCREMENT
-            )
-            credentials = (
-                post_spec.COMPOUNDING_WITHDRAWAL_PREFIX
-                + int(increments).to_bytes(2, "little")
-                + bytes(credentials[3:])
-            )
+        # A registered validator keeping today's maximum keeps its credentials
         assert post_validator.withdrawal_credentials == credentials
         assert post_validator.effective_balance == pre_validator.effective_balance
         assert post_validator.slashed == pre_validator.slashed

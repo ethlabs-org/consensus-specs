@@ -194,6 +194,12 @@ def remove_unfinalized_registrations(pre: heze.BeaconState) -> None:
 
 *[New in PQ]*
 
+*Note*: Only a maximum effective balance other than
+`MAX_EFFECTIVE_BALANCE_ELECTRA` is written into the credentials, and a `0x01`
+validator switches to `0x02` only for a maximum above `MIN_ACTIVATION_BALANCE`,
+so a validator that keeps today's behaviour keeps its credentials byte for byte.
+Deployed staking contracts compare all 32 bytes of them.
+
 *Note*: Consolidations consume no churn. One whose target does not hold a
 matching registration for itself is not applied, which leaves its source
 unregistered. Heze ensures that a validator that registered a consolidation is
@@ -219,12 +225,22 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
         index = registration.validator_index
         validator = pre.validators[index]
         max_effective_balance = get_upgrade_max_effective_balance(pre, registration)
-        if heze.has_eth1_withdrawal_credential(validator):
+        # [Recommended] A `0x01` validator switches only for a maximum above
+        # `MIN_ACTIVATION_BALANCE`
+        if (
+            heze.has_eth1_withdrawal_credential(validator)
+            and max_effective_balance > MIN_ACTIVATION_BALANCE
+        ):
             validator.withdrawal_credentials = Bytes32(
                 COMPOUNDING_WITHDRAWAL_PREFIX + validator.withdrawal_credentials[1:]
             )
         if heze.has_compounding_withdrawal_credential(validator):
-            set_max_effective_balance(validator, max_effective_balance)
+            # [Recommended] The default is stored as zero, so the credentials
+            # of a validator that keeps it do not change
+            if max_effective_balance == MAX_EFFECTIVE_BALANCE_ELECTRA:
+                set_max_effective_balance(validator, Gwei(0))
+            else:
+                set_max_effective_balance(validator, max_effective_balance)
         # A target counts its consolidated balance at once
         if index in targets:
             balance = pre.balances[index]
