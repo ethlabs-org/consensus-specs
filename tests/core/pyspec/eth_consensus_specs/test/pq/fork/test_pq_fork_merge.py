@@ -216,8 +216,8 @@ def test_fork_merge_other_address_and_eth1(spec, phases, state):
 def test_fork_consolidations_dropped(spec, phases, state):
     set_compounding_credentials(spec, state)
     # 13 names 15, which then registered a consolidation itself; 14 names 6,
-    # whose own registration Heze removed; 16 repeats stale PQ data of 8, and
-    # 17 a stale sweep threshold of 9
+    # whose own registration Heze removed; 16 and 17 repeat stale PQ data of 8
+    # and a stale sweep threshold of 9, after their targets changed
     sources = [13, 14, 15, 16, 17]
     register_xmss_pubkeys(
         spec, state, [i for i in range(len(state.validators)) if i not in sources]
@@ -241,13 +241,15 @@ def test_fork_consolidations_dropped(spec, phases, state):
     post_state = yield from run_upgrade(post_spec, state)
 
     # Each source keeps its balance, holds no key and is exited, as is 6
-    for index in [13, 14, 16, 17, 6]:
+    for index in [13, 14, 6]:
         assert_unregistered(post_spec, state, post_state, index)
+    # 16 and 17 follow their targets as they stand
+    for source, target in [(16, 8), (17, 9)]:
+        assert_merged_source(post_spec, state, post_state, source)
+        assert post_state.balances[target] == state.balances[target] + state.balances[source]
     # 15's own consolidation is followed: one hop only
     assert_merged_source(post_spec, state, post_state, 15)
     assert post_state.balances[5] == state.balances[5] + state.balances[15]
-    assert post_state.balances[8] == state.balances[8]
-    assert post_state.balances[9] == state.balances[9]
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])

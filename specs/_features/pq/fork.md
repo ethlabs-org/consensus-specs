@@ -87,11 +87,16 @@ def set_max_effective_balance(validator: heze.Validator, max_effective_balance: 
 
 *[New in PQ]*
 
+*Note*: Heze compared the PQ data and sweep threshold when the source
+registered, which rules out chains and loops. The upgrade follows the target's
+registration as it stands, so a target that changes its key or threshold does
+not strand its sources.
+
 ```python
 def get_consolidation_targets(pre: heze.BeaconState) -> dict[ValidatorIndex, ValidatorIndex]:
     """
     Return the target of each validator that registered a consolidation into a
-    validator whose own registration has the same PQ data and sweep threshold.
+    validator that holds a registration for itself.
     """
     registered = {
         registration.validator_index: registration
@@ -103,11 +108,8 @@ def get_consolidation_targets(pre: heze.BeaconState) -> dict[ValidatorIndex, Val
             continue
         if registration.target_index not in registered:
             continue
-        target_registration = registered[registration.target_index]
-        if target_registration.pq_data != registration.pq_data:
-            continue
-        if target_registration.sweep_threshold != registration.sweep_threshold:
-            continue
+        # [Recommended] Follow the target's registration as it stands, without
+        # comparing the PQ data and sweep threshold the source repeated
         target_of[registration.validator_index] = registration.target_index
     return target_of
 ```
