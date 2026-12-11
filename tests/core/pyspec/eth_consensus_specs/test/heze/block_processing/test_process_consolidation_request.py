@@ -1,12 +1,10 @@
-from eth_consensus_specs.test.context import with_all_phases_from_except
-from eth_consensus_specs.test.helpers.constants import HEZE
-from eth_consensus_specs.test.helpers.constants import PQ
 from eth_consensus_specs.test.context import (
     default_activation_threshold,
     scaled_churn_balances_exceed_activation_exit_churn_limit,
     single_phase,
     spec_state_test,
     spec_test,
+    with_all_phases_from_except,
     with_custom_state,
     with_heze_and_later,
     with_presets,
@@ -15,7 +13,7 @@ from eth_consensus_specs.test.electra.block_processing.test_process_consolidatio
     run_consolidation_processing,
     run_switch_to_compounding_processing,
 )
-from eth_consensus_specs.test.helpers.constants import MINIMAL
+from eth_consensus_specs.test.helpers.constants import HEZE, MINIMAL, PQ
 from eth_consensus_specs.test.helpers.pq.fork import (
     skip_exit_keeps_registration,
     skip_pq_registrations_ignored,

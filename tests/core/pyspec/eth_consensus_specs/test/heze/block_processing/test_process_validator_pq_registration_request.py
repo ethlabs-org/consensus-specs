@@ -1,7 +1,8 @@
-from eth_consensus_specs.test.context import with_all_phases_from_except
-from eth_consensus_specs.test.helpers.constants import HEZE
-from eth_consensus_specs.test.helpers.constants import PQ
-from eth_consensus_specs.test.context import spec_state_test, with_heze_and_later
+from eth_consensus_specs.test.context import (
+    spec_state_test,
+    with_all_phases_from_except,
+)
+from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.keys import pubkeys
 
 

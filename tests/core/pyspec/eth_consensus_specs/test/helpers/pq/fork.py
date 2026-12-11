@@ -72,6 +72,7 @@ def register_xmss_pubkeys(spec, state, indices=None):
         state.validator_pq_registrations.append(
             spec.ValidatorPQRegistration(
                 validator_index=index,
+                target_index=index,
                 pq_data=get_registration_pq_data(xmss_pubkeys[index], get_vrf_root(index)),
             )
         )
@@ -230,6 +231,7 @@ def run_fork_test(post_spec, pre_state):
         int(registration.validator_index): registration.pq_data
         for registration in pre_state.validator_pq_registrations
         if registration.slot <= finalized_slot
+        and registration.target_index == registration.validator_index
     }
     fork_epoch = post_state.fork.epoch
 
@@ -257,7 +259,19 @@ def run_fork_test(post_spec, pre_state):
     for index, (pre_validator, post_validator) in enumerate(
         zip(pre_state.validators, post_state.validators, strict=True)
     ):
-        assert post_validator.withdrawal_credentials == pre_validator.withdrawal_credentials
+        credentials = pre_validator.withdrawal_credentials
+        if index in registered and post_spec.has_execution_withdrawal_credential(pre_validator):
+            # A registered validator gets compounding credentials that store its
+            # maximum effective balance
+            increments = post_spec.get_max_effective_balance(post_validator) // (
+                post_spec.EFFECTIVE_BALANCE_INCREMENT
+            )
+            credentials = (
+                post_spec.COMPOUNDING_WITHDRAWAL_PREFIX
+                + int(increments).to_bytes(2, "little")
+                + bytes(credentials[3:])
+            )
+        assert post_validator.withdrawal_credentials == credentials
         assert post_validator.effective_balance == pre_validator.effective_balance
         assert post_validator.slashed == pre_validator.slashed
         # Its XMSS public key and VRF root are those it registered, if it did,
