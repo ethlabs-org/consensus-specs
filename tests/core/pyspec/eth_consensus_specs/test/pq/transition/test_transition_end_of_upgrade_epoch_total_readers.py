@@ -11,8 +11,8 @@ unregistered half). Each case writes its condition into the Heze state at slot
 where a registered proposer was drawn; `post` after the first block of F+1, so
 after F's epoch processing.
 
-- ``ejections``: nine registered validators fall to 16 ETH at the end of F-1
-  and are ejected at F. The ninth exits at F+7 under T's exit churn and at F+6
+- ``ejections``: five registered validators fall to 16 ETH at the end of F-1
+  and are ejected at F. The fifth exits at F+6 under T's exit churn and at F+5
   under S's.
 - ``slashings``: a slashed validator whose proportional penalty is due at F.
 - ``pending_deposits``: a queue of 64-ETH top-ups to registered validators;
@@ -46,7 +46,7 @@ from eth_consensus_specs.test.helpers.state import state_transition_and_sign_blo
 
 ADDRESS = b"\x22" * 20
 ETH = 10**9
-EJECTED = [2, 4, 6, 8, 10, 12, 14, 16, 18]
+EJECTED = [2, 4, 6, 8, 10]
 SLASHED = 1
 TOPPED_UP = [2, 4, 6, 8, 10]
 CANDIDATE = 1
@@ -107,7 +107,7 @@ def _check_before_end_of_f(case, spec, state, t, s):
     between T and S.
     """
     if case == "ejections":
-        # The ninth ejection exits one epoch later under T's exit churn
+        # The fifth ejection exits one epoch later under T's exit churn
         exit_churn_t = max(
             spec.config.MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA,
             t // spec.config.CHURN_LIMIT_QUOTIENT_GLOAS,
@@ -124,10 +124,10 @@ def _check_before_end_of_f(case, spec, state, t, s):
             state.validators[index].effective_balance <= spec.config.EJECTION_BALANCE
             for index in EJECTED
         )
-        # The upgrade left one epoch of T's churn at F+5; the rest needs two more
-        # epochs under T and one under S
-        consumed = int(state.exit_balance_to_consume)
-        assert consumed + exit_churn_t < ejected <= consumed + exit_churn_s
+        # The exit queue is carried over empty, so the ejections fit in one
+        # epoch of S's churn but not of T's
+        assert int(state.exit_balance_to_consume) == 0
+        assert exit_churn_t < ejected <= exit_churn_s
     elif case == "slashings":
         sum_slashings = (
             sum(int(amount) for amount in state.slashings)
@@ -223,7 +223,7 @@ def _run(case, state, fork_epoch, spec, post_spec, pre_tag, post_tag):
     # After F's epoch processing, the spec's result with T
     if case == "ejections":
         exits = [int(state.validators[index].exit_epoch) for index in EJECTED]
-        assert exits == [fork_epoch + 5] * 4 + [fork_epoch + 6] * 4 + [fork_epoch + 7]
+        assert exits == [fork_epoch + 5] * 4 + [fork_epoch + 6]
     elif case == "slashings":
         # T's penalty, plus at most 0.01 ETH of attestation penalties where the
         # spec applies them at F (without the end-of-upgrade-epoch skip); S's is
