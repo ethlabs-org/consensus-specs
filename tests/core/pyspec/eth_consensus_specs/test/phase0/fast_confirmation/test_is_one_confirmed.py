@@ -8,16 +8,11 @@ from eth_consensus_specs.test.context import (
     single_phase,
     spec_state_test,
     spec_test,
-    with_all_phases_from_except,
     with_altair_and_later,
     with_custom_state,
     with_electra_and_later,
     with_matching_spec_config,
     with_presets,
-)
-from eth_consensus_specs.test.helpers.constants import (
-    ELECTRA,
-    PQ,
 )
 from eth_consensus_specs.test.helpers.deposits import (
     prepare_deposit_request,
@@ -28,6 +23,7 @@ from eth_consensus_specs.test.helpers.fast_confirmation import (
     is_fork_choice_voter,
     Slashing,
 )
+from eth_consensus_specs.test.helpers.forks import is_post_pq
 from eth_consensus_specs.test.helpers.registry import get_validators
 
 """
@@ -1286,17 +1282,25 @@ def test_is_one_confirmed_fails_recently_activated_validator_voting_in_empty_slo
     yield from fcr.get_test_artefacts()
 
 
-_consecutive_slots_val_idx = 35
+def _consecutive_slots_validator_and_slot(spec):
+    """
+    Return a validator and the last slot of an epoch such that the validator, when it is
+    the large validator of the state, is assigned to that slot and to the next one.
+    """
+    # Post-PQ the RANDAO mix takes the proposer's VRF output, so the shuffling differs
+    if is_post_pq(spec):
+        return 23, 63
+    return 35, 55
 
 
 @only_generator("too slow")
-@with_all_phases_from_except(ELECTRA, [PQ])
+@with_electra_and_later
 @with_presets([MINIMAL], reason="too slow")
 @with_custom_state(
     balances_fn=(
         lambda spec: _balances_with_large_validators(
             spec,
-            large_val_indices=[_consecutive_slots_val_idx],
+            large_val_indices=[_consecutive_slots_validator_and_slot(spec)[0]],
             custom_balance=128 * spec.EFFECTIVE_BALANCE_INCREMENT,
         )
     ),
@@ -1319,7 +1323,7 @@ def test_is_one_confirmed_with_empty_slot_and_attester_in_two_consecutive_slots_
     store, fcr_store = fcr.initialize(state)
 
     # Move to the target slot
-    target_slot = 55
+    _consecutive_slots_val_idx, target_slot = _consecutive_slots_validator_and_slot(spec)
     while fcr.current_slot() < target_slot:
         fcr.next_slot_with_block_and_fast_confirmation(participation_rate=100)
 
@@ -1359,13 +1363,13 @@ def test_is_one_confirmed_with_empty_slot_and_attester_in_two_consecutive_slots_
 
 
 @only_generator("too slow")
-@with_all_phases_from_except(ELECTRA, [PQ])
+@with_electra_and_later
 @with_presets([MINIMAL], reason="too slow")
 @with_custom_state(
     balances_fn=(
         lambda spec: _balances_with_large_validators(
             spec,
-            large_val_indices=[_consecutive_slots_val_idx],
+            large_val_indices=[_consecutive_slots_validator_and_slot(spec)[0]],
             custom_balance=128 * spec.EFFECTIVE_BALANCE_INCREMENT,
         )
     ),
@@ -1390,7 +1394,7 @@ def test_is_one_confirmed_with_empty_slot_and_attester_in_two_consecutive_slots_
     store, fcr_store = fcr.initialize(state)
 
     # Move to the target slot
-    target_slot = 55
+    _consecutive_slots_val_idx, target_slot = _consecutive_slots_validator_and_slot(spec)
     while fcr.current_slot() < target_slot:
         fcr.next_slot_with_block_and_fast_confirmation(participation_rate=100)
 
