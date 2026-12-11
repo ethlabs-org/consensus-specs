@@ -360,7 +360,9 @@ def test_fork_settles_pending_consolidations(spec, phases, state):
         )
     state.validators[41].slashed = True
     state.balances[40] += 1 * ETH
-    register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i not in (40, 41)])
+    register_xmss_pubkeys(
+        spec, state, [i for i in range(len(state.validators)) if i not in (40, 41)]
+    )
 
     post_spec = phases[PQ]
     post_state = yield from run_upgrade(post_spec, state)
@@ -375,3 +377,27 @@ def test_fork_settles_pending_consolidations(spec, phases, state):
     # The slashed source keeps its balance and its withdrawable epoch
     assert post_state.balances[41] == state.balances[41]
     assert post_state.validators[41].withdrawable_epoch == state.validators[41].withdrawable_epoch
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_ptc_redrawn_without_merged_sources(spec, phases, state):
+    set_compounding_credentials(spec, state)
+    sources = list(range(1, len(state.validators), 2))
+    register_xmss_pubkeys(
+        spec, state, [i for i in range(len(state.validators)) if i not in sources]
+    )
+    for source in sources:
+        register_consolidation(spec, state, source, source - 1)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    # The window's entries for the upgrade epoch and the next
+    for ptc in post_state.ptc_window[post_spec.SLOTS_PER_EPOCH :]:
+        assert len(ptc) == post_spec.PTC_SIZE_PQ
+        for index in ptc:
+            assert index not in sources
+            assert post_state.validators[index].pubkey == xmss_pubkeys[index]
