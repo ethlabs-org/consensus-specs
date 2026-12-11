@@ -28,6 +28,8 @@
       - [Sync committee](#sync-committee)
       - [BLS to execution changes](#bls-to-execution-changes)
       - [Payload attestations](#payload-attestations)
+      - [Signed execution payload bid](#signed-execution-payload-bid)
+      - [Parent execution requests](#parent-execution-requests)
       - [Execution requests](#execution-requests)
     - [Packaging into a `SignedBeaconBlock`](#packaging-into-a-signedbeaconblock)
       - [State root](#state-root)
@@ -50,9 +52,8 @@
 This document represents the changes to be made in the code of an "honest
 validator" to implement PQ.
 
-A validator signs with the XMSS key it registered in Heze, or that its deposit
-named if it entered after the upgrade, and reveals the VRF proofs of the VRF
-root registered with it. There is no aggregation and there are no sync
+A validator signs with the XMSS key in its validator record and reveals the VRF
+proofs of its VRF root. There is no aggregation and there are no sync
 committees, so a validator has no aggregation or sync committee duties.
 
 ## Constants
@@ -169,44 +170,31 @@ sign data throughout the lifetime of the validator.
 
 The upgrade empties the attesting set of the epoch before it and changes that of
 the upgrade epoch and the next, after their seeds are fixed. A validator
-computes its attestation duties for the upgrade epoch and the next, and its
-proposer duties for the next, from the upgraded state, not from a Heze state. A
-client drops every shuffling and committee it computed for any of these epochs
-before the upgrade, and the proposer lookahead of the next, whatever key it
-cached them under, such as the seed, the epoch and decision root, or a cache
-carried through the upgrade, and computes them again from the upgraded state.
-After the upgrade, no attestation whose target is before the upgrade epoch is
-included in a block. The PTC window is carried over.
+computes its attestation and proposer duties for the upgrade epoch and the next
+from the upgraded state, not from a Heze state. A client drops every shuffling,
+committee and proposer lookahead it computed for any of these epochs before the
+upgrade, whatever key it cached them under, such as the seed, the epoch and
+decision root, or a cache carried through the upgrade, and computes them again
+from the upgraded state. After the upgrade, no attestation whose target is
+before the upgrade epoch is included in a block. The PTC window is carried over.
 
-The upgrade keeps the proposers of the upgrade epoch as Heze drew them, so a
-validator learns those proposer duties, and its payload timeliness committee
-duties, as in any epoch, from a state of the epoch two before. A slot or PTC
-seat given to a validator that consolidated into another at the upgrade goes to
-its target, and one given to a validator that did not register is missed. The
-upgrade draws the attesting set of the upgrade epoch again, from the validators
-registered at its start, so a validator learns its attester duties in that epoch
-only from the upgraded state, by processing the last block before the upgrade
-through it with `upgrade_to_pq`, and again if that block changes. Their
-dependent root, see `compute_shuffling_lookahead_start_slot`, is that block, not
-the last block of the epoch two before. A beacon node therefore serves attester
-duties of the upgrade epoch only from its first slot, or from when it has
-imported the last block before the upgrade, with that block as their dependent
-root. Before then it answers a request for them with an error, not with an empty
-list, which some validator clients keep as final, and it does not serve duties
-computed from a Heze state: a validator that attests on those attests in the
-wrong committee, and its slashing protection can then refuse its correct
-attestation for the upgrade epoch. During the upgrade epoch its head events name
-that block as the dependent root of the current epoch's duties, so a validator
-client fetches its attester duties again whenever that block changes. Proposer
-and payload timeliness committee duties of the upgrade epoch requested during
-the epoch before keep the usual dependent root, the last block of the epoch two
-before, and come from the head state processed through the upgrade. A merge
-whose entry or target changes during the epoch before moves those proposer slots
-and committee seats, which that root does not name: a client picks up the change
-when it fetches the duties of the upgrade epoch again during that epoch, when
-they name the last block before the upgrade. Payload timeliness committee duties
-of the upgrade epoch list only the `PTC_SIZE_PQ` members of each committee that
-the upgraded state keeps.
+The upgrade draws the proposers and the attesting set of the upgrade epoch
+again, from the validators registered at its start, so a validator learns its
+duties in that epoch only near the end of the epoch before, by processing its
+head state through the upgrade with `upgrade_to_pq`, and again if that head
+changes. Their dependent root, see `compute_shuffling_lookahead_start_slot`, is
+the last block before the upgrade, as for the epoch after, not the last block of
+the epoch two before, as for other epochs. So the `dependent_root` that the
+beacon API reports for the attester duties of the upgrade epoch, and the head
+event's `current_duty_dependent_root` for it, are that block, as they already
+are for its proposer duties, and a client keys its shufflings and committees for
+the upgrade epoch by it. A validator client then fetches its upgrade-epoch
+duties again whenever that block changes.
+
+A beacon node serves the attester and proposer duties of the upgrade epoch only
+from its first slot, or once it has imported the last block before the upgrade,
+with that block as their dependent root. Before then it answers with an error,
+not an empty list, and it does not serve duties computed from a Heze state.
 
 A validator attests in an epoch only if it is in that epoch's attesting set,
 `get_attesting_set(state, epoch)`, in its core or its orbit. The set of the next
@@ -223,15 +211,18 @@ attesting validator can.
 
 A new validator deposits to the deposit contract with `XMSS_DEPOSIT_PREFIX`
 followed by its XMSS public key as the public key, and its VRF root as the first
-36 bytes of the signature, the rest of which is ignored. It is registered if its
-key is not registered, whatever the amount; it is then activated as before the
-upgrade, once it holds `MIN_ACTIVATION_BALANCE`, and becomes a candidate of the
-attesting set. Its withdrawal credentials must have the `0x01` or `0x02` prefix,
-since a deposit with `0x00` credentials for a new validator is dropped. The
-deposit is not signed, so another deposit with the same public key that is
-applied first creates the validator with its own withdrawal credentials. A
-depositor should preregister its key, or otherwise send its deposit privately,
-so that it is not copied first.
+36 bytes of the signature, followed by 60 zero bytes. A deposit whose key a
+validator already holds tops up that validator; any other creates a validator
+with that key, whatever the amount, which is activated as before the upgrade,
+once it holds `MIN_ACTIVATION_BALANCE`, and becomes a candidate of the attesting
+set. Execution layer requests name the validator the same way, by
+`XMSS_DEPOSIT_PREFIX` followed by its XMSS public key. Its withdrawal
+credentials must have the `0x01` or `0x02` prefix, since a deposit with `0x00`
+credentials for a new validator is dropped. The deposit is not signed, so
+another deposit with the same public key that is applied first creates the
+validator with its own withdrawal credentials. A depositor should preregister
+its key, or otherwise send its deposit privately, so that it is not copied
+first.
 
 To protect its deposit, a new validator can first preregister, binding its XMSS
 public key to its withdrawal credentials and VRF root. It signs the binding at
@@ -240,10 +231,10 @@ the signature and emits a `ValidatorPreregistrationRequest` without it. The
 validator waits until its binding is in `state.validator_preregistrations`, then
 submits its deposit before the binding's `expiry_epoch`. Until then, a deposit
 for the key is discarded unless its withdrawal credentials and VRF root match
-the binding. If the binding is not stored, the key may already be registered or
-in a deposit, so the validator generates a new key and preregisters that one
-instead. Anyone can resubmit an expired binding, so a validator that wants
-different credentials or VRF root uses a new key.
+the binding. If the binding is not stored, a validator may already hold the key,
+or it may be in a deposit, so the validator generates a new key and preregisters
+that one instead. Anyone can resubmit an expired binding, so a validator that
+wants different credentials or VRF root uses a new key.
 
 ## Beacon chain responsibilities
 
@@ -345,14 +336,14 @@ def compute_block_attestations(
             continue
         domain = get_domain(state, DOMAIN_BEACON_ATTESTER, data.target.epoch)
         if not xmss_verify(
-            get_validator_xmss_pubkey(state, attester_index),
+            state.validators[attester_index].pubkey,
             compute_signing_root(data, domain),
             single_attestation.signature,
         ):
             continue
         data_root = hash_tree_root(data)
         if data_root not in groups:
-            if len(groups) == MAX_ATTESTATIONS_ELECTRA:
+            if len(groups) == MAX_ATTESTATIONS_PQ:
                 continue
             groups[data_root] = {}
         group = groups[data_root]
@@ -383,7 +374,7 @@ def compute_block_attestations(
     return attestations
 ```
 
-A block holds at most `MAX_ATTESTATIONS_ELECTRA` attestations, one per data, and
+A block holds at most `MAX_ATTESTATIONS_PQ` attestations, one per data, and
 `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` signatures. After missed slots, the
 single attestations of several slots wait for one block and can exceed these
 limits. A signature costs the same block space whatever it earns, so the
@@ -443,12 +434,31 @@ Sync committees are removed, so the block body has no `sync_aggregate`.
 The block body has no `payload_attestations`. The payload timeliness committee
 still broadcasts its votes, which fork choice uses.
 
+##### Signed execution payload bid
+
+*[Modified in PQ:EIP8530]*
+
+For self-builds, the signature MUST be the empty `XMSSSignature()`, which is all
+zero bytes, and the `bid.value` MUST be zero. All other conditions on
+`signed_execution_payload_bid` are unchanged.
+
+##### Parent execution requests
+
+*[Modified in PQ:EIP8530]*
+
+When building on a full parent from before the fork,
+`store.payloads[head.root].execution_requests` has the Heze `ExecutionRequests`
+type. The proposer converts it to the PQ type by copying its request lists and
+leaving the preregistration and voluntary exit request lists empty, both for
+`parent_execution_requests` and for the call to `apply_parent_execution_payload`
+in `prepare_execution_payload`.
+
 ##### Execution requests
 
 *[Modified in PQ:EIP8205:EIP8531]*
 
-*Note*: The function `get_execution_requests` is modified to parse the voluntary
-exit and validator preregistration requests.
+*Note*: The function `get_execution_requests` is modified to parse validator
+preregistration, builder preregistration, and voluntary exit requests.
 
 ```python
 def get_execution_requests(execution_requests_list: Sequence[bytes]) -> ExecutionRequests:
@@ -673,8 +683,8 @@ record must survive restarts and move with the key. It covers every message the
 key signs, including its preregistration and its voluntary exit.
 
 A key MUST NOT be used both as a validator's and as a builder's. Their signers
-keep separate leaf records, so they would sign at the same leaves. The beacon
-chain does not check this across validators and builders.
+keep separate leaf records, so they would sign at the same leaves. As in
+EIP-8530, the beacon chain does not check this across validators and builders.
 
 The leaves below `XMSS_RESERVED_LEAVES` are reserved for the messages that
 system contracts verify, each at a fixed leaf, so that a signer does not need to
