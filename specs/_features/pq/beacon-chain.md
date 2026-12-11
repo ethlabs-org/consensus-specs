@@ -385,7 +385,7 @@ class PayloadTimelinessCommittee(Vector[ValidatorIndex]):
     The payload timeliness committee of a slot.
     """
 
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     LENGTH = PTC_SIZE_PQ
 ```
 
@@ -461,7 +461,7 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | `VALIDATOR_PREREGISTRATION_REQUEST_TYPE` | `Bytes1("0x07")` |
 | `BUILDER_PREREGISTRATION_REQUEST_TYPE`   | `Bytes1("0x08")` |
 
-*[New in PQ]*
+*[New in PQ:EIP8531]*
 
 | Name                          | Value            |
 | ----------------------------- | ---------------- |
@@ -473,9 +473,14 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 
 *[New in PQ:EIP8530]*
 
+| Name          | Value                 |
+| ------------- | --------------------- |
+| `PTC_SIZE_PQ` | `Uint64(2**5)` (= 32) |
+
+*[New in PQ]*
+
 | Name                   | Value                      |
 | ---------------------- | -------------------------- |
-| `PTC_SIZE_PQ`          | `Uint64(2**5)` (= 32)      |
 | `ATTESTING_SET_EPOCHS` | `Uint64(3)`                |
 | `ATTESTING_SET_LIMIT`  | `Uint64(2**14)` (= 16,384) |
 
@@ -496,9 +501,14 @@ for how a validator sets its maximum effective balance.
 
 *[New in PQ:EIP8530]*
 
+| Name                  | Value                 |
+| --------------------- | --------------------- |
+| `MAX_ATTESTATIONS_PQ` | `Uint64(2**4)` (= 16) |
+
+*[New in PQ]*
+
 | Name                                   | Value                     |
 | -------------------------------------- | ------------------------- |
-| `MAX_ATTESTATIONS_PQ`                  | `Uint64(2**4)` (= 16)     |
 | `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**10)` (= 1,024) |
 
 *Note*: `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` counts the signatures of
@@ -510,18 +520,18 @@ two slots of attestations.
 
 *[New in PQ:EIP8205]*
 
-| Name                                      | Value                 |
-| ----------------------------------------- | --------------------- |
-| `MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD` | `Uint64(2**4)` (= 16) |
-
-*[New in PQ:EIP8205]*
-
 | Name                                                 | Value                       |
 | ---------------------------------------------------- | --------------------------- |
 | `MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD` | `Uint64(2**6)` (= 64)       |
 | `MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD`   | `Uint64(2**2)` (= 4)        |
 | `PREREGISTRATIONS_LIMIT`                             | `Uint64(2**19)` (= 524,288) |
 | `PREREGISTRATION_EXPIRY_EPOCHS`                      | `Epoch(2**13)` (= 8,192)    |
+
+*[New in PQ:EIP8531]*
+
+| Name                                      | Value                 |
+| ----------------------------------------- | --------------------- |
+| `MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD` | `Uint64(2**4)` (= 16) |
 
 ## Configs
 
@@ -590,7 +600,7 @@ class SingleAttestation(Container):
     committee_index: CommitteeIndex
     attester_index: ValidatorIndex
     data: AttestationData
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     signature: XMSSSignature
 ```
 
@@ -602,20 +612,20 @@ class SingleAttestation(Container):
 class BeaconBlockBody(ProgressiveContainer):
     ACTIVE_FIELDS = active_fields(width=13, gaps=(1, 6, 7, 8, 9, 11))
 
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     randao_reveal: VRFProof
     graffiti: Bytes32
     proposer_slashings: ProposerSlashings
     attester_slashings: AttesterSlashings
     attestations: Attestations
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8531]
     # Removed `voluntary_exits`
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Removed `sync_aggregate`
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Removed `bls_to_execution_changes`
     signed_execution_payload_bid: SignedExecutionPayloadBid
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Removed `payload_attestations`
     parent_execution_requests: ExecutionRequests
 ```
@@ -642,7 +652,7 @@ class ExecutionRequests(ProgressiveContainer):
     validator_preregistrations: ValidatorPreregistrationRequests
     # [New in PQ:EIP8205]
     builder_preregistrations: BuilderPreregistrationRequests
-    # [New in PQ]
+    # [New in PQ:EIP8531]
     voluntary_exits: VoluntaryExitRequests
 ```
 
@@ -677,9 +687,9 @@ class BeaconState(ProgressiveContainer):
     current_justified_checkpoint: Checkpoint
     finalized_checkpoint: Checkpoint
     inactivity_scores: InactivityScores
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Removed `current_sync_committee`
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Removed `next_sync_committee`
     latest_block_hash: Hash32
     next_withdrawal_index: WithdrawalIndex
@@ -838,7 +848,7 @@ class WithdrawalRequest(Container):
 class PayloadAttestationMessage(Container):
     validator_index: ValidatorIndex
     data: PayloadAttestationData
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     signature: XMSSSignature
 ```
 
@@ -849,7 +859,7 @@ class PayloadAttestationMessage(Container):
 ```python
 class SignedBeaconBlock(Container):
     message: BeaconBlock
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     signature: XMSSSignature
 ```
 
@@ -860,7 +870,7 @@ class SignedBeaconBlock(Container):
 ```python
 class SignedBeaconBlockHeader(Container):
     message: BeaconBlockHeader
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     signature: XMSSSignature
 ```
 
@@ -871,7 +881,7 @@ class SignedBeaconBlockHeader(Container):
 ```python
 class SignedExecutionPayloadBid(Container):
     message: ExecutionPayloadBid
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     signature: XMSSSignature
 ```
 
@@ -882,7 +892,7 @@ class SignedExecutionPayloadBid(Container):
 ```python
 class SignedExecutionPayloadEnvelope(Container):
     message: ExecutionPayloadEnvelope
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     signature: XMSSSignature
 ```
 
@@ -1030,7 +1040,7 @@ def compute_signing_root(ssz_object: SSZObject, domain: Domain) -> Bytes36:
             domain=domain,
         )
     )
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     return Bytes36(signing_root + Bytes4())
 ```
 
@@ -1112,7 +1122,7 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
             state,
             indices,
             seed,
-            # [Modified in PQ]
+            # [Modified in PQ:EIP8530]
             size=PTC_SIZE_PQ,
             shuffle_indices=False,
         )
@@ -1303,7 +1313,8 @@ def is_pending_validator(
 
 ```python
 def is_valid_indexed_attestation(
-    state: BeaconState, indexed_attestation: IndexedAttestation
+    state: BeaconState,
+    indexed_attestation: IndexedAttestation,
 ) -> bool:
     """
     Check if ``indexed_attestation`` is not empty, has sorted and unique indices and has a valid signature for each index.
@@ -1322,6 +1333,7 @@ def is_valid_indexed_attestation(
         signature = XMSSSignature(
             indexed_attestation.signature[i * XMSS_SIGNATURE_SIZE : (i + 1) * XMSS_SIGNATURE_SIZE]
         )
+        # [Modified in PQ:EIP8530]
         if not xmss_verify(state.validators[index].pubkey, signing_root, signature):
             return False
     return True
@@ -1475,7 +1487,9 @@ validators rotate through the core.
 
 ```python
 def get_core_rank(
-    state: BeaconState, epoch: Epoch, index: ValidatorIndex
+    state: BeaconState,
+    epoch: Epoch,
+    index: ValidatorIndex,
 ) -> tuple[Gwei, Uint64, ValidatorIndex]:
     """
     Return the rank of validator ``index`` for the core of ``epoch``, lowest first.
@@ -1712,7 +1726,8 @@ def get_attester_base_reward(state: BeaconState, index: ValidatorIndex, epoch: E
 
 ```python
 def get_validator_preregistration(
-    state: BeaconState, pubkey: XMSSPubkey
+    state: BeaconState,
+    pubkey: XMSSPubkey,
 ) -> ValidatorPreregistration | None:
     """
     Return the validator preregistration of ``pubkey``, if any.
@@ -1729,7 +1744,8 @@ def get_validator_preregistration(
 
 ```python
 def get_builder_preregistration(
-    state: BeaconState, pubkey: XMSSPubkey
+    state: BeaconState,
+    pubkey: XMSSPubkey,
 ) -> BuilderPreregistration | None:
     """
     Return the builder preregistration of ``pubkey``, if any.
@@ -1841,7 +1857,9 @@ departures up to `MAX_EFFECTIVE_BALANCE_PQ`.
 
 ```python
 def update_core(
-    state: BeaconState, epoch: Epoch, candidates: Sequence[ValidatorIndex]
+    state: BeaconState,
+    epoch: Epoch,
+    candidates: Sequence[ValidatorIndex],
 ) -> Sequence[ValidatorIndex]:
     """
     Update ``state.core_entry_balance`` and return the core of ``epoch``.
@@ -1870,7 +1888,9 @@ def update_core(
 
 ```python
 def compute_orbit(
-    state: BeaconState, epoch: Epoch, orbit_candidates: Sequence[ValidatorIndex]
+    state: BeaconState,
+    epoch: Epoch,
+    orbit_candidates: Sequence[ValidatorIndex],
 ) -> Sequence[ValidatorIndex]:
     """
     Return ``ORBIT_SIZE`` validators of ``orbit_candidates``, the candidates
@@ -1987,7 +2007,7 @@ def process_epoch(state: BeaconState) -> None:
     process_randao_mixes_reset(state)
     process_historical_summaries_update(state)
     process_participation_flag_updates(state)
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Removed `process_sync_committee_updates`
     process_proposer_lookahead(state)
     # [New in PQ]
@@ -2038,7 +2058,8 @@ penalties are not.
 
 ```python
 def get_flag_index_deltas(
-    state: BeaconState, flag_index: int
+    state: BeaconState,
+    flag_index: int,
 ) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
     """
     Return the deltas for a given ``flag_index`` by scanning through the participation flags.
@@ -2238,7 +2259,7 @@ def process_block(state: BeaconState, block: BeaconBlock) -> None:
     process_execution_payload_bid(state, block.body.signed_execution_payload_bid)
     process_randao(state, block.body)
     process_operations(state, block.body, parent_slot)
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Removed `process_sync_aggregate`
 ```
 
@@ -2252,16 +2273,16 @@ reveals is mixed in.
 ```python
 def process_randao(state: BeaconState, body: BeaconBlockBody) -> None:
     epoch = get_current_epoch(state)
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     assert is_valid_vrf_proof(
         state,
         get_beacon_proposer_index(state),
         state.slot,
         body.randao_reveal,
     )
-    # [New in PQ]
+    # [New in PQ:EIP8530]
     prev_randao = get_randao_mix(state, epoch)
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     mix = sha256(prev_randao + body.randao_reveal[0] + DOMAIN_RANDAO)
     state.randao_mixes[epoch % EPOCHS_PER_HISTORICAL_VECTOR] = mix
 ```
@@ -2322,7 +2343,7 @@ def apply_parent_execution_payload(
     for_ops(requests.validator_preregistrations, process_validator_preregistration_request)
     # [New in PQ:EIP8205]
     for_ops(requests.builder_preregistrations, process_builder_preregistration_request)
-    # [New in PQ]
+    # [New in PQ:EIP8531]
     for_ops(requests.voluntary_exits, process_voluntary_exit_request)
 
     # Update parent payload availability and latest block hash
@@ -2348,12 +2369,13 @@ def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> 
         assert requests == ExecutionRequests.empty()
         return
 
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     if compute_epoch_at_slot(parent_bid.slot) < PQ_FORK_EPOCH:
         # Parent was FULL before the upgrade -- its bid commits to the Heze type
         # [New in PQ:EIP8205]
         assert len(requests.validator_preregistrations) == 0
         assert len(requests.builder_preregistrations) == 0
+        # [New in PQ:EIP8531]
         assert len(requests.voluntary_exits) == 0
         # [Modified in PQ:EIP8530]
         requests_root = compute_pre_fork_execution_requests_root(requests)
@@ -2387,7 +2409,7 @@ def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequen
         (VALIDATOR_PREREGISTRATION_REQUEST_TYPE, execution_requests.validator_preregistrations),
         # [New in PQ:EIP8205]
         (BUILDER_PREREGISTRATION_REQUEST_TYPE, execution_requests.builder_preregistrations),
-        # [New in PQ]
+        # [New in PQ:EIP8531]
         (VOLUNTARY_EXIT_REQUEST_TYPE, execution_requests.voluntary_exits),
     ]
 
@@ -2446,7 +2468,8 @@ def verify_execution_payload_bid_signature(
 
 ```python
 def process_execution_payload_bid(
-    state: BeaconState, signed_bid: SignedExecutionPayloadBid
+    state: BeaconState,
+    signed_bid: SignedExecutionPayloadBid,
 ) -> None:
     bid = signed_bid.message
     builder_index = bid.builder_index
@@ -2455,7 +2478,7 @@ def process_execution_payload_bid(
     # For self-builds, amount must be zero regardless of withdrawal credential prefix
     if builder_index == BUILDER_INDEX_SELF_BUILD:
         assert amount == 0
-        # [Modified in PQ]
+        # [Modified in PQ:EIP8530]
         assert signed_bid.signature == XMSSSignature()
     else:
         # Verify that the builder is active
@@ -2520,11 +2543,11 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)
     for_ops(body.attestations, process_attestation, parent_slot)
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8531]
     # Removed `process_voluntary_exit`
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Removed `process_bls_to_execution_change`
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     # Removed `process_payload_attestation`
 ```
 
@@ -2560,7 +2583,7 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
 
 ##### Modified `process_attestation`
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ]*
 
 *Note*: The proposer reward counts each attester's base reward through
 `get_attester_base_reward`. The target epoch is the current or the previous one,

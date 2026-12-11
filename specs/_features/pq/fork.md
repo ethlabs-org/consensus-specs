@@ -121,7 +121,9 @@ def get_consolidation_targets(
 
 ```python
 def apply_upgrade_consolidation(
-    pre: heze.BeaconState, source: ValidatorIndex, target: ValidatorIndex
+    pre: heze.BeaconState,
+    source: ValidatorIndex,
+    target: ValidatorIndex,
 ) -> None:
     """
     Move ``source``'s balance into ``target`` and exit ``source`` at the
@@ -161,7 +163,8 @@ def settle_consolidation_target(pre: heze.BeaconState, target: ValidatorIndex) -
 
 ```python
 def retarget_pending_operations(
-    pre: heze.BeaconState, target_of: dict[ValidatorIndex, ValidatorIndex]
+    pre: heze.BeaconState,
+    target_of: dict[ValidatorIndex, ValidatorIndex],
 ) -> None:
     """
     Move pending consolidations into a merged source and pending partial
@@ -490,6 +493,8 @@ The fork is triggered at epoch `PQ_FORK_EPOCH`.
 
 ### Upgrading the state
 
+*[New in PQ:EIP8205:EIP8530]*
+
 If `state.slot % SLOTS_PER_EPOCH == 0` and
 `compute_epoch_at_slot(state.slot) == PQ_FORK_EPOCH`, an irregular state change
 is made to upgrade to PQ.
@@ -508,7 +513,7 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         slot=pre.slot,
         fork=Fork(
             previous_version=pre.fork.current_version,
-            # [Modified in PQ]
+            # [Modified in PQ:EIP8530]
             current_version=PQ_FORK_VERSION,
             epoch=epoch,
         ),
@@ -528,9 +533,9 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         current_justified_checkpoint=pre.current_justified_checkpoint,
         finalized_checkpoint=pre.finalized_checkpoint,
         inactivity_scores=pre.inactivity_scores,
-        # [Modified in PQ]
+        # [Modified in PQ:EIP8530]
         # Removed `current_sync_committee`
-        # [Modified in PQ]
+        # [Modified in PQ:EIP8530]
         # Removed `next_sync_committee`
         latest_block_hash=pre.latest_block_hash,
         next_withdrawal_index=pre.next_withdrawal_index,
@@ -557,7 +562,7 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         builder_pending_withdrawals=compute_builder_pending_withdrawals(pre),
         latest_execution_payload_bid=pre.latest_execution_payload_bid,
         payload_expected_withdrawals=pre.payload_expected_withdrawals,
-        # [Modified in PQ]
+        # [Modified in PQ:EIP8530]
         ptc_window=PayloadTimelinessCommitteeWindow(
             data=[PayloadTimelinessCommittee(data=ptc[:PTC_SIZE_PQ]) for ptc in pre.ptc_window]
         ),
