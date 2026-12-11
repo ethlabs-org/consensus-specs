@@ -22,7 +22,10 @@ from eth_consensus_specs.test.helpers.fork_choice import (
     get_genesis_forkchoice_store_and_block,
 )
 from eth_consensus_specs.test.helpers.pq.attestations import get_single_attestations
-from eth_consensus_specs.test.helpers.pq.fork import register_xmss_pubkeys
+from eth_consensus_specs.test.helpers.pq.fork import (
+    enable_cross_fork_dispatch,
+    register_xmss_pubkeys,
+)
 
 FORK_EPOCH = 5
 # 64 validators, all registered: core 0-31, orbit 16 of 32-63
@@ -52,6 +55,7 @@ def config_part(post):
 
 def prepare(spec, post_spec, state):
     post, _ = spec_with_config_overrides(get_copy_of_spec(post_spec), OVERRIDES)
+    enable_cross_fork_dispatch(spec, post)
     register_xmss_pubkeys(spec, state)
     _, anchor_block = get_genesis_forkchoice_store_and_block(spec, state)
     return post, anchor_block
