@@ -461,7 +461,7 @@ set, so no BLS public key starts with `XMSS_DEPOSIT_PREFIX`.
 | `VALIDATOR_PREREGISTRATION_REQUEST_TYPE` | `Bytes1("0x07")` |
 | `BUILDER_PREREGISTRATION_REQUEST_TYPE`   | `Bytes1("0x08")` |
 
-*[New in PQ:EIP8531]*
+*[New in PQ:EIP8205]*
 
 | Name                          | Value            |
 | ----------------------------- | ---------------- |

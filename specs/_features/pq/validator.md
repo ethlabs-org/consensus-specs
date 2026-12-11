@@ -211,7 +211,7 @@ computed for them before the upgrade.
 
 ## Depositing after the upgrade
 
-*[New in PQ]*
+*[New in PQ:EIP8205:EIP8530]*
 
 A new validator deposits with `XMSS_DEPOSIT_PREFIX` followed by its XMSS public
 key as the public key, and its VRF root as the first 36 bytes of the signature,
