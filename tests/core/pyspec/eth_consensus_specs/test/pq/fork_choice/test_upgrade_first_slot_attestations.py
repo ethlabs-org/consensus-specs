@@ -91,7 +91,7 @@ def _one_bit_attestation(post, data, committee_index, committee_size, position, 
     aggregation bit at the member's position in a committee of
     ``committee_size``.
     """
-    attestation = post.Attestation(data=data, signature=post.XMSSSignatures(data=bytes(signature)))
+    attestation = post.Attestation(data=data, signature=post.XMSSSignatures(data=[signature]))
     attestation.committee_bits[committee_index] = True
     bits_type = type(attestation.aggregation_bits)
     attestation.aggregation_bits = bits_type(data=[i == position for i in range(committee_size)])
