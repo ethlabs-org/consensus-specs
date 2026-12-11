@@ -35,7 +35,10 @@ As in EIP-8530, the upgrade puts each XMSS public key registered in Heze in
 place of the BLS public key of its validator or builder, with a validator's VRF
 root, and removes the registrations from the state. A validator or builder that
 did not register gets a key derived from its BLS public key, which no one can
-sign with, and is exited at the upgrade without consuming churn. Validators that
+sign with, and is exited at the upgrade without consuming churn. A validator
+registration counts only if it is finalized in the state being upgraded, as a
+pending deposit is processed only once finalized, so that branches which agree
+on finality give each validator index the same key. Validators that
 registered a consolidation entry are first consolidated into their targets, see
 [`merge_consolidation_registrations`](#new-merge_consolidation_registrations).
 
@@ -178,21 +181,27 @@ def retarget_pending_operations(
 
 *[New in PQ]*
 
-*Note*: Only one hop is followed, without consuming churn, and any entry whose
-target does not qualify is dropped. A pending deposit for a merged source stays
+*Note*: A registration whose latest request is not finalized is dropped first,
+so its validator counts as unregistered, even if an earlier request of it was
+finalized. Only one hop is followed, without consuming churn, and any entry
+whose target does not qualify is dropped. A pending deposit for a merged source stays
 on the source to be withdrawn by the sweep, and the target keeps its own VRF
 root.
 
 ```python
 def merge_consolidation_registrations(pre: heze.BeaconState) -> None:
     """
-    Consolidate each validator that registered a consolidation entry into its
-    target, and remove every consolidation entry.
+    Remove every registration that is not finalized, consolidate each validator
+    that registered a consolidation entry into its target, and remove every
+    consolidation entry.
     """
+    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
     key_registrations: list[heze.ValidatorPQRegistration] = []
     key_holders: set[ValidatorIndex] = set()
     consolidation_entries: list[heze.ValidatorPQRegistration] = []
     for registration in pre.validator_pq_registrations:
+        if registration.slot > finalized_slot:
+            continue
         if registration.pq_data[:24] == PQ_CONSOLIDATION_PREFIX:
             consolidation_entries.append(registration)
         else:
