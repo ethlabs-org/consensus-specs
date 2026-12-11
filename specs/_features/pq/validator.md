@@ -217,7 +217,7 @@ an empty list.
 
 ## Depositing after the upgrade
 
-*[New in PQ]*
+*[New in PQ:EIP8205:EIP8530]*
 
 A new validator deposits with `XMSS_DEPOSIT_PREFIX` followed by its XMSS public
 key as the public key, and its VRF root as the first 36 bytes of the signature,
@@ -256,9 +256,9 @@ def get_signed_proposer_preferences(
     validator_index: ValidatorIndex,
     fee_recipient: ExecutionAddress,
     target_gas_limit: Uint64,
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     privkey: Bytes32,
-    # [New in PQ]
+    # [New in PQ:EIP8530]
     leaf_index: Uint64,
 ) -> SignedProposerPreferences:
     proposal_epoch = compute_epoch_at_slot(proposal_slot)
@@ -276,7 +276,7 @@ def get_signed_proposer_preferences(
         state.genesis_validators_root,
     )
     signing_root = compute_signing_root(preferences, domain)
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     signature = xmss_sign(privkey, leaf_index, signing_root)
     return SignedProposerPreferences(message=preferences, signature=signature)
 ```
@@ -491,7 +491,7 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
     validator_preregistrations = ValidatorPreregistrationRequests()
     # [New in PQ:EIP8205]
     builder_preregistrations = BuilderPreregistrationRequests()
-    # [New in PQ]
+    # [New in PQ:EIP8531]
     voluntary_exits = VoluntaryExitRequests()
 
     request_types = [
@@ -506,7 +506,7 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         VALIDATOR_PREREGISTRATION_REQUEST_TYPE,
         # [New in PQ:EIP8205]
         BUILDER_PREREGISTRATION_REQUEST_TYPE,
-        # [New in PQ]
+        # [New in PQ:EIP8531]
         VOLUNTARY_EXIT_REQUEST_TYPE,
     ]
 
@@ -547,7 +547,7 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         # [New in PQ:EIP8205]
         elif request_type == BUILDER_PREREGISTRATION_REQUEST_TYPE:
             builder_preregistrations = ssz_deserialize(BuilderPreregistrationRequests, request_data)
-        # [New in PQ]
+        # [New in PQ:EIP8531]
         elif request_type == VOLUNTARY_EXIT_REQUEST_TYPE:
             voluntary_exits = ssz_deserialize(VoluntaryExitRequests, request_data)
 
@@ -563,7 +563,7 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         validator_preregistrations=validator_preregistrations,
         # [New in PQ:EIP8205]
         builder_preregistrations=builder_preregistrations,
-        # [New in PQ]
+        # [New in PQ:EIP8531]
         voluntary_exits=voluntary_exits,
     )
 ```
@@ -577,7 +577,7 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
 ```python
 def compute_new_state_root(state: BeaconState, block: BeaconBlock) -> Root:
     temp_state: BeaconState = state.copy()
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     signed_block = SignedBeaconBlock(message=block, signature=XMSSSignature())
     state_transition(temp_state, signed_block, validate_result=False)
     return hash_tree_root(temp_state)
@@ -594,14 +594,14 @@ where `block_signature` is obtained from:
 def get_block_signature(
     state: BeaconState,
     block: BeaconBlock,
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     privkey: Bytes32,
-    # [New in PQ]
+    # [New in PQ:EIP8530]
     leaf_index: Uint64,
 ) -> XMSSSignature:
     domain = get_domain(state, DOMAIN_BEACON_PROPOSER, compute_epoch_at_slot(block.slot))
     signing_root = compute_signing_root(block, domain)
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     return xmss_sign(privkey, leaf_index, signing_root)
 ```
 
@@ -620,14 +620,14 @@ The validator broadcasts its attestation as a `SingleAttestation`, whose
 def get_attestation_signature(
     state: BeaconState,
     attestation_data: AttestationData,
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     privkey: Bytes32,
-    # [New in PQ]
+    # [New in PQ:EIP8530]
     leaf_index: Uint64,
 ) -> XMSSSignature:
     domain = get_domain(state, DOMAIN_BEACON_ATTESTER, attestation_data.target.epoch)
     signing_root = compute_signing_root(attestation_data, domain)
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     return xmss_sign(privkey, leaf_index, signing_root)
 ```
 
@@ -651,7 +651,7 @@ def compute_subnet_for_attestation(
     slots_since_epoch_start = Uint64(slot % SLOTS_PER_EPOCH)
     committees_since_epoch_start = committees_per_slot * slots_since_epoch_start
 
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     return SubnetID((committees_since_epoch_start + committee_index) % ATTESTATION_SUBNET_COUNT_PQ)
 ```
 
@@ -678,14 +678,14 @@ Sync committees are removed, so a validator has no sync committee duties.
 def get_payload_attestation_message_signature(
     state: BeaconState,
     attestation: PayloadAttestationMessage,
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     privkey: Bytes32,
-    # [New in PQ]
+    # [New in PQ:EIP8530]
     leaf_index: Uint64,
 ) -> XMSSSignature:
     domain = get_domain(state, DOMAIN_PTC_ATTESTER, compute_epoch_at_slot(attestation.data.slot))
     signing_root = compute_signing_root(attestation.data, domain)
-    # [Modified in PQ]
+    # [Modified in PQ:EIP8530]
     return xmss_sign(privkey, leaf_index, signing_root)
 ```
 
