@@ -138,7 +138,7 @@ def test_fork_choice_across_upgrade(state, fork_epoch, spec, post_spec, pre_tag,
         data=late_vote.data,
         committee_bits=late_vote.committee_bits,
         signature=post_spec.XMSSSignatures(
-            data=b"\x00" * (len(late_vote.aggregation_bits) * post_spec.XMSS_SIGNATURE_SIZE)
+            data=[post_spec.XMSSSignature()] * len(late_vote.aggregation_bits)
         ),
     )
     yield from add_attestation(post_spec, store, late_attestation, test_steps, valid=False)
