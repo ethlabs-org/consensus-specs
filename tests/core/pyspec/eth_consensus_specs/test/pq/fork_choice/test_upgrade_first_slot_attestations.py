@@ -7,7 +7,9 @@ rejects correct attestations at F's first slot and accepts ones built from
 Heze's committees for F. This test fixes what the spec says for both sets:
 
 - a node that imported every block through F - 1 with Heze's handlers, as a
-  node crossing the upgrade does, ticks into F (``upgrade_store_states``);
+  node crossing the upgrade does, ticks into F, where the head's block state
+  stays a Heze state and the target checkpoint state of F on it crosses the
+  upgrade;
 - at F's first slot, 500 ms in, ``validate_beacon_attestation_gossip`` accepts
   every member of every PQ committee of that slot, and rejects every member
   of Heze's committees for that slot who is not in the PQ committee of the
@@ -50,7 +52,10 @@ from eth_consensus_specs.test.helpers.fork_choice import (
 )
 from eth_consensus_specs.test.helpers.gossip import get_seen, run_validate_gossip
 from eth_consensus_specs.test.helpers.keys import privkeys
-from eth_consensus_specs.test.helpers.pq.fork import register_xmss_pubkeys
+from eth_consensus_specs.test.helpers.pq.fork import (
+    enable_cross_fork_dispatch,
+    register_xmss_pubkeys,
+)
 
 FORK_EPOCH = 3
 VALIDATOR_COUNT = 256
@@ -100,6 +105,7 @@ def test_upgrade_first_slot_pq_attestations_valid_heze_committee_invalid(
     state, fork_epoch, spec, post_spec, pre_tag, post_tag
 ):
     post, config = spec_with_config_overrides(get_copy_of_spec(post_spec), OVERRIDES)
+    enable_cross_fork_dispatch(spec, post)
     yield "config", "cfg", config
     register_xmss_pubkeys(spec, state)
     _, anchor_block = get_genesis_forkchoice_store_and_block(spec, state)
@@ -130,10 +136,14 @@ def test_upgrade_first_slot_pq_attestations_valid_heze_committee_invalid(
     head_root = blocks[-1].message.hash_tree_root()
     assert blocks[-1].message.slot == fork_slot - 1
 
-    # F's first tick upgrades every state of the store
+    # At F's first tick the head's block state stays a Heze state; the target
+    # checkpoint state of F on it is processed across the upgrade
     tick(post, fork_slot)
     assert post.get_head(store).root == head_root
-    ring_state = store.block_states[head_root]
+    assert isinstance(store.block_states[head_root], spec.BeaconState)
+    target = post.Checkpoint(epoch=fork_epoch, root=head_root)
+    post.store_target_checkpoint_state(store, target)
+    ring_state = store.checkpoint_states[target]
     assert ring_state.fork.current_version == post.config.PQ_FORK_VERSION
     assert ring_state.slot == fork_slot
     attesting = set(post.get_active_validator_indices(ring_state, fork_epoch))
@@ -141,7 +151,7 @@ def test_upgrade_first_slot_pq_attestations_valid_heze_committee_invalid(
 
     # Heze's committees for F, from the same block's Heze state processed into
     # F by Heze, as a node without the PQ upgrade rules computes them during F - 1
-    heze_state = store.pre_upgrade_block_states[head_root].copy()
+    heze_state = store.block_states[head_root].copy()
     spec.process_slots(heze_state, fork_slot)
     assert len(spec.get_active_validator_indices(heze_state, fork_epoch)) == VALIDATOR_COUNT
 
@@ -150,7 +160,7 @@ def test_upgrade_first_slot_pq_attestations_valid_heze_committee_invalid(
         index=0,
         beacon_block_root=head_root,
         source=ring_state.current_justified_checkpoint,
-        target=post.Checkpoint(epoch=fork_epoch, root=head_root),
+        target=target,
     )
     ring_count = post.get_committee_count_per_slot(ring_state, fork_epoch)
     heze_count = spec.get_committee_count_per_slot(heze_state, fork_epoch)
