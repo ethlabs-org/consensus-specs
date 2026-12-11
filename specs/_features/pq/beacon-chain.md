@@ -1587,7 +1587,7 @@ def compute_funded_core_entrants(
     state: BeaconState,
     qualified_entrants: Sequence[ValidatorIndex],
     budget: Gwei,
-    free_seats: uint64,
+    free_seats: Uint64,
     displacement_budget: Gwei,
 ) -> tuple[Sequence[ValidatorIndex], Gwei]:
     """
