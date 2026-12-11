@@ -150,7 +150,7 @@ def test_transition_upgrade_epoch_justified_by_own_votes_against_attesting_set(
                 singles += get_single_attestations(
                     post_spec, state, data, post_spec.CommitteeIndex(committee_index), voters
                 )
-            for attestation in post_spec.compute_block_attestations(state, singles):
+            for attestation in post_spec.compute_block_attestations(state, singles, []):
                 block.body.attestations.append(attestation)
         blocks.append(post_tag(state_transition_and_sign_block(post_spec, state, block)))
 
