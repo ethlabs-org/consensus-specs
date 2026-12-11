@@ -45,8 +45,9 @@ their targets, see
 
 Attesting sets have `MIN_SEED_LOOKAHEAD` epochs of lookahead, so the upgrade
 computes those of the upgrade epoch and the next, and recomputes the proposer
-lookahead, from the upgraded state. The upgrade needs at least one registered
-validator. The epoch before the upgrade gets an empty attesting set.
+lookahead, from the upgraded state. The upgrade needs at least one validator
+whose registration is finalized. The epoch before the upgrade gets an empty
+attesting set.
 
 The PTC window keeps the first `PTC_SIZE_PQ` members of each committee, which
 assumes `PTC_SIZE_PQ <= PTC_SIZE`, and gives a merged source's seats to its
