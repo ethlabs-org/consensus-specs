@@ -1607,9 +1607,8 @@ def get_total_core_balance(state: BeaconState) -> Gwei:
 *[Modified in PQ]*
 
 *Note*: Proposers are drawn from the attesting candidates, in the attesting set
-or not, with a new seed domain, so that the seed of the proposers of the epoch
-after the upgrade, which Heze drew from its active validators at the end of the
-epoch before, differs from the one a client may have cached them under.
+or not, with a new seed domain, so that the proposers the upgrade draws again
+for its epoch and the next have a different seed than Heze's for those epochs.
 
 ```python
 def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerIndices:

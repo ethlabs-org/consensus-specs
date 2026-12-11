@@ -148,14 +148,15 @@ state the upgrade starts from, and registration tooling should not send requests
 in the last epochs before it.
 
 The proposer lookahead is computed again from the upgraded state, as at the Fulu
-upgrade, with the same seeds. So every proposer of the upgrade epoch and the
-next is a registered validator, in the attesting set or not, as in every later
-epoch, and no slot goes to a validator that did not register and is exited at
-the upgrade. The upgrade needs at least one registered validator, as every later
-epoch does. The PTC window is kept, so the votes it assigns to validators that
-did not register are missed. Each committee in it keeps only its first
-`PTC_SIZE_PQ` members, which are the members that `compute_ptc` selects for the
-smaller committee. This assumes `PTC_SIZE_PQ <= PTC_SIZE`.
+upgrade, with the seeds of `DOMAIN_PROPOSER_SEED`. So every proposer of the
+upgrade epoch and the next is a registered validator, in the attesting set or
+not, as in every later epoch, and no slot goes to a validator that did not
+register and is exited at the upgrade. The upgrade needs at least one registered
+validator, as every later epoch does. The PTC window is kept, so the votes it
+assigns to validators that did not register are missed. Each committee in it
+keeps only its first `PTC_SIZE_PQ` members, which are the members that
+`compute_ptc` selects for the smaller committee. This assumes
+`PTC_SIZE_PQ <= PTC_SIZE`.
 
 ## Configs
 
