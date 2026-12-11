@@ -191,6 +191,11 @@ are for its proposer duties, and a client keys its shufflings and committees for
 the upgrade epoch by it. A validator client then fetches its upgrade-epoch
 duties again whenever that block changes.
 
+A beacon node serves the attester and proposer duties of the upgrade epoch only
+from its first slot, or once it has imported the last block before the upgrade,
+with that block as their dependent root. Before then it answers with an error,
+not an empty list, and it does not serve duties computed from a Heze state.
+
 A validator attests in an epoch only if it is in that epoch's attesting set,
 `get_attesting_set(state, epoch)`, in its core or its orbit. The set of the next
 epoch is in the state from the start of the current one, so a validator finds
