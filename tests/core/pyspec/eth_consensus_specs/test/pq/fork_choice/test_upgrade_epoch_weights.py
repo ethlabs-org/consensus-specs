@@ -76,7 +76,7 @@ def test_upgrade_epoch_weights_exited_phantoms(
     run = siblings(pre, post, state, voters, voters)
     store = run["store"]
     tick(post, store, F_SLOT)
-    justified_state = store.checkpoint_states[store.justified_checkpoint]
+    justified_state = post.get_checkpoint_state(store, store.justified_checkpoint)
     phantoms = core(post, justified_state) - core(post, run["ch_b"])
     assert phantoms == set(voters) == run["a_voters"]
     newcomers = core(post, run["ch_b"]) - core(post, justified_state)
@@ -99,7 +99,7 @@ def test_upgrade_epoch_weights_whole_core_exits(
     run = siblings(pre, post, state, sorted(seated), voters)
     store = run["store"]
     tick(post, store, F_SLOT)
-    justified_state = store.checkpoint_states[store.justified_checkpoint]
+    justified_state = post.get_checkpoint_state(store, store.justified_checkpoint)
     assert core(post, run["ch_b"]).isdisjoint(seated)
     assert_lock_clears_at_second_slot(honest_f_on_b(post, run), ebs(justified_state, voters))
 
