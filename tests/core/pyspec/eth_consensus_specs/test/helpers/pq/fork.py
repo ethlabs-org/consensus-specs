@@ -316,10 +316,15 @@ def run_fork_test(post_spec, pre_state):
         assert set(attesting_set.orbit) <= others
         assert len(attesting_set.orbit) == min(len(others), post_spec.config.ORBIT_SIZE)
 
-    # Each committee in the PTC window keeps its first members
+    # Each committee in the PTC window keeps its first members, but for the
+    # sources of a merge, whose seats go to their targets
     assert len(post_state.ptc_window) == len(pre_state.ptc_window)
     for pre_ptc, post_ptc in zip(pre_state.ptc_window, post_state.ptc_window, strict=True):
-        assert list(post_ptc) == list(pre_ptc)[: post_spec.PTC_SIZE_PQ]
+        assert len(post_ptc) == post_spec.PTC_SIZE_PQ
+        for pre_index, post_index in zip(pre_ptc[: post_spec.PTC_SIZE_PQ], post_ptc, strict=True):
+            if post_index != pre_index:
+                assert post_state.balances[pre_index] == 0
+                assert post_state.balances[post_index] > 0
 
     assert pre_state.fork.current_version == post_state.fork.previous_version
     assert post_state.fork.current_version == post_spec.config.PQ_FORK_VERSION

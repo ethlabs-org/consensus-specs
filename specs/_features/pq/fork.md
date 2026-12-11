@@ -201,12 +201,15 @@ drawn by the consolidated stake. The sweep withdraws any balance above its
 effective balance. The source is exited at the upgrade with no balance and no
 churn. Consolidations into a source and partial withdrawals from it move to the
 target, and a deposit for a source is applied to it and returned by the sweep.
-Every entry is then removed, so each registration left holds a key. A
-consolidation entry holds no VRF root, so the target keeps the VRF root of its
-own registration.
+Every entry is then removed, so each registration left holds a key. The map from
+each source to its target is returned, so that the upgrade gives a source's
+seats in the PTC window to its target. A consolidation entry holds no VRF root,
+so the target keeps the VRF root of its own registration.
 
 ```python
-def merge_consolidation_registrations(pre: heze.BeaconState) -> None:
+def merge_consolidation_registrations(
+    pre: heze.BeaconState,
+) -> dict[ValidatorIndex, ValidatorIndex]:
     """
     Consolidate each validator that registered a consolidation entry into its
     target, and remove every consolidation entry.
@@ -268,6 +271,7 @@ def merge_consolidation_registrations(pre: heze.BeaconState) -> None:
     for withdrawal in pre.pending_partial_withdrawals:
         if withdrawal.validator_index in target_of:
             withdrawal.validator_index = target_of[withdrawal.validator_index]
+    return target_of
 ```
 
 ### New `get_validator_pq_registrations`
@@ -535,7 +539,7 @@ is made to upgrade to PQ.
 def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
     epoch = heze.get_current_epoch(pre)
     # [New in PQ]
-    merge_consolidation_registrations(pre)
+    target_of = merge_consolidation_registrations(pre)
     # [Modified in PQ:EIP8530]
     validators = compute_validators(pre)
 
@@ -604,7 +608,12 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         payload_expected_withdrawals=pre.payload_expected_withdrawals,
         # [Modified in PQ]
         ptc_window=PayloadTimelinessCommitteeWindow(
-            data=[PayloadTimelinessCommittee(data=ptc[:PTC_SIZE_PQ]) for ptc in pre.ptc_window]
+            data=[
+                PayloadTimelinessCommittee(
+                    data=[target_of.get(index, index) for index in ptc[:PTC_SIZE_PQ]]
+                )
+                for ptc in pre.ptc_window
+            ]
         ),
         # [Modified in PQ:EIP8530]
         # Removed `validator_pq_registrations`

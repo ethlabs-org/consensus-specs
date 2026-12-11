@@ -107,6 +107,12 @@ def test_fork_merges_validators_sharing_a_key(spec, phases, state):
         assert index not in get_core(post_spec, post_state, post_state.fork.epoch)
         assert not is_outside_core(post_spec, post_state, index, epoch)
         assert index not in post_state.proposer_lookahead
+    # Their seats in the PTC window go to 3
+    pre_seats = [index for ptc in state.ptc_window for index in ptc[: post_spec.PTC_SIZE_PQ]]
+    post_seats = [index for ptc in post_state.ptc_window for index in ptc]
+    assert any(index in (5, 9) for index in pre_seats)
+    for pre_index, post_index in zip(pre_seats, post_seats, strict=True):
+        assert post_index == (3 if pre_index in (5, 9) else pre_index)
     pubkeys = [validator.pubkey for validator in post_state.validators]
     assert pubkeys.count(xmss_pubkeys[3]) == 1
     # The queued consolidation and withdrawal now name 3
