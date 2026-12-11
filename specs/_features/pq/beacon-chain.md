@@ -100,6 +100,7 @@
     - [New `get_core_rank`](#new-get_core_rank)
     - [New `get_attestation_signature_count`](#new-get_attestation_signature_count)
     - [New `get_attester_slashing_signature_count`](#new-get_attester_slashing_signature_count)
+    - [New `has_valid_signature_counts`](#new-has_valid_signature_counts)
     - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
     - [New `get_attester_base_reward`](#new-get_attester_base_reward)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
@@ -502,10 +503,10 @@ for how a validator sets its maximum effective balance.
 | `MAX_ATTESTER_SLASHINGS_PQ`                  | `Uint64(2**6)` (= 64)     |
 
 *Note*: `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` counts the signatures of
-attestations and attester slashings. It must be at least
-`2 * (CORE_SIZE + ORBIT_SIZE) // SLOTS_PER_EPOCH`, so that a block can include
-two slots of attestations. Attester slashings take at most
-`MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` of those signatures.
+attestations and attester slashings, and attester slashings take at most
+`MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` of them. It must be at least
+`2 * (CORE_SIZE + ORBIT_SIZE) // SLOTS_PER_EPOCH` more than that, so that a
+block can include two slots of attestations beside its attester slashings.
 
 ### Execution
 
@@ -1561,6 +1562,26 @@ def get_attester_slashing_signature_count(body: BeaconBlockBody) -> Uint64:
     )
 ```
 
+#### New `has_valid_signature_counts`
+
+*[New in PQ]*
+
+*Note*: Block processing and the `beacon_block` gossip topic both check a block
+with this function.
+
+```python
+def has_valid_signature_counts(body: BeaconBlockBody) -> bool:
+    """
+    Check that ``body`` carries no more attestation signatures, and no more
+    attester slashing signatures, than a block can.
+    """
+    return (
+        get_attestation_signature_count(body) <= MAX_ATTESTATION_SIGNATURES_PER_BLOCK
+        and get_attester_slashing_signature_count(body)
+        <= MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
+    )
+```
+
 #### Modified `get_base_reward_per_increment`
 
 *[Modified in PQ]*
@@ -2477,9 +2498,7 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
             fn(state, operation, *args)
 
     # [New in PQ]
-    assert get_attestation_signature_count(body) <= MAX_ATTESTATION_SIGNATURES_PER_BLOCK
-    # [New in PQ]
-    assert get_attester_slashing_signature_count(body) <= MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
+    assert has_valid_signature_counts(body)
 
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)
