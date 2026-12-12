@@ -22,6 +22,7 @@ testing.
     - [Common output formats](#common-output-formats)
     - [Special output parts](#special-output-parts)
       - [`meta.yaml`](#metayaml)
+        - [XMSS signatures](#xmss-signatures)
       - [`manifest.yaml`](#manifestyaml)
       - [`config.yaml`](#configyaml)
 - [Config sourcing](#config-sourcing)
@@ -212,6 +213,25 @@ bls_setting: int     -- optional, can have 3 different values:
                             1: known as "BLS required" - if the test validity is strictly dependent on BLS being ON
                             2: known as "BLS ignored"  - if the test validity is strictly dependent on BLS being OFF
 ```
+
+From PQ, `bls_setting` governs XMSS signatures as well as BLS: 0 and 1 mean the
+same for XMSS as for BLS. With 2, the test signs every XMSS signature as the
+stub `0x11` × 1,894 bytes, and XMSS signatures must not be verified.
+
+###### XMSS signatures
+
+From PQ, validators and builders sign with leanXMSS (see
+`specs/_features/pq/beacon-chain.md`):
+
+- A signature (`XMSSSignature`) is 1,894 bytes. Its first 4 bytes are the index
+  of the leaf it was made at, little-endian.
+- A public key (`XMSSPubkey`) is 36 bytes.
+- The signed message is 36 bytes: the 32-byte signing root followed by 4 zero
+  bytes (`compute_signing_root`).
+- The vectors were produced with leanXMSS from `py-lean-pq` 0.23.0b3.
+- Test keys are pruned to leaves 32,256 to 33,279, so a test key signs only at
+  those leaves, and its public key is not that of the full key grown from the
+  same seed.
 
 ##### `manifest.yaml`
 
