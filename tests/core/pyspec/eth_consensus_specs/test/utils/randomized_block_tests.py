@@ -185,6 +185,7 @@ def randomize_state_pq(spec, state, stats, exit_fraction=0.1, slash_fraction=0.1
             orbit_candidate_count=attesting_set.orbit_candidate_count,
         )
 
+    builder_count = len(state.builders)
     scenario_state = randomize_state_heze(
         spec,
         state,
@@ -192,6 +193,14 @@ def randomize_state_pq(spec, state, stats, exit_fraction=0.1, slash_fraction=0.1
         exit_fraction=exit_fraction,
         slash_fraction=slash_fraction,
     )
+    # ``_add_random_builders`` keys each builder it adds as if the list
+    # started at zero, so an appended builder repeats the XMSS key of a
+    # genesis builder. From PQ a builder signs its bid with the fixture key
+    # at its own position in the list, so rebuild each appended builder
+    # there.
+    for i in range(builder_count, len(state.builders)):
+        state.builders[i] = build_mock_builder(spec, i, state.builders[i].balance)
+    assert len({builder.pubkey for builder in state.builders}) == len(state.builders)
     return scenario_state
 
 
