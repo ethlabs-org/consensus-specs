@@ -195,8 +195,15 @@ def test_bls_named_builder_deposit_creates_exited_builder(spec, state):
     """
     A builder deposit named by a BLS key creates a builder with the derived key,
     which nobody can sign with, so the builder is exited at once and its
-    balance can be withdrawn.
+    balance can be withdrawn. Builder 0 has exited with no balance, so the new
+    builder reuses its index rather than being appended, and the exit applies
+    to that index.
     """
+    assert len(state.builders) >= 2
+    state.builders[0].balance = 0
+    state.builders[0].withdrawable_epoch = spec.get_current_epoch(state)
+    last = len(state.builders) - 1
+    assert state.builders[last].withdrawable_epoch == spec.FAR_FUTURE_EPOCH
     request = spec.BuilderDepositRequest(
         pubkey=builder_pubkeys[len(state.builders) + 5],
         withdrawal_credentials=spec.BUILDER_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x44" * 20,
@@ -205,14 +212,11 @@ def test_bls_named_builder_deposit_creates_exited_builder(spec, state):
     )
     count = len(state.builders)
     spec.process_builder_deposit_request(state, request)
-    assert len(state.builders) == count + 1
-    new = [
-        builder
-        for builder in state.builders
-        if bytes(builder.pubkey) == expected_legacy_pubkey(request.pubkey)
-    ]
-    assert len(new) == 1
-    assert new[0].withdrawable_epoch != spec.FAR_FUTURE_EPOCH
+    assert len(state.builders) == count
+    assert bytes(state.builders[0].pubkey) == expected_legacy_pubkey(request.pubkey)
+    assert state.builders[0].balance == spec.MIN_DEPOSIT_AMOUNT
+    assert state.builders[0].withdrawable_epoch != spec.FAR_FUTURE_EPOCH
+    assert state.builders[last].withdrawable_epoch == spec.FAR_FUTURE_EPOCH
 
 
 GOSSIP_OVERRIDES = {**NO_ORBIT, "CORE_SIZE": CAP, "PQ_FORK_EPOCH": FORK_EPOCH}
