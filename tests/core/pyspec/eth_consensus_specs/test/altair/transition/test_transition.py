@@ -7,6 +7,7 @@ from eth_consensus_specs.test.context import (
 from eth_consensus_specs.test.helpers.attestations import next_slots_with_attestations
 from eth_consensus_specs.test.helpers.constants import (
     ALL_PRE_POST_FORKS,
+    PQ,
 )
 from eth_consensus_specs.test.helpers.fork_transition import (
     do_fork,
@@ -326,10 +327,23 @@ def _run_transition_test_with_attestations(
 
     # continue regular state transition with new spec into next epoch
     for _ in range(4):
+        slot_count = post_spec.SLOTS_PER_EPOCH
+        if post_spec.fork == PQ and post_spec.get_current_epoch(state) == fork_epoch:
+            # The upgrade leaves F-1's attesting set empty. These tests include
+            # only previous-epoch votes, so F's remaining blocks have none.
+            _, blocks_in_epoch, state = next_slots_with_attestations(
+                post_spec,
+                state,
+                post_spec.SLOTS_PER_EPOCH - 1,
+                fill_cur_epoch=False,
+                fill_prev_epoch=False,
+            )
+            blocks.extend([post_tag(block) for block in blocks_in_epoch])
+            slot_count = 1
         _, blocks_in_epoch, state = next_slots_with_attestations(
             post_spec,
             state,
-            post_spec.SLOTS_PER_EPOCH,
+            slot_count,
             fill_cur_epoch,
             fill_prev_epoch,
             participation_fn=participation_fn,
@@ -352,13 +366,21 @@ def _run_transition_test_with_attestations(
     blocks_without_attestations = [
         block for block in blocks if len(block.message.body.attestations) == 0
     ]
-    assert len(blocks_without_attestations) == 2
+    if post_spec.fork == PQ:
+        assert len(blocks_without_attestations) == post_spec.SLOTS_PER_EPOCH + 1
+    else:
+        assert len(blocks_without_attestations) == 2
     slots_without_attestations = [b.message.slot for b in blocks_without_attestations]
 
-    assert set(slots_without_attestations) == {
-        spec.SLOTS_PER_EPOCH,
-        spec.Uint64(fork_epoch) * spec.SLOTS_PER_EPOCH,
-    }
+    if post_spec.fork == PQ:
+        assert set(slots_without_attestations) == {spec.SLOTS_PER_EPOCH} | set(
+            range(fork_epoch * spec.SLOTS_PER_EPOCH, (fork_epoch + 1) * spec.SLOTS_PER_EPOCH)
+        )
+    else:
+        assert set(slots_without_attestations) == {
+            spec.SLOTS_PER_EPOCH,
+            spec.Uint64(fork_epoch) * spec.SLOTS_PER_EPOCH,
+        }
 
     yield "blocks", blocks
     yield "post", state
