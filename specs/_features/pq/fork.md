@@ -132,8 +132,7 @@ def apply_upgrade_consolidation(
 
 *Note*: A sweep threshold more than `EFFECTIVE_BALANCE_INCREMENT` below the
 balance is raised to the balance, so that a registration cannot be used to
-withdraw without consuming churn. Only a balance above
-`MAX_EFFECTIVE_BALANCE_PQ` leaves an excess to the sweep.
+withdraw without consuming churn.
 
 ```python
 def get_upgrade_max_effective_balance(
@@ -163,10 +162,14 @@ def get_upgrade_max_effective_balance(
 
 *[New in PQ]*
 
-*Note*: Consolidations consume no churn. One whose target does not hold a
-matching registration for itself is not applied, which leaves its source
-unregistered. Heze ensures that a validator that registered a consolidation is
-neither the source nor the target of a pending consolidation, so
+*Note*: Consolidations consume no churn. One is not applied if its target does
+not hold a matching registration for itself, or if it would leave its target
+more than `EFFECTIVE_BALANCE_INCREMENT` above `MAX_EFFECTIVE_BALANCE_PQ`, an
+excess that the sweep would withdraw at once. Its source is then unregistered.
+Consolidations are considered in the order of `validator_pq_registrations`.
+
+*Note*: Heze ensures that a validator that registered a consolidation is neither
+the source nor the target of a pending consolidation, so
 `pending_consolidations` is left as it is. A pending deposit for a consolidated
 source stays on the source to be withdrawn by the sweep, and its pending partial
 withdrawals are not processed, since it has exited.
@@ -178,12 +181,15 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
     then give each registered validator compounding withdrawal credentials
     that hold its maximum effective balance.
     """
-    target_of = get_consolidation_targets(pre)
-    for source, target in target_of.items():
+    targets: set[ValidatorIndex] = set()
+    for source, target in get_consolidation_targets(pre).items():
+        consolidated_balance = pre.balances[source] + pre.balances[target]
+        if consolidated_balance > MAX_EFFECTIVE_BALANCE_PQ + EFFECTIVE_BALANCE_INCREMENT:
+            continue
         apply_upgrade_consolidation(pre, source, target)
+        targets.add(target)
 
     # The maximum effective balances depend on the balances after consolidation
-    targets = set(target_of.values())
     for registration in get_validator_pq_registrations(pre):
         index = registration.validator_index
         validator = pre.validators[index]
