@@ -976,6 +976,15 @@ def yield_fork_meta(fork_metas: Sequence[ForkMeta]):
 
             post_spec = phases[fork_meta.post_fork_name]
 
+            if spec.fork == HEZE and post_spec.fork == PQ and len(fork_metas) > 1:
+                # The PQ helper imports this module's skip/config decorators.
+                from eth_consensus_specs.test.helpers.pq.fork import register_xmss_pubkeys  # noqa: PLC0415
+
+                # Registration must be in the emitted pre-state, not inserted
+                # by do_fork after replay has already started.
+                # Single-pair PQ tests prepare their own registration scenarios.
+                register_xmss_pubkeys(spec, kw["state"])
+
             # Reset counter
             pre_fork_counter = 0
 
