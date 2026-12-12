@@ -283,13 +283,26 @@ def test_checkpoint_synced_nodes_agree(spec, phases, state):
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @spec_test
-@with_config_overrides({"HEZE_FORK_EPOCH": 0})
+@with_config_overrides(
+    {
+        "ALTAIR_FORK_EPOCH": 0,
+        "BELLATRIX_FORK_EPOCH": 0,
+        "CAPELLA_FORK_EPOCH": 0,
+        "DENEB_FORK_EPOCH": 0,
+        "ELECTRA_FORK_EPOCH": 0,
+        "FULU_FORK_EPOCH": 0,
+        "GLOAS_FORK_EPOCH": 0,
+        "HEZE_FORK_EPOCH": 0,
+        "PQ_FORK_EPOCH": 1,
+    }
+)
 @with_state
 @never_bls
 def test_registration_in_block_after_finalized_slot_on_any_preset(spec, phases, state):
     """
     1 registers in the first block, at slot 1, whose parent is the genesis
-    block, and the chain upgrades at epoch 1 with only genesis finalized. The
+    block, and the chain upgrades at epoch 1 (``PQ_FORK_EPOCH``, every earlier
+    fork at genesis) with only genesis finalized. The
     registration is stamped with its own block's slot, not its parent's or
     genesis's, so it is not finalized and 1 gets the legacy key; the others,
     registered at genesis, keep theirs.
@@ -299,11 +312,17 @@ def test_registration_in_block_after_finalized_slot_on_any_preset(spec, phases, 
     prepare(spec, state, [1])
     assert state.latest_block_header.slot == spec.GENESIS_SLOT
     next_block(spec, state, [(1, key_data(count + 1))], attest=False)
-    spec.process_slots(state, spec.compute_start_slot_at_epoch(1))
+    assert [
+        (registration.pq_data, registration.slot)
+        for registration in state.validator_pq_registrations
+        if registration.validator_index == 1
+    ] == [(key_data(count + 1), spec.GENESIS_SLOT + 1)]
+    fork_epoch = post_spec.config.PQ_FORK_EPOCH
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(fork_epoch))
     assert state.finalized_checkpoint.epoch == spec.GENESIS_EPOCH
 
     post = post_spec.upgrade_to_pq(state.copy())
     assert post.validators[1].pubkey == legacy(post_spec, state, 1)
-    assert post.validators[1].exit_epoch == 1
+    assert post.validators[1].exit_epoch == fork_epoch
     for i in (0, 2):
         assert_keyed(post, i, i)
