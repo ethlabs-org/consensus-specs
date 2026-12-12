@@ -14,7 +14,8 @@ CAP = 48
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {**NO_ORBIT, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 16, "CORE_SIZE": CAP}
+    {**NO_ORBIT, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 16, "CORE_SIZE": CAP},
+    activate_at_genesis=True,
 )
 def test_top_up_at_epoch_end_ranks_candidate_into_core(spec, state):
     """
