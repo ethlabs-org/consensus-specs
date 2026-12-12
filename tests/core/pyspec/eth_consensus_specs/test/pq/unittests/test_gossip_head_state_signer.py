@@ -54,7 +54,9 @@ def import_block(spec, store, signed):
     come from the block states. The block's attestations are not imported as
     votes, which on the mainnet preset would make each import weigh every
     latest message down the whole chain. Instead the state of each epoch's
-    checkpoint is stored, as importing a vote for it would.
+    checkpoint is stored, as importing a vote for it would. Heze ``get_weight``
+    also reads the justified checkpoint's state from the store, which no
+    imported vote stores here.
     """
     time_ms = spec.compute_time_at_slot_ms(store.genesis_time_ms, signed.message.slot)
     if store.time_ms < time_ms:
