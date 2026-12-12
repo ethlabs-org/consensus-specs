@@ -215,11 +215,22 @@ def test_bls_named_builder_deposit_creates_exited_builder(spec, state):
     assert len(state.builders) == count
     assert bytes(state.builders[0].pubkey) == expected_legacy_pubkey(request.pubkey)
     assert state.builders[0].balance == spec.MIN_DEPOSIT_AMOUNT
-    assert state.builders[0].withdrawable_epoch != spec.FAR_FUTURE_EPOCH
+    assert state.builders[0].withdrawable_epoch == (
+        spec.get_current_epoch(state) + spec.config.MIN_BUILDER_WITHDRAWABILITY_DELAY
+    )
     assert state.builders[last].withdrawable_epoch == spec.FAR_FUTURE_EPOCH
 
 
-GOSSIP_OVERRIDES = {**NO_ORBIT, "CORE_SIZE": CAP, "PQ_FORK_EPOCH": FORK_EPOCH}
+# The store starts from a Heze genesis state, so every earlier fork is at epoch 0
+GOSSIP_OVERRIDES = {
+    **NO_ORBIT,
+    "CORE_SIZE": CAP,
+    **{
+        f"{fork}_FORK_EPOCH": 0
+        for fork in ("ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU", "GLOAS", "HEZE")
+    },
+    "PQ_FORK_EPOCH": FORK_EPOCH,
+}
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
