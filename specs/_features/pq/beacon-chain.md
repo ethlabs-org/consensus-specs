@@ -96,6 +96,7 @@
     - [New `get_attesting_candidates`](#new-get_attesting_candidates)
     - [New `get_total_active_stake`](#new-get_total_active_stake)
     - [New `get_total_core_balance`](#new-get_total_core_balance)
+    - [New `get_core_target_balance`](#new-get_core_target_balance)
     - [Modified `get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices)
     - [New `get_core_entry_churn_limit`](#new-get_core_entry_churn_limit)
     - [New `get_core_rank`](#new-get_core_rank)
@@ -1080,7 +1081,8 @@ def compute_signing_root(ssz_object: SSZObject, domain: Domain) -> Bytes36:
 ```python
 def bytes_to_uint16(data: bytes) -> Uint16:
     """
-    Return the integer deserialization of ``data`` interpreted as ``ENDIANNESS``-endian.
+    Return the integer deserialization of ``data`` interpreted as
+    ``ENDIANNESS``-endian.
     """
     return Uint16(int.from_bytes(data, ENDIANNESS))
 ```
@@ -1136,7 +1138,8 @@ def compute_balance_weighted_selection(
 ```python
 def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
     """
-    Get the payload timeliness committee, with possible duplicates, for the given ``slot``.
+    Get the payload timeliness committee, with possible duplicates, for the
+    given ``slot``.
     """
     epoch = compute_epoch_at_slot(slot)
     seed = sha256(get_seed(state, epoch, DOMAIN_PTC_ATTESTER) + uint_to_bytes(slot))
@@ -1345,7 +1348,8 @@ def is_valid_indexed_attestation(
     state: BeaconState, indexed_attestation: IndexedAttestation
 ) -> bool:
     """
-    Check if ``indexed_attestation`` is not empty, has sorted and unique indices and has a valid signature for each index.
+    Check if ``indexed_attestation`` is not empty, has sorted and unique indices
+    and has a valid signature for each index.
     """
     # Verify indices are sorted and unique
     indices = indexed_attestation.attesting_indices
@@ -1467,6 +1471,21 @@ def get_total_core_balance(state: BeaconState) -> Gwei:
     return get_total_balance(state, set(get_attesting_set(state, get_current_epoch(state)).core))
 ```
 
+#### New `get_core_target_balance`
+
+*[New in PQ:EIP8558]*
+
+```python
+def get_core_target_balance(state: BeaconState, epoch: Epoch) -> Gwei:
+    """
+    Return the combined effective balance of the core of ``epoch`` that voted
+    for the target.
+    """
+    participants = get_unslashed_participating_indices(state, TIMELY_TARGET_FLAG_INDEX, epoch)
+    core_participants = participants.intersection(get_attesting_set(state, epoch).core)
+    return get_total_balance(state, core_participants)
+```
+
 #### Modified `get_beacon_proposer_indices`
 
 *[Modified in PQ:EIP8558]*
@@ -1511,7 +1530,8 @@ def get_core_rank(
     state: BeaconState, epoch: Epoch, index: ValidatorIndex
 ) -> tuple[Gwei, Uint64, ValidatorIndex]:
     """
-    Return the rank of validator ``index`` for the core of ``epoch``, lowest first.
+    Return the rank of validator ``index`` for the core of ``epoch``, lowest
+    first.
     """
     seed = get_seed(state, epoch, DOMAIN_ORBIT)
     return (
@@ -1924,28 +1944,18 @@ def process_epoch(state: BeaconState) -> None:
 *[Modified in PQ:EIP8558]*
 
 *Note*: Only target votes of the core count, against the stake of the current
-epoch's core.
+epoch's core. The first two epochs are still skipped, since the initial
+checkpoints have a `0x00` stub for `root`.
 
 ```python
 def process_justification_and_finalization(state: BeaconState) -> None:
-    # Initial FFG checkpoint values have a `0x00` stub for `root`.
-    # Skip FFG updates in the first two epochs to avoid corner cases that might result in modifying this stub.
     if get_current_epoch(state) <= GENESIS_EPOCH + 1:
         return
-    # [Modified in PQ:EIP8558]
-    previous_epoch = get_previous_epoch(state)
-    current_epoch = get_current_epoch(state)
-    previous_indices = get_unslashed_participating_indices(
-        state, TIMELY_TARGET_FLAG_INDEX, previous_epoch
-    ) & set(get_attesting_set(state, previous_epoch).core)
-    current_indices = get_unslashed_participating_indices(
-        state, TIMELY_TARGET_FLAG_INDEX, current_epoch
-    ) & set(get_attesting_set(state, current_epoch).core)
-    total_core_balance = get_total_core_balance(state)
-    previous_target_balance = get_total_balance(state, previous_indices)
-    current_target_balance = get_total_balance(state, current_indices)
     weigh_justification_and_finalization(
-        state, total_core_balance, previous_target_balance, current_target_balance
+        state,
+        get_total_core_balance(state),
+        get_core_target_balance(state, get_previous_epoch(state)),
+        get_core_target_balance(state, get_current_epoch(state)),
     )
 ```
 
@@ -1963,7 +1973,8 @@ def get_flag_index_deltas(
     state: BeaconState, flag_index: int
 ) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
     """
-    Return the deltas for a given ``flag_index`` by scanning through the participation flags.
+    Return the deltas for a given ``flag_index`` by scanning through the
+    participation flags.
     """
     rewards = [Gwei(0)] * len(state.validators)
     penalties = [Gwei(0)] * len(state.validators)
@@ -2034,7 +2045,8 @@ exit churn.
 ```python
 def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
     """
-    Applies ``deposit`` to the ``state`` without creating validators with BLS withdrawal credentials.
+    Applies ``deposit`` to the ``state`` without creating validators with BLS
+    withdrawal credentials.
     """
     # [New in PQ:EIP8530]
     pubkey = compute_deposit_pubkey(deposit.pubkey)
