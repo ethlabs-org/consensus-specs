@@ -16,6 +16,7 @@
   - [New `BuilderPreregistrationRequests`](#new-builderpreregistrationrequests)
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
   - [New `BuilderPreregistrations`](#new-builderpreregistrations)
+  - [New `LegacyPubkeyEntries`](#new-legacypubkeyentries)
   - [New `AttestingSetIndices`](#new-attestingsetindices)
   - [New `AttestingSets`](#new-attestingsets)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
@@ -63,6 +64,7 @@
     - [`ValidatorPreregistration`](#validatorpreregistration)
     - [`BuilderPreregistrationRequest`](#builderpreregistrationrequest)
     - [`BuilderPreregistration`](#builderpreregistration)
+    - [`LegacyPubkeyEntry`](#legacypubkeyentry)
     - [`AttestingSet`](#attestingset)
     - [`VoluntaryExitRequest`](#voluntaryexitrequest)
 - [Helpers](#helpers)
@@ -102,6 +104,7 @@
     - [New `has_valid_signature_counts`](#new-has_valid_signature_counts)
     - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
     - [New `get_attester_base_reward`](#new-get_attester_base_reward)
+    - [New `get_legacy_validator_index`](#new-get_legacy_validator_index)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
     - [New `get_builder_preregistration`](#new-get_builder_preregistration)
   - [Beacon state mutators](#beacon-state-mutators)
@@ -313,6 +316,20 @@ class ValidatorPreregistrations(ProgressiveList[ValidatorPreregistration]):
 class BuilderPreregistrations(ProgressiveList[BuilderPreregistration]):
     """
     The builder preregistrations stored in the beacon state.
+    """
+
+    LIMIT = None
+```
+
+### New `LegacyPubkeyEntries`
+
+*[New in PQ]*
+
+```python
+class LegacyPubkeyEntries(ProgressiveList[LegacyPubkeyEntry]):
+    """
+    The validators that registered a new key at the upgrade, each under the key
+    derived from its BLS public key, sorted by that key.
     """
 
     LIMIT = None
@@ -665,7 +682,7 @@ next epochs, at the position of the epoch modulo `ATTESTING_SET_EPOCHS`.
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=53, gaps=(8, 9, 10, 22, 23, 28, 46, 47, 50))
+    ACTIVE_FIELDS = active_fields(width=54, gaps=(8, 9, 10, 22, 23, 28, 46, 47, 50))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -723,6 +740,8 @@ class BeaconState(ProgressiveContainer):
     attesting_sets: AttestingSets
     # [New in PQ:EIP8558]
     core_entry_balance: Gwei
+    # [New in PQ]
+    legacy_pubkey_entries: LegacyPubkeyEntries
 ```
 
 #### `Builder`
@@ -947,6 +966,16 @@ class BuilderPreregistration(Container):
     pubkey: XMSSPubkey
     withdrawal_credentials: Bytes32
     expiry_epoch: Epoch
+```
+
+#### `LegacyPubkeyEntry`
+
+*[New in PQ]*
+
+```python
+class LegacyPubkeyEntry(Container):
+    pubkey: XMSSPubkey
+    validator_index: ValidatorIndex
 ```
 
 #### `AttestingSet`
@@ -1582,6 +1611,25 @@ def get_attester_base_reward(state: BeaconState, index: ValidatorIndex, epoch: E
     if index not in attesting_set.orbit:
         return base_reward
     return Gwei(base_reward * attesting_set.orbit_candidate_count // len(attesting_set.orbit))
+```
+
+#### New `get_legacy_validator_index`
+
+*[New in PQ]*
+
+```python
+def get_legacy_validator_index(state: BeaconState, pubkey: Bytes48) -> ValidatorIndex | None:
+    """
+    Return the index of the validator that registered a new key in place of
+    the BLS public key ``pubkey``, if any.
+    """
+    if not is_legacy_pubkey(pubkey):
+        return None
+    legacy_pubkey = compute_legacy_xmss_pubkey(pubkey)
+    for entry in state.legacy_pubkey_entries:
+        if entry.pubkey == legacy_pubkey:
+            return entry.validator_index
+    return None
 ```
 
 #### New `get_validator_preregistration`
@@ -2542,10 +2590,19 @@ def process_attestation(
 
 *[Modified in PQ:EIP8205:EIP8530]*
 
+*Note*: A deposit that names a registered validator by its BLS public key is
+queued under the validator's new key, as `compute_pending_deposits` does at the
+upgrade, so it tops up that validator whatever its withdrawal credentials.
+
 ```python
 def process_deposit_request(state: BeaconState, deposit_request: DepositRequest) -> None:
+    # [New in PQ]
+    deposit_pubkey = deposit_request.pubkey
+    validator_index = get_legacy_validator_index(state, deposit_pubkey)
+    if validator_index is not None:
+        deposit_pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + state.validators[validator_index].pubkey)
     # [New in PQ:EIP8530]
-    pubkey = compute_deposit_pubkey(deposit_request.pubkey)
+    pubkey = compute_deposit_pubkey(deposit_pubkey)
     # [New in PQ:EIP8205]
     preregistration = get_validator_preregistration(state, pubkey)
     if preregistration is not None:
@@ -2557,7 +2614,8 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
 
     state.pending_deposits.append(
         PendingDeposit(
-            pubkey=deposit_request.pubkey,
+            # [Modified in PQ]
+            pubkey=deposit_pubkey,
             withdrawal_credentials=deposit_request.withdrawal_credentials,
             amount=deposit_request.amount,
             signature=deposit_request.signature,

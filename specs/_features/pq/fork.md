@@ -19,6 +19,7 @@
   - [New `compute_validators`](#new-compute_validators)
   - [New `compute_builders`](#new-compute_builders)
   - [New `compute_pending_deposits`](#new-compute_pending_deposits)
+  - [New `compute_legacy_pubkey_entries`](#new-compute_legacy_pubkey_entries)
   - [New `compute_builder_pending_withdrawals`](#new-compute_builder_pending_withdrawals)
   - [New `compute_builder_pending_payments`](#new-compute_builder_pending_payments)
   - [New `initialize_attesting_sets`](#new-initialize_attesting_sets)
@@ -420,6 +421,29 @@ def compute_pending_deposits(pre: heze.BeaconState, validators: Validators) -> P
     return pending_deposits
 ```
 
+### New `compute_legacy_pubkey_entries`
+
+*[New in PQ]*
+
+```python
+def compute_legacy_pubkey_entries(
+    pre: heze.BeaconState, validators: Validators
+) -> LegacyPubkeyEntries:
+    """
+    Return an entry for each validator that registered a new key, under the key
+    derived from its BLS public key, sorted by that key.
+    """
+    entries = [
+        LegacyPubkeyEntry(
+            pubkey=compute_legacy_xmss_pubkey(validator.pubkey),
+            validator_index=ValidatorIndex(index),
+        )
+        for index, validator in enumerate(pre.validators)
+        if validators[index].pubkey != compute_legacy_xmss_pubkey(validator.pubkey)
+    ]
+    return LegacyPubkeyEntries(data=sorted(entries, key=lambda entry: bytes(entry.pubkey)))
+```
+
 ### New `compute_builder_pending_withdrawals`
 
 *[New in PQ:EIP8530]*
@@ -610,6 +634,8 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         attesting_sets=AttestingSets(),
         # [New in PQ:EIP8558]
         core_entry_balance=Gwei(0),
+        # [New in PQ]
+        legacy_pubkey_entries=compute_legacy_pubkey_entries(pre, validators),
     )
 
     # [New in PQ:EIP8558]

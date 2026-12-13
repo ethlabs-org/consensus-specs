@@ -350,3 +350,73 @@ def test_fork_ptc_window_matches_smaller_selection(spec, phases, state):
             state, indices, seed, size=post_spec.PTC_SIZE_PQ, shuffle_indices=False
         )
         assert list(post_state.ptc_window[offset]) == list(expected)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_legacy_pubkey_entries(spec, phases, state):
+    """
+    The upgrade records, for each validator that registered a new key, the key
+    derived from its BLS public key, sorted by that key. A validator that did
+    not register keeps its derived key and gets no entry.
+    """
+    unregistered = 1
+    registered = [i for i in range(len(state.validators)) if i != unregistered]
+    register_xmss_pubkeys(spec, state, registered)
+    post_spec = phases[PQ]
+    post_state = yield from run_fork_test(post_spec, state)
+
+    keys = [bytes(entry.pubkey) for entry in post_state.legacy_pubkey_entries]
+    assert keys == sorted(keys)
+    assert {
+        bytes(entry.pubkey): int(entry.validator_index)
+        for entry in post_state.legacy_pubkey_entries
+    } == {
+        bytes(post_spec.compute_legacy_xmss_pubkey(state.validators[i].pubkey)): i
+        for i in registered
+    }
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_bls_named_top_up_in_last_pre_fork_payload(spec, phases, state):
+    """
+    The first block after the upgrade applies the deposit requests of the last
+    payload before it, which name validators by their BLS public keys. A top-up
+    with all-zero withdrawal credentials reaches a registered validator, under
+    its new key, and an unregistered one, under its derived key.
+    """
+    unregistered = 1
+    register_xmss_pubkeys(
+        spec, state, [i for i in range(len(state.validators)) if i != unregistered]
+    )
+    post_spec = phases[PQ]
+    post_state = yield from run_fork_test(post_spec, state)
+
+    amount = post_spec.EFFECTIVE_BALANCE_INCREMENT
+    requests = post_spec.ExecutionRequests(
+        deposits=[
+            post_spec.DepositRequest(
+                pubkey=state.validators[index].pubkey,
+                withdrawal_credentials=b"\x00" * 32,
+                amount=amount,
+                signature=b"\x00" * 96,
+                index=0,
+            )
+            for index in (3, unregistered)
+        ]
+    )
+    applied = post_state.copy()
+    post_spec.apply_parent_execution_payload(applied, requests)
+    queued = list(applied.pending_deposits)[-2:]
+    assert queued[0].pubkey == post_spec.XMSS_DEPOSIT_PREFIX + applied.validators[3].pubkey
+    assert queued[1].pubkey == state.validators[unregistered].pubkey
+    for deposit in queued:
+        post_spec.apply_pending_deposit(applied, deposit)
+    assert applied.balances[3] == post_state.balances[3] + amount
+    assert applied.balances[unregistered] == post_state.balances[unregistered] + amount
+    assert len(applied.validators) == len(post_state.validators)
