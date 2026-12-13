@@ -47,8 +47,11 @@ Attesting sets have `MIN_SEED_LOOKAHEAD` epochs of lookahead, so the upgrade
 computes those of the upgrade epoch and the next, and recomputes the proposer
 lookahead, from the upgraded state. The upgrade needs at least `SLOTS_PER_EPOCH`
 active, unslashed validators whose registrations are finalized, in the upgrade
-epoch and in the next, so that each slot's committees can draw a PTC. The epoch
-before the upgrade gets an empty attesting set.
+epoch and in the next, so that each slot's committees can draw a PTC. This
+assumes `ORBIT_SIZE >= SLOTS_PER_EPOCH`: validators that are exiting do not
+enter the core, so with a smaller orbit the attesting sets can hold fewer than
+`SLOTS_PER_EPOCH` of them. The epoch before the upgrade gets an empty attesting
+set.
 
 The PTC window keeps the first `PTC_SIZE_PQ` members of each committee of the
 epoch before the upgrade, which assumes `PTC_SIZE_PQ <= PTC_SIZE`, and redraws
