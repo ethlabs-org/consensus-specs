@@ -91,25 +91,6 @@ def register_builder_xmss_pubkeys(spec, state, indices=None):
         )
 
 
-def quorum_of(post_spec, pre_state):
-    # The quorum the upgrade reads from the Heze state: a slot's share of
-    # active stake, as Heze counts it
-    total = sum(
-        int(validator.effective_balance)
-        for validator in pre_state.validators
-        if validator.activation_epoch
-        <= post_spec.compute_epoch_at_slot(pre_state.slot)
-        < validator.exit_epoch
-    )
-    total = max(int(post_spec.EFFECTIVE_BALANCE_INCREMENT), total)
-    per_slot = total // int(post_spec.SLOTS_PER_EPOCH)
-    return (
-        per_slot
-        * int(post_spec.BUILDER_PAYMENT_THRESHOLD_NUMERATOR)
-        // int(post_spec.BUILDER_PAYMENT_THRESHOLD_DENOMINATOR)
-    )
-
-
 def run_fork_test(post_spec, pre_state):
     yield "pre", pre_state
 
@@ -149,8 +130,8 @@ def run_fork_test(post_spec, pre_state):
     ]
     for field in stable_fields:
         assert getattr(pre_state, field) == getattr(post_state, field), field
-    # An unregistered builder is exited, its payments that reached the quorum
-    # are paid and its other pending payments cleared
+    # An unregistered builder is exited, and its nonzero pending payments are
+    # paid and cleared
     epoch = post_spec.get_current_epoch(post_state)
     registered_builders = {r.builder_pubkey for r in pre_state.builder_pq_registrations}
     builder_keys = {r.builder_pubkey: r.pq_data for r in pre_state.builder_pq_registrations}
@@ -177,8 +158,7 @@ def run_fork_test(post_spec, pre_state):
             assert post_payment == pre_payment
         else:
             assert post_payment == post_spec.BuilderPendingPayment()
-            if pre_payment.weight >= quorum_of(post_spec, pre_state):
-                paid.append(pre_payment.withdrawal)
+            paid.append(pre_payment.withdrawal)
     assert list(post_state.builder_pending_withdrawals) == (
         list(pre_state.builder_pending_withdrawals) + paid
     )

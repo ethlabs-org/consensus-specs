@@ -430,18 +430,17 @@ def compute_builder_pending_withdrawals(
 ) -> BuilderPendingWithdrawals:
     """
     Return the builder pending withdrawals, with the pending payments of
-    unregistered builders that reached the quorum appended.
+    unregistered builders appended.
     """
     builder_pubkeys = [
         registration.builder_pubkey for registration in get_builder_pq_registrations(pre)
     ]
-    quorum = heze.get_builder_payment_quorum_threshold(pre)
     withdrawals = pre.builder_pending_withdrawals.copy()
     for payment in pre.builder_pending_payments:
         if payment.withdrawal.amount == 0:
             continue
         builder = pre.builders[payment.withdrawal.builder_index]
-        if builder.pubkey not in builder_pubkeys and payment.weight >= quorum:
+        if builder.pubkey not in builder_pubkeys:
             withdrawals.append(payment.withdrawal)
     return withdrawals
 ```

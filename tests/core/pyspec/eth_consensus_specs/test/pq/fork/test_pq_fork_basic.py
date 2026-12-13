@@ -71,30 +71,40 @@ def test_fork_builders_not_registered(spec, phases, state):
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_unregistered_builder_payment_paid(spec, phases, state):
     """
-    A settled payment of a builder that did not register is kept, and its
-    pending payment that reached the quorum is paid as a withdrawal and
-    cleared, as in EIP-8530; one below the quorum is only cleared.
+    A settled payment of a builder that did not register is kept, and each
+    of its nonzero pending payments is paid as a withdrawal, in order, and
+    cleared, whether or not it reached the quorum. A registered builder's
+    pending payment is carried unchanged.
     """
     register_xmss_pubkeys(spec, state)
     register_builder_xmss_pubkeys(spec, state, range(1, len(state.builders)))
-    withdrawal = spec.BuilderPendingWithdrawal(
-        fee_recipient=spec.ExecutionAddress(b"\x42" * 20),
-        amount=spec.EFFECTIVE_BALANCE_INCREMENT,
-        builder_index=0,
-    )
+
+    def withdrawal(builder_index, increments):
+        return spec.BuilderPendingWithdrawal(
+            fee_recipient=spec.ExecutionAddress(b"\x42" * 20),
+            amount=increments * spec.EFFECTIVE_BALANCE_INCREMENT,
+            builder_index=builder_index,
+        )
+
+    settled, at_quorum, below_quorum = withdrawal(0, 1), withdrawal(0, 2), withdrawal(0, 3)
+    registered = spec.BuilderPendingPayment(weight=0, withdrawal=withdrawal(1, 4))
+    state.builder_pending_withdrawals.append(settled)
     state.builder_pending_payments[0] = spec.BuilderPendingPayment(
         weight=spec.get_builder_payment_quorum_threshold(state),
-        withdrawal=withdrawal,
+        withdrawal=at_quorum,
     )
-    state.builder_pending_withdrawals.append(withdrawal)
-    # Below the quorum: cleared, not paid
-    state.builder_pending_payments[1] = spec.BuilderPendingPayment(weight=0, withdrawal=withdrawal)
+    # Below the quorum: also paid
+    state.builder_pending_payments[1] = spec.BuilderPendingPayment(
+        weight=0, withdrawal=below_quorum
+    )
+    state.builder_pending_payments[2] = registered
     post_state = yield from run_fork_test(phases[PQ], state)
 
     post_spec = phases[PQ]
     assert post_state.builder_pending_payments[0] == post_spec.BuilderPendingPayment()
     assert post_state.builder_pending_payments[1] == post_spec.BuilderPendingPayment()
-    assert list(post_state.builder_pending_withdrawals[-2:]) == [withdrawal, withdrawal]
+    assert post_state.builder_pending_payments[2] == registered
+    assert list(post_state.builder_pending_withdrawals[-3:]) == [settled, at_quorum, below_quorum]
     assert post_state.builders[0].withdrawable_epoch == post_state.fork.epoch
 
 
