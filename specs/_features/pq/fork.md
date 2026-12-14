@@ -10,7 +10,6 @@
   - [New `set_max_effective_balance`](#new-set_max_effective_balance)
   - [New `get_consolidation_targets`](#new-get_consolidation_targets)
   - [New `apply_upgrade_consolidation`](#new-apply_upgrade_consolidation)
-  - [New `get_upgrade_max_effective_balance`](#new-get_upgrade_max_effective_balance)
   - [New `remove_unfinalized_registrations`](#new-remove_unfinalized_registrations)
   - [New `process_validator_pq_registrations`](#new-process_validator_pq_registrations)
   - [New `get_validator_pq_registrations`](#new-get_validator_pq_registrations)
@@ -39,9 +38,9 @@ sign with, and is exited at the upgrade without consuming churn. Only finalized
 registrations count, see
 [`remove_unfinalized_registrations`](#new-remove_unfinalized_registrations).
 Validators that registered a consolidation are first consolidated into their
-targets, and each
-registered validator gets compounding withdrawal credentials that hold its
-maximum effective balance, see
+targets. A registered validator with `0x01` credentials switches to compounding
+only if its registered threshold exceeds `MIN_ACTIVATION_BALANCE` after applying
+the fallback, see
 [`process_validator_pq_registrations`](#new-process_validator_pq_registrations).
 
 Attesting sets have `MIN_SEED_LOOKAHEAD` epochs of lookahead, so the upgrade
@@ -126,38 +125,6 @@ def apply_upgrade_consolidation(
     source_validator.withdrawable_epoch = epoch
 ```
 
-### New `get_upgrade_max_effective_balance`
-
-*[New in PQ:EIP8558]*
-
-*Note*: A sweep threshold more than `EFFECTIVE_BALANCE_INCREMENT` below the
-balance is raised to the balance, so that a registration cannot be used to
-withdraw without consuming churn.
-
-```python
-def get_upgrade_max_effective_balance(
-    pre: heze.BeaconState, registration: heze.ValidatorPQRegistration
-) -> Gwei:
-    """
-    Return the maximum effective balance for the validator of ``registration``:
-    its sweep threshold, or the maximum it had when that is out of range,
-    raised to its balance when more than one increment below it.
-    """
-    index = registration.validator_index
-    max_effective_balance = Gwei(registration.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
-    if (
-        max_effective_balance < MIN_ACTIVATION_BALANCE
-        or max_effective_balance > MAX_EFFECTIVE_BALANCE_PQ
-    ):
-        max_effective_balance = heze.get_max_effective_balance(pre.validators[index])
-    balance = pre.balances[index]
-    if max_effective_balance + EFFECTIVE_BALANCE_INCREMENT < balance:
-        max_effective_balance = min(
-            balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
-        )
-    return max_effective_balance
-```
-
 ### New `remove_unfinalized_registrations`
 
 *[New in PQ:EIP8558]*
@@ -195,6 +162,11 @@ not hold a registration for itself, or if it would leave its target more than
 the sweep would withdraw at once. Its source is then unregistered.
 Consolidations are considered in the order of `validator_pq_registrations`.
 
+*Note*: Clear the unused threshold bytes of unregistered compounding validators
+so their maximum remains `MAX_EFFECTIVE_BALANCE_ELECTRA`. Raise a registered
+compounding validator's threshold if it is more than one increment below the
+post-merge balance, up to `MAX_EFFECTIVE_BALANCE_PQ`.
+
 *Note*: Heze ensures that a validator that registered a consolidation is neither
 the source nor the target of a pending consolidation, so
 `pending_consolidations` is left as it is. A pending deposit for a consolidated
@@ -204,9 +176,7 @@ withdrawals are not processed, since it has exited.
 ```python
 def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
     """
-    Consolidate each validator that registered a consolidation into its target,
-    then give each registered validator compounding withdrawal credentials
-    that hold its maximum effective balance.
+    Apply consolidations, then set sweep thresholds from finalized registrations.
     """
     targets: set[ValidatorIndex] = set()
     for source, target in get_consolidation_targets(pre).items():
@@ -216,22 +186,37 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
         apply_upgrade_consolidation(pre, source, target)
         targets.add(target)
 
-    # The maximum effective balances depend on the balances after consolidation
-    for registration in get_validator_pq_registrations(pre):
-        index = registration.validator_index
-        validator = pre.validators[index]
-        max_effective_balance = get_upgrade_max_effective_balance(pre, registration)
-        if heze.has_eth1_withdrawal_credential(validator):
+    thresholds = {
+        registration.validator_index: registration.sweep_threshold
+        for registration in get_validator_pq_registrations(pre)
+    }
+    for i, validator in enumerate(pre.validators):
+        index = ValidatorIndex(i)
+        if index not in thresholds:
+            if is_compounding_withdrawal_credential(validator.withdrawal_credentials):
+                set_max_effective_balance(validator, Gwei(0))
+            continue
+
+        threshold = Gwei(thresholds[index]) * EFFECTIVE_BALANCE_INCREMENT
+        if not MIN_ACTIVATION_BALANCE <= threshold <= MAX_EFFECTIVE_BALANCE_PQ:
+            threshold = heze.get_max_effective_balance(validator)
+        if validator.withdrawal_credentials[:1] == ETH1_ADDRESS_WITHDRAWAL_PREFIX:
+            # Keep the Heze sweep at the default threshold.
+            if threshold == MIN_ACTIVATION_BALANCE:
+                continue
             validator.withdrawal_credentials = Bytes32(
                 COMPOUNDING_WITHDRAWAL_PREFIX + validator.withdrawal_credentials[1:]
             )
-        if heze.has_compounding_withdrawal_credential(validator):
-            set_max_effective_balance(validator, max_effective_balance)
-        # A target counts its consolidated balance at once
-        if index in targets:
-            balance = pre.balances[index]
-            validator.effective_balance = balance - balance % EFFECTIVE_BALANCE_INCREMENT
-        validator.effective_balance = min(validator.effective_balance, max_effective_balance)
+        if not is_compounding_withdrawal_credential(validator.withdrawal_credentials):
+            continue
+        balance = pre.balances[index]
+        rounded = balance - balance % EFFECTIVE_BALANCE_INCREMENT
+        if threshold + EFFECTIVE_BALANCE_INCREMENT < balance:
+            threshold = min(rounded, MAX_EFFECTIVE_BALANCE_PQ)
+        set_max_effective_balance(validator, threshold)
+        # Only a successful target counts its consolidated balance at once.
+        effective = rounded if index in targets else validator.effective_balance
+        validator.effective_balance = min(effective, threshold)
 ```
 
 ### New `get_validator_pq_registrations`

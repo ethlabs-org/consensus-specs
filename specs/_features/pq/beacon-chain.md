@@ -1276,7 +1276,7 @@ def get_max_effective_balance(validator: Validator) -> Gwei:
     """
     Get max effective balance for ``validator``.
     """
-    if has_compounding_withdrawal_credential(validator):
+    if is_compounding_withdrawal_credential(validator.withdrawal_credentials):
         # [New in PQ:EIP8558]
         increments = bytes_to_uint16(validator.withdrawal_credentials[1:3])
         max_effective_balance = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
