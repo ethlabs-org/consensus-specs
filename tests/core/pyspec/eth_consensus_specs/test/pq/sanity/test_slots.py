@@ -7,14 +7,16 @@ from eth_consensus_specs.test.helpers.pq.attesting_set import (
 )
 from eth_consensus_specs.test.helpers.state import next_epoch
 from eth_consensus_specs.test.helpers.withdrawals import set_compounding_withdrawal_credential
-
-ETH = 10**9
-CAP = 48
+from eth_consensus_specs.test.pq.epoch_processing.test_process_attesting_set_update import (
+    CAP,
+    CHURN,
+    ETH,
+)
 
 
 @with_phases([PQ])
 @spec_configured_state_test(
-    {**NO_ORBIT, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 16, "CORE_SIZE": CAP},
+    {**NO_ORBIT, **CHURN, "CORE_SIZE": CAP},
     activate_at_genesis=True,
 )
 def test_top_up_at_epoch_end_ranks_candidate_into_core(spec, state):

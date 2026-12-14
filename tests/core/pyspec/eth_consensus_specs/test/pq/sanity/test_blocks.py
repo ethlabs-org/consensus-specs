@@ -45,7 +45,8 @@ CAP = 60
         "CORE_SIZE": 32,
         "ORBIT_SIZE": 0,
         "PQ_FORK_EPOCH": 2,
-        "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 2**40,
+        "CHURN_LIMIT_QUOTIENT_GLOAS": 2**40,
+        "MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA": 0,
     },
 )
 @never_bls
