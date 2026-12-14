@@ -152,11 +152,13 @@ rounded down to an increment and capped at `MAX_EFFECTIVE_BALANCE_PQ`. Balance
 above the effective balance, such as unswept rewards or a top-up, does not raise
 the threshold and stays sweepable.
 
-*Note*: Heze ensures that a validator that registered a consolidation is neither
-the source nor the target of a pending consolidation, so
-`pending_consolidations` is left as it is. A pending deposit for a consolidated
-source stays on the source to be withdrawn by the sweep, and its pending partial
-withdrawals are not processed, since it has exited.
+*Note*: Heze ensures that a validator that registered a consolidation is not the
+source of a pending consolidation, since initiating one removes its
+registration, so `pending_consolidations` is left as it is. A consolidated
+source can still be the target of a pending consolidation: the balance that
+lands on it later stays on it to be withdrawn by the sweep, as does a pending
+deposit for it. Its pending partial withdrawals are not processed, since it has
+exited.
 
 ```python
 def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorIndex, Gwei]:

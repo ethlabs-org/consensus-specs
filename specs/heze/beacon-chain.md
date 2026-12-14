@@ -43,8 +43,6 @@
     - [Execution payload](#execution-payload)
       - [Modified `get_execution_requests_list`](#modified-get_execution_requests_list)
     - [Operations](#operations)
-      - [Execution-layer consolidation requests](#execution-layer-consolidation-requests)
-        - [Modified `process_consolidation_request`](#modified-process_consolidation_request)
       - [Validator PQ registration requests](#validator-pq-registration-requests)
         - [New `process_validator_pq_registration_request`](#new-process_validator_pq_registration_request)
       - [Builder PQ registration requests](#builder-pq-registration-requests)
@@ -607,90 +605,6 @@ def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequen
 
 #### Operations
 
-##### Execution-layer consolidation requests
-
-###### Modified `process_consolidation_request`
-
-*Note*: A consolidation request is ignored if its target has registered to be
-consolidated into another validator when migrating to post-quantum signatures.
-Otherwise, the target could be consolidated away before the balance of the
-source is moved to it.
-
-```python
-def process_consolidation_request(
-    state: BeaconState, consolidation_request: ConsolidationRequest
-) -> None:
-    if is_valid_switch_to_compounding_request(state, consolidation_request):
-        validator_pubkeys = [validator.pubkey for validator in state.validators]
-        request_source_pubkey = consolidation_request.source_pubkey
-        source_index = ValidatorIndex(validator_pubkeys.index(request_source_pubkey))
-        switch_to_compounding_validator(state, source_index)
-        return
-
-    # Verify that source != target, so a consolidation cannot be used as an exit
-    if consolidation_request.source_pubkey == consolidation_request.target_pubkey:
-        return
-    # If the pending consolidations queue is full, consolidation requests are ignored
-    if len(state.pending_consolidations) == PENDING_CONSOLIDATIONS_LIMIT:
-        return
-    # If there is too little available consolidation churn limit, consolidation requests are ignored
-    if get_consolidation_churn_limit(state) <= MIN_ACTIVATION_BALANCE:
-        return
-
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
-    # Verify pubkeys exists
-    request_source_pubkey = consolidation_request.source_pubkey
-    request_target_pubkey = consolidation_request.target_pubkey
-    if request_source_pubkey not in validator_pubkeys:
-        return
-    if request_target_pubkey not in validator_pubkeys:
-        return
-    source_index = ValidatorIndex(validator_pubkeys.index(request_source_pubkey))
-    target_index = ValidatorIndex(validator_pubkeys.index(request_target_pubkey))
-    source_validator = state.validators[source_index]
-    target_validator = state.validators[target_index]
-
-    # Verify source withdrawal credentials
-    has_correct_credential = has_execution_withdrawal_credential(source_validator)
-    is_correct_source_address = (
-        source_validator.withdrawal_credentials[12:] == consolidation_request.source_address
-    )
-    if not (has_correct_credential and is_correct_source_address):
-        return
-
-    # Verify that target has compounding withdrawal credentials
-    if not has_compounding_withdrawal_credential(target_validator):
-        return
-
-    # Verify the source and the target are active
-    current_epoch = get_current_epoch(state)
-    if not is_active_validator(source_validator, current_epoch):
-        return
-    if not is_active_validator(target_validator, current_epoch):
-        return
-    # Verify exits for source and target have not been initiated
-    if source_validator.exit_epoch != FAR_FUTURE_EPOCH:
-        return
-    if target_validator.exit_epoch != FAR_FUTURE_EPOCH:
-        return
-    # Verify the source has been active long enough
-    if current_epoch < source_validator.activation_epoch + SHARD_COMMITTEE_PERIOD:
-        return
-    # Verify the source has no pending withdrawals in the queue
-    if get_pending_balance_to_withdraw(state, source_index) > 0:
-        return
-    # [New in Heze:EIP8483]
-    # Verify the target has not registered to consolidate into another validator
-    for registration in state.validator_pq_registrations:
-        if (
-            registration.validator_index == target_index
-            and registration.target_index != target_index
-        ):
-            return
-
-    initiate_validator_consolidation(state, source_index, target_index)
-```
-
 ##### Validator PQ registration requests
 
 ###### New `process_validator_pq_registration_request`
@@ -711,9 +625,8 @@ consolidation registers no key and requires no proof of possession.
 zero. A consolidation is also ignored unless its target has already registered
 for itself, so the registration of the target must be processed first. Because a
 validator that has registered a consolidation cannot be a target, consolidations
-cannot form a loop. A consolidation is also ignored if its source is the target
-of a pending consolidation. A later request replaces the registration of its
-source, whether or not either is a consolidation.
+cannot form a loop. A later request replaces the registration of its source,
+whether or not either is a consolidation.
 
 *Note*: A request only changes the registration of its source. If a validator
 registers a consolidation or initiates an exit, the consolidations into it are
@@ -765,11 +678,6 @@ def process_validator_pq_registration_request(
         # Verify the sweep threshold is zero
         if request.sweep_threshold != 0:
             return
-
-        # Verify the source is not the target of a pending consolidation
-        for pending_consolidation in state.pending_consolidations:
-            if pending_consolidation.target_index == source_index:
-                return
 
         # Verify the target has registered for itself
         if not any(

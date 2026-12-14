@@ -437,7 +437,7 @@ def test_process_validator_pq_registration_request__overwrites_sweep_threshold(s
 @with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_validator_pq_registration_request__pending_consolidation_target(spec, state):
-    # Only a consolidation is ignored for the target of a pending consolidation
+    # The target of a pending consolidation can register for itself
     set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
     state.pending_consolidations.append(spec.PendingConsolidation(source_index=1, target_index=0))
     request = prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 72)
@@ -750,7 +750,9 @@ def test_process_validator_pq_registration_request__consolidation_loop(spec, sta
 def test_process_validator_pq_registration_request__consolidation_pending_consolidation_target(
     spec, state
 ):
-    # The source is the target of a pending consolidation
+    # The source, which is the target of a pending consolidation, can still
+    # register a consolidation. The pending balance lands on the source after
+    # the PQ upgrade, where the sweep withdraws it.
     set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
     set_compounding_withdrawal_address(spec, state, 1, b"\x11" * 20)
     spec.process_validator_pq_registration_request(
@@ -761,7 +763,13 @@ def test_process_validator_pq_registration_request__consolidation_pending_consol
         spec, state, 0, b"\x00" * 72, target_index=1
     )
 
-    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+    assert get_validator_pq_registrations(state) == [
+        (1, 1, b"\x22" * 72, 32),
+        (0, 1, b"\x00" * 72, 0),
+    ]
+    assert [(p.source_index, p.target_index) for p in state.pending_consolidations] == [(2, 0)]
 
 
 @with_all_phases_from_except(HEZE, [PQ])

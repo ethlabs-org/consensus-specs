@@ -10,6 +10,9 @@ from eth_consensus_specs.test.helpers.pq.fork import (
     PQ_FORK_TEST_META_TAGS,
 )
 from eth_consensus_specs.test.helpers.state import next_epoch
+from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_registration_request import (
+    prepare_validator_pq_registration_request,
+)
 from eth_consensus_specs.test.utils import with_meta_tags
 
 ADDRESS = b"\x22" * 20
@@ -449,6 +452,82 @@ def test_fork_pending_consolidation_into_unregistered_target(spec, phases, state
     withdrawals, _, _ = post_spec.get_validators_sweep_withdrawals(after, 0, [])
     assert withdrawals[0].validator_index == 1
     assert withdrawals[0].amount == 32 * ETH
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_pending_consolidation_into_consolidated_source(spec, phases, state):
+    """
+    S registered a PQ consolidation into T, and X has a pending consolidation
+    into S, in either order. The upgrade merges S into T. The pending
+    consolidation stays, its balance later lands on S, and the sweep withdraws
+    it, as for a pending deposit to S.
+    """
+    # (T, S, X): X -> S pending first, then S -> T registered; and the reverse
+    first, second = (0, 1, 2), (3, 4, 5)
+    prepare(spec, state, skip=(1, 2, 4, 5))
+    for index in range(6):
+        set_balance(state, index, 32 * ETH)
+    epoch = spec.get_current_epoch(state)
+
+    def register_consolidation(target, source):
+        request = prepare_validator_pq_registration_request(
+            spec, state, source, spec.Bytes72(), target_index=target
+        )
+        spec.process_validator_pq_registration_request(state, request)
+
+    def let_pending_consolidation_complete(source):
+        state.validators[source].exit_epoch = epoch
+        state.validators[source].withdrawable_epoch = epoch + 1
+
+    target, source, other = first
+    state.pending_consolidations.append(
+        spec.PendingConsolidation(source_index=other, target_index=source)
+    )
+    let_pending_consolidation_complete(other)
+    register_consolidation(target, source)
+
+    target, source, other = second
+    register_consolidation(target, source)
+    spec.initiate_validator_consolidation(state, other, source)
+    let_pending_consolidation_complete(other)
+
+    # Heze accepts both consolidations
+    consolidations = [
+        (registration.validator_index, registration.target_index)
+        for registration in state.validator_pq_registrations
+        if registration.validator_index != registration.target_index
+    ]
+    assert consolidations == [(1, 0), (4, 3)]
+    total = sum(state.balances)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert sum(post_state.balances) == total
+    for target, source, _ in (first, second):
+        assert_merged(post_spec, state, post_state, source)
+        assert post_state.balances[target] == 64 * ETH
+    assert [(p.source_index, p.target_index) for p in post_state.pending_consolidations] == [
+        (2, 1),
+        (5, 4),
+    ]
+
+    after = post_state.copy()
+    post_spec.process_pending_consolidations(after)
+    assert len(after.pending_consolidations) == 0
+    assert sum(after.balances) == total
+    for target, source, other in (first, second):
+        assert after.balances[other] == 0
+        assert after.balances[source] == 32 * ETH
+        assert after.balances[target] == 64 * ETH
+        # The consolidated source has exited, so the sweep withdraws it all
+        after.next_withdrawal_validator_index = source
+        withdrawals, _, _ = post_spec.get_validators_sweep_withdrawals(after, 0, [])
+        assert withdrawals[0].validator_index == source
+        assert withdrawals[0].amount == 32 * ETH
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])

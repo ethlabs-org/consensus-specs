@@ -100,8 +100,8 @@ def prepare_consolidation_churn(spec, state):
 def test_process_consolidation_request__target_pq_consolidation_any_preset(spec, state):
     """
     A consolidation request into a validator that has registered a PQ
-    consolidation into another validator is ignored, on both presets. The
-    source is registered for itself.
+    consolidation into another validator is applied, on both presets. The
+    source, registered for itself, loses its registration.
     """
     prepare_consolidation_churn(spec, state)
     source_index, target_index, pq_target_index = 0, 1, 2
@@ -125,7 +125,13 @@ def test_process_consolidation_request__target_pq_consolidation_any_preset(spec,
         target_pubkey=state.validators[target_index].pubkey,
     )
 
-    yield from run_consolidation_processing(spec, state, consolidation, success=False)
+    yield from run_consolidation_processing(spec, state, consolidation)
+
+    # Registration removal swaps entries, so compare sorted
+    assert sorted(get_validator_pq_registrations(state)) == [
+        (target_index, pq_target_index, b"\x00" * 72, 0),
+        (pq_target_index, pq_target_index, b"\x33" * 72, 32),
+    ]
 
 
 @with_all_phases_from_except(HEZE, [PQ])
