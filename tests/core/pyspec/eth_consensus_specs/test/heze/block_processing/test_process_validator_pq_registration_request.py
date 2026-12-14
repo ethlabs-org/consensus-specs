@@ -553,7 +553,7 @@ def test_process_validator_pq_registration_request__consolidation_exited_target(
     yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_validator_pq_registration_request__consolidation_pq_data_of_target(spec, state):
     set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
@@ -600,7 +600,7 @@ def test_process_validator_pq_registration_request__consolidation_nonzero_second
     yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_validator_pq_registration_request__consolidation_nonzero_pq_data_keeps_registration(
     spec, state

@@ -32,7 +32,7 @@ def test_process_consolidation_request__switch_to_compounding_with_pq_consolidat
     )
     spec.process_validator_pq_registration_request(
         state,
-        prepare_validator_pq_registration_request(spec, state, 0, b"\x33" * 72, target_index=1),
+        prepare_validator_pq_registration_request(spec, state, 0, b"\x00" * 72, target_index=1),
     )
     pubkey = state.validators[0].pubkey
     consolidation = spec.ConsolidationRequest(
@@ -45,20 +45,14 @@ def test_process_consolidation_request__switch_to_compounding_with_pq_consolidat
 
     assert get_validator_pq_registrations(state) == [
         (1, 1, b"\x33" * 72, 32),
-        (0, 1, b"\x33" * 72, 32),
+        (0, 1, b"\x00" * 72, 32),
     ]
 
 
 @with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
-def test_process_validator_pq_registration_request__consolidation_matches_stale_consolidation(
-    spec, state
-):
-    """
-    A consolidation is checked against the target's own registration, not
-    against another consolidation into the target that repeats its former
-    PQ data.
-    """
+def test_process_validator_pq_registration_request__consolidation_after_target_update(spec, state):
+    """A target can rotate its key between two incoming consolidations."""
     for validator_index in (0, 1, 2):
         set_compounding_withdrawal_address(spec, state, validator_index, b"\x11" * 20)
     spec.process_validator_pq_registration_request(
@@ -66,17 +60,26 @@ def test_process_validator_pq_registration_request__consolidation_matches_stale_
     )
     spec.process_validator_pq_registration_request(
         state,
-        prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 72, target_index=2),
+        prepare_validator_pq_registration_request(spec, state, 0, b"\x00" * 72, target_index=2),
     )
-    # The target changes its PQ data; the consolidation of 0 still repeats the old one
+    state.slot += 1
     spec.process_validator_pq_registration_request(
         state, prepare_validator_pq_registration_request(spec, state, 2, b"\x33" * 72)
     )
     request = prepare_validator_pq_registration_request(
-        spec, state, 1, b"\x22" * 72, target_index=2
+        spec, state, 1, b"\x00" * 72, target_index=2
     )
 
-    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+    assert get_validator_pq_registrations(state) == [
+        (2, 2, b"\x33" * 72, 32),
+        (0, 2, b"\x00" * 72, 32),
+        (1, 2, b"\x00" * 72, 32),
+    ]
+    assert state.validator_pq_registrations[0].slot == state.slot
+    assert state.validator_pq_registrations[1].slot == state.slot - 1
+    assert state.validator_pq_registrations[2].slot == state.slot
 
 
 def prepare_consolidation_churn(spec, state):
@@ -113,7 +116,7 @@ def test_process_consolidation_request__target_pq_consolidation_any_preset(spec,
     spec.process_validator_pq_registration_request(
         state,
         prepare_validator_pq_registration_request(
-            spec, state, target_index, b"\x33" * 72, target_index=pq_target_index
+            spec, state, target_index, b"\x00" * 72, target_index=pq_target_index
         ),
     )
     consolidation = spec.ConsolidationRequest(
@@ -145,7 +148,7 @@ def test_process_consolidation_request__target_with_pq_consolidations_into_it(sp
     spec.process_validator_pq_registration_request(
         state,
         prepare_validator_pq_registration_request(
-            spec, state, pq_source_index, b"\x33" * 72, target_index=target_index
+            spec, state, pq_source_index, b"\x00" * 72, target_index=target_index
         ),
     )
     consolidation = spec.ConsolidationRequest(
@@ -158,5 +161,5 @@ def test_process_consolidation_request__target_with_pq_consolidations_into_it(sp
 
     assert get_validator_pq_registrations(state) == [
         (target_index, target_index, b"\x33" * 72, 32),
-        (pq_source_index, target_index, b"\x33" * 72, 32),
+        (pq_source_index, target_index, b"\x00" * 72, 32),
     ]

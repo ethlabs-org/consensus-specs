@@ -89,26 +89,18 @@ def set_max_effective_balance(validator: heze.Validator, max_effective_balance: 
 ```python
 def get_consolidation_targets(pre: heze.BeaconState) -> dict[ValidatorIndex, ValidatorIndex]:
     """
-    Return the target of each validator that registered a consolidation into a
-    validator whose own registration has the same PQ data and sweep threshold.
+    Return consolidations in registration order whose targets are still
+    registered for themselves.
     """
     registered = {
-        registration.validator_index: registration
-        for registration in get_validator_pq_registrations(pre)
+        registration.validator_index for registration in get_validator_pq_registrations(pre)
     }
-    target_of: dict[ValidatorIndex, ValidatorIndex] = {}
-    for registration in pre.validator_pq_registrations:
-        if registration.target_index == registration.validator_index:
-            continue
-        if registration.target_index not in registered:
-            continue
-        target_registration = registered[registration.target_index]
-        if target_registration.pq_data != registration.pq_data:
-            continue
-        if target_registration.sweep_threshold != registration.sweep_threshold:
-            continue
-        target_of[registration.validator_index] = registration.target_index
-    return target_of
+    return {
+        registration.validator_index: registration.target_index
+        for registration in pre.validator_pq_registrations
+        if registration.target_index != registration.validator_index
+        and registration.target_index in registered
+    }
 ```
 
 ### New `apply_upgrade_consolidation`
@@ -164,9 +156,9 @@ def remove_unfinalized_registrations(pre: heze.BeaconState) -> None:
 *[New in PQ:EIP8558]*
 
 *Note*: Consolidations consume no churn. One is not applied if its target does
-not hold a matching registration for itself, or if it would leave its target
-more than `EFFECTIVE_BALANCE_INCREMENT` above `MAX_EFFECTIVE_BALANCE_PQ`, an
-excess that the sweep would withdraw at once. Its source is then unregistered.
+not hold a registration for itself, or if it would leave its target more than
+`EFFECTIVE_BALANCE_INCREMENT` above `MAX_EFFECTIVE_BALANCE_PQ`, an excess that
+the sweep would withdraw at once. Its source is then unregistered.
 Consolidations are considered in the order of `validator_pq_registrations`.
 
 *Note*: A compounding validator's threshold can come from its registration or

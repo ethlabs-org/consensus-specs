@@ -39,13 +39,12 @@ def set_balance(state, index, gwei, effective_gwei=None):
 
 def register(spec, state, index, target=None, sweep_threshold=0, pq_data=None, slot=0):
     """
-    Write the registration of ``index``: for itself, or a consolidation into
-    ``target`` that repeats the PQ data of ``target`` unless ``pq_data`` is given.
+    Register ``index`` for itself or consolidate it into ``target`` with zero PQ data.
     """
     if target is None:
         target = index
     if pq_data is None:
-        pq_data = pq_data_of(target)
+        pq_data = pq_data_of(index) if target == index else spec.Bytes72()
     state.validator_pq_registrations.append(
         spec.ValidatorPQRegistration(
             validator_index=index,
@@ -106,11 +105,11 @@ def assert_not_merged(post_spec, pre_state, post_state, source):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_consolidation_merges_into_matching_target(spec, phases, state):
-    # 1 consolidates into 0 with 0's PQ data and threshold, 128 ETH
+def test_fork_consolidation_uses_only_target_threshold(spec, phases, state):
+    # The source's stored threshold does not override the target's 128 ETH.
     prepare(spec, state, skip=(0, 1))
     register(spec, state, 0, sweep_threshold=128)
-    register(spec, state, 1, target=0, sweep_threshold=128)
+    register(spec, state, 1, target=0, sweep_threshold=4096)
     set_balance(state, 0, 32 * ETH)
     set_balance(state, 1, 32 * ETH + ETH // 2)
     total = sum(state.balances)
@@ -160,28 +159,17 @@ def test_fork_consolidation_raises_target_threshold_to_merged_balance(spec, phas
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_consolidation_needs_matching_pq_data_and_threshold(spec, phases, state):
-    prepare(spec, state, skip=(0, 1, 2, 3))
-    # 1 names 0 with the same XMSS key but another VRF root
-    register(spec, state, 0, sweep_threshold=64)
-    register(
-        spec,
-        state,
-        1,
-        target=0,
-        sweep_threshold=64,
-        pq_data=xmss_pubkeys[0] + b"\x99" * 36,
-    )
-    # 3 names 2 with the same PQ data but another threshold
-    register(spec, state, 2, sweep_threshold=64)
-    register(spec, state, 3, target=2, sweep_threshold=128)
-
+def test_fork_consolidation_ignores_target_with_legacy_key(spec, phases, state):
     post_spec = phases[PQ]
+    prepare(spec, state, skip=(0, 1))
+    legacy_key = post_spec.compute_legacy_xmss_pubkey(state.validators[1].pubkey)
+    register(spec, state, 0, pq_data=legacy_key + b"\x99" * 36)
+    register(spec, state, 1, target=0)
+
     post_state = yield from run_upgrade(post_spec, state)
 
-    for target, source in ((0, 1), (2, 3)):
-        assert post_state.balances[target] == state.balances[target]
-        assert_not_merged(post_spec, state, post_state, source)
+    assert_not_merged(post_spec, state, post_state, 0)
+    assert_not_merged(post_spec, state, post_state, 1)
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
@@ -189,11 +177,11 @@ def test_fork_consolidation_needs_matching_pq_data_and_threshold(spec, phases, s
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_consolidation_into_consolidating_validator_not_applied(spec, phases, state):
-    # 1 consolidates into 0, and 2 names 1 with 0's PQ data: only one hop
+    # 1 consolidates into 0, and 2 names 1: only one hop
     prepare(spec, state, skip=(0, 1, 2))
     register(spec, state, 0)
     register(spec, state, 1, target=0)
-    register(spec, state, 2, target=1, pq_data=pq_data_of(0))
+    register(spec, state, 2, target=1)
 
     post_spec = phases[PQ]
     post_state = yield from run_upgrade(post_spec, state)

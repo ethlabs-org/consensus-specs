@@ -47,15 +47,10 @@ def register(spec, state, index, slot, key_index=None):
 
 
 def register_consolidation(spec, state, source, target, slot):
-    """
-    Register at ``slot`` a consolidation of ``source`` into ``target``, repeating
-    the PQ data of ``target``'s own registration.
-    """
     state.validator_pq_registrations.append(
         spec.ValidatorPQRegistration(
             validator_index=source,
             target_index=target,
-            pq_data=get_registration_pq_data(xmss_pubkeys[target], get_vrf_root(target)),
             slot=slot,
         )
     )

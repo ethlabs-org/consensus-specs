@@ -334,17 +334,9 @@ def test_transition_merged_target_above_electra_cap_attests(
         state.validators[index].effective_balance = 1000 * spec.EFFECTIVE_BALANCE_INCREMENT
         state.balances[index] = 1000 * spec.EFFECTIVE_BALANCE_INCREMENT
     register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i not in merged])
-    target_registration = next(
-        r for r in state.validator_pq_registrations if r.validator_index == target
-    )
     for index in merged:
         state.validator_pq_registrations.append(
-            spec.ValidatorPQRegistration(
-                validator_index=index,
-                target_index=target,
-                pq_data=target_registration.pq_data,
-                sweep_threshold=target_registration.sweep_threshold,
-            )
+            spec.ValidatorPQRegistration(validator_index=index, target_index=target)
         )
     yield "pre", state
 

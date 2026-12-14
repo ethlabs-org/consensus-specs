@@ -43,18 +43,8 @@ def get_registration(state, index):
 
 
 def register_consolidation(spec, state, source, target):
-    """
-    Register for ``source`` a consolidation into ``target``, repeating the
-    target's PQ data and sweep threshold as Heze requires.
-    """
-    target_registration = get_registration(state, target)
     state.validator_pq_registrations.append(
-        spec.ValidatorPQRegistration(
-            validator_index=source,
-            target_index=target,
-            pq_data=target_registration.pq_data,
-            sweep_threshold=target_registration.sweep_threshold,
-        )
+        spec.ValidatorPQRegistration(validator_index=source, target_index=target)
     )
 
 
@@ -217,8 +207,8 @@ def test_fork_merge_other_address_and_eth1(spec, phases, state):
 def test_fork_consolidations_dropped(spec, phases, state):
     set_compounding_credentials(spec, state)
     # 13 names 15, which then registered a consolidation itself; 14 names 6,
-    # whose own registration Heze removed; 16 repeats stale PQ data of 8, and
-    # 17 a stale sweep threshold of 9
+    # whose own registration Heze removed. Targets 8 and 9 updated their own
+    # registrations without invalidating the consolidations into them.
     sources = [13, 14, 15, 16, 17]
     register_xmss_pubkeys(
         spec, state, [i for i in range(len(state.validators)) if i not in sources]
@@ -228,27 +218,26 @@ def test_fork_consolidations_dropped(spec, phases, state):
     )
     register_consolidation(spec, state, 13, 15)
     get_registration(state, 15).target_index = 5
-    get_registration(state, 15).pq_data = get_registration(state, 5).pq_data
+    get_registration(state, 15).pq_data = spec.Bytes72()
     register_consolidation(spec, state, 14, 6)
     state.validator_pq_registrations = spec.ValidatorPQRegistrations(
         data=[r for r in state.validator_pq_registrations if r.validator_index != 6]
     )
     register_consolidation(spec, state, 16, 8)
-    get_registration(state, 16).pq_data = b"\x99" * 72
+    get_registration(state, 8).pq_data = b"\x99" * 72
     register_consolidation(spec, state, 17, 9)
-    get_registration(state, 17).sweep_threshold = 4096
+    get_registration(state, 9).sweep_threshold = 4096
 
     post_spec = phases[PQ]
     post_state = yield from run_upgrade(post_spec, state)
 
-    # Each source keeps its balance, holds no key and is exited, as is 6
-    for index in [13, 14, 16, 17, 6]:
+    for index in [13, 14, 6]:
         assert_unregistered(post_spec, state, post_state, index)
-    # 15's own consolidation is followed: one hop only
-    assert_merged_source(post_spec, state, post_state, 15)
-    assert post_state.balances[5] == state.balances[5] + state.balances[15]
-    assert post_state.balances[8] == state.balances[8]
-    assert post_state.balances[9] == state.balances[9]
+    for source, target in [(15, 5), (16, 8), (17, 9)]:
+        assert_merged_source(post_spec, state, post_state, source)
+        assert post_state.balances[target] == state.balances[target] + state.balances[source]
+    assert post_state.validators[8].pubkey == b"\x99" * 36
+    assert post_state.validators[9].withdrawal_credentials == compounding(spec, cap_eth=4096)
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
