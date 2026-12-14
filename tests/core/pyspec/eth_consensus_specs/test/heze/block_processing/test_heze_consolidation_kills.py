@@ -45,7 +45,7 @@ def test_process_consolidation_request__switch_to_compounding_with_pq_consolidat
 
     assert get_validator_pq_registrations(state) == [
         (1, 1, b"\x33" * 72, 32),
-        (0, 1, b"\x00" * 72, 32),
+        (0, 1, b"\x00" * 72, 0),
     ]
 
 
@@ -74,8 +74,8 @@ def test_process_validator_pq_registration_request__consolidation_after_target_u
 
     assert get_validator_pq_registrations(state) == [
         (2, 2, b"\x33" * 72, 32),
-        (0, 2, b"\x00" * 72, 32),
-        (1, 2, b"\x00" * 72, 32),
+        (0, 2, b"\x00" * 72, 0),
+        (1, 2, b"\x00" * 72, 0),
     ]
     assert state.validator_pq_registrations[0].slot == state.slot
     assert state.validator_pq_registrations[1].slot == state.slot - 1
@@ -161,5 +161,5 @@ def test_process_consolidation_request__target_with_pq_consolidations_into_it(sp
 
     assert get_validator_pq_registrations(state) == [
         (target_index, target_index, b"\x33" * 72, 32),
-        (pq_source_index, target_index, b"\x00" * 72, 32),
+        (pq_source_index, target_index, b"\x00" * 72, 0),
     ]
