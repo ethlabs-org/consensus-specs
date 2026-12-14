@@ -18,10 +18,8 @@ ADDRESS = b"\x22" * 20
 ETH = 10**9
 
 
-def compounding(spec, address=ADDRESS, cap_eth=0):
-    return spec.Bytes32(
-        spec.COMPOUNDING_WITHDRAWAL_PREFIX + cap_eth.to_bytes(2, "little") + b"\x00" * 9 + address
-    )
+def compounding(spec, address=ADDRESS):
+    return spec.Bytes32(spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + address)
 
 
 def eth1(spec, address=ADDRESS):
@@ -103,7 +101,8 @@ def test_fork_merges_into_target(spec, phases, state):
     # threshold is raised to its new balance, which its credentials store
     assert post_state.balances[3] == 3200 * ETH
     assert post_state.validators[3].effective_balance == 3200 * ETH
-    assert post_state.validators[3].withdrawal_credentials == compounding(spec, cap_eth=3200)
+    assert post_state.validators[3].withdrawal_credentials == compounding(spec)
+    assert post_state.validators[3].sweep_threshold == 3200 * ETH
     assert 3 in get_core(post_spec, post_state, epoch)
     assert post_state.validators[3].pubkey == xmss_pubkeys[3]
     assert post_state.validators[3].vrf_root == get_vrf_root(3)
@@ -138,7 +137,8 @@ def test_fork_merge_at_cap_plus_one_eth(spec, phases, state):
     # Exactly one increment above the maximum is still allowed.
     assert post_state.balances[0] == 8193 * ETH
     assert post_state.validators[0].effective_balance == 8192 * ETH
-    assert post_state.validators[0].withdrawal_credentials == compounding(spec, cap_eth=8192)
+    assert post_state.validators[0].withdrawal_credentials == compounding(spec)
+    assert post_state.validators[0].sweep_threshold == 8192 * ETH
     assert post_spec.is_partially_withdrawable_validator(
         post_state.validators[0], post_state.balances[0]
     )
@@ -162,7 +162,8 @@ def test_fork_merge_to_exactly_electra_cap(spec, phases, state):
     target = post_state.validators[0]
     assert target.effective_balance == 2048 * ETH
     # The default threshold is written into the credentials
-    assert target.withdrawal_credentials == compounding(spec, cap_eth=2048)
+    assert target.withdrawal_credentials == compounding(spec)
+    assert target.sweep_threshold == 2048 * ETH
     assert post_spec.get_max_effective_balance(target) == 2048 * ETH
 
 
@@ -193,11 +194,13 @@ def test_fork_merge_other_address_and_eth1(spec, phases, state):
         assert_merged_source(post_spec, state, post_state, source)
         assert post_state.balances[target] == state.balances[target] + state.balances[source]
     # The 33 ETH registration switches the target before the merge raises its cap.
-    assert post_state.validators[4].withdrawal_credentials == compounding(spec, cap_eth=64)
+    assert post_state.validators[4].withdrawal_credentials == compounding(spec)
+    assert post_state.validators[4].sweep_threshold == 64 * ETH
     assert post_state.validators[4].effective_balance == 64 * ETH
     assert post_state.validators[3].withdrawal_credentials == compounding(
-        spec, address=b"\x44" * 20, cap_eth=2048
+        spec, address=b"\x44" * 20
     )
+    assert post_state.validators[3].sweep_threshold == 2048 * ETH
     assert post_state.validators[3].effective_balance == 64 * ETH
 
 
@@ -238,7 +241,8 @@ def test_fork_consolidations_dropped(spec, phases, state):
         assert_merged_source(post_spec, state, post_state, source)
         assert post_state.balances[target] == state.balances[target] + state.balances[source]
     assert post_state.validators[8].pubkey == b"\x99" * 36
-    assert post_state.validators[9].withdrawal_credentials == compounding(spec, cap_eth=4096)
+    assert post_state.validators[9].withdrawal_credentials == compounding(spec)
+    assert post_state.validators[9].sweep_threshold == 4096 * ETH
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
@@ -262,15 +266,20 @@ def test_fork_applies_sweep_thresholds(spec, phases, state):
 
     validators = post_state.validators
     # A threshold more than one increment below the balance is raised to it
-    assert validators[0].withdrawal_credentials == compounding(spec, cap_eth=2048)
+    assert validators[0].withdrawal_credentials == compounding(spec)
+    assert validators[0].sweep_threshold == 2048 * ETH
     assert validators[0].effective_balance == 2048 * ETH
-    assert validators[1].withdrawal_credentials == compounding(spec, cap_eth=2048)
-    assert validators[2].withdrawal_credentials == compounding(spec, cap_eth=2048)
+    assert validators[1].withdrawal_credentials == compounding(spec)
+    assert validators[1].sweep_threshold == 2048 * ETH
+    assert validators[2].withdrawal_credentials == compounding(spec)
+    assert validators[2].sweep_threshold == 2048 * ETH
     # Out of range falls back to the maximum the validator had
-    assert validators[3].withdrawal_credentials == compounding(spec, cap_eth=2048)
+    assert validators[3].withdrawal_credentials == compounding(spec)
+    assert validators[3].sweep_threshold == 2048 * ETH
     # A default registration keeps the validator's original 0x01 credentials.
     assert validators[4].withdrawal_credentials == eth1(spec)
-    assert validators[5].withdrawal_credentials == compounding(spec, cap_eth=4096)
+    assert validators[5].withdrawal_credentials == compounding(spec)
+    assert validators[5].sweep_threshold == 4096 * ETH
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])

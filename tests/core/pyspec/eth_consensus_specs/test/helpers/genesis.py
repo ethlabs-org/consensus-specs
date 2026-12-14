@@ -79,6 +79,7 @@ def build_mock_validator(spec, i: int, balance: int):
     )
     if is_post_pq(spec):
         validator.vrf_root = get_vrf_root(i)
+        validator.sweep_threshold = spec.MAX_EFFECTIVE_BALANCE_ELECTRA
 
     return validator
 

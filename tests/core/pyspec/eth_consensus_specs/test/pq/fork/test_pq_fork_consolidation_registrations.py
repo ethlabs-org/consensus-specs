@@ -69,7 +69,14 @@ def prepare(spec, state, skip=()):
 
 
 def stored_cap(validator):
-    return int.from_bytes(bytes(validator.withdrawal_credentials[1:3]), "little")
+    return validator.sweep_threshold // ETH
+
+
+def switched(spec, credentials):
+    """
+    Return ``credentials`` with only the prefix changed to compounding.
+    """
+    return spec.COMPOUNDING_WITHDRAWAL_PREFIX + bytes(credentials[1:])
 
 
 def run_upgrade(post_spec, state):
@@ -292,8 +299,9 @@ def test_fork_registration_sweep_thresholds(spec, phases, state):
 
     for index, (_, _, _, effective, cap) in enumerate(cases):
         validator = post_state.validators[index]
-        assert validator.withdrawal_credentials[:1] == post_spec.COMPOUNDING_WITHDRAWAL_PREFIX
-        assert validator.withdrawal_credentials[12:] == ADDRESS
+        # Only the prefix of a 0x01 validator changes; 0x02 credentials do not
+        credentials = state.validators[index].withdrawal_credentials
+        assert validator.withdrawal_credentials == switched(post_spec, credentials)
         assert stored_cap(validator) == cap
         assert post_spec.get_max_effective_balance(validator) == cap * ETH
         assert validator.effective_balance == min(effective, cap * ETH)
@@ -328,7 +336,8 @@ def test_fork_consolidation_requires_compounding_target(spec, phases, state):
 
     assert_merged(post_spec, state, post_state, 5)
     validator = post_state.validators[2]
-    assert validator.withdrawal_credentials[:1] == post_spec.COMPOUNDING_WITHDRAWAL_PREFIX
+    credentials = state.validators[2].withdrawal_credentials
+    assert validator.withdrawal_credentials == switched(post_spec, credentials)
     assert stored_cap(validator) == 72
     assert post_state.balances[2] == validator.effective_balance == 72 * ETH
 
@@ -370,7 +379,8 @@ def test_fork_eth1_keeps_heze_sweep_without_merge(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_clears_unregistered_compounding_thresholds(spec, phases, state):
+def test_fork_ignores_unregistered_compounding_padding(spec, phases, state):
+    # Bytes 1-2 no longer hold a cap, so whatever they hold is kept and ignored.
     # (old bytes, balance, sweep after an epoch update)
     cases = [
         (100, 2050 * ETH, 2 * ETH),
@@ -399,11 +409,8 @@ def test_fork_clears_unregistered_compounding_thresholds(spec, phases, state):
     for index, (_, _, swept) in enumerate(cases):
         validator = post_state.validators[index]
         assert validator.exit_epoch == post_state.fork.epoch
-        assert stored_cap(validator) == 0
-        assert (
-            validator.withdrawal_credentials[3:]
-            == state.validators[index].withdrawal_credentials[3:]
-        )
+        assert validator.withdrawal_credentials == state.validators[index].withdrawal_credentials
+        assert stored_cap(validator) == 2048
         assert post_spec.get_max_effective_balance(validator) == 2048 * ETH
         assert validator.effective_balance == state.validators[index].effective_balance
         after.next_withdrawal_validator_index = index

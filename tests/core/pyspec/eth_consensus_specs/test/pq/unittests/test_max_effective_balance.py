@@ -20,26 +20,19 @@ def switch_request(spec, state, index):
 
 @with_phases([PQ])
 @spec_state_test
-def test_max_effective_balance_from_credentials(spec, state):
+def test_max_effective_balance_from_sweep_threshold(spec, state):
     validator = state.validators[0]
-    for cap_eth, expected_eth in [
-        # Zero is the default
-        (0, 2048),
-        # From the activation balance up, the stored value
-        (32, 32),
-        (2047, 2047),
-        (2048, 2048),
-        (4096, 4096),
-        (8192, 8192),
-        # Out of range is the default
-        (31, 2048),
-        (8193, 2048),
-    ]:
-        validator.withdrawal_credentials = compounding_credentials(spec, cap_eth)
-        assert spec.get_max_effective_balance(validator) == expected_eth * ETH
+    for padding in (0, 32, 4096, 8193):
+        validator.withdrawal_credentials = compounding_credentials(spec, padding)
+        for cap_eth in (32, 2047, 2048, 4096, 8192):
+            validator.sweep_threshold = cap_eth * ETH
+            # The field is the cap; bytes 1-2 of the credentials are ignored
+            assert spec.get_max_effective_balance(validator) == cap_eth * ETH
     validator.withdrawal_credentials = spec.Bytes32(
         spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + (8192).to_bytes(2, "little") + b"\x00" * 9 + ADDRESS
     )
+    validator.sweep_threshold = 8192 * ETH
+    # A 0x01 validator's field is dormant
     assert spec.get_max_effective_balance(validator) == spec.MIN_ACTIVATION_BALANCE
 
 
@@ -76,18 +69,16 @@ def test_switch_request_from_eth1_credentials_keeps_default_cap(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_deposit_chooses_cap(spec, state):
-    validator = spec.get_validator_from_deposit(
-        state.validators[0].pubkey,
-        state.validators[0].vrf_root,
-        compounding_credentials(spec, 4096),
-        5000 * ETH,
-    )
-    assert validator.effective_balance == 4096 * ETH
-    validator = spec.get_validator_from_deposit(
-        state.validators[0].pubkey,
-        state.validators[0].vrf_root,
-        compounding_credentials(spec),
-        5000 * ETH,
-    )
-    assert validator.effective_balance == 2048 * ETH
+def test_deposit_gets_default_cap(spec, state):
+    # Bytes 1-2 no longer choose a cap: every new validator gets the default
+    for padding in (0, 4096):
+        credentials = compounding_credentials(spec, padding)
+        validator = spec.get_validator_from_deposit(
+            state.validators[0].pubkey,
+            state.validators[0].vrf_root,
+            credentials,
+            5000 * ETH,
+        )
+        assert validator.withdrawal_credentials == credentials
+        assert validator.sweep_threshold == spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+        assert validator.effective_balance == 2048 * ETH

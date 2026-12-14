@@ -72,7 +72,6 @@
     - [New `xmss_verify`](#new-xmss_verify)
   - [Misc](#misc-1)
     - [Modified `compute_signing_root`](#modified-compute_signing_root)
-    - [New `bytes_to_uint16`](#new-bytes_to_uint16)
     - [Modified `compute_balance_weighted_selection`](#modified-compute_balance_weighted_selection)
     - [Modified `compute_ptc`](#modified-compute_ptc)
     - [New `compute_vrf_leaf`](#new-compute_vrf_leaf)
@@ -838,6 +837,8 @@ class Validator(Container):
     activation_epoch: Epoch
     exit_epoch: Epoch
     withdrawable_epoch: Epoch
+    # [New in PQ:EIP8558]
+    sweep_threshold: Gwei
 ```
 
 #### `WithdrawalRequest`
@@ -1057,19 +1058,6 @@ def compute_signing_root(ssz_object: SSZObject, domain: Domain) -> Bytes36:
     return Bytes36(signing_root + Bytes4())
 ```
 
-#### New `bytes_to_uint16`
-
-*[New in PQ:EIP8558]*
-
-```python
-def bytes_to_uint16(data: bytes) -> Uint16:
-    """
-    Return the integer deserialization of ``data`` interpreted as
-    ``ENDIANNESS``-endian.
-    """
-    return Uint16(int.from_bytes(data, ENDIANNESS))
-```
-
 #### Modified `compute_balance_weighted_selection`
 
 *[Modified in PQ:EIP8558]*
@@ -1266,10 +1254,12 @@ def compute_pre_fork_execution_requests_root(requests: ExecutionRequests) -> Roo
 
 *[Modified in PQ:EIP8558]*
 
-*Note*: Bytes 1 and 2 of compounding withdrawal credentials hold the maximum
-effective balance in ETH, little-endian, as in EIP-8148. A value outside
-`[MIN_ACTIVATION_BALANCE, MAX_EFFECTIVE_BALANCE_PQ]`, including zero, means
-`MAX_EFFECTIVE_BALANCE_ELECTRA`.
+*Note*: A validator with compounding withdrawal credentials has the maximum
+effective balance stored in its `sweep_threshold`, a multiple of
+`EFFECTIVE_BALANCE_INCREMENT` between `MIN_ACTIVATION_BALANCE` and
+`MAX_EFFECTIVE_BALANCE_PQ`. Any other validator holds the default
+`MAX_EFFECTIVE_BALANCE_ELECTRA`, which is not used until it switches to
+compounding.
 
 ```python
 def get_max_effective_balance(validator: Validator) -> Gwei:
@@ -1277,12 +1267,8 @@ def get_max_effective_balance(validator: Validator) -> Gwei:
     Get max effective balance for ``validator``.
     """
     if is_compounding_withdrawal_credential(validator.withdrawal_credentials):
-        # [New in PQ:EIP8558]
-        increments = bytes_to_uint16(validator.withdrawal_credentials[1:3])
-        max_effective_balance = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
-        if MIN_ACTIVATION_BALANCE <= max_effective_balance <= MAX_EFFECTIVE_BALANCE_PQ:
-            return max_effective_balance
-        return MAX_EFFECTIVE_BALANCE_ELECTRA
+        # [Modified in PQ:EIP8558]
+        return validator.sweep_threshold
     else:
         return MIN_ACTIVATION_BALANCE
 ```
@@ -2669,6 +2655,8 @@ def get_validator_from_deposit(
         activation_epoch=FAR_FUTURE_EPOCH,
         exit_epoch=FAR_FUTURE_EPOCH,
         withdrawable_epoch=FAR_FUTURE_EPOCH,
+        # [New in PQ:EIP8558]
+        sweep_threshold=MAX_EFFECTIVE_BALANCE_ELECTRA,
     )
 
     max_effective_balance = get_max_effective_balance(validator)

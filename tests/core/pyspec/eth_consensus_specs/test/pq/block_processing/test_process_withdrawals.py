@@ -10,7 +10,7 @@ ADDRESS = b"\x22" * 20
 def test_merged_target_swept_to_stored_cap(spec, state):
     """
     A target that the upgrade merged above ``MAX_EFFECTIVE_BALANCE_ELECTRA``
-    stores ``MAX_EFFECTIVE_BALANCE_PQ`` in its credentials, so the sweep
+    stores ``MAX_EFFECTIVE_BALANCE_PQ`` as its sweep threshold, so the sweep
     withdraws only its balance above that, while a compounding validator with
     the default cap is swept down to ``MAX_EFFECTIVE_BALANCE_ELECTRA``.
     """
@@ -21,7 +21,7 @@ def test_merged_target_swept_to_stored_cap(spec, state):
             spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
         )
     # As the merge leaves a target above the default cap
-    spec.set_max_effective_balance(state.validators[merged], spec.MAX_EFFECTIVE_BALANCE_PQ)
+    state.validators[merged].sweep_threshold = spec.MAX_EFFECTIVE_BALANCE_PQ
     state.validators[merged].effective_balance = spec.MAX_EFFECTIVE_BALANCE_PQ
     state.balances[merged] = 12000 * eth
     state.validators[default].effective_balance = spec.MAX_EFFECTIVE_BALANCE_ELECTRA
@@ -36,6 +36,13 @@ def test_merged_target_swept_to_stored_cap(spec, state):
     spec.process_withdrawals(state)
     yield "post", state
 
+    for index in (merged, default):
+        # The cap lives in the validator record, not in the credentials
+        assert state.validators[index].withdrawal_credentials == (
+            spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+        )
+    assert state.validators[merged].sweep_threshold == spec.MAX_EFFECTIVE_BALANCE_PQ
+    assert state.validators[default].sweep_threshold == spec.MAX_EFFECTIVE_BALANCE_ELECTRA
     assert state.balances[merged] == spec.MAX_EFFECTIVE_BALANCE_PQ
     assert state.balances[default] == spec.MAX_EFFECTIVE_BALANCE_ELECTRA
     amounts = {

@@ -535,17 +535,15 @@ def test_larger_entrant_waits_for_excess_over_freed_seat(spec, state):
 
 def set_max_balance(spec, state, index):
     """
-    Give the validator at ``index`` compounding credentials that cap its
-    effective balance at ``MAX_EFFECTIVE_BALANCE_PQ``, and that balance.
+    Give the validator at ``index`` compounding credentials, a sweep threshold
+    of ``MAX_EFFECTIVE_BALANCE_PQ``, and that balance.
     """
     max_eth = spec.MAX_EFFECTIVE_BALANCE_PQ // ETH
     validator = state.validators[index]
     validator.withdrawal_credentials = (
-        spec.COMPOUNDING_WITHDRAWAL_PREFIX
-        + int(max_eth).to_bytes(2, "little")
-        + b"\x00" * 9
-        + validator.withdrawal_credentials[12:]
+        spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + validator.withdrawal_credentials[12:]
     )
+    validator.sweep_threshold = spec.MAX_EFFECTIVE_BALANCE_PQ
     set_effective_balance(spec, state, index, max_eth)
 
 

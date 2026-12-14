@@ -7,7 +7,6 @@
 - [Introduction](#introduction)
 - [Configs](#configs)
 - [Helpers](#helpers)
-  - [New `set_max_effective_balance`](#new-set_max_effective_balance)
   - [New `get_consolidation_targets`](#new-get_consolidation_targets)
   - [New `apply_upgrade_consolidation`](#new-apply_upgrade_consolidation)
   - [New `remove_unfinalized_registrations`](#new-remove_unfinalized_registrations)
@@ -65,23 +64,6 @@ Warning: this configuration is not definitive.
 | `PQ_FORK_EPOCH`   | `Epoch(18446744073709551615)` **TBD** |
 
 ## Helpers
-
-### New `set_max_effective_balance`
-
-*[New in PQ:EIP8558]*
-
-```python
-def set_max_effective_balance(validator: heze.Validator, max_effective_balance: Gwei) -> None:
-    """
-    Store ``max_effective_balance`` in bytes 1 and 2 of the compounding
-    withdrawal credentials of ``validator``.
-    """
-    credentials = validator.withdrawal_credentials
-    increments = Uint16(max_effective_balance // EFFECTIVE_BALANCE_INCREMENT)
-    validator.withdrawal_credentials = Bytes32(
-        credentials[:1] + uint_to_bytes(increments) + credentials[3:]
-    )
-```
 
 ### New `get_consolidation_targets`
 
@@ -163,10 +145,8 @@ above `MAX_EFFECTIVE_BALANCE_PQ`, an excess that the sweep would withdraw at
 once. Its source is then unregistered. Consolidations are considered in the
 order of `validator_pq_registrations`.
 
-*Note*: Clear the unused threshold bytes of unregistered compounding validators
-so their maximum remains `MAX_EFFECTIVE_BALANCE_ELECTRA`. Raise a registered
-compounding validator's threshold if it is more than one increment below the
-post-merge balance, up to `MAX_EFFECTIVE_BALANCE_PQ`.
+*Note*: Raise a registered compounding validator's threshold if it is more than
+one increment below the post-merge balance, up to `MAX_EFFECTIVE_BALANCE_PQ`.
 
 *Note*: Heze ensures that a validator that registered a consolidation is neither
 the source nor the target of a pending consolidation, so
@@ -175,10 +155,11 @@ source stays on the source to be withdrawn by the sweep, and its pending partial
 withdrawals are not processed, since it has exited.
 
 ```python
-def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
+def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorIndex, Gwei]:
     """
     Switch credentials from finalized registrations, apply consolidations, then
-    raise sweep thresholds against the resulting balances.
+    raise sweep thresholds against the resulting balances. Return the sweep
+    threshold of each registered compounding validator.
     """
     thresholds: dict[ValidatorIndex, Gwei] = {}
     for registration in get_validator_pq_registrations(pre):
@@ -206,22 +187,17 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
         apply_upgrade_consolidation(pre, source, target)
         targets.add(target)
 
-    for i, validator in enumerate(pre.validators):
-        index = ValidatorIndex(i)
-        if not is_compounding_withdrawal_credential(validator.withdrawal_credentials):
-            continue
-        if index not in thresholds:
-            set_max_effective_balance(validator, Gwei(0))
-            continue
-        threshold = thresholds[index]
+    for index, threshold in thresholds.items():
+        validator = pre.validators[index]
         balance = pre.balances[index]
         rounded = balance - balance % EFFECTIVE_BALANCE_INCREMENT
         if threshold + EFFECTIVE_BALANCE_INCREMENT < balance:
             threshold = min(rounded, MAX_EFFECTIVE_BALANCE_PQ)
-        set_max_effective_balance(validator, threshold)
+            thresholds[index] = threshold
         # Only a successful target counts its consolidated balance at once.
         effective = rounded if index in targets else validator.effective_balance
         validator.effective_balance = min(effective, threshold)
+    return thresholds
 ```
 
 ### New `get_validator_pq_registrations`
@@ -280,11 +256,13 @@ def get_builder_pq_registrations(
 epoch, so `process_slashings` still applies its penalty.
 
 ```python
-def compute_validators(pre: heze.BeaconState) -> Validators:
+def compute_validators(
+    pre: heze.BeaconState, sweep_thresholds: dict[ValidatorIndex, Gwei]
+) -> Validators:
     """
-    Return the validators with their XMSS public keys and VRF roots. An
-    unregistered validator gets keys derived from its BLS public key and is
-    exited.
+    Return the validators with their XMSS public keys, VRF roots and sweep
+    thresholds. An unregistered validator gets keys derived from its BLS
+    public key and is exited.
     """
     epoch = heze.get_current_epoch(pre)
     registered = {
@@ -321,6 +299,10 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
                 activation_epoch=validator.activation_epoch,
                 exit_epoch=exit_epoch,
                 withdrawable_epoch=withdrawable_epoch,
+                # [New in PQ:EIP8558]
+                sweep_threshold=sweep_thresholds.get(
+                    ValidatorIndex(index), MAX_EFFECTIVE_BALANCE_ELECTRA
+                ),
             )
         )
     return validators
@@ -516,9 +498,9 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
     # [New in PQ:EIP8558]
     remove_unfinalized_registrations(pre)
     # [New in PQ:EIP8558]
-    process_validator_pq_registrations(pre)
-    # [Modified in PQ:EIP8530]
-    validators = compute_validators(pre)
+    sweep_thresholds = process_validator_pq_registrations(pre)
+    # [Modified in PQ:EIP8558]
+    validators = compute_validators(pre, sweep_thresholds)
 
     post = BeaconState(
         genesis_time=pre.genesis_time,

@@ -262,18 +262,10 @@ def run_fork_test(post_spec, pre_state):
     for index, (pre_validator, post_validator) in enumerate(
         zip(pre_state.validators, post_state.validators, strict=True)
     ):
-        credentials = pre_validator.withdrawal_credentials
-        if index in registered and post_spec.is_compounding_withdrawal_credential(credentials):
-            # These registrations use the default threshold and do not consolidate.
-            increments = post_spec.get_max_effective_balance(post_validator) // (
-                post_spec.EFFECTIVE_BALANCE_INCREMENT
-            )
-            credentials = (
-                post_spec.COMPOUNDING_WITHDRAWAL_PREFIX
-                + int(increments).to_bytes(2, "little")
-                + bytes(credentials[3:])
-            )
-        assert post_validator.withdrawal_credentials == credentials
+        # The upgrade never rewrites withdrawal credentials of these validators
+        assert post_validator.withdrawal_credentials == pre_validator.withdrawal_credentials
+        # These registrations use the default threshold and do not consolidate
+        assert post_validator.sweep_threshold == post_spec.MAX_EFFECTIVE_BALANCE_ELECTRA
         assert post_validator.effective_balance == pre_validator.effective_balance
         assert post_validator.slashed == pre_validator.slashed
         # Its XMSS public key and VRF root are those it registered, if it did,
