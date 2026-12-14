@@ -38,8 +38,9 @@ sign with, and is exited at the upgrade without consuming churn. Only finalized
 registrations count, see
 [`remove_unfinalized_registrations`](#new-remove_unfinalized_registrations).
 Validators that registered a consolidation are first consolidated into their
-targets, and each registered validator gets compounding withdrawal credentials
-that hold its maximum effective balance, see
+targets. A registered validator with `0x01` credentials switches to compounding
+only if its registered threshold exceeds `MIN_ACTIVATION_BALANCE` after applying
+the fallback, or it receives a consolidation, see
 [`process_validator_pq_registrations`](#new-process_validator_pq_registrations).
 
 Attesting sets have `MIN_SEED_LOOKAHEAD` epochs of lookahead, so the upgrade
@@ -191,6 +192,9 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
         if not MIN_ACTIVATION_BALANCE <= threshold <= MAX_EFFECTIVE_BALANCE_PQ:
             threshold = heze.get_max_effective_balance(validator)
         if validator.withdrawal_credentials[:1] == ETH1_ADDRESS_WITHDRAWAL_PREFIX:
+            # Keep the Heze sweep unless it would release consolidated stake.
+            if threshold == MIN_ACTIVATION_BALANCE and registration.validator_index not in targets:
+                continue
             validator.withdrawal_credentials = Bytes32(
                 COMPOUNDING_WITHDRAWAL_PREFIX + validator.withdrawal_credentials[1:]
             )

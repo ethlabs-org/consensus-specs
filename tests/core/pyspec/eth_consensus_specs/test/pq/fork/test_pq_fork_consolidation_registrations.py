@@ -266,8 +266,8 @@ def test_fork_registration_sweep_thresholds(spec, phases, state):
     prepare(spec, state, skip=range(8))
     # (credentials, threshold, balance, effective balance, expected stored cap)
     cases = [
-        # A 0x01 validator out of range keeps the 32 ETH maximum it had
-        ("eth1", 0, 32 * ETH, 32 * ETH, 32),
+        # A 0x01 validator opting in above 32 ETH switches before the raise.
+        ("eth1", 33, 40 * ETH, 32 * ETH, 40),
         # A 0x02 validator out of range keeps 2048 ETH
         ("compounding", 0, 32 * ETH, 32 * ETH, 2048),
         # The bounds of the range
@@ -298,6 +298,39 @@ def test_fork_registration_sweep_thresholds(spec, phases, state):
         assert post_spec.get_max_effective_balance(validator) == cap * ETH
         assert validator.effective_balance == min(effective, cap * ETH)
         assert validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_eth1_keeps_heze_sweep_without_merge(spec, phases, state):
+    prepare(spec, state, skip=range(6))
+    for index, threshold in enumerate((0, 31, 32, 8193, 32)):
+        state.validators[index].withdrawal_credentials = (
+            spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x55" * 11 + ADDRESS
+        )
+        set_balance(state, index, 40 * ETH, 32 * ETH)
+        register(spec, state, index, sweep_threshold=threshold)
+    # Naming a target is insufficient: this merge exceeds 8,193 ETH by one Gwei.
+    register(spec, state, 5, target=4)
+    set_balance(state, 5, 8153 * ETH + 1, 2048 * ETH)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert_not_merged(post_spec, state, post_state, 5)
+    after = post_state.copy()
+    post_spec.process_effective_balance_updates(after)
+    for index in range(5):
+        validator = post_state.validators[index]
+        assert validator.withdrawal_credentials == state.validators[index].withdrawal_credentials
+        assert post_spec.get_max_effective_balance(validator) == 32 * ETH
+        assert validator.effective_balance == after.validators[index].effective_balance == 32 * ETH
+        after.next_withdrawal_validator_index = index
+        withdrawals, _, _ = post_spec.get_validators_sweep_withdrawals(after, 0, [])
+        assert withdrawals[0].validator_index == index
+        assert withdrawals[0].amount == 8 * ETH
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])

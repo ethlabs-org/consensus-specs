@@ -267,8 +267,8 @@ def test_fork_applies_sweep_thresholds(spec, phases, state):
     assert validators[2].withdrawal_credentials == compounding(spec, cap_eth=2048)
     # Out of range falls back to the maximum the validator had
     assert validators[3].withdrawal_credentials == compounding(spec, cap_eth=2048)
-    # Every registered `0x01` validator becomes `0x02`
-    assert validators[4].withdrawal_credentials == compounding(spec, cap_eth=32)
+    # A default registration keeps the validator's original 0x01 credentials.
+    assert validators[4].withdrawal_credentials == eth1(spec)
     assert validators[5].withdrawal_credentials == compounding(spec, cap_eth=4096)
 
 
