@@ -22,13 +22,14 @@ from eth_consensus_specs.test.helpers.block import (
     sign_block,
     transition_unsigned_block,
 )
-from eth_consensus_specs.test.helpers.constants import MINIMAL, PQ
+from eth_consensus_specs.test.helpers.constants import HEZE, MINIMAL, PQ
 from eth_consensus_specs.test.helpers.pq.attestations import (
     next_epoch_with_attestations,
 )
 from eth_consensus_specs.test.helpers.pq.attesting_set import (
     get_outside_core,
     move_outside_attesting_set,
+    NO_CHURN,
     prepare_xmss_deposit,
     set_fork_in_past,
 )
@@ -41,11 +42,11 @@ CAP = 60
 @spec_configured_state_test(
     # No entry churn, so tied validators outside the core do not rotate in
     {
-        **fork_epochs_at_genesis(PQ),
+        **fork_epochs_at_genesis(HEZE),
         "CORE_SIZE": 32,
         "ORBIT_SIZE": 0,
         "PQ_FORK_EPOCH": 2,
-        "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 2**40,
+        **NO_CHURN,
     },
 )
 @never_bls

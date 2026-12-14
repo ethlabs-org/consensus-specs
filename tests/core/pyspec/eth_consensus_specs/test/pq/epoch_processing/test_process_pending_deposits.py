@@ -4,11 +4,12 @@ from eth_consensus_specs.test.context import (
     spec_state_test,
     with_phases,
 )
-from eth_consensus_specs.test.helpers.constants import PQ
+from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.deposits import prepare_pending_deposit
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, pubkeys, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.attesting_set import (
+    get_core,
     move_outside_attesting_set,
     prepare_xmss_deposit,
     set_fork_in_past,
@@ -203,18 +204,25 @@ def setup_replacement(spec, state, smallest=5, smallest_eth=31):
     hold less than the activation balance, and ``smallest`` the smallest
     validator of the core.
     """
-    set_fork_in_past(spec, state)
-    for index in (1, 2, 3, 4):
-        move_outside_attesting_set(spec, state, index)
+    outside = (1, 2, 3, 4)
+    # Holding the least from genesis on, they are left out of a full core (on
+    # the minimal preset, they are the only ones), and they do not rotate into it
+    for index in outside:
         state.validators[index].effective_balance = 24 * spec.EFFECTIVE_BALANCE_INCREMENT
         state.balances[index] = 24 * spec.EFFECTIVE_BALANCE_INCREMENT
+    set_fork_in_past(spec, state)
+    for index in outside:
+        move_outside_attesting_set(spec, state, index)
+    core = get_core(spec, state, spec.get_current_epoch(state))
+    assert len(core) == spec.config.CORE_SIZE
+    assert smallest in core
     state.validators[smallest].effective_balance = smallest_eth * spec.EFFECTIVE_BALANCE_INCREMENT
     state.balances[smallest] = smallest_eth * spec.EFFECTIVE_BALANCE_INCREMENT
     state.deposit_balance_to_consume = 2048 * spec.EFFECTIVE_BALANCE_INCREMENT
 
 
 @with_phases([PQ])
-@spec_configured_state_test({**fork_epochs_at_genesis(PQ), "CORE_SIZE": CAP, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**fork_epochs_at_genesis(HEZE), "CORE_SIZE": CAP, "PQ_FORK_EPOCH": 2})
 def test_xmss_deposit_creates_entrant(spec, state):
     """
     A new validator named by a new XMSS public key, with at least the
@@ -248,7 +256,7 @@ def test_xmss_deposit_creates_entrant(spec, state):
 
 
 @with_phases([PQ])
-@spec_configured_state_test({**fork_epochs_at_genesis(PQ), "CORE_SIZE": CAP, "PQ_FORK_EPOCH": 2})
+@spec_configured_state_test({**fork_epochs_at_genesis(HEZE), "CORE_SIZE": CAP, "PQ_FORK_EPOCH": 2})
 def test_xmss_deposit_existing_key_tops_up(spec, state):
     """
     A deposit naming the XMSS public key of an existing validator tops it up.

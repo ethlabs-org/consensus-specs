@@ -9,6 +9,7 @@ validator's registered key is valid only when validation reads the head state.
 """
 
 from eth_consensus_specs.test.context import (
+    fork_epochs_at_genesis,
     get_copy_of_spec,
     spec_test,
     with_config_overrides,
@@ -27,13 +28,18 @@ from eth_consensus_specs.test.helpers.fork_transition import (
     _state_transition_and_sign_block_at_slot,
 )
 from eth_consensus_specs.test.helpers.gossip import get_seen, run_validate_gossip
-from eth_consensus_specs.test.helpers.keys import get_vrf_root, privkeys, xmss_pubkeys
+from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.fork import (
     enable_cross_fork_dispatch,
+)
+from eth_consensus_specs.test.helpers.pq.registrations import (
     get_registration_pq_data,
     register_xmss_pubkeys,
 )
-from eth_consensus_specs.test.helpers.signatures import sign
+from eth_consensus_specs.test.helpers.pq.slashings import (
+    get_double_proposal_slashing,
+    get_double_vote_slashing,
+)
 
 # With full participation, a chain finalizes epoch F - 2 at the start of F.
 # The late registrations land in the last slot of epoch F - 3, so the head
@@ -49,14 +55,11 @@ def is_late(index):
 
 def import_block(spec, store, signed):
     """
-    Tick to the block's slot and import it. The chain has one branch, so the
-    head is its last block whatever the votes, and the store's checkpoints
-    come from the block states. The block's attestations are not imported as
-    votes, which on the mainnet preset would make each import weigh every
-    latest message down the whole chain. Instead the state of each epoch's
-    checkpoint is stored, as importing a vote for it would. Heze ``get_weight``
-    also reads the justified checkpoint's state from the store, which no
-    imported vote stores here.
+    Tick to the block's slot and import it, without importing its
+    attestations as votes: the chain has one branch, so its last block is the
+    head whatever the votes. Store the state of each epoch's checkpoint, as
+    importing a vote for it would, since Heze ``get_weight`` reads the
+    justified checkpoint's state from the store.
     """
     time_ms = spec.compute_time_at_slot_ms(store.genesis_time_ms, signed.message.slot)
     if store.time_ms < time_ms:
@@ -183,66 +186,28 @@ def validate_late_signer_messages(post_spec, store, chain_state, late):
         post_spec.process_slots(block_state, post_spec.Slot(slot))
         if post_spec.get_beacon_proposer_index(block_state) in late:
             break
-    else:
-        raise AssertionError("no late proposer in the upgrade epoch")
+    assert post_spec.get_beacon_proposer_index(block_state) in late, "no late proposer"
     signed = _state_transition_and_sign_block_at_slot(post_spec, block_state)
     assert signed.message.proposer_index in late
     time_ms = post_spec.compute_time_at_slot_ms(store.genesis_time_ms, signed.message.slot)
     assert_valid(post_spec, store, signed_beacon_block=signed, current_time_ms=time_ms)
 
     # An attester slashing of a late validator, for the upgrade epoch
-    attester_domain = post_spec.get_domain(head_state, post_spec.DOMAIN_BEACON_ATTESTER, FORK_EPOCH)
-
-    def indexed(block_root):
-        data = post_spec.AttestationData(
-            slot=fork_slot,
-            index=0,
-            beacon_block_root=block_root,
-            source=store.justified_checkpoint,
-            target=post_spec.Checkpoint(epoch=FORK_EPOCH, root=head_root),
-        )
-        signing_root = post_spec.compute_signing_root(data, attester_domain)
-        return post_spec.IndexedAttestation(
-            attesting_indices=[culprit],
-            data=data,
-            signature=post_spec.XMSSSignatures(
-                data=[sign(post_spec, privkeys[culprit], signing_root)]
-            ),
-        )
-
-    attester_slashing = post_spec.AttesterSlashing(
-        attestation_1=indexed(head_root), attestation_2=indexed(post_spec.Root(b"\x11" * 32))
+    target = post_spec.Checkpoint(epoch=FORK_EPOCH, root=head_root)
+    attester_slashing = get_double_vote_slashing(
+        post_spec, head_state, culprit, fork_slot, store.justified_checkpoint, target, head_root
     )
     assert_valid(post_spec, store, attester_slashing=attester_slashing)
 
     # A proposer slashing of a late validator, for a slot of the upgrade epoch
-    proposer_domain = post_spec.get_domain(head_state, post_spec.DOMAIN_BEACON_PROPOSER, FORK_EPOCH)
-
-    def signed_header(body_root):
-        header = post_spec.BeaconBlockHeader(
-            slot=fork_slot,
-            proposer_index=culprit,
-            parent_root=head_root,
-            state_root=post_spec.Root(b"\x22" * 32),
-            body_root=body_root,
-        )
-        signing_root = post_spec.compute_signing_root(header, proposer_domain)
-        return post_spec.SignedBeaconBlockHeader(
-            message=header, signature=sign(post_spec, privkeys[culprit], signing_root)
-        )
-
-    proposer_slashing = post_spec.ProposerSlashing(
-        signed_header_1=signed_header(post_spec.Root(b"\x01" * 32)),
-        signed_header_2=signed_header(post_spec.Root(b"\x02" * 32)),
+    proposer_slashing = get_double_proposal_slashing(
+        post_spec, head_state, culprit, fork_slot, head_root
     )
     assert_valid(post_spec, store, proposer_slashing=proposer_slashing)
 
 
 OVERRIDES = {
-    **{
-        f"{fork}_FORK_EPOCH": 0
-        for fork in ("ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU", "GLOAS", "HEZE")
-    },
+    **fork_epochs_at_genesis(HEZE),
     "PQ_FORK_EPOCH": FORK_EPOCH,
 }
 

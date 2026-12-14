@@ -9,7 +9,6 @@
 - [Helpers](#helpers)
   - [New `get_consolidation_targets`](#new-get_consolidation_targets)
   - [New `apply_upgrade_consolidation`](#new-apply_upgrade_consolidation)
-  - [New `remove_unfinalized_registrations`](#new-remove_unfinalized_registrations)
   - [New `process_validator_pq_registrations`](#new-process_validator_pq_registrations)
   - [New `get_validator_pq_registrations`](#new-get_validator_pq_registrations)
   - [New `get_builder_pq_registrations`](#new-get_builder_pq_registrations)
@@ -29,30 +28,12 @@
 
 This document describes the process of the PQ upgrade.
 
-As in EIP-8530, the upgrade puts each XMSS public key registered in Heze in
-place of the BLS public key of its validator or builder, with a validator's VRF
-root, and removes the registrations from the state. A validator or builder that
-did not register gets a key derived from its BLS public key, which no one can
-sign with, and is exited at the upgrade without consuming churn. Only finalized
-registrations count, see
-[`remove_unfinalized_registrations`](#new-remove_unfinalized_registrations).
-Before consolidations, a registered validator with `0x01` credentials switches
-to compounding only if its registered threshold exceeds `MIN_ACTIVATION_BALANCE`
-after applying the fallback. Only compounding validators can receive a
-consolidation, see
+Before the fork, validators register their XMSS public key and VRF root, and
+builders their XMSS public key, through [Heze](../../heze/beacon-chain.md) PQ
+registrations. At the fork, each takes its registered keys in place of its BLS
+public key, and each without a PQ registration is exited. Validators that
+registered a consolidation are first consolidated into their targets, see
 [`process_validator_pq_registrations`](#new-process_validator_pq_registrations).
-
-Attesting sets have `MIN_SEED_LOOKAHEAD` epochs of lookahead, so the upgrade
-computes those of the upgrade epoch and the next, and recomputes the proposer
-lookahead, from the upgraded state. The upgrade needs at least `SLOTS_PER_EPOCH`
-active, unslashed validators whose registrations are finalized, in the upgrade
-epoch and in the next, so that each slot's committees can draw a PTC. The epoch
-before the upgrade gets an empty attesting set.
-
-The PTC window keeps the first `PTC_SIZE_PQ` members of each committee of the
-epoch before the upgrade, which assumes `PTC_SIZE_PQ <= PTC_SIZE`, and redraws
-those of the upgrade epoch and the next from the upgraded state, like the
-proposers.
 
 ## Configs
 
@@ -75,12 +56,15 @@ def get_consolidation_targets(pre: heze.BeaconState) -> dict[ValidatorIndex, Val
     Return consolidations in registration order whose targets are still
     registered for themselves.
     """
+    registrations = get_validator_pq_registrations(pre)
     registered = {
-        registration.validator_index for registration in get_validator_pq_registrations(pre)
+        registration.validator_index
+        for registration in registrations
+        if registration.target_index == registration.validator_index
     }
     return {
         registration.validator_index: registration.target_index
-        for registration in pre.validator_pq_registrations
+        for registration in registrations
         if registration.target_index != registration.validator_index
         and registration.target_index in registered
     }
@@ -105,33 +89,6 @@ def apply_upgrade_consolidation(
     source_validator.effective_balance = Gwei(0)
     source_validator.exit_epoch = epoch
     source_validator.withdrawable_epoch = epoch
-```
-
-### New `remove_unfinalized_registrations`
-
-*[New in PQ:EIP8558]*
-
-*Note*: A registration counts only once finalized, as a pending deposit is
-processed only once finalized. Branches that agree on finality then give each
-validator index the same key, or the derived key on one of them, never two keys
-anyone can sign with. A validator whose registration was last written after the
-finalized slot counts as unregistered, even if an earlier version of it was
-finalized.
-
-```python
-def remove_unfinalized_registrations(pre: heze.BeaconState) -> None:
-    """
-    Remove every validator registration last written after the finalized slot
-    of ``pre``.
-    """
-    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
-    pre.validator_pq_registrations = heze.ValidatorPQRegistrations(
-        data=[
-            registration
-            for registration in pre.validator_pq_registrations
-            if registration.slot <= finalized_slot
-        ]
-    )
 ```
 
 ### New `process_validator_pq_registrations`
@@ -170,6 +127,8 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
     """
     thresholds: dict[ValidatorIndex, Gwei] = {}
     for registration in get_validator_pq_registrations(pre):
+        if registration.target_index != registration.validator_index:
+            continue
         index = registration.validator_index
         validator = pre.validators[index]
         threshold = Gwei(registration.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
@@ -213,25 +172,36 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
 
 ### New `get_validator_pq_registrations`
 
-*[New in PQ:EIP8530]*
+*[New in PQ:EIP8530:EIP8558]*
 
 *Note*: Anyone can compute the key derived from a validator's BLS public key, so
 a registration of it is ignored. Otherwise, two validators could share the same
 XMSS public key.
+
+*Note*: A registration counts only once finalized, as a pending deposit is
+processed only once finalized. Branches that agree on finality then give each
+validator index the same key, or the derived key on one of them, never two keys
+anyone can sign with. A validator whose registration was last written after the
+finalized slot counts as unregistered, even if an earlier version of it was
+finalized.
 
 ```python
 def get_validator_pq_registrations(
     pre: heze.BeaconState,
 ) -> Sequence[heze.ValidatorPQRegistration]:
     """
-    Return the registrations of validators for themselves, except those whose
-    XMSS public key is derived from the BLS public key of a validator.
+    Return the validator registrations, for themselves or consolidations, last
+    written at or before the finalized slot of ``pre``, except those whose XMSS
+    public key is derived from the BLS public key of a validator.
     """
+    # [New in PQ:EIP8558]
+    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
     legacy_pubkeys = [compute_legacy_xmss_pubkey(validator.pubkey) for validator in pre.validators]
     return [
         registration
         for registration in pre.validator_pq_registrations
-        if registration.target_index == registration.validator_index
+        # [New in PQ:EIP8558]
+        if registration.slot <= finalized_slot
         and XMSSPubkey(registration.pq_data[:36]) not in legacy_pubkeys
     ]
 ```
@@ -279,6 +249,7 @@ def compute_validators(
     registered = {
         registration.validator_index: registration.pq_data
         for registration in get_validator_pq_registrations(pre)
+        if registration.target_index == registration.validator_index
     }
     validators = Validators()
     for index, validator in enumerate(pre.validators):
@@ -449,14 +420,19 @@ def compute_builder_pending_payments(pre: heze.BeaconState) -> BuilderPendingPay
 
 *[New in PQ:EIP8558]*
 
-*Note*: The core of the upgrade epoch is its largest non-exiting candidates,
-with no entry budget. The next epoch keeps that core.
+*Note*: The core of the current epoch is its largest non-exiting candidates,
+with no entry budget, and the next epoch keeps that core. Attesting sets have
+`MIN_SEED_LOOKAHEAD` epochs of lookahead, so both epochs are computed here. Each
+needs at least `SLOTS_PER_EPOCH` active, unslashed candidates, so that each
+slot's committees can draw a PTC.
 
 ```python
 def initialize_attesting_sets(state: BeaconState) -> None:
     """
-    Set an empty attesting set for the epoch before the upgrade, and compute
-    the attesting sets of the upgrade epoch and the next.
+    Set an empty attesting set for the epoch before the current one, if any,
+    and compute the attesting sets of the current epoch and the next. Used to
+    initialize the ``attesting_sets`` field in the beacon state at genesis and
+    after forks.
     """
     epoch = get_current_epoch(state)
     if epoch > GENESIS_EPOCH:
@@ -499,18 +475,23 @@ The fork is triggered at epoch `PQ_FORK_EPOCH`.
 
 ### Upgrading the state
 
+*[New in PQ:EIP8205:EIP8390:EIP8530:EIP8558]*
+
 If `state.slot % SLOTS_PER_EPOCH == 0` and
 `compute_epoch_at_slot(state.slot) == PQ_FORK_EPOCH`, an irregular state change
 is made to upgrade to PQ.
+
+*Note*: Each committee in `ptc_window` for the epoch before the upgrade keeps
+its first `PTC_SIZE_PQ` members, assuming `PTC_SIZE_PQ <= PTC_SIZE`. Those of
+the upgrade epoch and the next are redrawn from the upgraded state, as the
+proposer lookahead is.
 
 ```python
 def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
     epoch = heze.get_current_epoch(pre)
     # [New in PQ:EIP8558]
-    remove_unfinalized_registrations(pre)
-    # [New in PQ:EIP8558]
     sweep_thresholds = process_validator_pq_registrations(pre)
-    # [Modified in PQ:EIP8558]
+    # [Modified in PQ:EIP8530:EIP8558]
     validators = compute_validators(pre, sweep_thresholds)
 
     post = BeaconState(

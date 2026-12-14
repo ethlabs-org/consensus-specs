@@ -1,22 +1,17 @@
 """
 Pin which stake total each reader uses across the PQ upgrade, on a chain where
-the totals differ. At pq-orbit 196f71028, PQ reads four totals:
+the totals differ. PQ reads four totals:
 
-- all active stake, ``get_total_active_stake``
-  (specs/_features/pq/beacon-chain.md:1413): the base reward,
-  ``get_base_reward_per_increment`` (beacon-chain.md:1558);
-- the current epoch's attesting set, ``get_total_active_balance``
-  (specs/phase0/beacon-chain.md:1576) over the modified
-  ``get_active_validator_indices`` (beacon-chain.md:1365): churn,
-  ``get_consolidation_churn_limit`` (specs/gloas/beacon-chain.md:1520) and
-  ``get_core_entry_churn_limit`` (beacon-chain.md:1466) among them, and the
-  builder quorum, ``get_builder_payment_quorum_threshold``
-  (specs/gloas/beacon-chain.md:1474);
+- all active stake, ``get_total_active_stake``: the base reward,
+  ``get_base_reward_per_increment``;
+- the current epoch's attesting set, ``get_total_active_balance`` over the
+  modified ``get_active_validator_indices``: churn,
+  ``get_consolidation_churn_limit`` and ``get_core_entry_churn_limit`` among
+  them, and the builder quorum, ``get_builder_payment_quorum_threshold``;
 - the previous epoch's attesting set: the flag rewards,
-  ``get_flag_index_deltas`` (beacon-chain.md:1932);
-- the current epoch's core, ``get_total_core_balance``
-  (beacon-chain.md:1434): justification,
-  ``process_justification_and_finalization`` (beacon-chain.md:1896).
+  ``get_flag_index_deltas``;
+- the current epoch's core, ``get_total_core_balance``: justification,
+  ``process_justification_and_finalization``.
 
 A client that keeps one cached total diverges from the spec only on a chain
 where they differ.
@@ -39,7 +34,9 @@ from eth_consensus_specs.test.helpers.pq.attestations import (
     next_epoch_with_attestations,
     state_transition_with_attestations,
 )
-from eth_consensus_specs.test.helpers.pq.fork import register_xmss_pubkeys
+from eth_consensus_specs.test.helpers.pq.registrations import (
+    register_xmss_pubkeys,
+)
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
 
 ADDRESS = b"\x22" * 20
@@ -54,12 +51,14 @@ def set_stake(spec, state, index, eth):
 
 def with_stake_raised(spec, state, indices):
     """
-    A copy of ``state`` in which the validators at ``indices`` hold
-    ``MAX_EFFECTIVE_BALANCE_PQ``.
+    A copy of ``state`` in which the validators at ``indices`` hold four times
+    ``MAX_EFFECTIVE_BALANCE_ELECTRA``. No validator can hold that much, but the
+    copy is only read, and the raise is large enough to survive the rounding of
+    each reader on both presets.
     """
     raised = state.copy()
     for index in indices:
-        raised.validators[index].effective_balance = spec.MAX_EFFECTIVE_BALANCE_PQ
+        raised.validators[index].effective_balance = 4 * spec.MAX_EFFECTIVE_BALANCE_ELECTRA
     return raised
 
 
@@ -117,7 +116,9 @@ def test_transition_stake_totals(state, fork_epoch, spec, post_spec, pre_tag, po
 
     heavy = count // 2 + 2
     for index in range(count):
-        set_stake(spec, state, index, 2048 if index < heavy else 1024 + (index * index % 31) * 32)
+        # The lighter stakes spread over 1,024 to 2,016 ETH in 32 ETH steps
+        light = 1024 + (index * index % 31) * 32
+        set_stake(spec, state, index, 2048 if index < heavy else light)
     register_xmss_pubkeys(spec, state)
     yield "pre", state
 
@@ -139,12 +140,17 @@ def test_transition_stake_totals(state, fork_epoch, spec, post_spec, pre_tag, po
     core = set(post_spec.get_attesting_set(state, epoch).core)
     core_total_target = post_spec.get_total_core_balance(state)
     participants = set()
+    attested = 0
     for slot in range(state.slot, state.slot + post_spec.SLOTS_PER_EPOCH - 1):
         for committee_index in range(post_spec.get_committee_count_per_slot(state, epoch)):
             for index in post_spec.get_beacon_committee(state, slot, committee_index):
-                attested = sum(state.validators[i].effective_balance for i in participants)
-                if index in core and 3 * attested < 2 * core_total_target:
+                if (
+                    index in core
+                    and index not in participants
+                    and 3 * attested < 2 * core_total_target
+                ):
                     participants.add(index)
+                    attested += state.validators[index].effective_balance
     while state.slot < post_spec.compute_start_slot_at_epoch(epoch + 1) - 1:
         blocks.append(post_tag(next_block_with_votes_of(post_spec, state, participants)))
 
@@ -166,18 +172,21 @@ def test_transition_stake_totals(state, fork_epoch, spec, post_spec, pre_tag, po
 
     # The base reward reads all active stake
     raised_outside = with_stake_raised(post_spec, state, outside)
-    assert post_spec.get_base_reward_per_increment(
-        raised_outside
-    ) != post_spec.get_base_reward_per_increment(state)
+    base_reward_per_increment = post_spec.get_base_reward_per_increment(state)
+    assert post_spec.get_base_reward_per_increment(raised_outside) != base_reward_per_increment
     # Churn and the builder quorum read the attesting set
     raised_orbit = with_stake_raised(post_spec, state, orbit)
     for reader in (
         post_spec.get_consolidation_churn_limit,
-        post_spec.get_core_entry_churn_limit,
         post_spec.get_builder_payment_quorum_threshold,
     ):
         assert reader(raised_outside) == reader(state)
         assert reader(raised_orbit) != reader(state)
+    # Core entry churn is the exit churn, which mainnet's floor holds here
+    for raised in (state, raised_outside, raised_orbit):
+        assert post_spec.get_core_entry_churn_limit(raised) == post_spec.get_exit_churn_limit(
+            raised
+        )
 
     # Flag rewards: every validator of F's attesting set took every flag
     for flag_index in range(len(post_spec.PARTICIPATION_FLAG_WEIGHTS)):
