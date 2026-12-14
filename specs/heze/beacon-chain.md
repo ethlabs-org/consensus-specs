@@ -150,8 +150,8 @@ without validating.
 class ValidatorPQRegistrationRequest(Container):
     source_address: ExecutionAddress
     source_pubkey: BLSPubkey
-    target_pubkey: BLSPubkey
     pq_data: Bytes72
+    target_pubkey: BLSPubkey
     sweep_threshold: Uint16
 ```
 
