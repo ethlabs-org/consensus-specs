@@ -39,6 +39,7 @@ def register(spec, state, index, slot, key_index=None):
     state.validator_pq_registrations.append(
         spec.ValidatorPQRegistration(
             validator_index=index,
+            target_index=index,
             pq_data=get_registration_pq_data(xmss_pubkeys[key_index], get_vrf_root(key_index)),
             slot=slot,
         )
@@ -49,7 +50,7 @@ def register_consolidation(spec, state, source, target, slot):
     state.validator_pq_registrations.append(
         spec.ValidatorPQRegistration(
             validator_index=source,
-            pq_data=spec.PQ_CONSOLIDATION_PREFIX + state.validators[target].pubkey,
+            target_index=target,
             slot=slot,
         )
     )

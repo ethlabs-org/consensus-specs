@@ -142,7 +142,8 @@ def test_transition_full_last_pre_fork_payload_with_pq_key_change(
         data=[
             spec.ValidatorPQRegistrationRequest(
                 source_address=ADDRESS,
-                validator_pubkey=state.validators[validator_index].pubkey,
+                source_pubkey=state.validators[validator_index].pubkey,
+                target_pubkey=state.validators[validator_index].pubkey,
                 pq_data=new_pubkey + b"\x33" * 36,
             )
         ]
@@ -279,7 +280,8 @@ def test_transition_full_last_pre_fork_payload_registration_ignored(
         data=[
             spec.ValidatorPQRegistrationRequest(
                 source_address=ADDRESS,
-                validator_pubkey=state.validators[validator_index].pubkey,
+                source_pubkey=state.validators[validator_index].pubkey,
+                target_pubkey=state.validators[validator_index].pubkey,
                 pq_data=pq_data,
             )
         ]
@@ -334,10 +336,7 @@ def test_transition_merged_target_above_electra_cap_attests(
     register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i not in merged])
     for index in merged:
         state.validator_pq_registrations.append(
-            spec.ValidatorPQRegistration(
-                validator_index=index,
-                pq_data=spec.PQ_CONSOLIDATION_PREFIX + state.validators[target].pubkey,
-            )
+            spec.ValidatorPQRegistration(validator_index=index, target_index=target)
         )
     yield "pre", state
 

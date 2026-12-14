@@ -1,0 +1,438 @@
+from eth_consensus_specs.test.context import (
+    spec_test,
+    with_phases,
+    with_state,
+)
+from eth_consensus_specs.test.helpers.constants import HEZE, PQ
+from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_pubkeys
+from eth_consensus_specs.test.helpers.pq.fork import (
+    get_registration_pq_data,
+    PQ_FORK_TEST_META_TAGS,
+)
+from eth_consensus_specs.test.helpers.state import next_epoch
+from eth_consensus_specs.test.utils import with_meta_tags
+
+ADDRESS = b"\x22" * 20
+ETH = 10**9
+
+
+def pq_data_of(index):
+    return get_registration_pq_data(xmss_pubkeys[index], get_vrf_root(index))
+
+
+def set_compounding(spec, state, index):
+    state.validators[index].withdrawal_credentials = (
+        spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+    )
+
+
+def set_eth1(spec, state, index):
+    state.validators[index].withdrawal_credentials = (
+        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+    )
+
+
+def set_balance(state, index, gwei, effective_gwei=None):
+    state.balances[index] = gwei
+    state.validators[index].effective_balance = gwei if effective_gwei is None else effective_gwei
+
+
+def register(spec, state, index, target=None, sweep_threshold=0, pq_data=None, slot=0):
+    """
+    Register ``index`` for itself or consolidate it into ``target`` with zero PQ data.
+    """
+    if target is None:
+        target = index
+    if pq_data is None:
+        pq_data = pq_data_of(index) if target == index else spec.Bytes72()
+    state.validator_pq_registrations.append(
+        spec.ValidatorPQRegistration(
+            validator_index=index,
+            target_index=target,
+            pq_data=pq_data,
+            sweep_threshold=sweep_threshold,
+            slot=slot,
+        )
+    )
+
+
+def prepare(spec, state, skip=()):
+    """
+    Give every validator compounding credentials and register every validator
+    not in ``skip`` for itself.
+    """
+    for index in range(len(state.validators)):
+        set_compounding(spec, state, index)
+    for index in range(len(state.validators)):
+        if index not in skip:
+            register(spec, state, index)
+
+
+def stored_cap(validator):
+    return int.from_bytes(bytes(validator.withdrawal_credentials[1:3]), "little")
+
+
+def run_upgrade(post_spec, state):
+    yield "pre", state
+    post_state = post_spec.upgrade_to_pq(state.copy())
+    yield "post", post_state
+    return post_state
+
+
+def assert_merged(post_spec, pre_state, post_state, source):
+    epoch = post_state.fork.epoch
+    validator = post_state.validators[source]
+    assert post_state.balances[source] == 0
+    assert validator.effective_balance == 0
+    assert validator.exit_epoch == validator.withdrawable_epoch == epoch
+    assert validator.pubkey == post_spec.compute_legacy_xmss_pubkey(
+        pre_state.validators[source].pubkey
+    )
+
+
+def assert_not_merged(post_spec, pre_state, post_state, source):
+    """``source`` keeps its balance and is exited as unregistered."""
+    epoch = post_state.fork.epoch
+    validator = post_state.validators[source]
+    assert post_state.balances[source] == pre_state.balances[source]
+    assert validator.exit_epoch == epoch
+    assert validator.pubkey == post_spec.compute_legacy_xmss_pubkey(
+        pre_state.validators[source].pubkey
+    )
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_consolidation_uses_only_target_threshold(spec, phases, state):
+    # The source's stored threshold does not override the target's 128 ETH.
+    prepare(spec, state, skip=(0, 1))
+    register(spec, state, 0, sweep_threshold=128)
+    register(spec, state, 1, target=0, sweep_threshold=4096)
+    set_balance(state, 0, 32 * ETH)
+    set_balance(state, 1, 32 * ETH + ETH // 2)
+    total = sum(state.balances)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert sum(post_state.balances) == total
+    assert post_state.balances[0] == 64 * ETH + ETH // 2
+    # The target counts its merged balance at once, rounded down to an increment
+    assert post_state.validators[0].effective_balance == 64 * ETH
+    assert stored_cap(post_state.validators[0]) == 128
+    assert post_spec.get_max_effective_balance(post_state.validators[0]) == 128 * ETH
+    assert post_state.validators[0].exit_epoch == post_spec.FAR_FUTURE_EPOCH
+    assert post_state.validators[0].pubkey == xmss_pubkeys[0]
+    assert_merged(post_spec, state, post_state, 1)
+    # The source does not sign with its target's key
+    pubkeys = [validator.pubkey for validator in post_state.validators]
+    assert pubkeys.count(xmss_pubkeys[0]) == 1
+    # Validators registered for themselves are untouched
+    assert post_state.balances[2] == state.balances[2]
+    assert post_state.validators[2].exit_epoch == post_spec.FAR_FUTURE_EPOCH
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_consolidation_raises_target_threshold_to_merged_balance(spec, phases, state):
+    # Both at the 32 ETH threshold; the merged 72 ETH raise it
+    prepare(spec, state, skip=(0, 1))
+    register(spec, state, 0, sweep_threshold=32)
+    register(spec, state, 1, target=0, sweep_threshold=32)
+    set_balance(state, 0, 32 * ETH)
+    set_balance(state, 1, 40 * ETH)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert post_state.balances[0] == 72 * ETH
+    assert stored_cap(post_state.validators[0]) == 72
+    assert post_state.validators[0].effective_balance == 72 * ETH
+    assert_merged(post_spec, state, post_state, 1)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_consolidation_ignores_target_with_legacy_key(spec, phases, state):
+    post_spec = phases[PQ]
+    prepare(spec, state, skip=(0, 1))
+    legacy_key = post_spec.compute_legacy_xmss_pubkey(state.validators[1].pubkey)
+    register(spec, state, 0, pq_data=legacy_key + b"\x99" * 36)
+    register(spec, state, 1, target=0)
+
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert_not_merged(post_spec, state, post_state, 0)
+    assert_not_merged(post_spec, state, post_state, 1)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_consolidation_into_consolidating_validator_not_applied(spec, phases, state):
+    # 1 consolidates into 0, and 2 names 1: only one hop
+    prepare(spec, state, skip=(0, 1, 2))
+    register(spec, state, 0)
+    register(spec, state, 1, target=0)
+    register(spec, state, 2, target=1)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert post_state.balances[0] == state.balances[0] + state.balances[1]
+    assert_merged(post_spec, state, post_state, 1)
+    assert_not_merged(post_spec, state, post_state, 2)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_consolidation_above_max_effective_balance_pq(spec, phases, state):
+    prepare(spec, state, skip=(0, 1))
+    register(spec, state, 0)
+    register(spec, state, 1, target=0)
+    set_balance(state, 0, 8161 * ETH, 2048 * ETH)
+    set_balance(state, 1, 32 * ETH + 1, 32 * ETH)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    # One Gwei over the limit. A rejected request must not refresh target EB.
+    assert post_state.balances[0] == 8161 * ETH
+    assert post_state.validators[0].effective_balance == 2048 * ETH
+    assert stored_cap(post_state.validators[0]) == 8161
+    assert_not_merged(post_spec, state, post_state, 1)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_consolidation_registration_order(spec, phases, state):
+    # Mirror the same balances with opposite registration orders. Both sources
+    # fit alone, but only the first fits once the target balance is updated.
+    prepare(spec, state, skip=range(6))
+    for target, sources in ((0, (1, 2)), (3, (5, 4))):
+        register(spec, state, target)
+        set_balance(state, target, 8160 * ETH, 2048 * ETH)
+        set_balance(state, target + 1, 32 * ETH)
+        set_balance(state, target + 2, 33 * ETH)
+        for source in sources:
+            register(spec, state, source, target=target)
+    for index in range(6):
+        state.pending_deposits.append(
+            spec.PendingDeposit(
+                pubkey=state.validators[index].pubkey,
+                withdrawal_credentials=state.validators[index].withdrawal_credentials,
+                amount=ETH,
+                slot=spec.GENESIS_SLOT,
+            )
+        )
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert post_state.balances[0] == 8192 * ETH
+    assert post_state.balances[3] == 8193 * ETH
+    for index in (1, 5):
+        assert_merged(post_spec, state, post_state, index)
+    for index in (2, 4):
+        assert_not_merged(post_spec, state, post_state, index)
+
+    # Pending deposits do not enter the cap check or move with a source.
+    after = post_state.copy()
+    post_spec.process_pending_deposits(after)
+    for index in (0, 1, 3, 5):
+        assert after.balances[index] == post_state.balances[index] + ETH
+    # Rejected sources exit as unregistered and must wait for withdrawability.
+    assert list(after.pending_deposits) == [post_state.pending_deposits[i] for i in (2, 4)]
+    for index in (2, 4):
+        assert after.balances[index] == post_state.balances[index]
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_registration_sweep_thresholds(spec, phases, state):
+    prepare(spec, state, skip=range(8))
+    # (credentials, threshold, balance, effective balance, expected stored cap)
+    cases = [
+        # A 0x01 validator opting in above 32 ETH switches before the raise.
+        ("eth1", 33, 40 * ETH, 32 * ETH, 40),
+        # A 0x02 validator out of range keeps 2048 ETH
+        ("compounding", 0, 32 * ETH, 32 * ETH, 2048),
+        # The bounds of the range
+        ("compounding", 32, 32 * ETH, 32 * ETH, 32),
+        ("compounding", 8192, 32 * ETH, 32 * ETH, 8192),
+        ("compounding", 8193, 32 * ETH, 32 * ETH, 2048),
+        # One increment above the threshold is not raised
+        ("compounding", 32, 33 * ETH, 32 * ETH, 32),
+        # More is raised to the balance, read from the balance
+        ("compounding", 32, 40 * ETH + 7, 32 * ETH, 40),
+        # and capped at MAX_EFFECTIVE_BALANCE_PQ
+        ("compounding", 0, 9000 * ETH, 2048 * ETH, 8192),
+    ]
+    for index, (credentials, threshold, balance, effective, _) in enumerate(cases):
+        if credentials == "eth1":
+            set_eth1(spec, state, index)
+        register(spec, state, index, sweep_threshold=threshold)
+        set_balance(state, index, balance, effective)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    for index, (_, _, _, effective, cap) in enumerate(cases):
+        validator = post_state.validators[index]
+        assert validator.withdrawal_credentials[:1] == post_spec.COMPOUNDING_WITHDRAWAL_PREFIX
+        assert validator.withdrawal_credentials[12:] == ADDRESS
+        assert stored_cap(validator) == cap
+        assert post_spec.get_max_effective_balance(validator) == cap * ETH
+        assert validator.effective_balance == min(effective, cap * ETH)
+        assert validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_eth1_keeps_heze_sweep_without_merge(spec, phases, state):
+    prepare(spec, state, skip=range(6))
+    for index, threshold in enumerate((0, 31, 32, 8193, 32)):
+        state.validators[index].withdrawal_credentials = (
+            spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x55" * 11 + ADDRESS
+        )
+        set_balance(state, index, 40 * ETH, 32 * ETH)
+        register(spec, state, index, sweep_threshold=threshold)
+    # Naming a target is insufficient: this merge exceeds 8,193 ETH by one Gwei.
+    register(spec, state, 5, target=4)
+    set_balance(state, 5, 8153 * ETH + 1, 2048 * ETH)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert_not_merged(post_spec, state, post_state, 5)
+    after = post_state.copy()
+    post_spec.process_effective_balance_updates(after)
+    for index in range(5):
+        validator = post_state.validators[index]
+        assert validator.withdrawal_credentials == state.validators[index].withdrawal_credentials
+        assert post_spec.get_max_effective_balance(validator) == 32 * ETH
+        assert validator.effective_balance == after.validators[index].effective_balance == 32 * ETH
+        after.next_withdrawal_validator_index = index
+        withdrawals, _, _ = post_spec.get_validators_sweep_withdrawals(after, 0, [])
+        assert withdrawals[0].validator_index == index
+        assert withdrawals[0].amount == 8 * ETH
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_clears_unregistered_compounding_thresholds(spec, phases, state):
+    # (old bytes, balance, sweep after an epoch update)
+    cases = [
+        (100, 2050 * ETH, 2 * ETH),
+        (100, 2048 * ETH, 0),
+        (100, 2049 * ETH + ETH // 4, ETH + ETH // 4),
+        (100, 100 * ETH + ETH // 2, 0),
+        (100, 101 * ETH, 0),
+        (0, 2050 * ETH, 2 * ETH),
+        (31, 32 * ETH, 0),
+        (8193, 32 * ETH, 0),
+        (4096, 2050 * ETH, 2 * ETH),
+        (100, 9000 * ETH, 6952 * ETH),
+    ]
+    prepare(spec, state, skip=range(len(cases)))
+    for index, (old, balance, _) in enumerate(cases):
+        state.validators[index].withdrawal_credentials = (
+            spec.COMPOUNDING_WITHDRAWAL_PREFIX + old.to_bytes(2, "little") + b"\x55" * 9 + ADDRESS
+        )
+        set_balance(state, index, balance, min(balance // ETH, 2048) * ETH)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    after = post_state.copy()
+    post_spec.process_effective_balance_updates(after)
+    for index, (_, _, swept) in enumerate(cases):
+        validator = post_state.validators[index]
+        assert validator.exit_epoch == post_state.fork.epoch
+        assert stored_cap(validator) == 0
+        assert (
+            validator.withdrawal_credentials[3:]
+            == state.validators[index].withdrawal_credentials[3:]
+        )
+        assert post_spec.get_max_effective_balance(validator) == 2048 * ETH
+        assert validator.effective_balance == state.validators[index].effective_balance
+        after.next_withdrawal_validator_index = index
+        withdrawals, _, _ = post_spec.get_validators_sweep_withdrawals(after, 0, [])
+        assert sum(w.amount for w in withdrawals if w.validator_index == index) == swept
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_pending_consolidation_into_unregistered_target(spec, phases, state):
+    prepare(spec, state, skip=(0, 1))
+    set_balance(state, 0, 2048 * ETH)
+    set_balance(state, 1, 32 * ETH)
+    epoch = spec.get_current_epoch(state)
+    state.validators[0].exit_epoch = epoch
+    state.validators[0].withdrawable_epoch = epoch + 1
+    state.validators[1].withdrawal_credentials = (
+        spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x20" + b"\x00" * 10 + ADDRESS
+    )
+    state.pending_consolidations.append(spec.PendingConsolidation(source_index=0, target_index=1))
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    after = post_state.copy()
+    post_spec.process_pending_consolidations(after)
+    post_spec.process_effective_balance_updates(after)
+    assert after.balances[1] == 2080 * ETH
+    assert after.validators[1].effective_balance == 2048 * ETH
+    after.next_withdrawal_validator_index = 1
+    withdrawals, _, _ = post_spec.get_validators_sweep_withdrawals(after, 0, [])
+    assert withdrawals[0].validator_index == 1
+    assert withdrawals[0].amount == 32 * ETH
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_unfinalized_consolidation_and_registration(spec, phases, state):
+    # Finalize epoch 2 and write some entries after its start slot
+    for _ in range(4):
+        next_epoch(spec, state)
+    state.finalized_checkpoint = spec.Checkpoint(epoch=2, root=spec.get_block_root(state, 2))
+    finalized_slot = spec.compute_start_slot_at_epoch(2)
+    prepare(spec, state, skip=(0, 1, 2, 3, 4))
+    # 1 into 0 at the finalized slot: applied
+    register(spec, state, 0, slot=finalized_slot)
+    register(spec, state, 1, target=0, slot=finalized_slot)
+    # 3 into 2 one slot later: not applied
+    register(spec, state, 2, slot=finalized_slot)
+    register(spec, state, 3, target=2, slot=finalized_slot + 1)
+    # 4 registers for itself one slot later: unregistered
+    register(spec, state, 4, slot=finalized_slot + 1)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    assert post_state.balances[0] == state.balances[0] + state.balances[1]
+    assert_merged(post_spec, state, post_state, 1)
+    assert post_state.balances[2] == state.balances[2]
+    assert_not_merged(post_spec, state, post_state, 3)
+    assert_not_merged(post_spec, state, post_state, 4)
