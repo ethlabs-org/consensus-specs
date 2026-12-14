@@ -212,10 +212,11 @@ def test_fork_consolidation_above_max_effective_balance_pq(spec, phases, state):
     post_spec = phases[PQ]
     post_state = yield from run_upgrade(post_spec, state)
 
-    # One Gwei over the limit. A rejected request must not refresh target EB.
+    # One Gwei over the limit. A rejected request must not refresh target EB,
+    # and the cap follows the effective balance, not the balance.
     assert post_state.balances[0] == 8161 * ETH
     assert post_state.validators[0].effective_balance == 2048 * ETH
-    assert stored_cap(post_state.validators[0]) == 8161
+    assert stored_cap(post_state.validators[0]) == 2048
     assert_not_merged(post_spec, state, post_state, 1)
 
 
@@ -270,23 +271,25 @@ def test_fork_consolidation_registration_order(spec, phases, state):
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_registration_sweep_thresholds(spec, phases, state):
-    prepare(spec, state, skip=range(8))
+    prepare(spec, state, skip=range(10))
     # (credentials, threshold, balance, effective balance, expected stored cap)
     cases = [
-        # A 0x01 validator opting in above 32 ETH switches before the raise.
-        ("eth1", 33, 40 * ETH, 32 * ETH, 40),
+        # A 0x01 validator opting in above 32 ETH switches; its balance above
+        # the effective balance does not raise the threshold
+        ("eth1", 33, 40 * ETH, 32 * ETH, 33),
         # A 0x02 validator out of range keeps 2048 ETH
         ("compounding", 0, 32 * ETH, 32 * ETH, 2048),
         # The bounds of the range
         ("compounding", 32, 32 * ETH, 32 * ETH, 32),
         ("compounding", 8192, 32 * ETH, 32 * ETH, 8192),
         ("compounding", 8193, 32 * ETH, 32 * ETH, 2048),
-        # One increment above the threshold is not raised
+        # Balance above the effective balance never raises the threshold
         ("compounding", 32, 33 * ETH, 32 * ETH, 32),
-        # More is raised to the balance, read from the balance
-        ("compounding", 32, 40 * ETH + 7, 32 * ETH, 40),
-        # and capped at MAX_EFFECTIVE_BALANCE_PQ
-        ("compounding", 0, 9000 * ETH, 2048 * ETH, 8192),
+        ("compounding", 32, 40 * ETH + 7, 32 * ETH, 32),
+        ("compounding", 0, 9000 * ETH, 2048 * ETH, 2048),
+        # A threshold below the effective balance is raised to it
+        ("compounding", 32, 33 * ETH, 33 * ETH, 33),
+        ("compounding", 40, 2048 * ETH, 2048 * ETH, 2048),
     ]
     for index, (credentials, threshold, balance, effective, _) in enumerate(cases):
         if credentials == "eth1":
@@ -304,7 +307,7 @@ def test_fork_registration_sweep_thresholds(spec, phases, state):
         assert validator.withdrawal_credentials == switched(post_spec, credentials)
         assert stored_cap(validator) == cap
         assert post_spec.get_max_effective_balance(validator) == cap * ETH
-        assert validator.effective_balance == min(effective, cap * ETH)
+        assert validator.effective_balance == effective
         assert validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
 
 

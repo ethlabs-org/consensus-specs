@@ -145,8 +145,12 @@ above `MAX_EFFECTIVE_BALANCE_PQ`, an excess that the sweep would withdraw at
 once. Its source is then unregistered. Consolidations are considered in the
 order of `validator_pq_registrations`.
 
-*Note*: Raise a registered compounding validator's threshold if it is more than
-one increment below the post-merge balance, up to `MAX_EFFECTIVE_BALANCE_PQ`.
+*Note*: A registered compounding validator's threshold is raised to its
+effective balance when below it, so that registering cannot withdraw counted
+stake without churn. A successful target first counts its consolidated balance,
+rounded down to an increment and capped at `MAX_EFFECTIVE_BALANCE_PQ`. Balance
+above the effective balance, such as unswept rewards or a top-up, does not raise
+the threshold and stays sweepable.
 
 *Note*: Heze ensures that a validator that registered a consolidation is neither
 the source nor the target of a pending consolidation, so
@@ -158,8 +162,8 @@ withdrawals are not processed, since it has exited.
 def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorIndex, Gwei]:
     """
     Switch credentials from finalized registrations, apply consolidations, then
-    raise sweep thresholds against the resulting balances. Return the sweep
-    threshold of each registered compounding validator.
+    raise sweep thresholds to the resulting effective balances. Return the
+    sweep threshold of each registered compounding validator.
     """
     thresholds: dict[ValidatorIndex, Gwei] = {}
     for registration in get_validator_pq_registrations(pre):
@@ -189,14 +193,13 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
 
     for index, threshold in thresholds.items():
         validator = pre.validators[index]
-        balance = pre.balances[index]
-        rounded = balance - balance % EFFECTIVE_BALANCE_INCREMENT
-        if threshold + EFFECTIVE_BALANCE_INCREMENT < balance:
-            threshold = min(rounded, MAX_EFFECTIVE_BALANCE_PQ)
-            thresholds[index] = threshold
         # Only a successful target counts its consolidated balance at once.
-        effective = rounded if index in targets else validator.effective_balance
-        validator.effective_balance = min(effective, threshold)
+        if index in targets:
+            balance = pre.balances[index]
+            validator.effective_balance = min(
+                balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
+            )
+        thresholds[index] = max(threshold, validator.effective_balance)
     return thresholds
 ```
 
