@@ -304,6 +304,39 @@ def test_fork_registration_sweep_thresholds(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_consolidation_requires_compounding_target(spec, phases, state):
+    # Sources precede their targets. Only the valid 33 ETH registration opts in.
+    prepare(spec, state, skip=range(6))
+    for target, threshold in enumerate((32, 8193, 33)):
+        set_eth1(spec, state, target)
+        set_balance(state, target, 40 * ETH, 32 * ETH)
+        set_balance(state, target + 3, 32 * ETH)
+        register(spec, state, target + 3, target=target, sweep_threshold=128)
+        register(spec, state, target, sweep_threshold=threshold)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    for target in (0, 1):
+        assert_not_merged(post_spec, state, post_state, target + 3)
+        validator = post_state.validators[target]
+        assert validator.withdrawal_credentials == state.validators[target].withdrawal_credentials
+        assert validator.effective_balance == 32 * ETH
+        assert post_state.balances[target] == 40 * ETH
+        assert validator.pubkey == xmss_pubkeys[target]
+        assert validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
+
+    assert_merged(post_spec, state, post_state, 5)
+    validator = post_state.validators[2]
+    assert validator.withdrawal_credentials[:1] == post_spec.COMPOUNDING_WITHDRAWAL_PREFIX
+    assert stored_cap(validator) == 72
+    assert post_state.balances[2] == validator.effective_balance == 72 * ETH
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_eth1_keeps_heze_sweep_without_merge(spec, phases, state):
     prepare(spec, state, skip=range(6))
     for index, threshold in enumerate((0, 31, 32, 8193, 32)):
