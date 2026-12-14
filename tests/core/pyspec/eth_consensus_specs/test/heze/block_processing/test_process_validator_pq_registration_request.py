@@ -19,17 +19,20 @@ def prepare_validator_pq_registration_request(
     pq_data,
     source_address=None,
     target_index=None,
-    sweep_threshold=32,
+    sweep_threshold=None,
 ):
     """
     Prepare a request from the validator with index ``validator_index``. It is
-    a consolidation if ``target_index`` is another validator.
+    a consolidation if ``target_index`` is another validator, and its sweep
+    threshold then defaults to zero.
     """
     validator = state.validators[validator_index]
     if source_address is None:
         source_address = validator.withdrawal_credentials[12:]
     if target_index is None:
         target_index = validator_index
+    if sweep_threshold is None:
+        sweep_threshold = 32 if target_index == validator_index else 0
     return spec.ValidatorPQRegistrationRequest(
         source_address=source_address,
         source_pubkey=validator.pubkey,
@@ -460,7 +463,7 @@ def test_process_validator_pq_registration_request__consolidation(spec, state):
 
     assert get_validator_pq_registrations(state) == [
         (1, 1, b"\x22" * 72, 32),
-        (0, 1, b"\x00" * 72, 32),
+        (0, 1, b"\x00" * 72, 0),
     ]
 
 
@@ -484,8 +487,8 @@ def test_process_validator_pq_registration_request__consolidation_shared_target(
 
     assert get_validator_pq_registrations(state) == [
         (2, 2, b"\x22" * 72, 32),
-        (0, 2, b"\x00" * 72, 32),
-        (1, 2, b"\x00" * 72, 32),
+        (0, 2, b"\x00" * 72, 0),
+        (1, 2, b"\x00" * 72, 0),
     ]
 
 
@@ -507,7 +510,7 @@ def test_process_validator_pq_registration_request__consolidation_different_with
 
     assert get_validator_pq_registrations(state) == [
         (1, 1, b"\x22" * 72, 32),
-        (0, 1, b"\x00" * 72, 32),
+        (0, 1, b"\x00" * 72, 0),
     ]
 
 
@@ -531,7 +534,7 @@ def test_process_validator_pq_registration_request__consolidation_eth1_withdrawa
 
     assert get_validator_pq_registrations(state) == [
         (1, 1, b"\x22" * 72, 32),
-        (0, 1, b"\x00" * 72, 32),
+        (0, 1, b"\x00" * 72, 0),
     ]
 
 
@@ -562,7 +565,7 @@ def test_process_validator_pq_registration_request__consolidation_unknown_target
         source_pubkey=state.validators[0].pubkey,
         target_pubkey=pubkeys[len(state.validators)],
         pq_data=b"\x00" * 72,
-        sweep_threshold=32,
+        sweep_threshold=0,
     )
 
     yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
@@ -667,7 +670,24 @@ def test_process_validator_pq_registration_request__consolidation_nonzero_pq_dat
 
 @with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
-def test_process_validator_pq_registration_request__consolidation_different_sweep_threshold(
+def test_process_validator_pq_registration_request__consolidation_sweep_threshold_of_target(
+    spec, state
+):
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    set_compounding_withdrawal_address(spec, state, 1, b"\x11" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 72)
+    )
+    request = prepare_validator_pq_registration_request(
+        spec, state, 0, b"\x00" * 72, target_index=1, sweep_threshold=32
+    )
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__consolidation_nonzero_sweep_threshold(
     spec, state
 ):
     set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
@@ -679,12 +699,7 @@ def test_process_validator_pq_registration_request__consolidation_different_swee
         spec, state, 0, b"\x00" * 72, target_index=1, sweep_threshold=64
     )
 
-    yield from run_validator_pq_registration_request_processing(spec, state, request)
-
-    assert get_validator_pq_registrations(state) == [
-        (1, 1, b"\x22" * 72, 32),
-        (0, 1, b"\x00" * 72, 64),
-    ]
+    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
 
 
 @with_all_phases_from_except(HEZE, [PQ])
@@ -769,7 +784,7 @@ def test_process_validator_pq_registration_request__consolidation_pending_consol
 
     assert get_validator_pq_registrations(state) == [
         (1, 1, b"\x22" * 72, 32),
-        (0, 1, b"\x00" * 72, 32),
+        (0, 1, b"\x00" * 72, 0),
     ]
 
 
@@ -794,7 +809,7 @@ def test_process_validator_pq_registration_request__overwrites_registration_with
 
     assert get_validator_pq_registrations(state) == [
         (1, 1, b"\x22" * 72, 32),
-        (0, 1, b"\x00" * 72, 32),
+        (0, 1, b"\x00" * 72, 0),
     ]
 
 
@@ -846,7 +861,7 @@ def test_process_validator_pq_registration_request__overwrites_consolidation_tar
     assert get_validator_pq_registrations(state) == [
         (1, 1, b"\x22" * 72, 32),
         (2, 2, b"\x33" * 72, 32),
-        (0, 2, b"\x00" * 72, 32),
+        (0, 2, b"\x00" * 72, 0),
     ]
 
 
@@ -875,9 +890,9 @@ def test_process_validator_pq_registration_request__consolidation_target_registe
     yield from run_validator_pq_registration_request_processing(spec, state, request)
 
     assert get_validator_pq_registrations(state) == [
-        (1, 2, b"\x00" * 72, 32),
+        (1, 2, b"\x00" * 72, 0),
         (2, 2, b"\x33" * 72, 32),
-        (0, 1, b"\x00" * 72, 32),
+        (0, 1, b"\x00" * 72, 0),
     ]
 
 
@@ -902,7 +917,7 @@ def test_process_validator_pq_registration_request__consolidation_target_changes
 
     assert get_validator_pq_registrations(state) == [
         (1, 1, b"\x33" * 72, 32),
-        (0, 1, b"\x00" * 72, 32),
+        (0, 1, b"\x00" * 72, 0),
     ]
 
 
@@ -930,7 +945,7 @@ def test_process_validator_pq_registration_request__consolidation_target_changes
 
     assert get_validator_pq_registrations(state) == [
         (1, 1, b"\x22" * 72, 64),
-        (0, 1, b"\x00" * 72, 32),
+        (0, 1, b"\x00" * 72, 0),
     ]
 
 
@@ -955,6 +970,6 @@ def test_process_validator_pq_registration_request__pq_data_registered_by_consol
 
     assert get_validator_pq_registrations(state) == [
         (1, 1, b"\x22" * 72, 32),
-        (0, 1, b"\x00" * 72, 32),
+        (0, 1, b"\x00" * 72, 0),
         (2, 2, b"\x00" * 72, 32),
     ]
