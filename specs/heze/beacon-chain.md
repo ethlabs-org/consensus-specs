@@ -770,12 +770,11 @@ def process_validator_pq_registration_request(
                 return
 
         # Verify the target has registered for itself
-        registered_indices = [
-            registration.validator_index
+        if not any(
+            registration.validator_index == target_index
+            and registration.target_index == target_index
             for registration in state.validator_pq_registrations
-            if registration.target_index == registration.validator_index
-        ]
-        if target_index not in registered_indices:
+        ):
             return
 
     # Overwrite an existing registration for the source
