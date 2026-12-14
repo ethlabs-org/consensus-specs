@@ -181,6 +181,7 @@ def test_fork_merge_other_address_and_eth1(spec, phases, state):
     register_xmss_pubkeys(
         spec, state, [i for i in range(len(state.validators)) if i not in sources]
     )
+    get_registration(state, 4).sweep_threshold = 33
     register_consolidation(spec, state, 11, 3)
     register_consolidation(spec, state, 12, 4)
     register_consolidation(spec, state, 7, 2)
@@ -191,7 +192,7 @@ def test_fork_merge_other_address_and_eth1(spec, phases, state):
     for source, target in [(11, 3), (12, 4), (7, 2)]:
         assert_merged_source(post_spec, state, post_state, source)
         assert post_state.balances[target] == state.balances[target] + state.balances[source]
-    # The `0x01` target becomes `0x02`, its cap raised from 32 to its balance
+    # The 33 ETH registration switches the target before the merge raises its cap.
     assert post_state.validators[4].withdrawal_credentials == compounding(spec, cap_eth=64)
     assert post_state.validators[4].effective_balance == 64 * ETH
     assert post_state.validators[3].withdrawal_credentials == compounding(
