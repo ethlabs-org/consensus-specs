@@ -198,15 +198,15 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
         threshold = Gwei(registration.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
         if not MIN_ACTIVATION_BALANCE <= threshold <= MAX_EFFECTIVE_BALANCE_PQ:
             threshold = heze.get_max_effective_balance(validator)
-        if heze.has_eth1_withdrawal_credential(validator):
+        if validator.withdrawal_credentials[:1] == ETH1_ADDRESS_WITHDRAWAL_PREFIX:
             validator.withdrawal_credentials = Bytes32(
                 COMPOUNDING_WITHDRAWAL_PREFIX + validator.withdrawal_credentials[1:]
             )
-        if heze.has_compounding_withdrawal_credential(validator):
+        if is_compounding_withdrawal_credential(validator.withdrawal_credentials):
             set_max_effective_balance(validator, threshold)
 
     for index, validator in enumerate(pre.validators):
-        if not heze.has_compounding_withdrawal_credential(validator):
+        if not is_compounding_withdrawal_credential(validator.withdrawal_credentials):
             continue
         balance = pre.balances[index]
         rounded = balance - balance % EFFECTIVE_BALANCE_INCREMENT
