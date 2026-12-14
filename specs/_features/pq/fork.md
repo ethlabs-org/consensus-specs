@@ -190,7 +190,8 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
         registration.validator_index: registration.sweep_threshold
         for registration in get_validator_pq_registrations(pre)
     }
-    for index, validator in enumerate(pre.validators):
+    for i, validator in enumerate(pre.validators):
+        index = ValidatorIndex(i)
         if index not in thresholds:
             if is_compounding_withdrawal_credential(validator.withdrawal_credentials):
                 set_max_effective_balance(validator, Gwei(0))
