@@ -140,10 +140,11 @@ def remove_unfinalized_registrations(pre: heze.BeaconState) -> None:
 
 *Note*: Consolidations consume no churn. One is not applied if its target does
 not hold a registration for itself, lacks compounding credentials after the
-switch, or if it would leave its target more than `EFFECTIVE_BALANCE_INCREMENT`
-above `MAX_EFFECTIVE_BALANCE_PQ`, an excess that the sweep would withdraw at
-once. Its source is then unregistered. Consolidations are considered in the
-order of `validator_pq_registrations`.
+switch, if its source or its target is not active at the upgrade epoch, as
+EIP-7251 requires of both, or if it would leave its target more than
+`EFFECTIVE_BALANCE_INCREMENT` above `MAX_EFFECTIVE_BALANCE_PQ`, an excess that
+the sweep would withdraw at once. Its source is then unregistered.
+Consolidations are considered in the order of `validator_pq_registrations`.
 
 *Note*: A registered compounding validator's threshold is raised to its
 effective balance when below it, so that registering cannot withdraw counted
@@ -183,9 +184,14 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
         if is_compounding_withdrawal_credential(validator.withdrawal_credentials):
             thresholds[index] = threshold
 
+    epoch = heze.get_current_epoch(pre)
     targets: set[ValidatorIndex] = set()
     for source, target in get_consolidation_targets(pre).items():
         if target not in thresholds:
+            continue
+        if not heze.is_active_validator(pre.validators[source], epoch):
+            continue
+        if not heze.is_active_validator(pre.validators[target], epoch):
             continue
         consolidated_balance = pre.balances[source] + pre.balances[target]
         if consolidated_balance > MAX_EFFECTIVE_BALANCE_PQ + EFFECTIVE_BALANCE_INCREMENT:
