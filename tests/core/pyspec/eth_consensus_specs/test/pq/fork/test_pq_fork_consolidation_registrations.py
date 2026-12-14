@@ -337,23 +337,22 @@ def test_fork_eth1_keeps_heze_sweep_without_merge(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_thresholds_from_heze_credentials(spec, phases, state):
-    # (old bytes, balance, expected cap in ETH, sweep after an epoch update)
+def test_fork_clears_unregistered_compounding_thresholds(spec, phases, state):
+    # (old bytes, balance, sweep after an epoch update)
     cases = [
-        (100, 2050 * ETH, 2050, 0),
-        (100, 2048 * ETH, 2048, 0),
-        (100, 2049 * ETH + ETH // 4, 2049, 0),
-        (100, 100 * ETH + ETH // 2, 100, ETH // 2),
-        (100, 101 * ETH, 100, ETH),
-        (100, 101 * ETH + 1, 101, 1),
-        (0, 2050 * ETH, 2050, 0),
-        (31, 32 * ETH, 2048, 0),
-        (8193, 32 * ETH, 2048, 0),
-        (4096, 2050 * ETH, 4096, 0),
-        (100, 9000 * ETH, 8192, 808 * ETH),
+        (100, 2050 * ETH, 2 * ETH),
+        (100, 2048 * ETH, 0),
+        (100, 2049 * ETH + ETH // 4, ETH + ETH // 4),
+        (100, 100 * ETH + ETH // 2, 0),
+        (100, 101 * ETH, 0),
+        (0, 2050 * ETH, 2 * ETH),
+        (31, 32 * ETH, 0),
+        (8193, 32 * ETH, 0),
+        (4096, 2050 * ETH, 2 * ETH),
+        (100, 9000 * ETH, 6952 * ETH),
     ]
     prepare(spec, state, skip=range(len(cases)))
-    for index, (old, balance, _, _) in enumerate(cases):
+    for index, (old, balance, _) in enumerate(cases):
         state.validators[index].withdrawal_credentials = (
             spec.COMPOUNDING_WITHDRAWAL_PREFIX + old.to_bytes(2, "little") + b"\x55" * 9 + ADDRESS
         )
@@ -364,20 +363,49 @@ def test_fork_thresholds_from_heze_credentials(spec, phases, state):
 
     after = post_state.copy()
     post_spec.process_effective_balance_updates(after)
-    for index, (_, _, cap, swept) in enumerate(cases):
+    for index, (_, _, swept) in enumerate(cases):
         validator = post_state.validators[index]
         assert validator.exit_epoch == post_state.fork.epoch
+        assert stored_cap(validator) == 0
         assert (
             validator.withdrawal_credentials[3:]
             == state.validators[index].withdrawal_credentials[3:]
         )
-        assert post_spec.get_max_effective_balance(validator) == cap * ETH
-        assert validator.effective_balance == min(
-            state.validators[index].effective_balance, cap * ETH
-        )
+        assert post_spec.get_max_effective_balance(validator) == 2048 * ETH
+        assert validator.effective_balance == state.validators[index].effective_balance
         after.next_withdrawal_validator_index = index
         withdrawals, _, _ = post_spec.get_validators_sweep_withdrawals(after, 0, [])
         assert sum(w.amount for w in withdrawals if w.validator_index == index) == swept
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_pending_consolidation_into_unregistered_target(spec, phases, state):
+    prepare(spec, state, skip=(0, 1))
+    set_balance(state, 0, 2048 * ETH)
+    set_balance(state, 1, 32 * ETH)
+    epoch = spec.get_current_epoch(state)
+    state.validators[0].exit_epoch = epoch
+    state.validators[0].withdrawable_epoch = epoch + 1
+    state.validators[1].withdrawal_credentials = (
+        spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x20" + b"\x00" * 10 + ADDRESS
+    )
+    state.pending_consolidations.append(spec.PendingConsolidation(source_index=0, target_index=1))
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    after = post_state.copy()
+    post_spec.process_pending_consolidations(after)
+    post_spec.process_effective_balance_updates(after)
+    assert after.balances[1] == 2080 * ETH
+    assert after.validators[1].effective_balance == 2048 * ETH
+    after.next_withdrawal_validator_index = 1
+    withdrawals, _, _ = post_spec.get_validators_sweep_withdrawals(after, 0, [])
+    assert withdrawals[0].validator_index == 1
+    assert withdrawals[0].amount == 32 * ETH
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])

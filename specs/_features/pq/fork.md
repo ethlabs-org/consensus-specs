@@ -162,9 +162,10 @@ not hold a registration for itself, or if it would leave its target more than
 the sweep would withdraw at once. Its source is then unregistered.
 Consolidations are considered in the order of `validator_pq_registrations`.
 
-*Note*: A compounding validator's threshold can come from its registration or
-from bytes unused in Heze. In either case, raise it if it is more than one
-increment below the post-merge balance, up to `MAX_EFFECTIVE_BALANCE_PQ`.
+*Note*: Clear the unused threshold bytes of unregistered compounding validators
+so their maximum remains `MAX_EFFECTIVE_BALANCE_ELECTRA`. Raise a registered
+compounding validator's threshold if it is more than one increment below the
+post-merge balance, up to `MAX_EFFECTIVE_BALANCE_PQ`.
 
 *Note*: Heze ensures that a validator that registered a consolidation is neither
 the source nor the target of a pending consolidation, so
@@ -175,8 +176,7 @@ withdrawals are not processed, since it has exited.
 ```python
 def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
     """
-    Apply consolidations and registrations, then adjust all compounding
-    validators' thresholds against their balances after consolidation.
+    Apply consolidations, then set sweep thresholds from finalized registrations.
     """
     targets: set[ValidatorIndex] = set()
     for source, target in get_consolidation_targets(pre).items():
@@ -186,30 +186,33 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> None:
         apply_upgrade_consolidation(pre, source, target)
         targets.add(target)
 
-    for registration in get_validator_pq_registrations(pre):
-        validator = pre.validators[registration.validator_index]
-        threshold = Gwei(registration.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
+    thresholds = {
+        registration.validator_index: registration.sweep_threshold
+        for registration in get_validator_pq_registrations(pre)
+    }
+    for index, validator in enumerate(pre.validators):
+        if index not in thresholds:
+            if is_compounding_withdrawal_credential(validator.withdrawal_credentials):
+                set_max_effective_balance(validator, Gwei(0))
+            continue
+
+        threshold = Gwei(thresholds[index]) * EFFECTIVE_BALANCE_INCREMENT
         if not MIN_ACTIVATION_BALANCE <= threshold <= MAX_EFFECTIVE_BALANCE_PQ:
             threshold = heze.get_max_effective_balance(validator)
         if validator.withdrawal_credentials[:1] == ETH1_ADDRESS_WITHDRAWAL_PREFIX:
             # Keep the Heze sweep unless it would release consolidated stake.
-            if threshold == MIN_ACTIVATION_BALANCE and registration.validator_index not in targets:
+            if threshold == MIN_ACTIVATION_BALANCE and index not in targets:
                 continue
             validator.withdrawal_credentials = Bytes32(
                 COMPOUNDING_WITHDRAWAL_PREFIX + validator.withdrawal_credentials[1:]
             )
-        if is_compounding_withdrawal_credential(validator.withdrawal_credentials):
-            set_max_effective_balance(validator, threshold)
-
-    for index, validator in enumerate(pre.validators):
         if not is_compounding_withdrawal_credential(validator.withdrawal_credentials):
             continue
         balance = pre.balances[index]
         rounded = balance - balance % EFFECTIVE_BALANCE_INCREMENT
-        threshold = get_max_effective_balance(validator)
         if threshold + EFFECTIVE_BALANCE_INCREMENT < balance:
             threshold = min(rounded, MAX_EFFECTIVE_BALANCE_PQ)
-            set_max_effective_balance(validator, threshold)
+        set_max_effective_balance(validator, threshold)
         # Only a successful target counts its consolidated balance at once.
         effective = rounded if index in targets else validator.effective_balance
         validator.effective_balance = min(effective, threshold)

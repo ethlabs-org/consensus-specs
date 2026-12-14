@@ -1272,7 +1272,7 @@ effective balance in ETH, little-endian, as in EIP-8148. A value outside
 `MAX_EFFECTIVE_BALANCE_ELECTRA`.
 
 ```python
-def get_max_effective_balance(validator: heze.Validator | Validator) -> Gwei:
+def get_max_effective_balance(validator: Validator) -> Gwei:
     """
     Get max effective balance for ``validator``.
     """
