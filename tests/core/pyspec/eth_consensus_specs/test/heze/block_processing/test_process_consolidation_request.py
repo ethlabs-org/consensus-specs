@@ -118,7 +118,7 @@ def test_process_consolidation_request__removes_source_pq_consolidation(spec, st
     spec.process_validator_pq_registration_request(
         state,
         prepare_validator_pq_registration_request(
-            spec, state, source_index, b"\x33" * 72, target_index=pq_target_index
+            spec, state, source_index, b"\x00" * 72, target_index=pq_target_index
         ),
     )
     consolidation = spec.ConsolidationRequest(
@@ -164,7 +164,7 @@ def test_process_consolidation_request__keeps_pq_consolidations_into_source(spec
     spec.process_validator_pq_registration_request(
         state,
         prepare_validator_pq_registration_request(
-            spec, state, pq_source_index, b"\x33" * 72, target_index=source_index
+            spec, state, pq_source_index, b"\x00" * 72, target_index=source_index
         ),
     )
     consolidation = spec.ConsolidationRequest(
@@ -176,7 +176,7 @@ def test_process_consolidation_request__keeps_pq_consolidations_into_source(spec
     yield from run_consolidation_processing(spec, state, consolidation)
 
     assert get_validator_pq_registrations(state) == [
-        (pq_source_index, source_index, b"\x33" * 72, 32)
+        (pq_source_index, source_index, b"\x00" * 72, 32)
     ]
 
 
@@ -209,7 +209,7 @@ def test_process_consolidation_request__target_registered_pq_consolidation(spec,
     spec.process_validator_pq_registration_request(
         state,
         prepare_validator_pq_registration_request(
-            spec, state, target_index, b"\x33" * 72, target_index=pq_target_index
+            spec, state, target_index, b"\x00" * 72, target_index=pq_target_index
         ),
     )
     consolidation = spec.ConsolidationRequest(
