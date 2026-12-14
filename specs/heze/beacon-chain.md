@@ -700,11 +700,10 @@ long as the request comes from their withdrawal address and the first 36 bytes
 of its PQ data are not registered by another validator. Exited validators cannot
 register.
 
-*Note*: The first 36 bytes of the PQ data are intended for a PQ public key.
-Before accepting a request, the predeploy contract checks a proof of possession
-over them. Because these bytes must be unique, this prevents someone from
-front-running a request by registering the same public key first, which would
-prevent that request from being accepted.
+*Note*: When a validator registers for itself, the predeploy contract checks a
+proof of possession of the PQ public key in the first 36 bytes of its PQ data.
+This prevents someone from registering the same public key first. A
+consolidation registers no key and requires no proof of possession.
 
 *Note*: A consolidation is ignored unless its PQ data is zeroed, and its sweep
 threshold is stored without being used. A consolidation is also ignored unless
