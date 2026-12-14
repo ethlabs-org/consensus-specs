@@ -316,6 +316,53 @@ def test_fork_registration_sweep_thresholds(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_thresholds_from_heze_credentials(spec, phases, state):
+    # (old bytes, balance, expected cap in ETH, sweep after an epoch update)
+    cases = [
+        (100, 2050 * ETH, 2050, 0),
+        (100, 2048 * ETH, 2048, 0),
+        (100, 2049 * ETH + ETH // 4, 2049, 0),
+        (100, 100 * ETH + ETH // 2, 100, ETH // 2),
+        (100, 101 * ETH, 100, ETH),
+        (100, 101 * ETH + 1, 101, 1),
+        (0, 2050 * ETH, 2050, 0),
+        (31, 32 * ETH, 2048, 0),
+        (8193, 32 * ETH, 2048, 0),
+        (4096, 2050 * ETH, 4096, 0),
+        (100, 9000 * ETH, 8192, 808 * ETH),
+    ]
+    prepare(spec, state, skip=range(len(cases)))
+    for index, (old, balance, _, _) in enumerate(cases):
+        state.validators[index].withdrawal_credentials = (
+            spec.COMPOUNDING_WITHDRAWAL_PREFIX + old.to_bytes(2, "little") + b"\x55" * 9 + ADDRESS
+        )
+        set_balance(state, index, balance, min(balance // ETH, 2048) * ETH)
+
+    post_spec = phases[PQ]
+    post_state = yield from run_upgrade(post_spec, state)
+
+    after = post_state.copy()
+    post_spec.process_effective_balance_updates(after)
+    for index, (_, _, cap, swept) in enumerate(cases):
+        validator = post_state.validators[index]
+        assert validator.exit_epoch == post_state.fork.epoch
+        assert (
+            validator.withdrawal_credentials[3:]
+            == state.validators[index].withdrawal_credentials[3:]
+        )
+        assert post_spec.get_max_effective_balance(validator) == cap * ETH
+        assert validator.effective_balance == min(
+            state.validators[index].effective_balance, cap * ETH
+        )
+        after.next_withdrawal_validator_index = index
+        withdrawals, _, _ = post_spec.get_validators_sweep_withdrawals(after, 0, [])
+        assert sum(w.amount for w in withdrawals if w.validator_index == index) == swept
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_unfinalized_consolidation_and_registration(spec, phases, state):
     # Finalize epoch 2 and write some entries after its start slot
     for _ in range(4):
