@@ -685,7 +685,7 @@ def test_process_validator_pq_registration_request__consolidation_sweep_threshol
     yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_validator_pq_registration_request__consolidation_nonzero_sweep_threshold(
     spec, state
