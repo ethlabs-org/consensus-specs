@@ -82,21 +82,27 @@ def get_validator_pq_registrations(
 *[New in PQ:EIP8530]*
 
 *Note*: A registration of the key derived from a builder's BLS public key is
-ignored, as in `get_validator_pq_registrations`.
+ignored, and a registration counts only once finalized, as in
+`get_validator_pq_registrations`.
 
 ```python
 def get_builder_pq_registrations(
     pre: heze.BeaconState,
 ) -> Sequence[heze.BuilderPQRegistration]:
     """
-    Return the builder registrations, except those whose XMSS public key is
-    derived from the BLS public key of a builder.
+    Return the builder registrations last written at or before the finalized
+    slot of ``pre``, except those whose XMSS public key is derived from the BLS
+    public key of a builder.
     """
+    # [New in PQ:EIP8558]
+    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
     legacy_pubkeys = [compute_legacy_xmss_pubkey(builder.pubkey) for builder in pre.builders]
     return [
         registration
         for registration in pre.builder_pq_registrations
-        if XMSSPubkey(registration.pq_data) not in legacy_pubkeys
+        # [New in PQ:EIP8558]
+        if registration.slot <= finalized_slot
+        and XMSSPubkey(registration.pq_data) not in legacy_pubkeys
     ]
 ```
 
