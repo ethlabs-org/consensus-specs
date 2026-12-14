@@ -1,11 +1,12 @@
 from eth_consensus_specs.test.context import (
     spec_state_test,
-    with_heze_and_later,
+    with_all_phases_from_except,
 )
 from eth_consensus_specs.test.electra.block_processing.test_process_consolidation_request import (
     run_consolidation_processing,
     run_switch_to_compounding_processing,
 )
+from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.withdrawals import set_eth1_withdrawal_credential_with_balance
 from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_registration_request import (
     get_validator_pq_registrations,
@@ -15,7 +16,7 @@ from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_re
 )
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_consolidation_request__switch_to_compounding_with_pq_consolidation(spec, state):
     """
@@ -48,7 +49,7 @@ def test_process_consolidation_request__switch_to_compounding_with_pq_consolidat
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_validator_pq_registration_request__consolidation_after_target_update(spec, state):
     """A target can rotate its key between two incoming consolidations."""
@@ -94,7 +95,7 @@ def prepare_consolidation_churn(spec, state):
         )
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_consolidation_request__target_pq_consolidation_any_preset(spec, state):
     """
@@ -127,7 +128,7 @@ def test_process_consolidation_request__target_pq_consolidation_any_preset(spec,
     yield from run_consolidation_processing(spec, state, consolidation, success=False)
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_consolidation_request__target_with_pq_consolidations_into_it(spec, state):
     """

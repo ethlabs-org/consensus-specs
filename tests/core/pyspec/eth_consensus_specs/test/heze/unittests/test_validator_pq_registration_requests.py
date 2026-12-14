@@ -1,8 +1,8 @@
 from eth_consensus_specs.test.context import single_phase, spec_test, with_phases
-from eth_consensus_specs.test.helpers.constants import HEZE
+from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 
 
-@with_phases([HEZE])
+@with_phases([HEZE, PQ])
 @spec_test
 @single_phase
 def test_validator_pq_registration_predeploy_record(spec):

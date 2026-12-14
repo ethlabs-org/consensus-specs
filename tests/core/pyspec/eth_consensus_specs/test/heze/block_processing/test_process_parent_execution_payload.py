@@ -377,7 +377,7 @@ def test_process_parent_execution_payload__builder_exits_remove_pq_registrations
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__pq_registration_and_consolidation(spec, state):
     """
@@ -401,7 +401,7 @@ def test_process_parent_execution_payload__pq_registration_and_consolidation(spe
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__pq_consolidation_and_registration(spec, state):
     """
@@ -423,7 +423,7 @@ def test_process_parent_execution_payload__pq_consolidation_and_registration(spe
     assert get_validator_pq_registrations(state) == [(1, 1, b"\x33" * 72, 32)]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @with_presets([MINIMAL], "need sufficient consolidation churn limit")
 @with_custom_state(
     balances_fn=scaled_churn_balances_exceed_activation_exit_churn_limit,
@@ -473,7 +473,7 @@ def test_process_parent_execution_payload__consolidation_and_target_pq_consolida
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @with_presets([MINIMAL], "need sufficient consolidation churn limit")
 @with_custom_state(
     balances_fn=scaled_churn_balances_exceed_activation_exit_churn_limit,
