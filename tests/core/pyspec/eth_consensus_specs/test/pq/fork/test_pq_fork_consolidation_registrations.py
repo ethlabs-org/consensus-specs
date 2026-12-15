@@ -98,6 +98,28 @@ def assert_merged(post_spec, pre_state, post_state, source):
     )
 
 
+def assert_partially_merged(post_spec, pre_state, post_state, source, remainder):
+    """
+    ``source`` moved all but ``remainder`` to its target and keeps the
+    remainder as an unregistered validator: it exits at the upgrade and
+    becomes withdrawable after the unregistered delay.
+    """
+    epoch = post_state.fork.epoch
+    validator = post_state.validators[source]
+    assert 0 < remainder < pre_state.balances[source]
+    assert post_state.balances[source] == remainder
+    assert validator.effective_balance == min(
+        pre_state.validators[source].effective_balance, remainder - remainder % ETH
+    )
+    assert validator.exit_epoch == epoch
+    assert validator.withdrawable_epoch == epoch + (
+        post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
+    assert validator.pubkey == post_spec.compute_legacy_xmss_pubkey(
+        pre_state.validators[source].pubkey
+    )
+
+
 def assert_not_merged(post_spec, pre_state, post_state, source):
     """``source`` keeps its balance and is exited as unregistered."""
     epoch = post_state.fork.epoch
@@ -213,12 +235,16 @@ def test_fork_consolidation_above_max_effective_balance_pq(spec, phases, state):
     post_spec = phases[PQ]
     post_state = yield from run_upgrade(post_spec, state)
 
-    # One Gwei over the limit. A rejected request must not refresh target EB,
-    # and the cap follows the effective balance, not the balance.
-    assert post_state.balances[0] == 8161 * ETH
-    assert post_state.validators[0].effective_balance == 2048 * ETH
-    assert stored_cap(post_state.validators[0]) == 2048
-    assert_not_merged(post_spec, state, post_state, 1)
+    # The target fills exactly to MAX_EFFECTIVE_BALANCE_PQ, and the source
+    # keeps the one ETH and one Gwei that do not fit
+    assert sum(post_state.balances) == sum(state.balances)
+    assert post_state.balances[0] == 8192 * ETH
+    assert post_state.validators[0].effective_balance == 8192 * ETH
+    assert stored_cap(post_state.validators[0]) == 8192
+    assert not post_spec.is_partially_withdrawable_validator(
+        post_state.validators[0], post_state.balances[0]
+    )
+    assert_partially_merged(post_spec, state, post_state, 1, ETH + 1)
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
@@ -227,7 +253,7 @@ def test_fork_consolidation_above_max_effective_balance_pq(spec, phases, state):
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_consolidation_registration_order(spec, phases, state):
     # Mirror the same balances with opposite registration orders. Both sources
-    # fit alone, but only the first fits once the target balance is updated.
+    # fit alone, but the first fills the target, so the second moves nothing.
     prepare(spec, state, skip=range(6))
     for target, sources in ((0, (1, 2)), (3, (5, 4))):
         register(spec, state, target)
@@ -249,21 +275,23 @@ def test_fork_consolidation_registration_order(spec, phases, state):
     post_spec = phases[PQ]
     post_state = yield from run_upgrade(post_spec, state)
 
-    assert post_state.balances[0] == 8192 * ETH
-    assert post_state.balances[3] == 8193 * ETH
-    for index in (1, 5):
-        assert_merged(post_spec, state, post_state, index)
+    assert sum(post_state.balances) == sum(state.balances)
+    assert post_state.balances[0] == post_state.balances[3] == 8192 * ETH
+    assert_merged(post_spec, state, post_state, 1)
+    # The 33 ETH source moves the 32 ETH that fit and keeps one ETH
+    assert_partially_merged(post_spec, state, post_state, 5, ETH)
     for index in (2, 4):
         assert_not_merged(post_spec, state, post_state, index)
 
-    # Pending deposits do not enter the cap check or move with a source.
+    # Pending deposits do not enter the space check or move with a source.
     after = post_state.copy()
     post_spec.process_pending_deposits(after)
-    for index in (0, 1, 3, 5):
+    for index in (0, 1, 3):
         assert after.balances[index] == post_state.balances[index] + ETH
-    # Rejected sources exit as unregistered and must wait for withdrawability.
-    assert list(after.pending_deposits) == [post_state.pending_deposits[i] for i in (2, 4)]
-    for index in (2, 4):
+    # Sources that keep a balance exit as unregistered and wait for
+    # withdrawability, like rejected ones.
+    assert list(after.pending_deposits) == [post_state.pending_deposits[i] for i in (2, 4, 5)]
+    for index in (2, 4, 5):
         assert after.balances[index] == post_state.balances[index]
 
 
@@ -358,7 +386,7 @@ def test_fork_eth1_keeps_heze_sweep_without_merge(spec, phases, state):
         )
         set_balance(state, index, 40 * ETH, 32 * ETH)
         register(spec, state, index, sweep_threshold=threshold)
-    # Naming a target is insufficient: this merge exceeds 8,193 ETH by one Gwei.
+    # Naming a target is insufficient: the target stays 0x01, so nothing merges.
     register(spec, state, 5, target=4)
     set_balance(state, 5, 8153 * ETH + 1, 2048 * ETH)
 

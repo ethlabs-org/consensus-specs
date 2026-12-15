@@ -123,7 +123,7 @@ def test_fork_merges_into_target(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_merge_at_cap_plus_one_eth(spec, phases, state):
+def test_fork_merge_fills_target_to_cap(spec, phases, state):
     set_compounding_credentials(spec, state)
     set_balance(state, 0, 2048)
     state.balances[0] = 8161 * ETH
@@ -134,15 +134,23 @@ def test_fork_merge_at_cap_plus_one_eth(spec, phases, state):
     post_spec = phases[PQ]
     post_state = yield from run_upgrade(post_spec, state)
 
-    # Exactly one increment above the maximum is still allowed.
-    assert post_state.balances[0] == 8193 * ETH
+    # The source moves the 31 ETH that fit and keeps one ETH, which is swept
+    # as for any unregistered validator. Nothing above the maximum lands on
+    # the target.
+    assert post_state.balances[0] == 8192 * ETH
     assert post_state.validators[0].effective_balance == 8192 * ETH
     assert post_state.validators[0].withdrawal_credentials == compounding(spec)
     assert post_state.validators[0].sweep_threshold == 8192 * ETH
-    assert post_spec.is_partially_withdrawable_validator(
+    assert not post_spec.is_partially_withdrawable_validator(
         post_state.validators[0], post_state.balances[0]
     )
-    assert_merged_source(post_spec, state, post_state, 1)
+    source = post_state.validators[1]
+    assert post_state.balances[1] == ETH
+    assert source.effective_balance == ETH
+    assert source.exit_epoch == post_state.fork.epoch
+    assert source.withdrawable_epoch == post_state.fork.epoch + (
+        post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
