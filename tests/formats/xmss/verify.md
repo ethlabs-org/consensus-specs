@@ -47,8 +47,8 @@ Together they catch a verifier that reads the leaf index into fewer than 32
 bits.
 
 The `digit_sum` cases are signatures whose chain values and path are right for
-the digits of their randomizer, but whose digits sum to 146 or 148, not to the
-target sum 147. Only the codeword check rejects them. py-lean-pq cannot sign
+the digits of their randomizer, but whose digits sum to 159 or 161, not to the
+target sum 160. Only the codeword check rejects them. py-lean-pq cannot sign
 them, so they are built by `xmss_ref`, a second leanXMSS implementation in the
 pyspec utilities, written from the leanXMSS specification (leanVM
 `doc/lean_xmss/main.tex`) and sharing no code with py-lean-pq. It reproduces
@@ -72,9 +72,9 @@ signature parts that no earlier case flipped. Case names are given without the
 | `invalid_leaf_with_bit_16_set`      | Leaf bytes of a valid signature set to the signed leaf plus `2**16`              | A leaf index read as `uint16`, which takes the relabelled leaf for the signed one     | `false`  |
 | `invalid_leaf_with_bit_31_set`      | Leaf bytes set to the signed leaf plus `2**31`                                   | A leaf index read into 31 bits or fewer, which drops bit 31                           | `false`  |
 | `invalid_leaf_plus_one`             | Leaf bytes set to the next leaf, inside the key's range                          | A verifier that does not bind the leaf index to the authentication path               | `false`  |
-| `invalid_digit_sum_below_target`    | A signature whose digits sum to 146, with chain values and path right for them   | A verifier that skips the target sum check                                            | `false`  |
-| `invalid_digit_sum_above_target`    | The same with digits summing to 148                                              | A verifier that checks only an upper or only a lower bound of the sum                 | `false`  |
-| `invalid_trailing_byte`             | One `0x00` appended to a valid signature (1895 bytes)                            | A verifier that reads the first 1894 bytes and ignores the rest                       | `false`  |
+| `invalid_digit_sum_below_target`    | A signature whose digits sum to 159, with chain values and path right for them   | A verifier that skips the target sum check                                            | `false`  |
+| `invalid_digit_sum_above_target`    | The same with digits summing to 161                                              | A verifier that checks only an upper or only a lower bound of the sum                 | `false`  |
+| `invalid_trailing_byte`             | One `0x00` appended to a valid signature (2265 bytes)                            | A verifier that reads the first 2264 bytes and ignores the rest                       | `false`  |
 | `invalid_other_public_parameter`    | The public key's root with another key's public parameter                        | A verifier that ignores the public parameter in the hash tweaks                       | `false`  |
 | `invalid_flipped_randomizer`        | One bit of the randomizer                                                        | A verifier that does not hash the randomizer into the digits                          | `false`  |
 | `invalid_flipped_first_chain_value` | One bit of the first chain value                                                 | A verifier that skips or truncates the chain walk at the first chain                  | `false`  |

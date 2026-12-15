@@ -15,7 +15,7 @@ KAT = json.loads((Path(__file__).parent / "xmss_kat.json").read_text())
 FIRST = xmss.TEST_KEY_FIRST_LEAF
 LAST = xmss.TEST_KEY_FIRST_LEAF + xmss.TEST_KEY_LEAVES - 1
 SEED = (1).to_bytes(xmss.SEED_SIZE, "big")
-MESSAGE = b"\x22" * 36
+MESSAGE = b"\x22" * 40
 
 
 @pytest.fixture(scope="module")
@@ -29,7 +29,7 @@ def keys():
 def test_kat_verifies():
     pubkey, message, signature = (bytes.fromhex(KAT[k]) for k in ("pubkey", "message", "signature"))
     assert xmss_ref.verify(pubkey, message, signature)
-    assert not xmss_ref.verify(pubkey, bytes(36), signature)
+    assert not xmss_ref.verify(pubkey, bytes(40), signature)
 
 
 def test_same_public_key(keys):

@@ -249,5 +249,5 @@ def test_xmss_verify_invalid_wrong_length(spec):
 def test_xmss_verify_invalid_trailing_byte(spec):
     signature = spec.xmss_sign(KEY, MIDDLE_LEAF, MESSAGE) + b"\x00"
     # A valid signature with one byte appended, which a typed client cannot
-    # decode either: a verifier must not read the first 1894 bytes and ignore the rest.
+    # decode either: a verifier must not read the first 2264 bytes and ignore the rest.
     yield from _run_verify(spec, xmss.SkToPk(KEY), MESSAGE, signature, expected_result=False)

@@ -13,14 +13,14 @@ from functools import lru_cache
 
 from Crypto.Hash import keccak, SHAKE256
 
-N = 18
-CHAINS = 72
+N = 20
+CHAINS = 80
 CHAIN_LENGTH = 4
-TARGET_SUM = 147
+TARGET_SUM = 160
 HEIGHT = 32
-CONTEXT = b"leanXMSS:n18:h32:w4v72T147"
+CONTEXT = b"leanXMSS:h32w4T160"
 PUBKEY_SIZE = 2 * N
-MESSAGE_SIZE = 36
+MESSAGE_SIZE = 40
 SIGNATURE_SIZE = 4 + N * (1 + CHAINS + HEIGHT)
 
 # Address types
@@ -61,7 +61,7 @@ def _framed(message: bytes) -> bytes:
 
 
 def digits(R: bytes, P: bytes, root: bytes, message: bytes, e: int) -> list[int]:
-    """The 72 base-4 digits of the digest of key e (step 4)."""
+    """The 80 base-4 digits of the digest of key e (step 4)."""
     D = _keccak(R + P + root + _framed(message) + e.to_bytes(4, "big"))
     return [(D[i // 4] >> (6 - 2 * (i % 4))) & 3 for i in range(CHAINS)]
 
@@ -105,7 +105,7 @@ class PrunedKey:
         self.S, self.first, self.last = S, first, last
         keys = _shake(
             b"leanXMSS"
-            + bytes(2)
+            + bytes(4)
             + first.to_bytes(4, "big")
             + last.to_bytes(4, "big")
             + _address(KEYS)
@@ -156,7 +156,7 @@ class PrunedKey:
         R0 = _keccak(self._prf + self.P + _framed(message) + e.to_bytes(4, "big"))[:N]
         start = int.from_bytes(R0, "big")
         for i in range(2**32):
-            R = ((start + i) % 2**144).to_bytes(N, "big")
+            R = ((start + i) % 2**160).to_bytes(N, "big")
             x = digits(R, self.P, self.root, message, e)
             if sum(x) == digit_sum:
                 return self._signature(e, R, x)
