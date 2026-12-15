@@ -210,11 +210,12 @@ attesting sets and proposers of the upgrade epoch and the next after their seeds
 are fixed. A client computes the shufflings, committees and stake totals of
 these three epochs, and the proposer lookahead, from the upgraded state, see
 `upgrade_to_pq`, and reads their payload timeliness committees from its
-`ptc_window`, which the upgrade carries over cut to `PTC_SIZE_PQ` members. It
-never reuses any of these computed from a state before the upgrade, including
-caches keyed only by the seed and caches carried through the upgrade. After the
-upgrade, no attestation whose target is before the upgrade epoch is included in
-a block.
+`ptc_window`. The upgrade keeps the entries of the epoch before cut to
+`PTC_SIZE_PQ` members, and draws those of the upgrade epoch and the next again
+from the upgraded state. A client never reuses any of these computed from a
+state before the upgrade, including caches keyed only by the seed and caches
+carried through the upgrade. After the upgrade, no attestation whose target is
+before the upgrade epoch is included in a block.
 
 The upgrade draws the proposers of the upgrade epoch again, so a validator
 learns whether it proposes in that epoch only near the end of the epoch before,
@@ -321,7 +322,8 @@ not only the key and the message.
 
 ```python
 def is_valid_single_attestation_for_block(
-    state: BeaconState, single_attestation: SingleAttestation
+    state: BeaconState,
+    single_attestation: SingleAttestation,
 ) -> bool:
     """
     Check that the attester of ``single_attestation`` is in its committee in
@@ -353,15 +355,21 @@ def group_single_attestations(
     Return the valid ``single_attestations`` grouped by data, in order of the
     first single attestation with each data, keeping the first single
     attestation of each attester for each data, within ``signature_budget``
-    signatures and ``MAX_ATTESTATIONS_PQ`` attestations.
+    signatures, ``MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK`` of them of the
+    orbit, and ``MAX_ATTESTATIONS_PQ`` attestations.
     """
     data_roots: list[Root] = []
     groups: list[list[SingleAttestation]] = []
     signature_count = 0
+    orbit_signature_count = 0
     for single_attestation in single_attestations:
         if signature_count == signature_budget:
             break
         if not is_valid_single_attestation_for_block(state, single_attestation):
+            continue
+        epoch = compute_epoch_at_slot(single_attestation.data.slot)
+        is_orbit = single_attestation.attester_index in get_attesting_set(state, epoch).orbit
+        if is_orbit and orbit_signature_count == MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK:
             continue
         data_root = hash_tree_root(single_attestation.data)
         if data_root not in data_roots:
@@ -374,12 +382,15 @@ def group_single_attestations(
         if single_attestation.attester_index not in attester_indices:
             group.append(single_attestation)
             signature_count += 1
+            if is_orbit:
+                orbit_signature_count += 1
     return groups
 ```
 
 ```python
 def compute_attestation_from_group(
-    state: BeaconState, group: Sequence[SingleAttestation]
+    state: BeaconState,
+    group: Sequence[SingleAttestation],
 ) -> Attestation:
     """
     Return the attestation that ``group``, single attestations with the same
@@ -433,9 +444,11 @@ def compute_block_attestations(
 
 A block holds at most `MAX_ATTESTATIONS_PQ` attestations, one per data, and
 `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` signatures, counting those of its
-attester slashings. After missed slots, the single attestations of several slots
-wait for one block and can exceed these limits, so the proposer orders the
-single attestations by the reward they bring:
+attester slashings, of which at most
+`MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK` are attestation signatures of the
+orbit. After missed slots, the single attestations of several slots wait for one
+block and can exceed these limits, so the proposer orders the single
+attestations by the reward they bring:
 
 1. Only those that would earn their attester a flag it does not yet have for the
    data's target epoch are included.
@@ -469,7 +482,7 @@ Anyone can submit a signed exit, not only the validator's withdrawal address.
 
 ##### Sync committee
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8390]*
 
 Sync committees are removed, so the block body has no `sync_aggregate`.
 
@@ -699,7 +712,7 @@ no `SignedAggregateAndProof`.
 
 ### Sync committees
 
-*[Modified in PQ:EIP8530]*
+*[Modified in PQ:EIP8390]*
 
 Sync committees are removed, so a validator has no sync committee duties.
 

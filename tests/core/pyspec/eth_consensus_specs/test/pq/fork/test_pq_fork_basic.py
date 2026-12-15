@@ -1,25 +1,79 @@
 from eth_consensus_specs.test.context import (
+    large_validator_set,
+    low_balances,
+    misc_balances,
     spec_test,
+    with_custom_state,
     with_phases,
+    with_presets,
     with_state,
 )
 from eth_consensus_specs.test.helpers.constants import (
     HEZE,
+    MINIMAL,
     PQ,
 )
 from eth_consensus_specs.test.helpers.deposits import prepare_pending_deposit
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_builder_pubkeys, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.fork import (
     PQ_FORK_TEST_META_TAGS,
+    run_fork_test,
+)
+from eth_consensus_specs.test.helpers.pq.registrations import (
     register_builder_xmss_pubkeys,
     register_xmss_pubkeys,
-    run_fork_test,
 )
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     next_epoch_via_block,
 )
 from eth_consensus_specs.test.utils import with_meta_tags
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_many_next_epoch(spec, phases, state):
+    register_xmss_pubkeys(spec, state)
+    for _ in range(3):
+        next_epoch(spec, state)
+    yield from run_fork_test(phases[PQ], state)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@with_custom_state(balances_fn=low_balances, threshold_fn=lambda spec: spec.config.EJECTION_BALANCE)
+@spec_test
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_random_low_balances(spec, phases, state):
+    register_xmss_pubkeys(spec, state)
+    yield from run_fork_test(phases[PQ], state)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@with_custom_state(
+    balances_fn=misc_balances, threshold_fn=lambda spec: spec.config.EJECTION_BALANCE
+)
+@spec_test
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_random_misc_balances(spec, phases, state):
+    register_xmss_pubkeys(spec, state)
+    yield from run_fork_test(phases[PQ], state)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@with_presets(
+    [MINIMAL],
+    reason="mainnet config leads to larger validator set than limit of public/private keys pre-generated",
+)
+@with_custom_state(
+    balances_fn=large_validator_set, threshold_fn=lambda spec: spec.config.EJECTION_BALANCE
+)
+@spec_test
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_random_large_validator_set(spec, phases, state):
+    register_xmss_pubkeys(spec, state)
+    yield from run_fork_test(phases[PQ], state)
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
@@ -136,16 +190,16 @@ def test_fork_builder_shares_validator_pubkey(spec, phases, state):
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_no_registrations(spec, phases, state):
-    # Only the last validator registers, so the upgrade has a proposer
-    signer = len(state.validators) - 1
-    register_xmss_pubkeys(spec, state, [signer])
+    # Only the last validators register, one for each slot's PTC
+    signers = range(len(state.validators) - spec.SLOTS_PER_EPOCH, len(state.validators))
+    register_xmss_pubkeys(spec, state, signers)
 
     post_state = yield from run_fork_test(phases[PQ], state)
 
     post_spec = phases[PQ]
     epoch = post_spec.get_current_epoch(post_state)
     for index, validator in enumerate(post_state.validators):
-        if index == signer:
+        if index in signers:
             continue
         assert index not in post_spec.get_active_validator_indices(post_state, epoch)
         assert validator.exit_epoch == epoch
@@ -294,6 +348,41 @@ def test_fork_pending_new_validator_deposit(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_pending_new_validator_deposit_xmss_pubkey(spec, phases, state):
+    register_xmss_pubkeys(spec, state)
+    post_spec = phases[PQ]
+    new_index = len(state.validators)
+    legacy_deposit = prepare_pending_deposit(
+        spec, new_index, spec.MIN_ACTIVATION_BALANCE, signed=True
+    )
+    # A deposit ahead of it names the key that the legacy deposit is refunded
+    # through, with other withdrawal credentials
+    deposit = prepare_pending_deposit(spec, new_index, spec.EFFECTIVE_BALANCE_INCREMENT)
+    deposit.pubkey = post_spec.XMSS_DEPOSIT_PREFIX + post_spec.compute_validator_deposit_pubkey(
+        legacy_deposit.pubkey, legacy_deposit.withdrawal_credentials
+    )
+    deposit.withdrawal_credentials = (
+        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x66" * 20
+    )
+    state.pending_deposits.append(deposit)
+    state.pending_deposits.append(legacy_deposit)
+    post_state = yield from run_fork_test(post_spec, state)
+
+    # Only the legacy deposit is left, and creates its validator
+    assert len(post_state.validators) == new_index
+    assert len(post_state.pending_deposits) == 1
+    post_spec.process_pending_deposits(post_state)
+    assert len(post_state.validators) == new_index + 1
+    validator = post_state.validators[new_index]
+    assert validator.withdrawal_credentials == legacy_deposit.withdrawal_credentials
+    assert validator.exit_epoch == post_spec.get_current_epoch(post_state)
+    assert post_state.balances[new_index] == spec.MIN_ACTIVATION_BALANCE
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_next_epoch(spec, phases, state):
     register_xmss_pubkeys(spec, state)
     next_epoch(spec, state)
@@ -317,14 +406,18 @@ def test_fork_next_epoch_with_block(spec, phases, state):
 def test_fork_ptc_window_matches_smaller_selection(spec, phases, state):
     """
     The cut PTC window holds the committees that the pre-fork rule draws with
-    ``PTC_SIZE_PQ`` members.
+    ``PTC_SIZE_PQ`` members. With every validator registered and in the core,
+    the entries redrawn for the upgrade epoch and the next are the prefixes of
+    Heze's draws.
     """
     register_xmss_pubkeys(spec, state)
+    next_epoch(spec, state)
     post_spec = phases[PQ]
     assert post_spec.PTC_SIZE_PQ < spec.PTC_SIZE
     post_state = yield from run_fork_test(post_spec, state)
 
-    epoch = spec.get_current_epoch(state)
+    # The entries of the epoch before the upgrade are cut from Heze's draw
+    epoch = spec.get_current_epoch(state) - 1
     start_slot = spec.compute_start_slot_at_epoch(epoch)
     for offset in range(spec.SLOTS_PER_EPOCH):
         slot = spec.Slot(start_slot + offset)
@@ -337,4 +430,9 @@ def test_fork_ptc_window_matches_smaller_selection(spec, phases, state):
         expected = spec.compute_balance_weighted_selection(
             state, indices, seed, size=post_spec.PTC_SIZE_PQ, shuffle_indices=False
         )
-        assert list(post_state.ptc_window[spec.SLOTS_PER_EPOCH + offset]) == list(expected)
+        assert list(post_state.ptc_window[offset]) == list(expected)
+
+    # The redrawn entries of the upgrade epoch and the next are Heze's draws cut
+    for offset in range(spec.SLOTS_PER_EPOCH, 3 * spec.SLOTS_PER_EPOCH):
+        heze_draw = list(state.ptc_window[offset])
+        assert list(post_state.ptc_window[offset]) == heze_draw[: post_spec.PTC_SIZE_PQ]
