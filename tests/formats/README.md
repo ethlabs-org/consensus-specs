@@ -217,19 +217,20 @@ bls_setting: int     -- optional, can have 3 different values:
 
 From PQ, `bls_setting` governs XMSS signatures as well as BLS: 0 and 1 mean the
 same for XMSS as for BLS. With 2, the test signs every XMSS signature as the
-stub `0x11` × 1,894 bytes, and XMSS signatures must not be verified.
+stub `0x11` × 2,264 bytes, and XMSS signatures must not be verified.
 
 ###### XMSS signatures
 
 From PQ, validators and builders sign with leanXMSS (see
 `specs/_features/pq/beacon-chain.md`):
 
-- A signature (`XMSSSignature`) is 1,894 bytes. Its first 4 bytes are the index
-  of the leaf it was made at, little-endian.
-- A public key (`XMSSPubkey`) is 36 bytes.
-- The signed message is 36 bytes: the 32-byte signing root followed by 4 zero
+- A signature (`XMSSSignature`) is 2,264 bytes. Its first 4 bytes are the index
+  of the leaf it was made at, little-endian. Only the registration contract
+  takes the leaf index big-endian, in its calldata (`validator.md`).
+- A public key (`XMSSPubkey`) is 40 bytes.
+- The signed message is 40 bytes: the 32-byte signing root followed by 8 zero
   bytes (`compute_signing_root`).
-- The vectors were produced with leanXMSS from `py-lean-pq` 0.23.0b3.
+- The vectors were produced with leanXMSS from `py-lean-pq` 0.24.0b1.
 - Test keys are pruned to leaves 32,256 to 33,279, so a test key signs only at
   those leaves, and its public key is not that of the full key grown from the
   same seed.
