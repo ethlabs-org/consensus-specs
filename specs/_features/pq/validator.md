@@ -455,6 +455,11 @@ attestations by the reward they bring:
 2. Among those, the previous slot's come first, then those still timely for the
    source flag, then the rest, those with a target in the previous epoch first.
 3. Within a slot, data with more attesters comes first.
+4. Each waiting slot's first data, in the order above, comes before any slot's
+   second data, and the remaining data come in order of their number of
+   attesters, whatever their slot. So attesters of one slot cannot fill the
+   `MAX_ATTESTATIONS_PQ` attestations with distinct data and leave out the votes
+   of an earlier slot.
 
 ##### Attester slashings
 
