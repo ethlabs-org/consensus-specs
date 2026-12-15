@@ -8,6 +8,7 @@ block. No test yields a vector.
 from hashlib import shake_256
 
 from eth_consensus_specs.test.context import (
+    fork_epochs_at_genesis,
     spec_state_test,
     spec_test,
     with_config_overrides,
@@ -22,23 +23,25 @@ from eth_consensus_specs.test.helpers.gossip import get_seen, run_validate_gossi
 from eth_consensus_specs.test.helpers.keys import (
     builder_pubkeys,
     get_vrf_root,
-    privkeys,
     pubkeys,
     xmss_builder_pubkeys,
 )
 from eth_consensus_specs.test.helpers.pq.attesting_set import NO_ORBIT
-from eth_consensus_specs.test.helpers.pq.fork import (
+from eth_consensus_specs.test.helpers.pq.fork import setup_heze_store
+from eth_consensus_specs.test.helpers.pq.registrations import (
     get_registration_pq_data,
     register_xmss_pubkeys,
 )
-from eth_consensus_specs.test.helpers.signatures import sign
-from eth_consensus_specs.test.pq.unittests.test_fork_choice_upgrade import (
-    CAP,
-    FORK_EPOCH,
-    setup_heze_store,
+from eth_consensus_specs.test.helpers.pq.slashings import (
+    get_double_proposal_slashing,
+    get_double_vote_slashing,
 )
 
 ADDRESS = b"\x22" * 20
+# The gossip tests' core: at least the slots of an epoch on both presets, so
+# every slot has a committee member
+CAP = 32
+FORK_EPOCH = 2
 
 
 def expected_legacy_pubkey(bls_pubkey):
@@ -246,10 +249,7 @@ def test_bls_named_builder_deposit_creates_exited_builder(spec, state):
 GOSSIP_OVERRIDES = {
     **NO_ORBIT,
     "CORE_SIZE": CAP,
-    **{
-        f"{fork}_FORK_EPOCH": 0
-        for fork in ("ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU", "GLOAS", "HEZE")
-    },
+    **fork_epochs_at_genesis(HEZE),
     "PQ_FORK_EPOCH": FORK_EPOCH,
 }
 
@@ -298,25 +298,9 @@ def test_attester_slashing_gossip_with_heze_head(spec, phases, state):
     fork_slot = post_spec.compute_start_slot_at_epoch(FORK_EPOCH)
     upgraded = post_spec.get_checkpoint_state(store, store.justified_checkpoint)
     culprit = post_spec.get_beacon_committee(upgraded, fork_slot, 0)[0]
-    domain = post_spec.get_domain(upgraded, post_spec.DOMAIN_BEACON_ATTESTER, FORK_EPOCH)
-
-    def indexed(block_root):
-        data = post_spec.AttestationData(
-            slot=fork_slot,
-            index=0,
-            beacon_block_root=block_root,
-            source=store.justified_checkpoint,
-            target=post_spec.Checkpoint(epoch=FORK_EPOCH, root=root),
-        )
-        signature = sign(post_spec, privkeys[culprit], post_spec.compute_signing_root(data, domain))
-        return post_spec.IndexedAttestation(
-            attesting_indices=[culprit],
-            data=data,
-            signature=post_spec.XMSSSignatures(data=[signature]),
-        )
-
-    slashing = post_spec.AttesterSlashing(
-        attestation_1=indexed(root), attestation_2=indexed(post_spec.Root(b"\x11" * 32))
+    target = post_spec.Checkpoint(epoch=FORK_EPOCH, root=root)
+    slashing = get_double_vote_slashing(
+        post_spec, upgraded, culprit, fork_slot, store.justified_checkpoint, target, root
     )
     result, reason = run_validate_gossip(
         post_spec, seen=get_seen(post_spec), store=store, attester_slashing=slashing
@@ -338,25 +322,7 @@ def test_proposer_slashing_gossip_with_heze_head(spec, phases, state):
     fork_slot = post_spec.compute_start_slot_at_epoch(FORK_EPOCH)
     upgraded = post_spec.get_checkpoint_state(store, store.justified_checkpoint)
     proposer = upgraded.proposer_lookahead[0]
-    domain = post_spec.get_domain(upgraded, post_spec.DOMAIN_BEACON_PROPOSER, FORK_EPOCH)
-
-    def signed_header(body_root):
-        header = post_spec.BeaconBlockHeader(
-            slot=fork_slot,
-            proposer_index=proposer,
-            parent_root=root,
-            state_root=post_spec.Root(b"\x22" * 32),
-            body_root=body_root,
-        )
-        signature = sign(
-            post_spec, privkeys[proposer], post_spec.compute_signing_root(header, domain)
-        )
-        return post_spec.SignedBeaconBlockHeader(message=header, signature=signature)
-
-    slashing = post_spec.ProposerSlashing(
-        signed_header_1=signed_header(post_spec.Root(b"\x01" * 32)),
-        signed_header_2=signed_header(post_spec.Root(b"\x02" * 32)),
-    )
+    slashing = get_double_proposal_slashing(post_spec, upgraded, proposer, fork_slot, root)
     result, reason = run_validate_gossip(
         post_spec, seen=get_seen(post_spec), store=store, proposer_slashing=slashing
     )

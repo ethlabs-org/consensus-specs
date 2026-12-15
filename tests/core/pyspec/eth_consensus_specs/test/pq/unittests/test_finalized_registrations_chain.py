@@ -9,6 +9,7 @@ test runs on any preset: it upgrades at epoch 1, with genesis finalized.
 """
 
 from eth_consensus_specs.test.context import (
+    fork_epochs_at_genesis,
     never_bls,
     spec_test,
     with_config_overrides,
@@ -20,7 +21,7 @@ from eth_consensus_specs.test.helpers.attestations import state_transition_with_
 from eth_consensus_specs.test.helpers.block import build_empty_block_for_next_slot
 from eth_consensus_specs.test.helpers.constants import HEZE, MINIMAL, PQ
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_pubkeys
-from eth_consensus_specs.test.helpers.pq.fork import (
+from eth_consensus_specs.test.helpers.pq.registrations import (
     get_registration_pq_data,
     register_xmss_pubkeys,
 )
@@ -283,19 +284,7 @@ def test_checkpoint_synced_nodes_agree(spec, phases, state):
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @spec_test
-@with_config_overrides(
-    {
-        "ALTAIR_FORK_EPOCH": 0,
-        "BELLATRIX_FORK_EPOCH": 0,
-        "CAPELLA_FORK_EPOCH": 0,
-        "DENEB_FORK_EPOCH": 0,
-        "ELECTRA_FORK_EPOCH": 0,
-        "FULU_FORK_EPOCH": 0,
-        "GLOAS_FORK_EPOCH": 0,
-        "HEZE_FORK_EPOCH": 0,
-        "PQ_FORK_EPOCH": 1,
-    }
-)
+@with_config_overrides({**fork_epochs_at_genesis(HEZE), "PQ_FORK_EPOCH": 1})
 @with_state
 @never_bls
 def test_registration_in_block_after_finalized_slot_on_any_preset(spec, phases, state):

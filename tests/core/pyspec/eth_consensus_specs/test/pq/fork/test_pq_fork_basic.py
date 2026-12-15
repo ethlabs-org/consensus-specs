@@ -17,24 +17,17 @@ from eth_consensus_specs.test.helpers.deposits import prepare_pending_deposit
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_builder_pubkeys, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.fork import (
     PQ_FORK_TEST_META_TAGS,
+    run_fork_test,
+)
+from eth_consensus_specs.test.helpers.pq.registrations import (
     register_builder_xmss_pubkeys,
     register_xmss_pubkeys,
-    run_fork_test,
 )
 from eth_consensus_specs.test.helpers.state import (
     next_epoch,
     next_epoch_via_block,
 )
 from eth_consensus_specs.test.utils import with_meta_tags
-
-
-@with_phases(phases=[HEZE], other_phases=[PQ])
-@spec_test
-@with_state
-@with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_base_state(spec, phases, state):
-    register_xmss_pubkeys(spec, state)
-    yield from run_fork_test(phases[PQ], state)
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
@@ -413,7 +406,9 @@ def test_fork_next_epoch_with_block(spec, phases, state):
 def test_fork_ptc_window_matches_smaller_selection(spec, phases, state):
     """
     The cut PTC window holds the committees that the pre-fork rule draws with
-    ``PTC_SIZE_PQ`` members.
+    ``PTC_SIZE_PQ`` members. With every validator registered and in the core,
+    the entries redrawn for the upgrade epoch and the next are the prefixes of
+    Heze's draws.
     """
     register_xmss_pubkeys(spec, state)
     next_epoch(spec, state)
@@ -436,3 +431,8 @@ def test_fork_ptc_window_matches_smaller_selection(spec, phases, state):
             state, indices, seed, size=post_spec.PTC_SIZE_PQ, shuffle_indices=False
         )
         assert list(post_state.ptc_window[offset]) == list(expected)
+
+    # The redrawn entries of the upgrade epoch and the next are Heze's draws cut
+    for offset in range(spec.SLOTS_PER_EPOCH, 3 * spec.SLOTS_PER_EPOCH):
+        heze_draw = list(state.ptc_window[offset])
+        assert list(post_state.ptc_window[offset]) == heze_draw[: post_spec.PTC_SIZE_PQ]

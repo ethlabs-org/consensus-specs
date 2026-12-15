@@ -38,25 +38,25 @@
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
     - [`Attestation`](#attestation)
-    - [`IndexedAttestation`](#indexedattestation)
-    - [`SingleAttestation`](#singleattestation)
     - [`AttesterSlashings`](#attesterslashings)
     - [`BeaconBlockBody`](#beaconblockbody)
-    - [`ExecutionRequests`](#executionrequests)
     - [`BeaconState`](#beaconstate)
     - [`Builder`](#builder)
     - [`BuilderDepositRequest`](#builderdepositrequest)
     - [`BuilderExitRequest`](#builderexitrequest)
     - [`ConsolidationRequest`](#consolidationrequest)
     - [`DepositRequest`](#depositrequest)
-    - [`PendingDeposit`](#pendingdeposit)
-    - [`Validator`](#validator)
-    - [`WithdrawalRequest`](#withdrawalrequest)
+    - [`ExecutionRequests`](#executionrequests)
+    - [`IndexedAttestation`](#indexedattestation)
     - [`PayloadAttestationMessage`](#payloadattestationmessage)
+    - [`PendingDeposit`](#pendingdeposit)
     - [`SignedBeaconBlock`](#signedbeaconblock)
     - [`SignedBeaconBlockHeader`](#signedbeaconblockheader)
     - [`SignedExecutionPayloadBid`](#signedexecutionpayloadbid)
     - [`SignedExecutionPayloadEnvelope`](#signedexecutionpayloadenvelope)
+    - [`SingleAttestation`](#singleattestation)
+    - [`Validator`](#validator)
+    - [`WithdrawalRequest`](#withdrawalrequest)
   - [New containers](#new-containers)
     - [`ValidatorPreregistrationRequest`](#validatorpreregistrationrequest)
     - [`ValidatorPreregistration`](#validatorpreregistration)
@@ -163,13 +163,7 @@
 
 ## Introduction
 
-PQ is an emergency upgrade that moves the signatures of validators and builders
-from BLS to leanXMSS, a hash-based signature scheme that a quantum computer
-cannot break. It is the smallest change on top of Heze that does this, and
-nothing else.
-
-It includes the following features, where items tagged with an EIP are as in
-that EIP or derived from it:
+PQ is a consensus-layer upgrade containing a number of features. Including:
 
 - [EIP-8205](https://github.com/ethereum/EIPs/blob/26eb9245919439fad389fc6802a34f9589aa1929/EIPS/eip-8205.md):
   Withdrawal credentials preregistration
@@ -179,11 +173,12 @@ that EIP or derived from it:
   Post-Quantum Consensus Signatures
 - [EIP-8531](https://github.com/frisitano/EIPs/blob/2bf5d81f7350f936619cea70e623af2d41388630/EIPS/eip-8531.md):
   EL-Triggered Validator Voluntary Exits
-- [EIP-8558](https://github.com/terencechain/EIPs/blob/7dc0f412235acd46153076de9a1a9cb707a538ae/EIPS/eip-8558.md):
+- [EIP-8558](https://github.com/terencechain/EIPs/blob/e1e6594e0f54282b192dbace7e75fb0884619f5f/EIPS/eip-8558.md):
   Post-Quantum Consensus Without Aggregation
 
 *Note*: These EIPs are in draft and may change or be removed. Each link above
-points to the specific version targeted by this specification.
+points to the specific version targeted by this specification, which may differ
+from the latest published version of the EIPs.
 
 *Note*: This specification is built upon [Heze](../../heze/beacon-chain.md).
 
@@ -557,36 +552,6 @@ class Attestation(ProgressiveContainer):
     committee_bits: CommitteeBits
 ```
 
-#### `IndexedAttestation`
-
-*[Modified in PQ:EIP8530:EIP8558]*
-
-*Note*: `signature` holds one XMSS signature for each of `attesting_indices`, in
-the same order.
-
-```python
-class IndexedAttestation(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=3)
-
-    attesting_indices: AttestingIndices
-    data: AttestationData
-    # [Modified in PQ:EIP8530:EIP8558]
-    signature: XMSSSignatures
-```
-
-#### `SingleAttestation`
-
-*[Modified in PQ:EIP8530]*
-
-```python
-class SingleAttestation(Container):
-    committee_index: CommitteeIndex
-    attester_index: ValidatorIndex
-    data: AttestationData
-    # [Modified in PQ:EIP8530]
-    signature: XMSSSignature
-```
-
 #### `AttesterSlashings`
 
 *[Modified in PQ:EIP8558]*
@@ -625,32 +590,6 @@ class BeaconBlockBody(ProgressiveContainer):
     # [Modified in PQ:EIP8530]
     # Removed `payload_attestations`
     parent_execution_requests: ExecutionRequests
-```
-
-#### `ExecutionRequests`
-
-*[Modified in PQ:EIP8205:EIP8531]*
-
-*Note*: The fields keep the positions they have in EIP-8530's
-`ExecutionRequests`.
-
-```python
-class ExecutionRequests(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=10)
-
-    deposits: DepositRequests
-    withdrawals: WithdrawalRequests
-    consolidations: ConsolidationRequests
-    builder_deposits: BuilderDepositRequests
-    builder_exits: BuilderExitRequests
-    validator_pq_registrations: ValidatorPQRegistrationRequests
-    builder_pq_registrations: BuilderPQRegistrationRequests
-    # [New in PQ:EIP8205]
-    validator_preregistrations: ValidatorPreregistrationRequests
-    # [New in PQ:EIP8205]
-    builder_preregistrations: BuilderPreregistrationRequests
-    # [New in PQ:EIP8531]
-    voluntary_exits: VoluntaryExitRequests
 ```
 
 #### `BeaconState`
@@ -791,6 +730,63 @@ class DepositRequest(Container):
     index: Uint64
 ```
 
+#### `ExecutionRequests`
+
+*[Modified in PQ:EIP8205:EIP8531]*
+
+*Note*: The PQ registration request lists are kept but no longer processed. They
+let the first block after the upgrade carry the requests of a full parent from
+before it, and are empty for every later parent, since the execution layer no
+longer produces them.
+
+```python
+class ExecutionRequests(ProgressiveContainer):
+    ACTIVE_FIELDS = active_fields(width=10)
+
+    deposits: DepositRequests
+    withdrawals: WithdrawalRequests
+    consolidations: ConsolidationRequests
+    builder_deposits: BuilderDepositRequests
+    builder_exits: BuilderExitRequests
+    validator_pq_registrations: ValidatorPQRegistrationRequests
+    builder_pq_registrations: BuilderPQRegistrationRequests
+    # [New in PQ:EIP8205]
+    validator_preregistrations: ValidatorPreregistrationRequests
+    # [New in PQ:EIP8205]
+    builder_preregistrations: BuilderPreregistrationRequests
+    # [New in PQ:EIP8531]
+    voluntary_exits: VoluntaryExitRequests
+```
+
+#### `IndexedAttestation`
+
+*[Modified in PQ:EIP8530:EIP8558]*
+
+*Note*: `signature` holds one XMSS signature for each of `attesting_indices`, in
+the same order.
+
+```python
+class IndexedAttestation(ProgressiveContainer):
+    ACTIVE_FIELDS = active_fields(width=3)
+
+    attesting_indices: AttestingIndices
+    data: AttestationData
+    # [Modified in PQ:EIP8530:EIP8558]
+    signature: XMSSSignatures
+```
+
+#### `PayloadAttestationMessage`
+
+*[Modified in PQ:EIP8530]*
+
+```python
+class PayloadAttestationMessage(Container):
+    validator_index: ValidatorIndex
+    data: PayloadAttestationData
+    # [Modified in PQ:EIP8530]
+    signature: XMSSSignature
+```
+
 #### `PendingDeposit`
 
 *[Modified in PQ:EIP8530]*
@@ -804,49 +800,6 @@ class PendingDeposit(Container):
     # [Modified in PQ:EIP8530]
     signature: Bytes96
     slot: Slot
-```
-
-#### `Validator`
-
-*[Modified in PQ:EIP8530]*
-
-```python
-class Validator(Container):
-    # [Modified in PQ:EIP8530]
-    pubkey: XMSSPubkey
-    # [New in PQ:EIP8530]
-    vrf_root: VRFRoot
-    withdrawal_credentials: Bytes32
-    effective_balance: Gwei
-    slashed: Boolean
-    activation_eligibility_epoch: Epoch
-    activation_epoch: Epoch
-    exit_epoch: Epoch
-    withdrawable_epoch: Epoch
-```
-
-#### `WithdrawalRequest`
-
-*[Modified in PQ:EIP8530]*
-
-```python
-class WithdrawalRequest(Container):
-    source_address: ExecutionAddress
-    # [Modified in PQ:EIP8530]
-    validator_pubkey: Bytes48
-    amount: Gwei
-```
-
-#### `PayloadAttestationMessage`
-
-*[Modified in PQ:EIP8530]*
-
-```python
-class PayloadAttestationMessage(Container):
-    validator_index: ValidatorIndex
-    data: PayloadAttestationData
-    # [Modified in PQ:EIP8530]
-    signature: XMSSSignature
 ```
 
 #### `SignedBeaconBlock`
@@ -893,6 +846,50 @@ class SignedExecutionPayloadEnvelope(Container):
     signature: XMSSSignature
 ```
 
+#### `SingleAttestation`
+
+*[Modified in PQ:EIP8530]*
+
+```python
+class SingleAttestation(Container):
+    committee_index: CommitteeIndex
+    attester_index: ValidatorIndex
+    data: AttestationData
+    # [Modified in PQ:EIP8530]
+    signature: XMSSSignature
+```
+
+#### `Validator`
+
+*[Modified in PQ:EIP8530]*
+
+```python
+class Validator(Container):
+    # [Modified in PQ:EIP8530]
+    pubkey: XMSSPubkey
+    # [New in PQ:EIP8530]
+    vrf_root: VRFRoot
+    withdrawal_credentials: Bytes32
+    effective_balance: Gwei
+    slashed: Boolean
+    activation_eligibility_epoch: Epoch
+    activation_epoch: Epoch
+    exit_epoch: Epoch
+    withdrawable_epoch: Epoch
+```
+
+#### `WithdrawalRequest`
+
+*[Modified in PQ:EIP8530]*
+
+```python
+class WithdrawalRequest(Container):
+    source_address: ExecutionAddress
+    # [Modified in PQ:EIP8530]
+    validator_pubkey: Bytes48
+    amount: Gwei
+```
+
 ### New containers
 
 #### `ValidatorPreregistrationRequest`
@@ -912,8 +909,6 @@ class ValidatorPreregistrationRequest(Container):
 #### `ValidatorPreregistration`
 
 *[New in PQ:EIP8205]*
-
-*Note*: `expiry_epoch` is set when the preregistration is stored.
 
 ```python
 class ValidatorPreregistration(Container):
@@ -1136,7 +1131,8 @@ top up.
 
 ```python
 def compute_validator_deposit_pubkey(
-    pubkey: Bytes48, withdrawal_credentials: Bytes32
+    pubkey: Bytes48,
+    withdrawal_credentials: Bytes32,
 ) -> XMSSPubkey:
     """
     Return the XMSS public key that a validator deposit naming ``pubkey`` with
@@ -1256,7 +1252,8 @@ def is_pending_validator(
 
 ```python
 def is_valid_indexed_attestation(
-    state: BeaconState, indexed_attestation: IndexedAttestation
+    state: BeaconState,
+    indexed_attestation: IndexedAttestation,
 ) -> bool:
     """
     Check if ``indexed_attestation`` is not empty, has sorted and unique indices
@@ -1285,9 +1282,6 @@ def is_valid_indexed_attestation(
 #### New `get_attesting_set`
 
 *[New in PQ:EIP8558]*
-
-*Note*: The assertion rejects an epoch whose attesting set the state does not
-hold.
 
 ```python
 def get_attesting_set(state: BeaconState, epoch: Epoch) -> AttestingSet:
@@ -1419,14 +1413,16 @@ def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerInd
 
 *[New in PQ:EIP8558]*
 
-*Note*: See `compute_core_indices_and_update_churn` for the full entry budget.
+*Note*: The limit is in units of quorum drift: an entrant's effective balance
+counts once and a displaced core validator's twice. See
+`compute_core_indices_and_update_churn` for the full entry budget.
 
 ```python
 def get_core_entry_churn_limit(state: BeaconState) -> Gwei:
     """
-    Return the per-epoch balance churn limit for core entry.
+    Return the per-epoch churn limit for core entry.
     """
-    return get_consolidation_churn_limit(state) // 2
+    return get_exit_churn_limit(state)
 ```
 
 #### New `get_core_rank`
@@ -1438,7 +1434,9 @@ validators rotate through the core.
 
 ```python
 def get_core_rank(
-    state: BeaconState, epoch: Epoch, index: ValidatorIndex
+    state: BeaconState,
+    epoch: Epoch,
+    index: ValidatorIndex,
 ) -> tuple[Gwei, Uint64, ValidatorIndex]:
     """
     Return the rank of validator ``index`` for the core of ``epoch``, lowest
@@ -1567,7 +1565,8 @@ def get_attester_base_reward(state: BeaconState, index: ValidatorIndex, epoch: E
 
 ```python
 def get_validator_preregistration(
-    state: BeaconState, pubkey: XMSSPubkey
+    state: BeaconState,
+    pubkey: XMSSPubkey,
 ) -> ValidatorPreregistration | None:
     """
     Return the validator preregistration of ``pubkey``, if any.
@@ -1584,7 +1583,8 @@ def get_validator_preregistration(
 
 ```python
 def get_builder_preregistration(
-    state: BeaconState, pubkey: XMSSPubkey
+    state: BeaconState,
+    pubkey: XMSSPubkey,
 ) -> BuilderPreregistration | None:
     """
     Return the builder preregistration of ``pubkey``, if any.
@@ -1689,55 +1689,55 @@ def initiate_builder_exit(state: BeaconState, builder_index: BuilderIndex) -> No
 
 *[New in PQ:EIP8558]*
 
-*Note*: The target core is the top `CORE_SIZE` by `get_core_rank` of the core
-and the non-exiting candidates. Its validators outside the core enter in rank
-order while the entry budget lasts, each taking a free seat or displacing the
-lowest-ranked core validator. The budget is the carried balance,
-`get_core_entry_churn_limit`, and the effective balance of departed core
-validators, and is carried only while an entrant waits. During an inactivity
-leak no validator enters a non-empty core, and the carried balance grows only by
-departures up to `MAX_EFFECTIVE_BALANCE_ELECTRA`.
+*Note*: Core validators stay in the core while active, slashed ones until their
+exit epoch, as active validators do, so a departure frees a seat but adds no
+entry budget. A displacement costs twice the displaced validator's effective
+balance on top of the entrant's, since a leaving validator moves the quorum
+twice as much as an entering one. The carried budget stays below
+`3 * MAX_EFFECTIVE_BALANCE_ELECTRA`.
 
 ```python
 def compute_core_indices_and_update_churn(
-    state: BeaconState, epoch: Epoch
+    state: BeaconState,
+    epoch: Epoch,
 ) -> Sequence[ValidatorIndex]:
     """
     Update ``state.core_entry_balance`` and return the core of ``epoch``.
     """
-    candidates = get_attesting_candidates(state, epoch)
     previous_core = get_attesting_set(state, Epoch(epoch - 1)).core
-    # Core validators that are no longer candidates leave
-    core = set(previous_core).intersection(candidates)
-    departed = [index for index in previous_core if index not in core]
-    departed_balance = Gwei(sum(state.validators[index].effective_balance for index in departed))
+    # Core validators stay while active, slashed ones until their exit epoch
+    core = {index for index in previous_core if is_active_validator(state.validators[index], epoch)}
     # During an inactivity leak no validator enters a non-empty core
     if is_in_inactivity_leak(state) and len(core) > 0:
-        state.core_entry_balance = min(
-            state.core_entry_balance + departed_balance, MAX_EFFECTIVE_BALANCE_ELECTRA
-        )
         return [index for index in previous_core if index in core]
-    budget = state.core_entry_balance + get_core_entry_churn_limit(state) + departed_balance
+    budget = state.core_entry_balance + get_core_entry_churn_limit(state)
 
     # The target core is the top of the core and the non-exiting candidates
+    candidates = get_attesting_candidates(state, epoch)
     eligible = core.union(
         index for index in candidates if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
     )
     target = sorted(eligible, key=lambda index: get_core_rank(state, epoch, index))[:CORE_SIZE]
     # Target validators outside the core enter in rank order while the budget lasts
     entrants = [index for index in target if index not in core]
+    staying = sorted(core, key=lambda index: get_core_rank(state, epoch, index))
     admitted: list[ValidatorIndex] = []
     for index in entrants:
-        balance = state.validators[index].effective_balance
-        if balance > budget:
+        # Each entrant takes a free seat or displaces the lowest-ranked core
+        # validator, which counts twice
+        cost = state.validators[index].effective_balance
+        displaces = len(staying) + len(admitted) >= CORE_SIZE
+        if displaces:
+            cost += 2 * state.validators[staying[-1]].effective_balance
+        if cost > budget:
             break
+        if displaces:
+            staying.pop()
         admitted.append(index)
-        budget -= balance
+        budget -= cost
     # The leftover budget is kept only while an entrant waits
     state.core_entry_balance = budget if len(admitted) < len(entrants) else Gwei(0)
-    # Each entrant takes a free seat or displaces the lowest-ranked core validator
-    ranked = sorted(core.union(admitted), key=lambda index: get_core_rank(state, epoch, index))
-    return ranked[:CORE_SIZE]
+    return sorted(staying + admitted, key=lambda index: get_core_rank(state, epoch, index))
 ```
 
 #### New `compute_orbit_indices`
@@ -1746,7 +1746,9 @@ def compute_core_indices_and_update_churn(
 
 ```python
 def compute_orbit_indices(
-    state: BeaconState, epoch: Epoch, orbit_candidates: Sequence[ValidatorIndex]
+    state: BeaconState,
+    epoch: Epoch,
+    orbit_candidates: Sequence[ValidatorIndex],
 ) -> Sequence[ValidatorIndex]:
     """
     Return ``ORBIT_SIZE`` validators of ``orbit_candidates``, the candidates
@@ -1879,7 +1881,8 @@ penalties are not.
 
 ```python
 def get_flag_index_deltas(
-    state: BeaconState, flag_index: int
+    state: BeaconState,
+    flag_index: int,
 ) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
     """
     Return the deltas for a given ``flag_index`` by scanning through the
@@ -1922,8 +1925,6 @@ def get_flag_index_deltas(
 #### New `process_attesting_set_update`
 
 *[New in PQ:EIP8558]*
-
-*Note*: Attesting sets have `MIN_SEED_LOOKAHEAD` epochs of lookahead.
 
 ```python
 def process_attesting_set_update(state: BeaconState) -> None:
@@ -2095,9 +2096,6 @@ def process_block(state: BeaconState, block: BeaconBlock) -> None:
 
 *[Modified in PQ:EIP8530]*
 
-*Note*: The reveal is the proposer's VRF proof for the slot, and the secret it
-reveals is mixed in.
-
 ```python
 def process_randao(state: BeaconState, body: BeaconBlockBody) -> None:
     epoch = get_current_epoch(state)
@@ -2185,7 +2183,7 @@ def apply_parent_execution_payload(
 
 *Note*: The bid of a full parent from before the upgrade commits to the Heze
 `ExecutionRequests`, so it carries no voluntary exit or preregistration
-requests. The upgrade assumes `HEZE_FORK_EPOCH < PQ_FORK_EPOCH`.
+requests. An upgrade after genesis assumes `HEZE_FORK_EPOCH < PQ_FORK_EPOCH`.
 
 ```python
 def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> None:
@@ -2294,7 +2292,8 @@ def verify_execution_payload_bid_signature(
 
 ```python
 def process_execution_payload_bid(
-    state: BeaconState, signed_bid: SignedExecutionPayloadBid
+    state: BeaconState,
+    signed_bid: SignedExecutionPayloadBid,
 ) -> None:
     bid = signed_bid.message
     builder_index = bid.builder_index

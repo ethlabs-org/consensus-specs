@@ -168,12 +168,43 @@ def test_invalid_signatures_in_committee_order(spec, state):
 
 
 @with_phases([PQ])
+@with_presets([MINIMAL], reason="needs two committees per slot")
 @spec_state_test
 @always_bls
 def test_invalid_signatures_one_short(spec, state):
     """
-    One signature fewer than the attesters is rejected. Two attesters of one
-    committee, so the test runs on any preset.
+    One signature fewer than the attesters, across two committees, is
+    rejected.
+    """
+    attestation, _, _ = prepare_attestation_across_committees(spec, state)
+    attestation.signature = spec.XMSSSignatures(data=list(attestation.signature)[:-1])
+
+    yield from run_attestation_processing(spec, state, attestation, valid=False)
+
+
+@with_phases([PQ])
+@with_presets([MINIMAL], reason="needs two committees per slot")
+@spec_state_test
+@always_bls
+def test_invalid_signatures_one_extra(spec, state):
+    """
+    A signature after those of the attesters, across two committees, is
+    rejected, even though each signature verifies.
+    """
+    attestation, _, _ = prepare_attestation_across_committees(spec, state)
+    signatures = list(attestation.signature)
+    attestation.signature = spec.XMSSSignatures(data=signatures + signatures[-1:])
+
+    yield from run_attestation_processing(spec, state, attestation, valid=False)
+
+
+@with_phases([PQ])
+@spec_state_test
+@always_bls
+def test_invalid_signatures_one_short_within_committee(spec, state):
+    """
+    One signature fewer than two attesters of one committee is rejected, on
+    any preset.
     """
     attestation, _, _ = prepare_attestation_within_committee(spec, state)
     attestation.signature = spec.XMSSSignatures(data=list(attestation.signature)[:-1])
@@ -184,11 +215,10 @@ def test_invalid_signatures_one_short(spec, state):
 @with_phases([PQ])
 @spec_state_test
 @always_bls
-def test_invalid_signatures_one_extra(spec, state):
+def test_invalid_signatures_one_extra_within_committee(spec, state):
     """
-    A signature after those of the attesters is rejected, even though each
-    signature verifies. Two attesters of one committee, so the test runs on
-    any preset.
+    A signature after those of two attesters of one committee is rejected,
+    even though each signature verifies, on any preset.
     """
     attestation, _, _ = prepare_attestation_within_committee(spec, state)
     signatures = list(attestation.signature)
@@ -265,8 +295,9 @@ def test_proposer_reward_scales_orbit_attester(spec, state):
 def test_proposer_reward_is_eighth_of_attesters_base_reward(spec, state):
     """
     A timely attestation with every flag pays its proposer 8/64 of the
-    attesters' base rewards: the flags weigh 56 of 64, over the denominator
-    56 * 64 / 8. With the attesters' 56/64, that is their full base reward.
+    attesters' base rewards. The flags weigh 56 of 64, and the proposer's
+    denominator, 56 * 64 / 8, turns that into 8 of 64. With the attesters' own
+    56 of 64, the attestation pays out their full base reward.
     """
     # A block in the attested slot, so that the head vote is timely
     state_transition_and_sign_block(spec, state, build_empty_block_for_next_slot(spec, state))
@@ -293,9 +324,9 @@ def test_proposer_reward_is_eighth_of_attesters_base_reward(spec, state):
 def test_proposer_reward_scales_previous_epoch_orbit_attester(spec, state):
     """
     For an attestation of the previous epoch, the proposer's reward for an
-    attester is multiplied by the orbit of the attestation's target epoch: a
-    validator in that orbit but not in the current epoch's counts its base
-    reward times the orbit's candidates over its size.
+    attester is scaled by the target epoch's orbit candidate count divided by
+    its orbit size: a validator in that orbit but not in the current epoch's
+    counts its base reward times that ratio.
     """
     next_epoch(spec, state)
     # The last slot of the target epoch, so the attestation is included in the next

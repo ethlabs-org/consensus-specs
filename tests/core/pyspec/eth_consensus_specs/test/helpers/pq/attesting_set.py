@@ -8,11 +8,44 @@ ADDRESS = b"\x22" * 20
 NO_ORBIT = {"ORBIT_SIZE": 0}
 
 
+def fixed_churn(eth):
+    """
+    Config for a core entry churn of ``eth`` ETH per epoch, whatever the stake:
+    the exit churn's floor, with a quotient that makes the stake's share zero.
+    """
+    return {"CHURN_LIMIT_QUOTIENT_GLOAS": 2**40, "MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA": eth * 10**9}
+
+
+# A 40 ETH entrant displacing a 32 ETH validator: 40 + 2 * 32
+CHURN = fixed_churn(104)
+# One 32 ETH entrant into a free seat, and no displacement
+SEAT_CHURN = fixed_churn(32)
+# No entrant
+NO_CHURN = fixed_churn(0)
+
+
 def get_core(spec, state, epoch):
     """
     The core of the attesting set of ``epoch``.
     """
     return list(spec.get_attesting_set(state, epoch).core)
+
+
+def outside_core(spec, state, indices):
+    """
+    Make the core of every attesting set held the validators not at
+    ``indices``, with no orbit, and clear the entry budget. The genesis core
+    holds ``CORE_SIZE`` validators picked by rank, and the tied candidates that
+    have waited outside it since leave a budget behind.
+    """
+    core = [index for index in range(len(state.validators)) if index not in indices]
+    for i, attesting_set in enumerate(state.attesting_sets):
+        state.attesting_sets[i] = spec.AttestingSet(epoch=attesting_set.epoch, core=core)
+    state.core_entry_balance = spec.Gwei(0)
+
+
+def target_epoch(spec, state):
+    return spec.get_current_epoch(state) + spec.MIN_SEED_LOOKAHEAD + 1
 
 
 def is_outside_core(spec, state, index, epoch):
@@ -64,9 +97,13 @@ def move_outside_attesting_set(spec, state, index, registered=True):
 
 def set_fork_in_past(spec, state, epochs=3):
     """
-    Advance ``epochs`` epochs and make the fork the epoch before the current
-    one, finalized.
+    From genesis, advance ``epochs`` epochs and make the fork the epoch before
+    the current one, finalized.
     """
+    # Redraw the attesting sets from the test's config and the balances it has
+    # set
+    assert state.slot == spec.GENESIS_SLOT
+    spec.initialize_attesting_sets(state)
     for _ in range(epochs):
         spec.process_slots(state, state.slot + spec.SLOTS_PER_EPOCH)
     state.fork.epoch = spec.get_current_epoch(state) - 1
