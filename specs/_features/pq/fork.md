@@ -133,8 +133,8 @@ source's principal, at most its effective balance, into the room its target has
 left up to `MAX_EFFECTIVE_BALANCE_PQ`, and only into a target that is registered
 for itself, compounding, active and not exiting. An entry with a slashed source
 is dropped, as `process_pending_consolidations` drops it. What an entry does not
-move stays on its source, which keeps its exit and its withdrawable epoch, see
-[`compute_validators`](#new-compute_validators).
+move stays on its source. [`compute_validators`](#new-compute_validators)
+determines its exit and withdrawable epochs.
 
 ```python
 def apply_pending_consolidations(
