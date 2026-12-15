@@ -291,20 +291,53 @@ def test_fork_slashed_validator_not_registered_late_withdrawable(spec, phases, s
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_consolidation_source_keeps_withdrawable_epoch(spec, phases, state):
+    """
+    A pending consolidation source, unregistered since it consolidated, exits at
+    the fork but keeps its withdrawable epoch, so its consolidation, and every
+    consolidation behind it, is processed on schedule rather than after the
+    delay.
+    """
+    source_index, target_index = 0, 1
+    spec.initiate_validator_consolidation(state, source_index, target_index)
+    register_xmss_pubkeys(spec, state, range(1, len(state.validators)))
+    pre_source = state.validators[source_index].copy()
+    post_state = yield from run_fork_test(phases[PQ], state)
+
+    fork_epoch = post_state.fork.epoch
+    assert pre_source.exit_epoch > fork_epoch
+    source = post_state.validators[source_index]
+    assert source.exit_epoch == fork_epoch
+    assert source.withdrawable_epoch == pre_source.withdrawable_epoch
+    assert source.withdrawable_epoch < (
+        fork_epoch + phases[PQ].config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
+    assert [int(c.source_index) for c in post_state.pending_consolidations] == [source_index]
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_exiting_validator_not_registered(spec, phases, state):
+    """
+    A validator that did not register and whose exit is scheduled after the
+    fork exits at the fork and becomes withdrawable after the delay, later
+    than its exit would have made it.
+    """
     exiting_index = 0
     spec.initiate_validator_exit(state, exiting_index)
     register_xmss_pubkeys(spec, state, range(1, len(state.validators)))
-    pre_withdrawable_epoch = state.validators[exiting_index].withdrawable_epoch
+    pre_validator = state.validators[exiting_index].copy()
     post_state = yield from run_fork_test(phases[PQ], state)
 
-    # The validator was already due to become withdrawable before the delay ends
+    fork_epoch = post_state.fork.epoch
+    assert pre_validator.exit_epoch > fork_epoch
     validator = post_state.validators[exiting_index]
-    assert validator.exit_epoch == post_state.fork.epoch
-    assert validator.withdrawable_epoch == pre_withdrawable_epoch
-    assert validator.withdrawable_epoch < (
-        post_state.fork.epoch + phases[PQ].config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
-    )
+    assert validator.exit_epoch == fork_epoch
+    delayed = fork_epoch + phases[PQ].config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    assert pre_validator.withdrawable_epoch < delayed
+    assert validator.withdrawable_epoch == delayed
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])

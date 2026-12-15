@@ -261,16 +261,21 @@ def run_fork_test(post_spec, pre_state):
             assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
         else:
             assert post_validator.activation_epoch == pre_validator.activation_epoch
-            # Exited at the fork, and withdrawable after the delay unless due
-            # sooner or slashed
+            # Exited at the fork. Slashed and already exited validators keep
+            # their withdrawable epoch, a pending consolidation source becomes
+            # withdrawable after the delay unless due sooner, and any other
+            # becomes withdrawable after the delay
             assert post_validator.exit_epoch == min(pre_validator.exit_epoch, fork_epoch)
-            if pre_validator.slashed:
+            delayed = fork_epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+            sources = {int(c.source_index) for c in pre_state.pending_consolidations}
+            if pre_validator.slashed or pre_validator.exit_epoch <= fork_epoch:
                 assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
-            else:
+            elif index in sources:
                 assert post_validator.withdrawable_epoch == min(
-                    pre_validator.withdrawable_epoch,
-                    fork_epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY,
+                    pre_validator.withdrawable_epoch, delayed
                 )
+            else:
+                assert post_validator.withdrawable_epoch == delayed
 
     # The cores of the fork epoch and the next are the signers still candidates
     # then, in the fork epoch's rank order (the next epoch keeps the fork

@@ -120,7 +120,12 @@ def get_builder_pq_registrations(
 *[New in PQ:EIP8530]*
 
 *Note*: A slashed validator without a PQ registration keeps its withdrawable
-epoch, so `process_slashings` still applies its penalty.
+epoch, so `process_slashings` still applies its penalty. So does one that had
+already exited, and a pending consolidation source, whose consolidation would
+otherwise wait and hold up every consolidation behind it. Any other validator
+without a PQ registration whose exit the upgrade brings forward becomes
+withdrawable `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs after it,
+since its exit consumes no churn.
 
 ```python
 def compute_validators(pre: heze.BeaconState) -> Validators:
@@ -134,6 +139,9 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
         registration.validator_index: registration.pq_data
         for registration in get_validator_pq_registrations(pre)
     }
+    consolidation_sources = {
+        consolidation.source_index for consolidation in pre.pending_consolidations
+    }
     validators = Validators()
     for index, validator in enumerate(pre.validators):
         if ValidatorIndex(index) in registered:
@@ -146,13 +154,15 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
             pubkey = compute_legacy_xmss_pubkey(validator.pubkey)
             vrf_root = compute_legacy_vrf_root(validator.pubkey)
             exit_epoch = min(validator.exit_epoch, epoch)
-            if validator.slashed:
+            if validator.slashed or validator.exit_epoch <= epoch:
                 withdrawable_epoch = validator.withdrawable_epoch
-            else:
+            elif ValidatorIndex(index) in consolidation_sources:
                 withdrawable_epoch = min(
                     validator.withdrawable_epoch,
                     Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY),
                 )
+            else:
+                withdrawable_epoch = Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY)
         validators.append(
             Validator(
                 pubkey=pubkey,
