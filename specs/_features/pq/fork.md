@@ -10,6 +10,7 @@
   - [New `remove_unfinalized_pq_registrations`](#new-remove_unfinalized_pq_registrations)
   - [New `get_consolidation_targets`](#new-get_consolidation_targets)
   - [New `apply_upgrade_consolidation`](#new-apply_upgrade_consolidation)
+  - [New `apply_pending_consolidations`](#new-apply_pending_consolidations)
   - [New `process_validator_pq_registrations`](#new-process_validator_pq_registrations)
   - [New `get_validator_pq_registrations`](#new-get_validator_pq_registrations)
   - [New `get_builder_pq_registrations`](#new-get_builder_pq_registrations)
@@ -122,6 +123,57 @@ def apply_upgrade_consolidation(
         source_validator.withdrawable_epoch = epoch
 ```
 
+### New `apply_pending_consolidations`
+
+*[New in PQ:EIP8558]*
+
+*Note*: The upgrade settles every pending consolidation carried from Heze, in
+queue order, with the rule of the registration merges. An entry moves the
+source's principal, at most its effective balance, into the room its target has
+left up to `MAX_EFFECTIVE_BALANCE_PQ`, and only into a target that is registered
+for itself, compounding, active and not exiting. An entry with a slashed source
+is dropped, as `process_pending_consolidations` drops it. What an entry does not
+move stays on its source, which keeps its exit and its withdrawable epoch, see
+[`compute_validators`](#new-compute_validators).
+
+```python
+def apply_pending_consolidations(
+    pre: heze.BeaconState, registered_targets: set[ValidatorIndex]
+) -> set[ValidatorIndex]:
+    """
+    Settle every pending consolidation of ``pre``, which the upgraded state
+    does not carry. Return the targets that received balance.
+    """
+    epoch = heze.get_current_epoch(pre)
+    targets: set[ValidatorIndex] = set()
+    for pending_consolidation in pre.pending_consolidations:
+        source = pending_consolidation.source_index
+        target = pending_consolidation.target_index
+        source_validator = pre.validators[source]
+        target_validator = pre.validators[target]
+        if source_validator.slashed:
+            continue
+        if target not in registered_targets:
+            continue
+        if not heze.is_active_validator(target_validator, epoch):
+            continue
+        if target_validator.exit_epoch != FAR_FUTURE_EPOCH:
+            continue
+        if pre.balances[target] >= MAX_EFFECTIVE_BALANCE_PQ:
+            continue
+        amount = min(
+            pre.balances[source],
+            source_validator.effective_balance,
+            MAX_EFFECTIVE_BALANCE_PQ - pre.balances[target],
+        )
+        if amount == 0:
+            continue
+        heze.decrease_balance(pre, source, amount)
+        heze.increase_balance(pre, target, amount)
+        targets.add(target)
+    return targets
+```
+
 ### New `process_validator_pq_registrations`
 
 *[New in PQ:EIP8558]*
@@ -144,13 +196,13 @@ rounded down to an increment and capped at `MAX_EFFECTIVE_BALANCE_PQ`. Balance
 above the effective balance, such as unswept rewards or a top-up, does not raise
 the threshold and stays sweepable.
 
-*Note*: Heze ensures that a validator that registered a consolidation is not the
-source of a pending consolidation, since initiating one removes its
-registration, so `pending_consolidations` is left as it is. A consolidated
-source can still be the target of a pending consolidation: the balance that
-lands on it later stays on it to be withdrawn by the sweep, as does a pending
-deposit for it. Its pending partial withdrawals are not processed, since it has
-exited.
+*Note*: Pending consolidations are settled after the registration merges, see
+[`apply_pending_consolidations`](#new-apply_pending_consolidations), and their
+targets are repriced with the other targets. A consolidated source that is the
+target of a pending consolidation receives nothing from it, since it is no
+longer registered for itself. A pending deposit for a consolidated source stays
+on it to be withdrawn by the sweep, and its pending partial withdrawals are not
+processed, since it has exited.
 
 ```python
 def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorIndex, Gwei]:
@@ -191,6 +243,7 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
         amount = min(pre.balances[source], MAX_EFFECTIVE_BALANCE_PQ - pre.balances[target])
         apply_upgrade_consolidation(pre, source, target, amount)
         targets.add(target)
+    targets |= apply_pending_consolidations(pre, set(thresholds.keys()))
 
     for index, threshold in thresholds.items():
         validator = pre.validators[index]
@@ -274,6 +327,9 @@ def compute_validators(
         for registration in get_validator_pq_registrations(pre)
         if registration.target_index == registration.validator_index
     }
+    pending_sources = {
+        pending_consolidation.source_index for pending_consolidation in pre.pending_consolidations
+    }
     validators = Validators()
     for index, validator in enumerate(pre.validators):
         if ValidatorIndex(index) in registered:
@@ -288,6 +344,17 @@ def compute_validators(
             exit_epoch = min(validator.exit_epoch, epoch)
             if validator.slashed:
                 withdrawable_epoch = validator.withdrawable_epoch
+            elif (
+                ValidatorIndex(index) in pending_sources
+                and validator.exit_epoch > epoch
+                and pre.balances[index] > 0
+            ):
+                # A pending consolidation source that keeps a balance and was
+                # due to exit after the upgrade is not withdrawable sooner
+                withdrawable_epoch = max(
+                    validator.withdrawable_epoch,
+                    Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY),
+                )
             else:
                 withdrawable_epoch = min(
                     validator.withdrawable_epoch,
@@ -562,7 +629,8 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         # [Modified in PQ:EIP8530]
         pending_deposits=compute_pending_deposits(pre, validators),
         pending_partial_withdrawals=pre.pending_partial_withdrawals,
-        pending_consolidations=pre.pending_consolidations,
+        # [Modified in PQ:EIP8558]
+        pending_consolidations=PendingConsolidations(),
         # [Modified in PQ:EIP8558]
         proposer_lookahead=ProposerLookahead(),
         # [Modified in PQ:EIP8530]
