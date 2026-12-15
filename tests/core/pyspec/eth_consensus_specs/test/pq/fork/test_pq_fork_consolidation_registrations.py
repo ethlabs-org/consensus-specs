@@ -45,7 +45,7 @@ def register(spec, state, index, target=None, sweep_threshold=0, pq_data=None, s
     if target is None:
         target = index
     if pq_data is None:
-        pq_data = pq_data_of(index) if target == index else spec.Bytes72()
+        pq_data = pq_data_of(index) if target == index else spec.Bytes80()
     state.validator_pq_registrations.append(
         spec.ValidatorPQRegistration(
             validator_index=index,
@@ -171,7 +171,7 @@ def test_fork_consolidation_ignores_target_with_legacy_key(spec, phases, state):
     post_spec = phases[PQ]
     prepare(spec, state, skip=(0, 1))
     legacy_key = post_spec.compute_legacy_xmss_pubkey(state.validators[1].pubkey)
-    register(spec, state, 0, pq_data=legacy_key + b"\x99" * 36)
+    register(spec, state, 0, pq_data=legacy_key + b"\x99" * 40)
     register(spec, state, 1, target=0)
 
     post_state = yield from run_upgrade(post_spec, state)
@@ -509,7 +509,7 @@ def test_fork_pending_consolidation_into_consolidated_source(spec, phases, state
 
     def register_consolidation(target, source):
         request = prepare_validator_pq_registration_request(
-            spec, state, source, spec.Bytes72(), target_index=target
+            spec, state, source, spec.Bytes80(), target_index=target
         )
         spec.process_validator_pq_registration_request(state, request)
 

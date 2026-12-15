@@ -218,17 +218,17 @@ def test_fork_consolidations_dropped(spec, phases, state):
         spec, state, [i for i in range(len(state.validators)) if i not in sources]
     )
     state.validator_pq_registrations.append(
-        spec.ValidatorPQRegistration(validator_index=15, target_index=15, pq_data=b"\x15" * 72)
+        spec.ValidatorPQRegistration(validator_index=15, target_index=15, pq_data=b"\x15" * 80)
     )
     register_consolidation(spec, state, 13, 15)
     get_registration(state, 15).target_index = 5
-    get_registration(state, 15).pq_data = spec.Bytes72()
+    get_registration(state, 15).pq_data = spec.Bytes80()
     register_consolidation(spec, state, 14, 6)
     state.validator_pq_registrations = spec.ValidatorPQRegistrations(
         data=[r for r in state.validator_pq_registrations if r.validator_index != 6]
     )
     register_consolidation(spec, state, 16, 8)
-    get_registration(state, 8).pq_data = b"\x99" * 72
+    get_registration(state, 8).pq_data = b"\x99" * 80
     register_consolidation(spec, state, 17, 9)
     get_registration(state, 9).sweep_threshold = 4096
 
@@ -240,7 +240,7 @@ def test_fork_consolidations_dropped(spec, phases, state):
     for source, target in [(15, 5), (16, 8), (17, 9)]:
         assert_merged_source(post_spec, state, post_state, source)
         assert post_state.balances[target] == state.balances[target] + state.balances[source]
-    assert post_state.validators[8].pubkey == b"\x99" * 36
+    assert post_state.validators[8].pubkey == b"\x99" * 40
     assert post_state.validators[9].withdrawal_credentials == compounding(spec)
     assert post_state.validators[9].sweep_threshold == 4096 * ETH
 
