@@ -7,6 +7,7 @@
 - [Introduction](#introduction)
 - [Configs](#configs)
 - [Helpers](#helpers)
+  - [New `remove_unfinalized_pq_registrations`](#new-remove_unfinalized_pq_registrations)
   - [New `get_validator_pq_registrations`](#new-get_validator_pq_registrations)
   - [New `get_builder_pq_registrations`](#new-get_builder_pq_registrations)
   - [New `compute_validators`](#new-compute_validators)
@@ -41,39 +42,53 @@ Warning: this configuration is not definitive.
 
 ## Helpers
 
+### New `remove_unfinalized_pq_registrations`
+
+*[New in PQ:EIP8558]*
+
+*Note*: A validator or builder registration counts only once finalized, as a
+pending deposit is processed only once finalized. Branches that agree on
+finality then give each validator or builder the same key, or the derived key on
+one of them, never two keys anyone can sign with. A registration last written
+after the finalized slot is dropped, even if an earlier version of it was
+finalized.
+
+```python
+def remove_unfinalized_pq_registrations(pre: heze.BeaconState) -> None:
+    """
+    Remove every validator and builder registration last written after the
+    finalized slot of ``pre``.
+    """
+    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
+    pre.validator_pq_registrations = heze.ValidatorPQRegistrations(
+        data=[r for r in pre.validator_pq_registrations if r.slot <= finalized_slot]
+    )
+    pre.builder_pq_registrations = heze.BuilderPQRegistrations(
+        data=[r for r in pre.builder_pq_registrations if r.slot <= finalized_slot]
+    )
+```
+
 ### New `get_validator_pq_registrations`
 
-*[New in PQ:EIP8530:EIP8558]*
+*[New in PQ:EIP8530]*
 
 *Note*: Anyone can compute the key derived from a validator's BLS public key, so
 a registration of it is ignored. Otherwise, two validators could share the same
 XMSS public key.
-
-*Note*: A registration counts only once finalized, as a pending deposit is
-processed only once finalized. Branches that agree on finality then give each
-validator index the same key, or the derived key on one of them, never two keys
-anyone can sign with. A validator whose registration was last written after the
-finalized slot counts as unregistered, even if an earlier version of it was
-finalized.
 
 ```python
 def get_validator_pq_registrations(
     pre: heze.BeaconState,
 ) -> Sequence[heze.ValidatorPQRegistration]:
     """
-    Return the validator registrations last written at or before the finalized
-    slot of ``pre``, except those whose XMSS public key is derived from the BLS
-    public key of a validator.
+    Return the validator registrations, except those whose XMSS public key is
+    derived from the BLS public key of a validator.
     """
-    # [New in PQ:EIP8558]
-    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
     legacy_pubkeys = [compute_legacy_xmss_pubkey(validator.pubkey) for validator in pre.validators]
     return [
         registration
         for registration in pre.validator_pq_registrations
-        # [New in PQ:EIP8558]
-        if registration.slot <= finalized_slot
-        and XMSSPubkey(registration.pq_data[:36]) not in legacy_pubkeys
+        if XMSSPubkey(registration.pq_data[:40]) not in legacy_pubkeys
     ]
 ```
 
@@ -123,8 +138,8 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
     for index, validator in enumerate(pre.validators):
         if ValidatorIndex(index) in registered:
             pq_data = registered[ValidatorIndex(index)]
-            pubkey = XMSSPubkey(pq_data[:36])
-            vrf_root = VRFRoot(pq_data[36:])
+            pubkey = XMSSPubkey(pq_data[:40])
+            vrf_root = VRFRoot(pq_data[40:])
             exit_epoch = validator.exit_epoch
             withdrawable_epoch = validator.withdrawable_epoch
         else:
@@ -196,9 +211,10 @@ def compute_builders(pre: heze.BeaconState) -> Builders:
 
 *Note*: A pending deposit for a validator that does not exist yet keeps its BLS
 public key. The validator it creates after the upgrade is exited at once, so the
-deposit is refunded. One that names an XMSS public key is not valid before the
-upgrade and is removed, as it could otherwise create the validator that a
-deposit behind it is refunded through.
+deposit is refunded if its withdrawal credentials are ones the sweep pays. One
+that names an XMSS public key is not valid before the upgrade and is removed, as
+it could otherwise create the validator that a deposit behind it is refunded
+through.
 
 ```python
 def compute_pending_deposits(pre: heze.BeaconState, validators: Validators) -> PendingDeposits:
@@ -353,6 +369,8 @@ proposer lookahead is.
 ```python
 def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
     epoch = heze.get_current_epoch(pre)
+    # [New in PQ:EIP8558]
+    remove_unfinalized_pq_registrations(pre)
     # [Modified in PQ:EIP8530]
     validators = compute_validators(pre)
 

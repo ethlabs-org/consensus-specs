@@ -8,8 +8,8 @@ The test data is declared in a `data.yaml` file:
 
 ```yaml
 input:
-  pubkey: bytes36 -- the pubkey
-  message: bytes36 -- the message
+  pubkey: bytes40 -- the pubkey
+  message: bytes40 -- the message
   signature: bytes -- the signature to verify against pubkey and message
 output: bool  -- VALID or INVALID
 ```
@@ -17,9 +17,9 @@ output: bool  -- VALID or INVALID
 All byte(s) fields are encoded as strings, hexadecimal encoding, prefixed with
 `0x`.
 
-A valid signature is 1894 bytes, the length of the spec's `XMSSSignature`. The
+A valid signature is 2264 bytes, the length of the spec's `XMSSSignature`. The
 signature field is a raw byte string, not a typed `XMSSSignature`: the
-wrong-length case supplies 1893 bytes and the trailing-byte case 1895, which a
+wrong-length case supplies 2263 bytes and the trailing-byte case 2265, which a
 typed client cannot decode. A typed client maps that decode rejection to `false`
 before verification, so the cases keep their check without claiming the spec's
 typed `xmss_verify` accepts their input.
