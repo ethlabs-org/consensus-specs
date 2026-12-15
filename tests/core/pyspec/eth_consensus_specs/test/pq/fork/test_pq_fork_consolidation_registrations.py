@@ -526,7 +526,11 @@ def test_fork_pending_consolidation_into_consolidated_source(spec, phases, state
 
     target, source, other = second
     register_consolidation(target, source)
-    spec.initiate_validator_consolidation(state, other, source)
+    # The pending consolidation is queued directly, since the test state has no
+    # consolidation churn on mainnet
+    state.pending_consolidations.append(
+        spec.PendingConsolidation(source_index=other, target_index=source)
+    )
     let_pending_consolidation_complete(other)
 
     # Heze accepts both consolidations
