@@ -80,7 +80,8 @@ def run_fork_test(post_spec, pre_state):
     post_state = post_spec.upgrade_to_pq(pre_state.copy())
 
     # Every field but the fork, the validators, the proposer lookahead and the
-    # PTC window is kept, and the sync committees are removed
+    # PTC window is kept, and the sync committees are removed. Settling pending
+    # consolidations moves balances and empties their queue.
     stable_fields = [
         "genesis_time",
         "genesis_validators_root",
@@ -105,12 +106,15 @@ def run_fork_test(post_spec, pre_state):
         "historical_summaries",
         "deposit_balance_to_consume",
         "pending_partial_withdrawals",
-        "pending_consolidations",
         "next_withdrawal_builder_index",
         "execution_payload_availability",
         "latest_execution_payload_bid",
         "payload_expected_withdrawals",
     ]
+    if len(pre_state.pending_consolidations) > 0:
+        stable_fields.remove("balances")
+        assert sum(post_state.balances) == sum(pre_state.balances)
+    assert len(post_state.pending_consolidations) == 0
     for field in stable_fields:
         assert getattr(pre_state, field) == getattr(post_state, field), field
     # A builder without a finalized registration is exited, its payments that
@@ -217,7 +221,7 @@ def run_fork_test(post_spec, pre_state):
         ranked = sorted(
             (index for index in registered if is_candidate(index)),
             key=lambda index: (
-                -int(pre_state.validators[index].effective_balance),
+                -int(post_state.validators[index].effective_balance),
                 core_tie_rank(post_spec, post_state, epoch, index),
                 index,
             ),
@@ -227,6 +231,12 @@ def run_fork_test(post_spec, pre_state):
     ranked_signers = get_signers(fork_epoch)
     signers = set(ranked_signers)
     assert len(post_state.validators) == len(pre_state.validators)
+    # Settled pending consolidations change their validators' effective balances
+    settled = {
+        int(index)
+        for pending in pre_state.pending_consolidations
+        for index in (pending.source_index, pending.target_index)
+    }
     for index, (pre_validator, post_validator) in enumerate(
         zip(pre_state.validators, post_state.validators, strict=True)
     ):
@@ -234,7 +244,8 @@ def run_fork_test(post_spec, pre_state):
         assert post_validator.withdrawal_credentials == pre_validator.withdrawal_credentials
         # These registrations use the default threshold and do not consolidate
         assert post_validator.sweep_threshold == post_spec.MAX_EFFECTIVE_BALANCE_ELECTRA
-        assert post_validator.effective_balance == pre_validator.effective_balance
+        if index not in settled:
+            assert post_validator.effective_balance == pre_validator.effective_balance
         assert post_validator.slashed == pre_validator.slashed
         # Its XMSS public key and VRF root are those it registered, if it did,
         # and otherwise derived from its BLS public key
