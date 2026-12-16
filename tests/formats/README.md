@@ -22,6 +22,7 @@ testing.
     - [Common output formats](#common-output-formats)
     - [Special output parts](#special-output-parts)
       - [`meta.yaml`](#metayaml)
+        - [XMSS signatures](#xmss-signatures)
       - [`manifest.yaml`](#manifestyaml)
       - [`config.yaml`](#configyaml)
 - [Config sourcing](#config-sourcing)
@@ -213,6 +214,29 @@ bls_setting: int     -- optional, can have 3 different values:
                             1: known as "BLS required" - if the test validity is strictly dependent on BLS being ON
                             2: known as "BLS ignored"  - if the test validity is strictly dependent on BLS being OFF
 ```
+
+From PQ, `bls_setting` governs XMSS signatures as well as BLS: 0 and 1 mean the
+same for XMSS as for BLS. With 2, the test signs every XMSS signature as the
+stub `0x11` × 2,264 bytes, and XMSS signatures must not be verified.
+
+###### XMSS signatures
+
+From PQ, validators and builders sign with leanXMSS (see
+`specs/_features/pq/beacon-chain.md`):
+
+- A signature (`XMSSSignature`) is 2,264 bytes. Its first 4 bytes are the index
+  of the leaf it was made at, little-endian. Only the registration contract
+  takes the leaf index big-endian, in its calldata (`validator.md`).
+- A public key (`XMSSPubkey`) is 40 bytes.
+- A signed message is 40 bytes. Consensus messages from `compute_signing_root`
+  are the 32-byte signing root followed by 8 zero bytes. The `xmss/verify`
+  handler takes the 40 message bytes from `data.yaml` as supplied, without
+  padding.
+- Most vectors use leanXMSS from `py-lean-pq` 0.24.0b1.
+- By default, test keys are pruned to leaves 32,256 to 33,279. Some
+  [`xmss/verify`](xmss/verify.md) cases use keys pruned to other ranges. A
+  pruned key signs only within its range and has a different public key from the
+  full key grown from the same seed.
 
 ##### `manifest.yaml`
 

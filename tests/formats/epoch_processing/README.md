@@ -67,6 +67,8 @@ Sub-transitions:
 - `effective_balance_updates` (>=Electra)
 - `pending_consolidations` (>=Electra)
 - `pending_deposits` (>=Electra)
+- `attesting_set_update` (>=PQ)
+- `preregistration_expiry` (>=PQ)
 
 The resulting state should match the expected `post` state.
 
