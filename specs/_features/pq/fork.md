@@ -126,24 +126,25 @@ def apply_upgrade_consolidation(
 
 *[New in PQ:EIP8558]*
 
+*Note*: A registered compounding validator's sweep threshold is fixed before any
+consolidation: its registered threshold, or the maximum effective balance it had
+when that is out of range, raised to its effective balance when below it, so
+that registering cannot withdraw counted stake without churn. No consolidation
+raises it.
+
 *Note*: Consolidations consume no churn. One is not applied if its target does
 not hold a registration for itself, lacks compounding credentials after the
-switch, if its source is not active at the upgrade epoch, or if its target
-already holds `MAX_EFFECTIVE_BALANCE_PQ`. Its source is then unregistered.
+switch, if its source is not active at the upgrade epoch, or if its target's
+balance already reaches its sweep threshold. Its source is then unregistered.
 Otherwise the source moves as much of its balance as fits in its target up to
-`MAX_EFFECTIVE_BALANCE_PQ`. A source that keeps a remainder is unregistered with
-it, and the sweep withdraws it as for any unregistered validator. Consolidations
-are considered in the order of `validator_pq_registrations`, so earlier ones
-fill a target first. A target is active at the upgrade, since Heze accepts a
-consolidation only into an active target registered for itself, and a validator
-that initiates an exit loses its registration.
-
-*Note*: A registered compounding validator's threshold is raised to its
-effective balance when below it, so that registering cannot withdraw counted
-stake without churn. A successful target first counts its consolidated balance,
-rounded down to an increment and capped at `MAX_EFFECTIVE_BALANCE_PQ`. Balance
-above the effective balance, such as unswept rewards or a top-up, does not raise
-the threshold and stays sweepable.
+that threshold, measured against the target's balance, so the sweep withdraws
+none of it. A successful target counts its consolidated balance at once. A
+source that keeps a remainder is unregistered with it, and the sweep withdraws
+it as for any unregistered validator. Consolidations are considered in the order
+of `validator_pq_registrations`, so earlier ones fill a target first. A target
+is active at the upgrade, since Heze accepts a consolidation only into an active
+target registered for itself, and a validator that initiates an exit loses its
+registration.
 
 *Note*: Heze ensures that a validator that registered a consolidation is not the
 source of a pending consolidation, since initiating one removes its
@@ -156,8 +157,8 @@ has exited.
 ```python
 def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorIndex, Gwei]:
     """
-    Switch credentials from registrations, apply consolidations, then
-    raise sweep thresholds to the resulting effective balances. Return the
+    Switch credentials from registrations, fix each sweep threshold, then
+    apply consolidations up to the threshold of their target. Return the
     sweep threshold of each registered compounding validator.
     """
     thresholds: dict[ValidatorIndex, Gwei] = {}
@@ -176,7 +177,8 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
                 COMPOUNDING_WITHDRAWAL_PREFIX + validator.withdrawal_credentials[1:]
             )
         if is_compounding_withdrawal_credential(validator.withdrawal_credentials):
-            thresholds[index] = threshold
+            # Fixed before any consolidation, so none can raise it
+            thresholds[index] = max(threshold, validator.effective_balance)
 
     epoch = heze.get_current_epoch(pre)
     targets: set[ValidatorIndex] = set()
@@ -185,21 +187,20 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
             continue
         if not heze.is_active_validator(pre.validators[source], epoch):
             continue
-        if pre.balances[target] >= MAX_EFFECTIVE_BALANCE_PQ:
+        # Room is measured against the balance, so nothing is left to sweep
+        if pre.balances[target] >= thresholds[target]:
             continue
-        amount = min(pre.balances[source], MAX_EFFECTIVE_BALANCE_PQ - pre.balances[target])
+        amount = min(pre.balances[source], thresholds[target] - pre.balances[target])
         apply_upgrade_consolidation(pre, source, target, amount)
         targets.add(target)
 
-    for index, threshold in thresholds.items():
-        validator = pre.validators[index]
-        # Only a successful target counts its consolidated balance at once.
-        if index in targets:
-            balance = pre.balances[index]
-            validator.effective_balance = min(
-                balance - balance % EFFECTIVE_BALANCE_INCREMENT, MAX_EFFECTIVE_BALANCE_PQ
-            )
-        thresholds[index] = max(threshold, validator.effective_balance)
+    # Only a successful target counts its consolidated balance at once
+    for target in targets:
+        validator = pre.validators[target]
+        balance = pre.balances[target]
+        validator.effective_balance = min(
+            balance - balance % EFFECTIVE_BALANCE_INCREMENT, thresholds[target]
+        )
     return thresholds
 ```
 

@@ -168,21 +168,31 @@ def test_fork_consolidation_uses_only_target_threshold(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_consolidation_raises_target_threshold_to_merged_balance(spec, phases, state):
-    # Both at the 32 ETH threshold; the merged 72 ETH raise it
-    prepare(spec, state, skip=(0, 1))
-    register(spec, state, 0, sweep_threshold=32)
-    register(spec, state, 1, target=0, sweep_threshold=32)
-    set_balance(state, 0, 32 * ETH)
-    set_balance(state, 1, 40 * ETH)
+def test_fork_consolidation_fills_target_to_its_threshold(spec, phases, state):
+    # 0 asks for 64 ETH and holds half an ETH above its 32 ETH effective
+    # balance; 2 holds 64.5 ETH under the same threshold. Neither threshold moves.
+    prepare(spec, state, skip=range(4))
+    for target in (0, 2):
+        register(spec, state, target, sweep_threshold=64)
+        register(spec, state, target + 1, target=target, sweep_threshold=8192)
+        set_balance(state, target + 1, 40 * ETH)
+    set_balance(state, 0, 32 * ETH + ETH // 2, 32 * ETH)
+    set_balance(state, 2, 64 * ETH + ETH // 2, 64 * ETH)
 
     post_spec = phases[PQ]
     post_state = yield from run_upgrade(post_spec, state)
 
-    assert post_state.balances[0] == 72 * ETH
-    assert stored_cap(post_state.validators[0]) == 72
-    assert post_state.validators[0].effective_balance == 72 * ETH
-    assert_merged(post_spec, state, post_state, 1)
+    assert sum(post_state.balances) == sum(state.balances)
+    # Room is measured against the balance, so 31.5 ETH fill 0 exactly
+    assert post_state.balances[0] == 64 * ETH
+    assert post_state.validators[0].effective_balance == 64 * ETH
+    assert stored_cap(post_state.validators[0]) == 64
+    assert_partially_merged(post_spec, state, post_state, 1, 8 * ETH + ETH // 2)
+    # A balance already at the threshold leaves no room, so 3 is unregistered
+    assert post_state.balances[2] == 64 * ETH + ETH // 2
+    assert post_state.validators[2].effective_balance == 64 * ETH
+    assert stored_cap(post_state.validators[2]) == 64
+    assert_not_merged(post_spec, state, post_state, 3)
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
@@ -227,7 +237,7 @@ def test_fork_consolidation_into_consolidating_validator_not_applied(spec, phase
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_consolidation_above_max_effective_balance_pq(spec, phases, state):
     prepare(spec, state, skip=(0, 1))
-    register(spec, state, 0)
+    register(spec, state, 0, sweep_threshold=8192)
     register(spec, state, 1, target=0)
     set_balance(state, 0, 8161 * ETH, 2048 * ETH)
     set_balance(state, 1, 32 * ETH + 1, 32 * ETH)
@@ -256,7 +266,7 @@ def test_fork_consolidation_registration_order(spec, phases, state):
     # fit alone, but the first fills the target, so the second moves nothing.
     prepare(spec, state, skip=range(6))
     for target, sources in ((0, (1, 2)), (3, (5, 4))):
-        register(spec, state, target)
+        register(spec, state, target, sweep_threshold=8192)
         set_balance(state, target, 8160 * ETH, 2048 * ETH)
         set_balance(state, target + 1, 32 * ETH)
         set_balance(state, target + 2, 33 * ETH)
@@ -345,20 +355,21 @@ def test_fork_registration_sweep_thresholds(spec, phases, state):
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_consolidation_requires_compounding_target(spec, phases, state):
-    # Sources precede their targets. Only the valid 33 ETH registration opts in.
-    prepare(spec, state, skip=range(6))
-    for target, threshold in enumerate((32, 8193, 33)):
+    # Sources precede their targets. The 33 and 72 ETH registrations opt in,
+    # but a 40 ETH balance already fills a 33 ETH threshold.
+    prepare(spec, state, skip=range(8))
+    for target, threshold in enumerate((32, 8193, 33, 72)):
         set_eth1(spec, state, target)
         set_balance(state, target, 40 * ETH, 32 * ETH)
-        set_balance(state, target + 3, 32 * ETH)
-        register(spec, state, target + 3, target=target, sweep_threshold=128)
+        set_balance(state, target + 4, 32 * ETH)
+        register(spec, state, target + 4, target=target, sweep_threshold=128)
         register(spec, state, target, sweep_threshold=threshold)
 
     post_spec = phases[PQ]
     post_state = yield from run_upgrade(post_spec, state)
 
     for target in (0, 1):
-        assert_not_merged(post_spec, state, post_state, target + 3)
+        assert_not_merged(post_spec, state, post_state, target + 4)
         validator = post_state.validators[target]
         assert validator.withdrawal_credentials == state.validators[target].withdrawal_credentials
         assert validator.effective_balance == 32 * ETH
@@ -366,12 +377,20 @@ def test_fork_consolidation_requires_compounding_target(spec, phases, state):
         assert validator.pubkey == xmss_pubkeys[target]
         assert validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH
 
-    assert_merged(post_spec, state, post_state, 5)
+    assert_not_merged(post_spec, state, post_state, 6)
     validator = post_state.validators[2]
     credentials = state.validators[2].withdrawal_credentials
     assert validator.withdrawal_credentials == switched(post_spec, credentials)
+    assert stored_cap(validator) == 33
+    assert validator.effective_balance == 32 * ETH
+    assert post_state.balances[2] == 40 * ETH
+
+    assert_merged(post_spec, state, post_state, 7)
+    validator = post_state.validators[3]
+    credentials = state.validators[3].withdrawal_credentials
+    assert validator.withdrawal_credentials == switched(post_spec, credentials)
     assert stored_cap(validator) == 72
-    assert post_state.balances[2] == validator.effective_balance == 72 * ETH
+    assert post_state.balances[3] == validator.effective_balance == 72 * ETH
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])

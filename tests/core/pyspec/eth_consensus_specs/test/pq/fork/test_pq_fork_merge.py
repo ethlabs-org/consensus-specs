@@ -88,6 +88,8 @@ def test_fork_merges_into_target(spec, phases, state):
         spec.PendingPartialWithdrawal(validator_index=9, amount=10 * ETH, withdrawable_epoch=7)
     )
     register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i not in (5, 9)])
+    # 3's threshold leaves room for both sources
+    get_registration(state, 3).sweep_threshold = 4096
     register_consolidation(spec, state, 5, 3)
     register_consolidation(spec, state, 9, 3)
     total_balance = sum(state.balances)
@@ -97,12 +99,12 @@ def test_fork_merges_into_target(spec, phases, state):
 
     epoch = post_state.fork.epoch
     assert sum(post_state.balances) == total_balance
-    # 3 takes the balances of 5 and 9 and joins the core at once; its default
-    # threshold is raised to its new balance, which its credentials store
+    # 3 takes the balances of 5 and 9 and joins the core at once, below its
+    # registered threshold
     assert post_state.balances[3] == 3200 * ETH
     assert post_state.validators[3].effective_balance == 3200 * ETH
     assert post_state.validators[3].withdrawal_credentials == compounding(spec)
-    assert post_state.validators[3].sweep_threshold == 3200 * ETH
+    assert post_state.validators[3].sweep_threshold == 4096 * ETH
     assert 3 in get_core(post_spec, post_state, epoch)
     assert post_state.validators[3].pubkey == xmss_pubkeys[3]
     assert post_state.validators[3].vrf_root == get_vrf_root(3)
@@ -129,6 +131,7 @@ def test_fork_merge_fills_target_to_cap(spec, phases, state):
     state.balances[0] = 8161 * ETH
     set_balance(state, 1, 32)
     register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i != 1])
+    get_registration(state, 0).sweep_threshold = 8192
     register_consolidation(spec, state, 1, 0)
 
     post_spec = phases[PQ]
@@ -190,7 +193,7 @@ def test_fork_merge_other_address_and_eth1(spec, phases, state):
     register_xmss_pubkeys(
         spec, state, [i for i in range(len(state.validators)) if i not in sources]
     )
-    get_registration(state, 4).sweep_threshold = 33
+    get_registration(state, 4).sweep_threshold = 64
     register_consolidation(spec, state, 11, 3)
     register_consolidation(spec, state, 12, 4)
     register_consolidation(spec, state, 7, 2)
@@ -201,7 +204,7 @@ def test_fork_merge_other_address_and_eth1(spec, phases, state):
     for source, target in [(11, 3), (12, 4), (7, 2)]:
         assert_merged_source(post_spec, state, post_state, source)
         assert post_state.balances[target] == state.balances[target] + state.balances[source]
-    # The 33 ETH registration switches the target before the merge raises its cap.
+    # The 64 ETH registration switches the target and leaves room for the merge
     assert post_state.validators[4].withdrawal_credentials == compounding(spec)
     assert post_state.validators[4].sweep_threshold == 64 * ETH
     assert post_state.validators[4].effective_balance == 64 * ETH
