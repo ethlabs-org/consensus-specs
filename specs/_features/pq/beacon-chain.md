@@ -79,7 +79,6 @@
     - [New `compute_legacy_xmss_pubkey`](#new-compute_legacy_xmss_pubkey)
     - [New `compute_legacy_vrf_root`](#new-compute_legacy_vrf_root)
     - [New `compute_deposit_pubkey`](#new-compute_deposit_pubkey)
-    - [New `compute_validator_deposit_pubkey`](#new-compute_validator_deposit_pubkey)
     - [New `compute_deposit_vrf_root`](#new-compute_deposit_vrf_root)
     - [New `compute_pre_fork_execution_requests_root`](#new-compute_pre_fork_execution_requests_root)
   - [Predicates](#predicates)
@@ -1176,32 +1175,17 @@ def compute_legacy_vrf_root(pubkey: Bytes48) -> VRFRoot:
 
 *[New in PQ:EIP8530]*
 
-```python
-def compute_deposit_pubkey(pubkey: Bytes48) -> XMSSPubkey:
-    """
-    Return the XMSS public key that a builder deposit naming ``pubkey`` is for.
-    """
-    if is_legacy_pubkey(pubkey):
-        return compute_legacy_xmss_pubkey(pubkey)
-    return XMSSPubkey(pubkey[8:])
-```
-
-#### New `compute_validator_deposit_pubkey`
-
-*[New in PQ:EIP8530]*
-
-*Note*: The key of a legacy validator deposit is bound to its withdrawal
-credentials. A key derived from the BLS public key alone could be taken by an
-earlier deposit with other withdrawal credentials, which the deposit would then
-top up.
+*Note*: The key of a legacy deposit is bound to its withdrawal credentials. A
+key derived from the BLS public key alone could be taken by an earlier deposit
+with other withdrawal credentials, which the deposit would then top up.
 
 ```python
-def compute_validator_deposit_pubkey(
+def compute_deposit_pubkey(
     pubkey: Bytes48,
     withdrawal_credentials: Bytes32,
 ) -> XMSSPubkey:
     """
-    Return the XMSS public key that a validator deposit naming ``pubkey`` with
+    Return the XMSS public key that a deposit naming ``pubkey`` with
     ``withdrawal_credentials`` is for.
     """
     if is_legacy_pubkey(pubkey):
@@ -1327,7 +1311,7 @@ def is_pending_validator(
     """
     for pending_deposit in pending_deposits:
         # [Modified in PQ:EIP8530]
-        deposit_pubkey = compute_validator_deposit_pubkey(
+        deposit_pubkey = compute_deposit_pubkey(
             pending_deposit.pubkey, pending_deposit.withdrawal_credentials
         )
         if deposit_pubkey == pubkey:
@@ -2049,7 +2033,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
     withdrawal credentials.
     """
     # [New in PQ:EIP8530]
-    pubkey = compute_validator_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
+    pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
     validator_pubkeys = [validator.pubkey for validator in state.validators]
     # [Modified in PQ:EIP8530]
     if pubkey not in validator_pubkeys:
@@ -2103,7 +2087,7 @@ def process_pending_deposits(state: BeaconState) -> None:
         is_validator_exited = False
         is_validator_withdrawn = False
         # [New in PQ:EIP8530]
-        pubkey = compute_validator_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
+        pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
         validator_pubkeys = [validator.pubkey for validator in state.validators]
         # [Modified in PQ:EIP8530]
         if pubkey in validator_pubkeys:
@@ -2615,9 +2599,7 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
     if is_legacy_pubkey(deposit_request.pubkey):
         return
     # [New in PQ:EIP8530]
-    pubkey = compute_validator_deposit_pubkey(
-        deposit_request.pubkey, deposit_request.withdrawal_credentials
-    )
+    pubkey = compute_deposit_pubkey(deposit_request.pubkey, deposit_request.withdrawal_credentials)
     # [New in PQ:EIP8205]
     preregistration = get_validator_preregistration(state, pubkey)
     if preregistration is not None:
@@ -2732,13 +2714,18 @@ def add_builder_to_registry(
 
 *[Modified in PQ:EIP8205:EIP8530]*
 
+*Note*: A builder deposit is processed at once, so anyone who sees a legacy
+deposit could get in first with a deposit naming its key as an XMSS public key
+and their own address. A legacy deposit is therefore ignored, and its amount is
+not credited, if a builder with another address already holds its key.
+
 ```python
 def process_builder_deposit_request(state: BeaconState, request: BuilderDepositRequest) -> None:
     if not is_builder_withdrawal_credential(request.withdrawal_credentials):
         return
 
     # [New in PQ:EIP8530]
-    pubkey = compute_deposit_pubkey(request.pubkey)
+    pubkey = compute_deposit_pubkey(request.pubkey, request.withdrawal_credentials)
     # [New in PQ:EIP8205]
     preregistration = get_builder_preregistration(state, pubkey)
     if preregistration is not None:
@@ -2767,6 +2754,12 @@ def process_builder_deposit_request(state: BeaconState, request: BuilderDepositR
         # [Modified in PQ:EIP8530]
         builder_index = BuilderIndex(builder_pubkeys.index(pubkey))
         builder = state.builders[builder_index]
+
+        # [New in PQ:EIP8530]
+        # A legacy deposit tops up only a builder with its own address
+        address = ExecutionAddress(request.withdrawal_credentials[12:])
+        if is_legacy_pubkey(request.pubkey) and builder.execution_address != address:
+            return
 
         if builder.withdrawable_epoch != FAR_FUTURE_EPOCH and builder.balance == 0:
             epoch = get_current_epoch(state)

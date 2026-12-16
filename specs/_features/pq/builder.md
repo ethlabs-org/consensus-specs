@@ -58,9 +58,11 @@ After the upgrade, a new builder's deposit names `XMSS_DEPOSIT_PREFIX`, which is
 ignored. A deposit whose key a builder already holds tops up that builder; any
 other creates a builder with that key. A builder deposit whose `pubkey` does not
 start with `XMSS_DEPOSIT_PREFIX` is treated as a legacy deposit, so the builder
-it creates initiates its exit at once. A builder exit request names the builder
-the same way, by `XMSS_DEPOSIT_PREFIX` followed by its XMSS public key. A
-builder MUST NOT use a key that a validator uses, see the
+it creates initiates its exit at once. Its key is derived from its `pubkey` and
+withdrawal credentials, and it is ignored if a builder with another address
+already holds that key. A builder exit request names the builder the same way,
+by `XMSS_DEPOSIT_PREFIX` followed by its XMSS public key. A builder MUST NOT use
+a key that a validator uses, see the
 [honest validator guide](./validator.md#protection-best-practices). While the
 key has a builder preregistration, a builder deposit for it is discarded unless
 its withdrawal credentials match the binding.
