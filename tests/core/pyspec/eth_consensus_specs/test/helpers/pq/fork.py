@@ -155,12 +155,15 @@ def run_fork_test(post_spec, pre_state):
     assert list(post_state.builder_pending_withdrawals) == (
         list(pre_state.builder_pending_withdrawals) + paid
     )
-    # The exit and consolidation queues are carried
+    # The exit queue is carried. The consolidation churn starts afresh, since
+    # the pending consolidations were applied.
     assert post_state.earliest_exit_epoch == pre_state.earliest_exit_epoch
     assert post_state.exit_balance_to_consume == pre_state.exit_balance_to_consume
-    assert post_state.earliest_consolidation_epoch == pre_state.earliest_consolidation_epoch
+    assert post_state.earliest_consolidation_epoch == post_spec.compute_activation_exit_epoch(
+        post_spec.get_current_epoch(post_state)
+    )
     assert post_state.consolidation_balance_to_consume == (
-        pre_state.consolidation_balance_to_consume
+        post_spec.get_consolidation_churn_limit(post_state)
     )
     # Pending deposits for existing validators are renamed to their XMSS keys,
     # and the others that name an XMSS key are removed
@@ -231,8 +234,8 @@ def run_fork_test(post_spec, pre_state):
     ranked_signers = get_signers(fork_epoch)
     signers = set(ranked_signers)
     assert len(post_state.validators) == len(pre_state.validators)
-    # Settled pending consolidations change their validators' effective balances
-    settled = {
+    # Applied pending consolidations change their validators' effective balances
+    consolidated = {
         int(index)
         for pending in pre_state.pending_consolidations
         for index in (pending.source_index, pending.target_index)
@@ -244,7 +247,7 @@ def run_fork_test(post_spec, pre_state):
         assert post_validator.withdrawal_credentials == pre_validator.withdrawal_credentials
         # These registrations use the default threshold and do not consolidate
         assert post_validator.sweep_threshold == post_spec.MAX_EFFECTIVE_BALANCE_ELECTRA
-        if index not in settled:
+        if index not in consolidated:
             assert post_validator.effective_balance == pre_validator.effective_balance
         assert post_validator.slashed == pre_validator.slashed
         # Its XMSS public key and VRF root are those it registered, if it did,
@@ -281,6 +284,9 @@ def run_fork_test(post_spec, pre_state):
             assert post_validator.exit_epoch == min(pre_validator.exit_epoch, fork_epoch)
             if pre_validator.slashed:
                 assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
+            elif index in consolidated and post_state.balances[index] == 0:
+                # A consolidation source left with no balance is withdrawable at once
+                assert post_validator.withdrawable_epoch == fork_epoch
             else:
                 assert post_validator.withdrawable_epoch == min(
                     pre_validator.withdrawable_epoch,

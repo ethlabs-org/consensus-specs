@@ -489,8 +489,8 @@ def test_fork_pending_consolidation_into_unregistered_target(spec, phases, state
     post_state = yield from run_upgrade(post_spec, state)
 
     # Nothing moves into an unregistered target. The source keeps its balance
-    # and its booked withdrawable epoch, and the sweep withdraws it to its own
-    # address.
+    # and, as an unregistered validator due before the delay, its withdrawable
+    # epoch, and the sweep withdraws it to its own address.
     assert len(post_state.pending_consolidations) == 0
     assert post_state.balances[0] == 2048 * ETH
     assert post_state.balances[1] == 32 * ETH
@@ -546,8 +546,9 @@ def test_fork_pending_consolidation_into_consolidated_source(spec, phases, state
     """
     S registered a PQ consolidation into T, and X has a pending consolidation
     into S, in either order. The upgrade merges S into T. The pending
-    consolidation is not redirected to T: X keeps its balance and its booked
-    withdrawable epoch, and the sweep withdraws it to X's own address.
+    consolidation is not redirected to T: X keeps its balance and, as an
+    unregistered validator due before the delay, its withdrawable epoch, and
+    the sweep withdraws it to X's own address.
     """
     # (T, S, X): X -> S pending first, then S -> T registered; and the reverse
     first, second = (0, 1, 2), (3, 4, 5)
@@ -614,31 +615,33 @@ def test_fork_pending_consolidation_into_consolidated_source(spec, phases, state
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_settles_pending_consolidations(spec, phases, state):
+def test_fork_applies_pending_consolidations(spec, phases, state):
     """
-    Pending consolidations are settled at the upgrade, in queue order and after
-    registered consolidations, up to each source's effective balance and its
-    target's room below its threshold. What a source keeps stays on it until
-    the withdrawable epoch its consolidation churn set, even one beyond
-    ``UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY``. The queue is emptied and
-    the consolidation churn already consumed stays consumed.
+    Pending consolidations are applied at the upgrade as registered ones are,
+    after them and in queue order, though their sources hold no registration.
+    A source moves as much of its balance as fits below its target's
+    threshold. A source left with no balance is withdrawable at the upgrade
+    epoch. Any other source is withdrawable as an unregistered validator, after
+    ``UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`` unless due sooner. The
+    queue is emptied and the consolidation churn starts afresh.
     """
     epoch = spec.get_current_epoch(state)
     delay = phases[PQ].config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
     min_delay = spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    soon = epoch + 3
     late = epoch + delay + 10
     # (source, target, exit epoch), in queue order:
-    # 10 holds rewards above its effective balance, which stay on it;
+    # 10 moves its rewards above its effective balance too, and empties;
     # 11 fills 1 after 2's registered consolidation and keeps the rest;
     # 12 finds 1 full; 13 is slashed; 14 empties into 5; 15's target 4 is
     # unregistered
     pending = [
-        (10, 0, epoch + 3),
+        (10, 0, soon),
         (11, 1, late),
         (12, 1, late),
         (13, 3, late),
         (14, 5, late),
-        (15, 4, late),
+        (15, 4, soon),
     ]
     # 16 exits late but has no pending consolidation
     prepare(spec, state, skip=(1, 2, 4, 10, 11, 12, 13, 14, 15, 16))
@@ -661,42 +664,36 @@ def test_fork_settles_pending_consolidations(spec, phases, state):
     post_state = yield from run_upgrade(post_spec, state)
 
     assert len(post_state.pending_consolidations) == 0
-    assert post_state.earliest_consolidation_epoch == late
-    assert post_state.consolidation_balance_to_consume == 5 * ETH
+    assert post_state.earliest_consolidation_epoch == post_spec.compute_activation_exit_epoch(epoch)
+    assert post_state.consolidation_balance_to_consume == (
+        post_spec.get_consolidation_churn_limit(post_state)
+    )
     assert sum(post_state.balances) == sum(state.balances)
     assert_merged(post_spec, state, post_state, 2)
-    # (index, balance, effective balance)
+    # (index, balance, effective balance, withdrawable epoch); sources only
+    unregistered = epoch + delay
     expected = [
-        (0, 64 * ETH, 64 * ETH),
-        (10, ETH + ETH // 2, ETH),
-        (1, 96 * ETH, 96 * ETH),
-        (11, 8 * ETH, 8 * ETH),
-        (12, 32 * ETH, 32 * ETH),
-        (3, 32 * ETH, 32 * ETH),
-        (13, 32 * ETH, 32 * ETH),
-        (5, 64 * ETH, 64 * ETH),
-        (14, 0, 0),
-        (4, 32 * ETH, 32 * ETH),
-        (15, 32 * ETH, 32 * ETH),
+        (0, 65 * ETH + ETH // 2, 65 * ETH, None),
+        (10, 0, 0, epoch),
+        (1, 96 * ETH, 96 * ETH, None),
+        (11, 8 * ETH, 8 * ETH, unregistered),
+        (12, 32 * ETH, 32 * ETH, unregistered),
+        (3, 32 * ETH, 32 * ETH, None),
+        (13, 32 * ETH, 32 * ETH, late + min_delay),
+        (5, 64 * ETH, 64 * ETH, None),
+        (14, 0, 0, epoch),
+        (4, 32 * ETH, 32 * ETH, None),
+        (15, 32 * ETH, 32 * ETH, soon + min_delay),
+        (16, 32 * ETH, 32 * ETH, unregistered),
     ]
-    for index, balance, effective_balance in expected:
+    for index, balance, effective_balance, withdrawable_epoch in expected:
+        validator = post_state.validators[index]
         assert post_state.balances[index] == balance
-        assert post_state.validators[index].effective_balance == effective_balance
+        assert validator.effective_balance == effective_balance
+        if withdrawable_epoch is not None:
+            assert validator.exit_epoch == epoch
+            assert validator.withdrawable_epoch == withdrawable_epoch
     assert stored_cap(post_state.validators[1]) == 96
-    for source, _, exit_epoch in pending:
-        validator = post_state.validators[source]
-        assert validator.exit_epoch == epoch
-        assert validator.withdrawable_epoch == exit_epoch + min_delay
-    assert post_state.validators[16].exit_epoch == epoch
-    assert post_state.validators[16].withdrawable_epoch == epoch + delay
-
-    # A source's remainder becomes withdrawable at its booked epoch, to its own
-    # address
-    validator = post_state.validators[10]
-    booked = epoch + 3 + min_delay
-    balance = post_state.balances[10]
-    assert not post_spec.is_fully_withdrawable_validator(validator, balance, booked - 1)
-    assert post_spec.is_fully_withdrawable_validator(validator, balance, booked)
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])

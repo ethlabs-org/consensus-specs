@@ -237,10 +237,12 @@ def test_fork_epoch_before_not_rewarded_for_attesting(spec, phases, state):
 @with_fork_config_emit({"CORE_SIZE": CAP}, PQ)
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_carries_exit_and_consolidation_queues(spec, phases, state):
+def test_fork_carries_exit_queue_and_resets_consolidation_churn(spec, phases, state):
     """
-    Both queues are carried, as in upstream pq: an exit or consolidation
-    requested after the upgrade waits behind those still pending from before it.
+    The exit queue is carried, as in upstream pq: an exit requested after the
+    upgrade waits behind those still pending from before it. The pending
+    consolidations are applied at the upgrade, so the consolidation churn starts
+    afresh and a consolidation requested after it does not wait.
     """
     count = len(state.validators)
     set_credentials(spec, state, range(count), spec.COMPOUNDING_WITHDRAWAL_PREFIX)
@@ -257,9 +259,15 @@ def test_fork_carries_exit_and_consolidation_queues(spec, phases, state):
     increment = post_spec.EFFECTIVE_BALANCE_INCREMENT
     assert post_state.earliest_exit_epoch == far
     assert post_spec.compute_exit_epoch_and_update_churn(post_state.copy(), increment) >= far
-    assert post_state.earliest_consolidation_epoch == far
+    epoch = post_spec.get_current_epoch(post_state)
+    exit_epoch = post_spec.compute_activation_exit_epoch(epoch)
+    assert post_state.earliest_consolidation_epoch == exit_epoch
+    assert post_state.consolidation_balance_to_consume == (
+        post_spec.get_consolidation_churn_limit(post_state)
+    )
     assert (
-        post_spec.compute_consolidation_epoch_and_update_churn(post_state.copy(), increment) >= far
+        post_spec.compute_consolidation_epoch_and_update_churn(post_state.copy(), increment)
+        == exit_epoch
     )
 
 
@@ -273,11 +281,10 @@ def test_fork_carries_exit_and_consolidation_queues(spec, phases, state):
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_post_upgrade_consolidation_not_swept_while_queued(spec, phases, state):
     """
-    A consolidation pending from before the upgrade is settled at the upgrade,
-    which empties the queue but keeps the consolidation churn it consumed. A
-    consolidation requested after the upgrade becomes withdrawable no earlier
-    than the settled one would have, and it moves its source's balance rather
-    than being swept while it waits.
+    A consolidation pending from before the upgrade is applied at the upgrade,
+    which empties the queue and leaves its emptied source withdrawable at once.
+    A consolidation requested after the upgrade moves its source's balance
+    rather than being swept while it waits.
     """
     count = len(state.validators)
     set_credentials(spec, state, range(count), spec.COMPOUNDING_WITHDRAWAL_PREFIX)
@@ -309,8 +316,9 @@ def test_fork_post_upgrade_consolidation_not_swept_while_queued(spec, phases, st
     )
     post_spec.process_consolidation_request(state, request)
     assert [int(p.source_index) for p in state.pending_consolidations] == [source]
-    early_withdrawable = state.validators[early_source].withdrawable_epoch
-    assert state.validators[source].withdrawable_epoch >= early_withdrawable
+    assert state.validators[early_source].withdrawable_epoch == post_spec.get_current_epoch(
+        post_state
+    )
     source_balance = int(state.validators[source].effective_balance)
     pre_target = int(state.balances[target])
     while len(state.pending_consolidations) > 0:

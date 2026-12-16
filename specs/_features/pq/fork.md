@@ -9,7 +9,6 @@
 - [Helpers](#helpers)
   - [New `remove_unfinalized_pq_registrations`](#new-remove_unfinalized_pq_registrations)
   - [New `get_consolidation_targets`](#new-get_consolidation_targets)
-  - [New `transfer_consolidation_balance`](#new-transfer_consolidation_balance)
   - [New `apply_upgrade_consolidation`](#new-apply_upgrade_consolidation)
   - [New `process_sweep_threshold_registrations`](#new-process_sweep_threshold_registrations)
   - [New `process_validator_pq_registrations`](#new-process_validator_pq_registrations)
@@ -35,7 +34,8 @@ Before the fork, validators register their XMSS public key and VRF root, and
 builders their XMSS public key, through [Heze](../../heze/beacon-chain.md) PQ
 registrations. At the fork, each takes its registered keys in place of its BLS
 public key, and each without a PQ registration is exited. Validators that
-registered a consolidation are first consolidated into their targets, see
+registered a consolidation, and the sources of pending consolidations, are first
+consolidated into their targets, see
 [`process_validator_pq_registrations`](#new-process_validator_pq_registrations).
 
 ## Configs
@@ -80,10 +80,14 @@ def remove_unfinalized_pq_registrations(pre: heze.BeaconState) -> None:
 *[New in PQ:EIP8558]*
 
 ```python
-def get_consolidation_targets(pre: heze.BeaconState) -> dict[ValidatorIndex, ValidatorIndex]:
+def get_consolidation_targets(
+    pre: heze.BeaconState,
+) -> Sequence[tuple[ValidatorIndex, ValidatorIndex]]:
     """
-    Return consolidations in registration order whose targets are still
-    registered for themselves.
+    Return the source and target of each consolidation applied at the upgrade:
+    registered consolidations whose targets are still registered for
+    themselves, in registration order, then pending consolidations, in queue
+    order.
     """
     registrations = get_validator_pq_registrations(pre)
     registered = {
@@ -91,33 +95,18 @@ def get_consolidation_targets(pre: heze.BeaconState) -> dict[ValidatorIndex, Val
         for registration in registrations
         if registration.target_index == registration.validator_index
     }
-    return {
-        registration.validator_index: registration.target_index
+    consolidations = [
+        (registration.validator_index, registration.target_index)
         for registration in registrations
         if registration.target_index != registration.validator_index
         and registration.target_index in registered
-    }
-```
-
-### New `transfer_consolidation_balance`
-
-*[New in PQ:EIP8558]*
-
-```python
-def transfer_consolidation_balance(
-    pre: heze.BeaconState, source: ValidatorIndex, target: ValidatorIndex, amount: Gwei
-) -> None:
-    """
-    Move ``amount`` of ``source``'s balance into ``target``, and lower
-    ``source``'s effective balance to what remains.
-    """
-    heze.increase_balance(pre, target, amount)
-    heze.decrease_balance(pre, source, amount)
-    source_validator = pre.validators[source]
-    balance = pre.balances[source]
-    source_validator.effective_balance = min(
-        source_validator.effective_balance, balance - balance % EFFECTIVE_BALANCE_INCREMENT
-    )
+    ]
+    for pending_consolidation in pre.pending_consolidations:
+        consolidations.append((
+            pending_consolidation.source_index,
+            pending_consolidation.target_index,
+        ))
+    return consolidations
 ```
 
 ### New `apply_upgrade_consolidation`
@@ -129,12 +118,17 @@ def apply_upgrade_consolidation(
     pre: heze.BeaconState, source: ValidatorIndex, target: ValidatorIndex, amount: Gwei
 ) -> None:
     """
-    Apply a registered consolidation: move ``amount`` of ``source``'s balance
-    into ``target``. A source left with no balance exits at the upgrade epoch.
+    Move ``amount`` of ``source``'s balance into ``target``. A source left with
+    no balance exits at the upgrade epoch.
     """
-    transfer_consolidation_balance(pre, source, target, amount)
-    if pre.balances[source] == 0:
-        source_validator = pre.validators[source]
+    heze.increase_balance(pre, target, amount)
+    heze.decrease_balance(pre, source, amount)
+    source_validator = pre.validators[source]
+    balance = pre.balances[source]
+    source_validator.effective_balance = min(
+        source_validator.effective_balance, balance - balance % EFFECTIVE_BALANCE_INCREMENT
+    )
+    if balance == 0:
         epoch = heze.get_current_epoch(pre)
         source_validator.exit_epoch = epoch
         source_validator.withdrawable_epoch = epoch
@@ -182,55 +176,51 @@ def process_sweep_threshold_registrations(pre: heze.BeaconState) -> dict[Validat
 
 *[New in PQ:EIP8558]*
 
-*Note*: Consolidations consume no churn. One is not applied if its target does
-not hold a registration for itself, lacks compounding credentials after the
-switch, if its source is not active at the upgrade epoch, or if its target's
-balance already reaches its sweep threshold. Its source is then unregistered.
-Otherwise the source moves as much of its balance as fits in its target up to
-that threshold, measured against the target's balance, so the sweep withdraws
-none of it. A successful target counts its consolidated balance at once. A
-source that keeps a remainder is unregistered with it, and the sweep withdraws
-it as for any unregistered validator. Consolidations are considered in the order
-of `validator_pq_registrations`, so earlier ones fill a target first. A target
-is active at the upgrade, since Heze accepts a consolidation only into an active
-target registered for itself, and a validator that initiates an exit loses its
-registration.
+*Note*: Consolidations consume no churn. Registered consolidations come first,
+in the order of `validator_pq_registrations`, then pending consolidations, in
+queue order, so earlier ones fill a target first. A pending consolidation is
+applied as a registered one would be: its source has exited, or will, only
+because it initiated the consolidation. One is not applied if its source has not
+activated or is slashed, if its target does not hold a registration for itself
+or lacks compounding credentials after the switch, or if its target's balance
+already reaches its sweep threshold. Otherwise the source moves as much of its
+balance as fits in its target up to that threshold, measured against the
+target's balance, so the sweep withdraws none of it. A successful target counts
+its consolidated balance at once. A source left with no balance exits at the
+upgrade epoch. Any other source is unregistered, and the sweep withdraws what it
+keeps as for any unregistered validator. A consolidation is not redirected: if
+its target is consolidated or unregistered at the upgrade, nothing moves.
 
-*Note*: Heze ensures that a validator that registered a consolidation is not the
-source of a pending consolidation, since initiating one removes its
-registration. Pending consolidations are then settled at the upgrade, in queue
-order and after registered consolidations, so that their sources, which are
-exited at the upgrade, do not wait out their booked epochs without earning. A
-source that is not slashed moves its balance, up to its effective balance, into
-its target while the target holds a registration for itself, is active and not
-exiting, and has room below its sweep threshold, measured as for registered
-consolidations. A pending consolidation is not redirected: if its target is
-consolidated or unregistered at the upgrade, nothing moves. What a source does
-not move stays on it and is withdrawn by the sweep at its booked withdrawable
-epoch, to its own withdrawal address. The queue is emptied. Consolidation churn
-already consumed stays consumed. Stake moved into a target can leave earlier
-than the source's booked epoch only as the target's own stake: through its exit
-or partial withdrawals, which consume exit churn, or a pending partial
-withdrawal of the target already booked before the upgrade. A pending deposit
-for a source stays on it and is withdrawn by the sweep. A consolidated source's
+*Note*: A target is active and not exiting at the upgrade, since Heze accepts a
+consolidation, registered or pending, only into an active target, and a
+validator that initiates an exit loses its registration. For the same reason a
+registered source is neither exiting nor slashed, and it is not the source of a
+pending consolidation, since initiating one removes its registration.
+
+*Note*: Stake moved from a pending consolidation into a target can leave earlier
+than the source's withdrawable epoch only as the target's own stake: through its
+exit or partial withdrawals, which consume exit churn, or a pending partial
+withdrawal of the target queued before the upgrade. A pending deposit for a
+source stays on it and is withdrawn by the sweep. A consolidated source's
 pending partial withdrawals are not processed, since it has exited.
 
 ```python
 def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorIndex, Gwei]:
     """
-    Fix sweep thresholds, apply registered consolidations, then settle pending
-    consolidations, each up to the threshold of its target. Return the sweep
-    threshold of each registered compounding validator.
+    Fix sweep thresholds, then apply registered and pending consolidations,
+    each up to the threshold of its target. Return the sweep threshold of each
+    registered compounding validator.
     """
     # Fixed before any consolidation, so none can raise a threshold
     thresholds = process_sweep_threshold_registrations(pre)
 
     epoch = heze.get_current_epoch(pre)
     targets: set[ValidatorIndex] = set()
-    for source, target in get_consolidation_targets(pre).items():
-        if target not in thresholds:
+    for source, target in get_consolidation_targets(pre):
+        source_validator = pre.validators[source]
+        if source_validator.activation_epoch > epoch or source_validator.slashed:
             continue
-        if not heze.is_active_validator(pre.validators[source], epoch):
+        if target not in thresholds:
             continue
         # Room is measured against the balance, so nothing is left to sweep
         if pre.balances[target] >= thresholds[target]:
@@ -238,32 +228,6 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
         amount = min(pre.balances[source], thresholds[target] - pre.balances[target])
         apply_upgrade_consolidation(pre, source, target, amount)
         targets.add(target)
-
-    # Settle pending consolidations in queue order, into the room that is left
-    for pending_consolidation in pre.pending_consolidations:
-        source = pending_consolidation.source_index
-        target = pending_consolidation.target_index
-        source_validator = pre.validators[source]
-        target_validator = pre.validators[target]
-        if source_validator.slashed:
-            continue
-        if target not in thresholds:
-            continue
-        if not heze.is_active_validator(target_validator, epoch):
-            continue
-        if target_validator.exit_epoch != FAR_FUTURE_EPOCH:
-            continue
-        if pre.balances[target] >= thresholds[target]:
-            continue
-        amount = min(
-            pre.balances[source],
-            source_validator.effective_balance,
-            thresholds[target] - pre.balances[target],
-        )
-        if amount > 0:
-            # The source keeps its exit and withdrawable epochs
-            transfer_consolidation_balance(pre, source, target, amount)
-            targets.add(target)
 
     # Only a successful target counts its consolidated balance at once
     for target in targets:
@@ -328,11 +292,7 @@ def get_builder_pq_registrations(
 *[New in PQ:EIP8530]*
 
 *Note*: A slashed validator without a PQ registration keeps its withdrawable
-epoch, so `process_slashings` still applies its penalty. So does the source of a
-pending consolidation, whose withdrawable epoch was set by the consolidation
-churn it consumed, so what it keeps after the pending consolidations are settled
-is withdrawn when its consolidation would have been processed without the
-upgrade, even after `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY`.
+epoch, so `process_slashings` still applies its penalty.
 
 ```python
 def compute_validators(
@@ -349,9 +309,6 @@ def compute_validators(
         for registration in get_validator_pq_registrations(pre)
         if registration.target_index == registration.validator_index
     }
-    consolidation_sources = {
-        pending_consolidation.source_index for pending_consolidation in pre.pending_consolidations
-    }
     validators = Validators()
     for index, validator in enumerate(pre.validators):
         if ValidatorIndex(index) in registered:
@@ -364,7 +321,7 @@ def compute_validators(
             pubkey = compute_legacy_xmss_pubkey(validator.pubkey)
             vrf_root = compute_legacy_vrf_root(validator.pubkey)
             exit_epoch = min(validator.exit_epoch, epoch)
-            if validator.slashed or ValidatorIndex(index) in consolidation_sources:
+            if validator.slashed:
                 withdrawable_epoch = validator.withdrawable_epoch
             else:
                 withdrawable_epoch = min(
@@ -635,8 +592,10 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
         deposit_balance_to_consume=pre.deposit_balance_to_consume,
         exit_balance_to_consume=pre.exit_balance_to_consume,
         earliest_exit_epoch=pre.earliest_exit_epoch,
-        consolidation_balance_to_consume=pre.consolidation_balance_to_consume,
-        earliest_consolidation_epoch=pre.earliest_consolidation_epoch,
+        # [Modified in PQ:EIP8558]
+        consolidation_balance_to_consume=Gwei(0),
+        # [Modified in PQ:EIP8558]
+        earliest_consolidation_epoch=compute_activation_exit_epoch(epoch),
         # [Modified in PQ:EIP8530]
         pending_deposits=compute_pending_deposits(pre, validators),
         pending_partial_withdrawals=pre.pending_partial_withdrawals,
@@ -674,6 +633,10 @@ def upgrade_to_pq(pre: heze.BeaconState) -> BeaconState:
 
     # [New in PQ:EIP8558]
     initialize_attesting_sets(post)
+
+    # [New in PQ:EIP8558]
+    # The pending consolidations were applied, so their churn is released
+    post.consolidation_balance_to_consume = get_consolidation_churn_limit(post)
 
     # [New in PQ:EIP8558]
     lookahead: list[ValidatorIndex] = []
