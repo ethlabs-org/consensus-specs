@@ -89,7 +89,9 @@ def _check_pending_deposits_induced_new_validators(
         validator_index = pre_validator_count + index
         validator = get_validators(spec, state)[validator_index]
         assert get_balances(spec, state)[validator_index] == deposit.amount
-        assert state.validators[validator_index].pubkey == get_deposit_pubkey(spec, deposit.pubkey)
+        assert state.validators[validator_index].pubkey == get_deposit_pubkey(
+            spec, deposit.pubkey, deposit.withdrawal_credentials
+        )
         # Effective balance is updated after pending deposits by process_effective_balance_updates
         assert validator.effective_balance == spec.Gwei(0)
         assert validator.withdrawal_credentials == deposit.withdrawal_credentials
@@ -99,7 +101,9 @@ def _check_pending_deposits_induced_new_validators(
         validator_index = pre_validator_count + len(eth1_bridge_deposits) + index
         validator = get_validators(spec, state)[validator_index]
         assert get_balances(spec, state)[validator_index] == deposit.amount
-        assert state.validators[validator_index].pubkey == get_deposit_pubkey(spec, deposit.pubkey)
+        assert state.validators[validator_index].pubkey == get_deposit_pubkey(
+            spec, deposit.pubkey, deposit.withdrawal_credentials
+        )
         assert validator.withdrawal_credentials == deposit.withdrawal_credentials
         # Validators induced from deposit requests get instant update of the EB
         assert validator.effective_balance == deposit.amount

@@ -606,7 +606,11 @@ def test_process_parent_execution_payload__new_builder_does_not_reuse_topped_up_
 
     new_builder_index = None
     for i, builder in enumerate(state.builders):
-        if builder.pubkey == get_deposit_pubkey(spec, builder_deposit_request_2.pubkey):
+        if builder.pubkey == get_deposit_pubkey(
+            spec,
+            builder_deposit_request_2.pubkey,
+            builder_deposit_request_2.withdrawal_credentials,
+        ):
             new_builder_index = i
             break
 
@@ -645,7 +649,9 @@ def test_process_parent_execution_payload__duplicate_new_builder_after_slot_reus
         amount=amount,
         signed=True,
     )
-    new_pubkey = get_deposit_pubkey(spec, builder_deposit_request_1.pubkey)
+    new_pubkey = get_deposit_pubkey(
+        spec, builder_deposit_request_1.pubkey, builder_deposit_request_1.withdrawal_credentials
+    )
     assert new_pubkey != reused_pubkey
     builder_deposit_request_2 = prepare_process_builder_deposit_request(
         spec,

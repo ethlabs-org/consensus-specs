@@ -38,7 +38,7 @@ def test_new_validator_bls_named_deposit_gets_legacy_key(spec, state):
 
     assert len(state.validators) == index + 1
     validator = state.validators[index]
-    assert validator.pubkey == spec.compute_validator_deposit_pubkey(
+    assert validator.pubkey == spec.compute_deposit_pubkey(
         pubkeys[index], deposit.withdrawal_credentials
     )
     assert validator.vrf_root == spec.compute_legacy_vrf_root(pubkeys[index])

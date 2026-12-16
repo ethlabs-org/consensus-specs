@@ -159,7 +159,9 @@ def assert_process_builder_deposit_request(
     # Find the builder by pubkey
     builder_index = None
     for i, builder in enumerate(state.builders):
-        if builder.pubkey == get_deposit_pubkey(spec, builder_deposit_request.pubkey):
+        if builder.pubkey == get_deposit_pubkey(
+            spec, builder_deposit_request.pubkey, builder_deposit_request.withdrawal_credentials
+        ):
             builder_index = i
             break
 
@@ -170,7 +172,9 @@ def assert_process_builder_deposit_request(
     # Check if this was a new builder or top-up
     pre_builder_index = None
     for i, builder in enumerate(pre_state.builders):
-        if builder.pubkey == get_deposit_pubkey(spec, builder_deposit_request.pubkey):
+        if builder.pubkey == get_deposit_pubkey(
+            spec, builder_deposit_request.pubkey, builder_deposit_request.withdrawal_credentials
+        ):
             pre_builder_index = i
             break
 

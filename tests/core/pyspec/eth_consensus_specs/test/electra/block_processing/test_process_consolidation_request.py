@@ -1475,7 +1475,12 @@ def run_switch_to_compounding_processing(spec, state, consolidation, success=Tru
         if pre_balance > spec.MIN_ACTIVATION_BALANCE:
             assert len(state.pending_deposits) == 1
             pending_deposit = state.pending_deposits[0]
-            assert get_deposit_pubkey(spec, pending_deposit.pubkey) == source_validator.pubkey
+            assert (
+                get_deposit_pubkey(
+                    spec, pending_deposit.pubkey, pending_deposit.withdrawal_credentials
+                )
+                == source_validator.pubkey
+            )
             assert pending_deposit.withdrawal_credentials == post_withdrawal_credentials
             assert pending_deposit.amount == (pre_balance - spec.MIN_ACTIVATION_BALANCE)
             assert pending_deposit.signature == get_placeholder_deposit_signature(spec)

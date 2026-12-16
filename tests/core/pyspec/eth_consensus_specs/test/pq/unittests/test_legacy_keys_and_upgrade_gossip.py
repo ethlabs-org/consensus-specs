@@ -85,9 +85,7 @@ def test_legacy_derivations_match_their_definition(spec, state):
         assert deposit_pubkeys[0] != deposit_pubkeys[1]
         assert expected_pubkey not in deposit_pubkeys
         for withdrawal_credentials, expected in zip(credentials, deposit_pubkeys, strict=True):
-            deposit_pubkey = spec.compute_validator_deposit_pubkey(
-                bls_pubkey, withdrawal_credentials
-            )
+            deposit_pubkey = spec.compute_deposit_pubkey(bls_pubkey, withdrawal_credentials)
             assert bytes(deposit_pubkey) == expected
 
 
@@ -217,8 +215,8 @@ def test_preregistration_of_key_with_pending_bls_named_deposit_ignored(spec, sta
 @spec_state_test
 def test_bls_named_builder_deposit_creates_exited_builder(spec, state):
     """
-    A builder deposit named by a BLS key creates a builder with the derived key,
-    which nobody can sign with, so the builder is exited at once and its
+    A builder deposit named by a BLS key creates a builder with the key derived
+    from it and the deposit's withdrawal credentials, which nobody can sign with, so the builder is exited at once and its
     balance can be withdrawn. Builder 0 has exited with no balance, so the new
     builder reuses its index rather than being appended, and the exit applies
     to that index.
@@ -237,7 +235,9 @@ def test_bls_named_builder_deposit_creates_exited_builder(spec, state):
     count = len(state.builders)
     spec.process_builder_deposit_request(state, request)
     assert len(state.builders) == count
-    assert bytes(state.builders[0].pubkey) == expected_legacy_pubkey(request.pubkey)
+    assert state.builders[0].pubkey == spec.compute_deposit_pubkey(
+        request.pubkey, request.withdrawal_credentials
+    )
     assert state.builders[0].balance == spec.MIN_DEPOSIT_AMOUNT
     assert state.builders[0].withdrawable_epoch == (
         spec.get_current_epoch(state) + spec.config.MIN_BUILDER_WITHDRAWABILITY_DELAY

@@ -138,11 +138,15 @@ def get_pubkey_from_request(spec, request_pubkey):
     return request_pubkey
 
 
-def get_deposit_pubkey(spec, request_pubkey):
+def get_deposit_pubkey(spec, request_pubkey, withdrawal_credentials=None):
     """
     The public key of the validator or builder that a deposit naming
-    ``request_pubkey`` is for.
+    ``request_pubkey`` with ``withdrawal_credentials`` is for. A legacy
+    deposit's key depends on its withdrawal credentials.
     """
     if is_post_pq(spec):
-        return spec.compute_deposit_pubkey(request_pubkey)
+        if withdrawal_credentials is None:
+            assert not spec.is_legacy_pubkey(request_pubkey)
+            withdrawal_credentials = spec.Bytes32()
+        return spec.compute_deposit_pubkey(request_pubkey, withdrawal_credentials)
     return request_pubkey
