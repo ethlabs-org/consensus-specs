@@ -46,7 +46,8 @@ Operations:
 | `voluntary_exit`                    | `SignedVoluntaryExit`             | `voluntary_exit`                    | `process_voluntary_exit(state, voluntary_exit)`                                                     |
 | `sync_aggregate`                    | `SyncAggregate`                   | `sync_aggregate`                    | `process_sync_aggregate(state, sync_aggregate)` (new in Altair)                                     |
 | `execution_payload`                 | `BeaconBlockBody`                 | **`body`**                          | `process_execution_payload(state, body)` (new in Bellatrix, removed in Gloas)                       |
-| `withdrawals`                       | `ExecutionPayload`                | `execution_payload`                 | `process_withdrawals(state, execution_payload)` (new in Capella)                                    |
+| `withdrawals`                       | `ExecutionPayload`                | `execution_payload`                 | `process_withdrawals(state, execution_payload)` (new in Capella, until Fulu)                        |
+| `withdrawals`                       | none                              | none                                | `process_withdrawals(state)` (from Gloas)                                                           |
 | `bls_to_execution_change`           | `SignedBLSToExecutionChange`      | `address_change`                    | `process_bls_to_execution_change(state, address_change)` (new in Capella)                           |
 | `deposit_request`                   | `DepositRequest`                  | `deposit_request`                   | `process_deposit_request(state, deposit_request)` (new in Electra)                                  |
 | `withdrawal_request`                | `WithdrawalRequest`               | `withdrawal_request`                | `process_withdrawal_request(state, withdrawal_request)` (new in Electra)                            |

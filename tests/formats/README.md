@@ -228,8 +228,10 @@ From PQ, validators and builders sign with leanXMSS (see
   of the leaf it was made at, little-endian. Only the registration contract
   takes the leaf index big-endian, in its calldata (`validator.md`).
 - A public key (`XMSSPubkey`) is 40 bytes.
-- The signed message is 40 bytes: the 32-byte signing root followed by 8 zero
-  bytes (`compute_signing_root`).
+- A signed message is 40 bytes. Consensus messages from `compute_signing_root`
+  are the 32-byte signing root followed by 8 zero bytes. The `xmss/verify`
+  handler takes the 40 message bytes from `data.yaml` as supplied, without
+  padding.
 - The vectors were produced with leanXMSS from `py-lean-pq` 0.24.0b1.
 - Test keys are pruned to leaves 32,256 to 33,279, so a test key signs only at
   those leaves, and its public key is not that of the full key grown from the
