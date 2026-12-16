@@ -57,6 +57,12 @@ this suite is also checked against its verifier, so each output is the answer of
 two implementations. They are still not cryptographic known answers from an
 outside source.
 
+The `flipped_first_root_byte`, `flipped_last_root_byte` and `_at_target_sum`
+cases are also built by `xmss_ref`. Their randomizer is chosen so that the
+digits sum to 160 for the changed public key or leaf, so the codeword check
+passes and the signature is rejected only after the chains and the path are
+computed.
+
 ## Cases added with the second implementation
 
 Fifteen cases sit next to the eight earlier ones. The first four mistakes in the
@@ -81,3 +87,18 @@ signature parts that no earlier case flipped. Case names are given without the
 | `invalid_flipped_last_chain_value`  | One bit of the last chain value                                                  | One bit of the last chain value is changed and the signature is rejected; the valid controls check that an unchanged signature is accepted                 | `false`  |
 | `invalid_flipped_lowest_path_node`  | One bit of the lowest authentication path node                                   | One bit of the lowest authentication path node is changed and the signature is rejected; the valid controls check that an unchanged signature is accepted  | `false`  |
 | `invalid_flipped_highest_path_node` | One bit of the highest authentication path node (the last byte of the signature) | One bit of the highest authentication path node is changed and the signature is rejected; the valid controls check that an unchanged signature is accepted | `false`  |
+
+## Cases past the target sum check
+
+Changing the leaf, the public key or the message of a valid signature also
+changes its digits, so such a case usually fails the target sum check first.
+Four of these five cases pass that check. The fifth is a valid signature over a
+message whose bytes differ, where the other cases sign one repeated byte.
+
+| Case                                           | What it mutates                                                                                                      | What it catches                                                                                            | Expected |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | -------- |
+| `valid_signing_root_message`                   | Nothing: a valid signature over 32 distinct bytes and eight zero bytes, the shape of `compute_signing_root`'s output | A verifier that reverses or reorders the message bytes, or puts the padding first                          | `true`   |
+| `invalid_flipped_first_root_byte`              | One bit of the first byte of the public key's root                                                                   | A verifier that leaves the first bytes out of the final root comparison                                    | `false`  |
+| `invalid_flipped_last_root_byte`               | One bit of the last byte of the public key's root                                                                    | A verifier that leaves the last bytes out of the final root comparison, such as one that compares 18 bytes | `false`  |
+| `invalid_leaf_plus_one_at_target_sum`          | Leaf bytes set to the next leaf                                                                                      | Rejected by the chain and path computation, which `invalid_leaf_plus_one` does not reach                   | `false`  |
+| `invalid_other_public_parameter_at_target_sum` | The public key's root with another key's public parameter                                                            | Rejected by the chain and path computation, which `invalid_other_public_parameter` does not reach          | `false`  |

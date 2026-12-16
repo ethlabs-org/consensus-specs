@@ -55,3 +55,26 @@ def test_digit_sum_is_the_only_fault(keys, digit_sum, monkeypatch):
     # check: nothing but the codeword check rejects it.
     monkeypatch.setattr(xmss_ref, "TARGET_SUM", digit_sum)
     assert xmss_ref.verify(ref_key.public_key, MESSAGE, signature)
+
+
+@pytest.mark.parametrize("claim", ["first_root_byte", "last_root_byte", "parameter", "leaf"])
+def test_claim_is_the_only_fault(keys, claim, monkeypatch):
+    ref_key, _ = keys
+    pubkey, leaf = bytearray(ref_key.public_key), 2**15
+    if claim == "leaf":
+        leaf += 1
+    else:
+        offset = {"first_root_byte": 0, "last_root_byte": xmss_ref.N - 1, "parameter": xmss_ref.N}
+        pubkey[offset[claim]] ^= 0x01
+    pubkey = bytes(pubkey)
+    signature = ref_key.sign_with_digit_sum(MESSAGE, 2**15, xmss_ref.TARGET_SUM, pubkey, leaf)
+    assert not xmss.Verify(pubkey, MESSAGE, signature)
+    assert not xmss_ref.verify(pubkey, MESSAGE, signature)
+    # The digits of the claim are a codeword, and for those digits the chains
+    # and the path lead from the signed leaf to the key's own root.
+    root, P = pubkey[: xmss_ref.N], pubkey[xmss_ref.N :]
+    x = xmss_ref.digits(signature[4 : 4 + xmss_ref.N], P, root, MESSAGE, leaf)
+    assert sum(x) == xmss_ref.TARGET_SUM
+    monkeypatch.setattr(xmss_ref, "digits", lambda *_: x)
+    signed = (2**15).to_bytes(4, "little") + signature[4:]
+    assert xmss_ref.verify(ref_key.public_key, MESSAGE, signed)
