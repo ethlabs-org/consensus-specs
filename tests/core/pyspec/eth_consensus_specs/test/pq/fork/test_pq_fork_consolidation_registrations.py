@@ -9,7 +9,7 @@ from eth_consensus_specs.test.helpers.pq.fork import PQ_FORK_TEST_META_TAGS
 from eth_consensus_specs.test.helpers.pq.registrations import get_registration_pq_data
 from eth_consensus_specs.test.helpers.state import next_epoch
 from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_registration_request import (
-    prepare_validator_pq_registration_request,
+    prepare_validator_pq_consolidation_request,
 )
 from eth_consensus_specs.test.utils import with_meta_tags
 
@@ -532,9 +532,7 @@ def test_fork_pending_consolidation_into_consolidated_source(spec, phases, state
     epoch = spec.get_current_epoch(state)
 
     def register_consolidation(target, source):
-        request = prepare_validator_pq_registration_request(
-            spec, state, source, spec.Bytes80(), target_index=target
-        )
+        request = prepare_validator_pq_consolidation_request(spec, state, source, target)
         spec.process_validator_pq_registration_request(state, request)
 
     def let_pending_consolidation_complete(source):

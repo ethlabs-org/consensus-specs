@@ -33,6 +33,7 @@ from eth_consensus_specs.test.heze.block_processing.test_process_builder_pq_regi
 )
 from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_registration_request import (
     get_validator_pq_registrations,
+    prepare_validator_pq_consolidation_request,
     prepare_validator_pq_registration_request,
 )
 
@@ -144,8 +145,7 @@ def test_process_parent_execution_payload__deposit_and_pq_registration(spec, sta
         validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
             spec.ValidatorPQRegistrationRequest(
                 source_address=address,
-                source_pubkey=pubkeys[validator_index],
-                target_pubkey=pubkeys[validator_index],
+                validator_pubkey=pubkeys[validator_index],
                 pq_data=b"\x33" * 80,
                 sweep_threshold=32,
             )
@@ -389,7 +389,7 @@ def test_process_parent_execution_payload__pq_registration_and_consolidation(spe
     requests = spec.ExecutionRequests(
         validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
             prepare_validator_pq_registration_request(spec, state, 1, b"\x33" * 80),
-            prepare_validator_pq_registration_request(spec, state, 0, b"\x00" * 80, target_index=1),
+            prepare_validator_pq_consolidation_request(spec, state, 0, 1),
         ),
     )
 
@@ -413,7 +413,7 @@ def test_process_parent_execution_payload__pq_consolidation_and_registration(spe
     set_compounding_withdrawal_credential(spec, state, 1)
     requests = spec.ExecutionRequests(
         validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
-            prepare_validator_pq_registration_request(spec, state, 0, b"\x00" * 80, target_index=1),
+            prepare_validator_pq_consolidation_request(spec, state, 0, 1),
             prepare_validator_pq_registration_request(spec, state, 1, b"\x33" * 80),
         ),
     )
@@ -435,8 +435,7 @@ def test_process_parent_execution_payload__pq_consolidation_and_registration(spe
 def test_process_parent_execution_payload__consolidation_and_target_pq_consolidation(spec, state):
     """
     Test that the target of a consolidation can register a PQ consolidation in
-    the same payload, after the consolidation request is processed. The pending
-    balance lands on it after the PQ upgrade, where the sweep withdraws it.
+    the same payload.
     """
     # Move state forward SHARD_COMMITTEE_PERIOD epochs to allow for consolidation
     state.slot += spec.Uint64(spec.config.SHARD_COMMITTEE_PERIOD) * spec.SLOTS_PER_EPOCH
@@ -456,9 +455,7 @@ def test_process_parent_execution_payload__consolidation_and_target_pq_consolida
             )
         ),
         validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
-            prepare_validator_pq_registration_request(
-                spec, state, target_index, b"\x00" * 80, target_index=pq_target_index
-            )
+            prepare_validator_pq_consolidation_request(spec, state, target_index, pq_target_index)
         ),
     )
 
@@ -510,9 +507,7 @@ def test_process_parent_execution_payload__consolidation_and_pq_consolidation_in
             )
         ),
         validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
-            prepare_validator_pq_registration_request(
-                spec, state, pq_source_index, b"\x00" * 80, target_index=source_index
-            )
+            prepare_validator_pq_consolidation_request(spec, state, pq_source_index, source_index)
         ),
     )
 

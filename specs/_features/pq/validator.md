@@ -91,9 +91,9 @@ class XMSSLeafCounter:
 must make sure a leaf is never used twice, even across restarts, crashes,
 concurrent signing requests, and migrations between clients. A registered key's
 counter must start past every leaf used for an EIP-8483 proof of possession. The
-registration contract takes the leaf index in big-endian order in its calldata.
-Consensus signatures keep the little-endian index. Consolidations into a
-validator consume no leaves of its key.
+registration contract takes the proof of possession as a raw leanXMSS signature,
+whose leaf index is little-endian, as in consensus signatures. A consolidation
+carries no proof of possession and consumes no leaves.
 
 *Note*: Once all `XMSS_KEY_LEAVES` leaves are used, the validator must rotate
 its key.

@@ -74,8 +74,7 @@ def prepare_validator_pq_registration_requests(spec, state, validator_index):
         data=[
             spec.ValidatorPQRegistrationRequest(
                 source_address=ADDRESS,
-                source_pubkey=pubkeys[validator_index],
-                target_pubkey=pubkeys[validator_index],
+                validator_pubkey=pubkeys[validator_index],
                 pq_data=b"\x33" * 80,
             )
         ]
@@ -133,8 +132,7 @@ def test_parent_payload_late_registration_ignored(spec, state):
             data=[
                 spec.ValidatorPQRegistrationRequest(
                     source_address=ADDRESS,
-                    source_pubkey=pubkeys[validator_index],
-                    target_pubkey=pubkeys[validator_index],
+                    validator_pubkey=pubkeys[validator_index],
                     pq_data=pq_data,
                 )
             ]

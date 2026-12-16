@@ -101,8 +101,7 @@ def build_heze_store(spec, phases, state):
             data=[
                 spec.ValidatorPQRegistrationRequest(
                     source_address=ADDRESS,
-                    source_pubkey=state.validators[index].pubkey,
-                    target_pubkey=state.validators[index].pubkey,
+                    validator_pubkey=state.validators[index].pubkey,
                     pq_data=get_registration_pq_data(xmss_pubkeys[index], get_vrf_root(index)),
                 )
                 for index in late

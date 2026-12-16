@@ -52,8 +52,7 @@ def prepare(spec, state, late):
 def request(spec, state, index, pq_data):
     return spec.ValidatorPQRegistrationRequest(
         source_address=ADDRESS,
-        source_pubkey=state.validators[index].pubkey,
-        target_pubkey=state.validators[index].pubkey,
+        validator_pubkey=state.validators[index].pubkey,
         pq_data=pq_data,
     )
 

@@ -144,8 +144,7 @@ def test_transition_full_last_pre_fork_payload_with_pq_key_change(
         data=[
             spec.ValidatorPQRegistrationRequest(
                 source_address=ADDRESS,
-                source_pubkey=state.validators[validator_index].pubkey,
-                target_pubkey=state.validators[validator_index].pubkey,
+                validator_pubkey=state.validators[validator_index].pubkey,
                 pq_data=new_pubkey + b"\x33" * 40,
             )
         ]
@@ -282,8 +281,7 @@ def test_transition_full_last_pre_fork_payload_registration_ignored(
         data=[
             spec.ValidatorPQRegistrationRequest(
                 source_address=ADDRESS,
-                source_pubkey=state.validators[validator_index].pubkey,
-                target_pubkey=state.validators[validator_index].pubkey,
+                validator_pubkey=state.validators[validator_index].pubkey,
                 pq_data=pq_data,
             )
         ]

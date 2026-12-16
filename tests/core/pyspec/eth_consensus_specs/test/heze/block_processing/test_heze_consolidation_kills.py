@@ -10,6 +10,7 @@ from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.withdrawals import set_eth1_withdrawal_credential_with_balance
 from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_registration_request import (
     get_validator_pq_registrations,
+    prepare_validator_pq_consolidation_request,
     prepare_validator_pq_registration_request,
     run_validator_pq_registration_request_processing,
     set_compounding_withdrawal_address,
@@ -32,7 +33,7 @@ def test_process_consolidation_request__switch_to_compounding_with_pq_consolidat
     )
     spec.process_validator_pq_registration_request(
         state,
-        prepare_validator_pq_registration_request(spec, state, 0, b"\x00" * 80, target_index=1),
+        prepare_validator_pq_consolidation_request(spec, state, 0, 1),
     )
     pubkey = state.validators[0].pubkey
     consolidation = spec.ConsolidationRequest(
@@ -60,15 +61,13 @@ def test_process_validator_pq_registration_request__consolidation_after_target_u
     )
     spec.process_validator_pq_registration_request(
         state,
-        prepare_validator_pq_registration_request(spec, state, 0, b"\x00" * 80, target_index=2),
+        prepare_validator_pq_consolidation_request(spec, state, 0, 2),
     )
     state.slot += 1
     spec.process_validator_pq_registration_request(
         state, prepare_validator_pq_registration_request(spec, state, 2, b"\x33" * 80)
     )
-    request = prepare_validator_pq_registration_request(
-        spec, state, 1, b"\x00" * 80, target_index=2
-    )
+    request = prepare_validator_pq_consolidation_request(spec, state, 1, 2)
 
     yield from run_validator_pq_registration_request_processing(spec, state, request)
 
@@ -115,9 +114,7 @@ def test_process_consolidation_request__target_pq_consolidation_any_preset(spec,
         )
     spec.process_validator_pq_registration_request(
         state,
-        prepare_validator_pq_registration_request(
-            spec, state, target_index, b"\x00" * 80, target_index=pq_target_index
-        ),
+        prepare_validator_pq_consolidation_request(spec, state, target_index, pq_target_index),
     )
     consolidation = spec.ConsolidationRequest(
         source_address=address,
@@ -153,9 +150,7 @@ def test_process_consolidation_request__target_with_pq_consolidations_into_it(sp
     )
     spec.process_validator_pq_registration_request(
         state,
-        prepare_validator_pq_registration_request(
-            spec, state, pq_source_index, b"\x00" * 80, target_index=target_index
-        ),
+        prepare_validator_pq_consolidation_request(spec, state, pq_source_index, target_index),
     )
     consolidation = spec.ConsolidationRequest(
         source_address=address,

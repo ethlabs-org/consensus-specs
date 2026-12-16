@@ -112,8 +112,7 @@ def test_fork_registration_of_another_validators_derived_key_ignored(spec, phase
         state,
         spec.ValidatorPQRegistrationRequest(
             source_address=ADDRESS,
-            source_pubkey=state.validators[1].pubkey,
-            target_pubkey=state.validators[1].pubkey,
+            validator_pubkey=state.validators[1].pubkey,
             pq_data=get_registration_pq_data(derived_2, get_vrf_root(1)),
         ),
     )

@@ -76,8 +76,7 @@ def test_bls_to_execution_change_and_parent_payload_pq_registration(spec, state)
         validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
             spec.ValidatorPQRegistrationRequest(
                 source_address=address,
-                source_pubkey=validator.pubkey,
-                target_pubkey=validator.pubkey,
+                validator_pubkey=validator.pubkey,
                 pq_data=b"\x33" * 80,
                 sweep_threshold=32,
             )
@@ -116,22 +115,6 @@ def test_bls_to_execution_change_and_parent_payload_pq_registration(spec, state)
     assert [registration.validator_index for registration in state.validator_pq_registrations] == [
         validator_index
     ]
-
-
-def run_parent_payload_pq_registrations(spec, state, registration_requests):
-    requests = spec.ExecutionRequests(
-        validator_pq_registrations=spec.ValidatorPQRegistrationRequests(data=registration_requests),
-    )
-    set_parent_block_full(spec, state)
-    state.latest_execution_payload_bid.execution_requests_root = spec.hash_tree_root(requests)
-
-    block = build_empty_block_for_next_slot(spec, state)
-    block.body.parent_execution_requests = requests
-
-    yield "pre", state
-    signed_block = state_transition_and_sign_block(spec, state, block)
-    yield "blocks", [signed_block]
-    yield "post", state
 
 
 @with_all_phases_from_except(HEZE, [PQ])
