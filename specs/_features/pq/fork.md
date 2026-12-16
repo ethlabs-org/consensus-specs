@@ -128,14 +128,15 @@ def apply_upgrade_consolidation(
 
 *Note*: Consolidations consume no churn. One is not applied if its target does
 not hold a registration for itself, lacks compounding credentials after the
-switch, if its source or its target is not active at the upgrade epoch, as
-EIP-7251 requires of both, or if its target already holds
-`MAX_EFFECTIVE_BALANCE_PQ`. Its source is then unregistered. Otherwise the
-source moves as much of its balance as fits in its target up to
+switch, if its source is not active at the upgrade epoch, or if its target
+already holds `MAX_EFFECTIVE_BALANCE_PQ`. Its source is then unregistered.
+Otherwise the source moves as much of its balance as fits in its target up to
 `MAX_EFFECTIVE_BALANCE_PQ`. A source that keeps a remainder is unregistered with
 it, and the sweep withdraws it as for any unregistered validator. Consolidations
 are considered in the order of `validator_pq_registrations`, so earlier ones
-fill a target first.
+fill a target first. A target is active at the upgrade, since Heze accepts a
+consolidation only into an active target registered for itself, and a validator
+that initiates an exit loses its registration.
 
 *Note*: A registered compounding validator's threshold is raised to its
 effective balance when below it, so that registering cannot withdraw counted
@@ -183,8 +184,6 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
         if target not in thresholds:
             continue
         if not heze.is_active_validator(pre.validators[source], epoch):
-            continue
-        if not heze.is_active_validator(pre.validators[target], epoch):
             continue
         if pre.balances[target] >= MAX_EFFECTIVE_BALANCE_PQ:
             continue

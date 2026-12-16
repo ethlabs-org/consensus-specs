@@ -484,25 +484,23 @@ def test_fork_pending_consolidation_into_unregistered_target(spec, phases, state
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_consolidation_requires_active_source_and_target(spec, phases, state):
+def test_fork_consolidation_requires_active_source(spec, phases, state):
     """
-    A consolidation applies only when both its source and its target are
-    active at the upgrade epoch, as for an EIP-7251 consolidation. Otherwise an
-    active source could move its stake into a validator that is not yet active,
-    removing active stake without churn.
+    A consolidation applies only when its source is active at the upgrade
+    epoch, so a pending validator cannot add stake to an active one without
+    activation churn. Its target is active, since Heze accepts a consolidation
+    only into an active target registered for itself.
     """
-    # (target, source): active into active, active into pending,
-    # pending into active
-    merged, into_pending, from_pending = (0, 1), (2, 3), (4, 5)
-    prepare(spec, state, skip=(1, 3, 5))
+    # (target, source): active into active, pending into active
+    merged, from_pending = (0, 1), (2, 3)
+    prepare(spec, state, skip=(1, 3))
     epoch = spec.get_current_epoch(state)
-    for target, source in (merged, into_pending, from_pending):
+    for target, source in (merged, from_pending):
         set_balance(state, target, 32 * ETH)
         set_balance(state, source, 32 * ETH)
         register(spec, state, source, target=target)
-    for pending in (into_pending[0], from_pending[1]):
-        state.validators[pending].activation_epoch = epoch + 1
-        assert not spec.is_active_validator(state.validators[pending], epoch)
+    state.validators[3].activation_epoch = epoch + 1
+    assert not spec.is_active_validator(state.validators[3], epoch)
 
     post_spec = phases[PQ]
     post_state = yield from run_upgrade(post_spec, state)
@@ -511,10 +509,10 @@ def test_fork_consolidation_requires_active_source_and_target(spec, phases, stat
     assert_merged(post_spec, state, post_state, source)
     assert post_state.balances[target] == 64 * ETH
     assert post_state.validators[target].effective_balance == 64 * ETH
-    for target, source in (into_pending, from_pending):
-        assert_not_merged(post_spec, state, post_state, source)
-        assert post_state.balances[target] == 32 * ETH
-        assert post_state.validators[target].pubkey == xmss_pubkeys[target]
+    target, source = from_pending
+    assert_not_merged(post_spec, state, post_state, source)
+    assert post_state.balances[target] == 32 * ETH
+    assert post_state.validators[target].pubkey == xmss_pubkeys[target]
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
