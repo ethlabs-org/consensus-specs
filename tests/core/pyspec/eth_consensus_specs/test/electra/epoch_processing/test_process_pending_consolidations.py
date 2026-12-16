@@ -1,13 +1,32 @@
 from eth_consensus_specs.test.context import (
+    default_activation_threshold,
+    scaled_churn_balances_exceed_activation_exit_churn_limit,
+    single_phase,
     spec_state_test,
+    spec_test,
+    with_custom_state,
     with_electra_and_later,
+    with_phases,
+    with_presets,
+)
+from eth_consensus_specs.test.helpers.block import (
+    build_empty_block_for_next_slot,
+)
+from eth_consensus_specs.test.helpers.constants import (
+    ELECTRA,
+    MINIMAL,
 )
 from eth_consensus_specs.test.helpers.epoch_processing import (
+    run_epoch_processing_from,
     run_epoch_processing_to,
     run_epoch_processing_with,
 )
+from eth_consensus_specs.test.helpers.execution_payload import (
+    compute_el_block_hash_for_block,
+)
 from eth_consensus_specs.test.helpers.state import (
     next_epoch_with_full_participation,
+    state_transition_and_sign_block,
 )
 from eth_consensus_specs.test.helpers.withdrawals import (
     set_compounding_withdrawal_credential_with_balance,
@@ -550,3 +569,77 @@ def test_pending_consolidation_balance_computation_compounding(spec, state):
             instances.append(("comp", balance_to_eb, eb_to_min_ab, eb_to_max_eb))
 
     yield from run_balance_computation_test(spec, state, instances)
+
+
+@with_phases([ELECTRA])
+@with_presets([MINIMAL], "need sufficient consolidation churn limit")
+@with_custom_state(
+    balances_fn=scaled_churn_balances_exceed_activation_exit_churn_limit,
+    threshold_fn=default_activation_threshold,
+)
+@spec_test
+@single_phase
+def test_pending_consolidation_chain_moves_more_than_booked(spec, state):
+    # Move state forward SHARD_COMMITTEE_PERIOD epochs to allow for exit
+    state.slot += spec.Uint64(spec.config.SHARD_COMMITTEE_PERIOD) * spec.SLOTS_PER_EPOCH
+
+    # Sources S1, ..., S8 of 256 ETH each, then the target T; each consolidates into the next
+    current_epoch = spec.get_current_epoch(state)
+    chain = spec.get_active_validator_indices(state, current_epoch)[:9]
+    address = b"\x11" * 20
+    source_balance = 256 * spec.EFFECTIVE_BALANCE_INCREMENT
+    for index in chain[:8]:
+        set_compounding_withdrawal_credential_with_balance(
+            spec, state, index, balance=source_balance, address=address
+        )
+    set_compounding_withdrawal_credential_with_balance(spec, state, chain[8], address=address)
+    churn = spec.get_consolidation_churn_limit(state)
+    assert spec.MIN_ACTIVATION_BALANCE < churn <= source_balance
+
+    # Four blocks of two requests, all in one epoch, so every request is accepted first
+    for first in range(0, 8, spec.MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD):
+        block = build_empty_block_for_next_slot(spec, state)
+        block.body.execution_requests.consolidations = [
+            spec.ConsolidationRequest(
+                source_address=address,
+                source_pubkey=state.validators[chain[i]].pubkey,
+                target_pubkey=state.validators[chain[i + 1]].pubkey,
+            )
+            for i in range(first, first + spec.MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD)
+        ]
+        block.body.execution_payload.block_hash = compute_el_block_hash_for_block(spec, block)
+        state_transition_and_sign_block(spec, state, block)
+    assert spec.get_current_epoch(state) == current_epoch
+
+    # Each source booked its own balance, and each exits in a later epoch than the one before
+    assert [(c.source_index, c.target_index) for c in state.pending_consolidations] == [
+        (chain[i], chain[i + 1]) for i in range(8)
+    ]
+    exits = [state.validators[index].exit_epoch for index in chain[:8]]
+    assert all(exits[i] < exits[i + 1] for i in range(7))
+    booked = 8 * source_balance
+
+    # Run whole epochs from the epoch before the first source is withdrawable until the queue is
+    # empty; each pass then processes one source, after its inflow has raised its effective balance
+    withdrawable = state.validators[chain[0]].withdrawable_epoch
+    state.slot = spec.compute_start_slot_at_epoch(withdrawable - 1)
+    moved = []
+    while len(state.pending_consolidations) > 0:
+        run_epoch_processing_to(spec, state, "process_pending_consolidations")
+        before = {
+            index: min(state.balances[index], state.validators[index].effective_balance)
+            for index in chain[:8]
+        }
+        spec.process_pending_consolidations(state)
+        moved += [
+            before[index]
+            for index in chain[:8]
+            if before[index] > 0 and state.balances[index] < before[index]
+        ]
+        run_epoch_processing_from(spec, state, "process_pending_consolidations")
+        state.slot += 1
+
+    # The pass of S_k moves its own balance and the inflow from S_1, ..., S_{k-1}
+    assert len(moved) == 8
+    assert all(moved[k] > k * source_balance for k in range(1, 8))
+    assert sum(moved) > booked
