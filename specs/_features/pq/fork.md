@@ -9,7 +9,9 @@
 - [Helpers](#helpers)
   - [New `remove_unfinalized_pq_registrations`](#new-remove_unfinalized_pq_registrations)
   - [New `get_consolidation_targets`](#new-get_consolidation_targets)
+  - [New `transfer_consolidation_balance`](#new-transfer_consolidation_balance)
   - [New `apply_upgrade_consolidation`](#new-apply_upgrade_consolidation)
+  - [New `process_sweep_threshold_registrations`](#new-process_sweep_threshold_registrations)
   - [New `process_validator_pq_registrations`](#new-process_validator_pq_registrations)
   - [New `get_validator_pq_registrations`](#new-get_validator_pq_registrations)
   - [New `get_builder_pq_registrations`](#new-get_builder_pq_registrations)
@@ -97,6 +99,27 @@ def get_consolidation_targets(pre: heze.BeaconState) -> dict[ValidatorIndex, Val
     }
 ```
 
+### New `transfer_consolidation_balance`
+
+*[New in PQ:EIP8558]*
+
+```python
+def transfer_consolidation_balance(
+    pre: heze.BeaconState, source: ValidatorIndex, target: ValidatorIndex, amount: Gwei
+) -> None:
+    """
+    Move ``amount`` of ``source``'s balance into ``target``, and lower
+    ``source``'s effective balance to what remains.
+    """
+    heze.increase_balance(pre, target, amount)
+    heze.decrease_balance(pre, source, amount)
+    source_validator = pre.validators[source]
+    balance = pre.balances[source]
+    source_validator.effective_balance = min(
+        source_validator.effective_balance, balance - balance % EFFECTIVE_BALANCE_INCREMENT
+    )
+```
+
 ### New `apply_upgrade_consolidation`
 
 *[New in PQ:EIP8558]*
@@ -106,23 +129,18 @@ def apply_upgrade_consolidation(
     pre: heze.BeaconState, source: ValidatorIndex, target: ValidatorIndex, amount: Gwei
 ) -> None:
     """
-    Move ``amount`` of ``source``'s balance into ``target``. A source left with
-    no balance exits at the upgrade epoch.
+    Apply a registered consolidation: move ``amount`` of ``source``'s balance
+    into ``target``. A source left with no balance exits at the upgrade epoch.
     """
-    heze.increase_balance(pre, target, amount)
-    heze.decrease_balance(pre, source, amount)
-    source_validator = pre.validators[source]
-    balance = pre.balances[source]
-    source_validator.effective_balance = min(
-        source_validator.effective_balance, balance - balance % EFFECTIVE_BALANCE_INCREMENT
-    )
-    if balance == 0:
+    transfer_consolidation_balance(pre, source, target, amount)
+    if pre.balances[source] == 0:
+        source_validator = pre.validators[source]
         epoch = heze.get_current_epoch(pre)
         source_validator.exit_epoch = epoch
         source_validator.withdrawable_epoch = epoch
 ```
 
-### New `process_validator_pq_registrations`
+### New `process_sweep_threshold_registrations`
 
 *[New in PQ:EIP8558]*
 
@@ -130,7 +148,39 @@ def apply_upgrade_consolidation(
 consolidation: its registered threshold, or the maximum effective balance it had
 when that is out of range, raised to its effective balance when below it, so
 that registering cannot withdraw counted stake without churn. No consolidation
-raises it.
+raises it. A validator with `0x01` credentials whose threshold is above
+`MIN_ACTIVATION_BALANCE` switches to compounding credentials; the rest of its
+credentials is unchanged.
+
+```python
+def process_sweep_threshold_registrations(pre: heze.BeaconState) -> dict[ValidatorIndex, Gwei]:
+    """
+    Switch credentials from registrations and return the sweep threshold of
+    each registered compounding validator.
+    """
+    thresholds: dict[ValidatorIndex, Gwei] = {}
+    for registration in get_validator_pq_registrations(pre):
+        if registration.target_index != registration.validator_index:
+            continue
+        index = registration.validator_index
+        validator = pre.validators[index]
+        threshold = Gwei(registration.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
+        if not MIN_ACTIVATION_BALANCE <= threshold <= MAX_EFFECTIVE_BALANCE_PQ:
+            threshold = heze.get_max_effective_balance(validator)
+        if validator.withdrawal_credentials[:1] == ETH1_ADDRESS_WITHDRAWAL_PREFIX:
+            if threshold == MIN_ACTIVATION_BALANCE:
+                continue
+            validator.withdrawal_credentials = Bytes32(
+                COMPOUNDING_WITHDRAWAL_PREFIX + validator.withdrawal_credentials[1:]
+            )
+        if is_compounding_withdrawal_credential(validator.withdrawal_credentials):
+            thresholds[index] = max(threshold, validator.effective_balance)
+    return thresholds
+```
+
+### New `process_validator_pq_registrations`
+
+*[New in PQ:EIP8558]*
 
 *Note*: Consolidations consume no churn. One is not applied if its target does
 not hold a registration for itself, lacks compounding credentials after the
@@ -168,29 +218,12 @@ pending partial withdrawals are not processed, since it has exited.
 ```python
 def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorIndex, Gwei]:
     """
-    Switch credentials from registrations, fix each sweep threshold, apply
-    registered consolidations, then settle pending consolidations, each up to
-    the threshold of its target. Return the sweep threshold of each registered
-    compounding validator.
+    Fix sweep thresholds, apply registered consolidations, then settle pending
+    consolidations, each up to the threshold of its target. Return the sweep
+    threshold of each registered compounding validator.
     """
-    thresholds: dict[ValidatorIndex, Gwei] = {}
-    for registration in get_validator_pq_registrations(pre):
-        if registration.target_index != registration.validator_index:
-            continue
-        index = registration.validator_index
-        validator = pre.validators[index]
-        threshold = Gwei(registration.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
-        if not MIN_ACTIVATION_BALANCE <= threshold <= MAX_EFFECTIVE_BALANCE_PQ:
-            threshold = heze.get_max_effective_balance(validator)
-        if validator.withdrawal_credentials[:1] == ETH1_ADDRESS_WITHDRAWAL_PREFIX:
-            if threshold == MIN_ACTIVATION_BALANCE:
-                continue
-            validator.withdrawal_credentials = Bytes32(
-                COMPOUNDING_WITHDRAWAL_PREFIX + validator.withdrawal_credentials[1:]
-            )
-        if is_compounding_withdrawal_credential(validator.withdrawal_credentials):
-            # Fixed before any consolidation, so none can raise it
-            thresholds[index] = max(threshold, validator.effective_balance)
+    # Fixed before any consolidation, so none can raise a threshold
+    thresholds = process_sweep_threshold_registrations(pre)
 
     epoch = heze.get_current_epoch(pre)
     targets: set[ValidatorIndex] = set()
@@ -228,14 +261,8 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
             thresholds[target] - pre.balances[target],
         )
         if amount > 0:
-            heze.decrease_balance(pre, source, amount)
-            heze.increase_balance(pre, target, amount)
             # The source keeps its exit and withdrawable epochs
-            balance = pre.balances[source]
-            source_validator.effective_balance = min(
-                source_validator.effective_balance,
-                balance - balance % EFFECTIVE_BALANCE_INCREMENT,
-            )
+            transfer_consolidation_balance(pre, source, target, amount)
             targets.add(target)
 
     # Only a successful target counts its consolidated balance at once
