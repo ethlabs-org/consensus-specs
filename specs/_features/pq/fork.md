@@ -84,22 +84,13 @@ def get_consolidation_targets(
     pre: heze.BeaconState,
 ) -> Sequence[tuple[ValidatorIndex, ValidatorIndex]]:
     """
-    Return the source and target of each consolidation applied at the upgrade:
-    registered consolidations whose targets are still registered for
-    themselves, in registration order, then pending consolidations, in queue
-    order.
+    Return the source and target of each registered consolidation, in
+    registration order, then of each pending consolidation, in queue order.
     """
-    registrations = get_validator_pq_registrations(pre)
-    registered = {
-        registration.validator_index
-        for registration in registrations
-        if registration.target_index == registration.validator_index
-    }
     consolidations = [
         (registration.validator_index, registration.target_index)
-        for registration in registrations
+        for registration in get_validator_pq_registrations(pre)
         if registration.target_index != registration.validator_index
-        and registration.target_index in registered
     ]
     for pending_consolidation in pre.pending_consolidations:
         consolidations.append((
@@ -118,8 +109,8 @@ def apply_upgrade_consolidation(
     pre: heze.BeaconState, source: ValidatorIndex, target: ValidatorIndex, amount: Gwei
 ) -> None:
     """
-    Move ``amount`` of ``source``'s balance into ``target``. A source left with
-    no balance exits at the upgrade epoch.
+    Move ``amount`` of ``source``'s balance into ``target``, which counts its
+    balance at once. A source left with no balance exits at the upgrade epoch.
     """
     heze.increase_balance(pre, target, amount)
     heze.decrease_balance(pre, source, amount)
@@ -127,6 +118,11 @@ def apply_upgrade_consolidation(
     balance = pre.balances[source]
     source_validator.effective_balance = min(
         source_validator.effective_balance, balance - balance % EFFECTIVE_BALANCE_INCREMENT
+    )
+    # The target counts its consolidated balance at once
+    target_balance = pre.balances[target]
+    pre.validators[target].effective_balance = (
+        target_balance - target_balance % EFFECTIVE_BALANCE_INCREMENT
     )
     if balance == 0:
         epoch = heze.get_current_epoch(pre)
@@ -215,7 +211,6 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
     thresholds = process_sweep_threshold_registrations(pre)
 
     epoch = heze.get_current_epoch(pre)
-    targets: set[ValidatorIndex] = set()
     for source, target in get_consolidation_targets(pre):
         source_validator = pre.validators[source]
         if source_validator.activation_epoch > epoch or source_validator.slashed:
@@ -227,15 +222,6 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
             continue
         amount = min(pre.balances[source], thresholds[target] - pre.balances[target])
         apply_upgrade_consolidation(pre, source, target, amount)
-        targets.add(target)
-
-    # Only a successful target counts its consolidated balance at once
-    for target in targets:
-        validator = pre.validators[target]
-        balance = pre.balances[target]
-        validator.effective_balance = min(
-            balance - balance % EFFECTIVE_BALANCE_INCREMENT, thresholds[target]
-        )
     return thresholds
 ```
 
