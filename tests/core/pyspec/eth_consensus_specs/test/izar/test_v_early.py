@@ -412,7 +412,7 @@ def test_frozen_deposits_name_derived_key(spec, phases, state):
 @with_presets([MINIMAL], reason="test keys")
 @with_custom_state(balances_fn=v_early_balances, threshold_fn=activation_threshold)
 @spec_test
-def test_withdrawal_requests_name_bls_keys(spec, phases, state):
+def test_withdrawal_requests_name_live_xmss_and_frozen_bls(spec, phases, state):
     izar_spec = get_izar_spec(phases, SHARD_COMMITTEE_PERIOD=0)
     live, live_partial, frozen, frozen_0x00 = 0, 2, 1, 6
     # The 32 ETH validators have 0x00 credentials; index 6 does not register
@@ -426,7 +426,6 @@ def test_withdrawal_requests_name_bls_keys(spec, phases, state):
     state = upgrade(spec, izar_spec, state)
     assert izar_spec.is_frozen_validator(state.validators[frozen])
     assert izar_spec.is_frozen_validator(state.validators[frozen_0x00])
-    assert len(state.live_bls_pubkeys) == len(registered)
 
     def request(index, amount, source=None, pubkey=None):
         return izar_spec.WithdrawalRequest(
@@ -446,24 +445,30 @@ def test_withdrawal_requests_name_bls_keys(spec, phases, state):
 
     # Requests from another address, or from the zero address, change nothing
     for index in (live, frozen, frozen_0x00):
-        izar_spec.process_withdrawal_request(state, request(index, full, source=other))
-        izar_spec.process_withdrawal_request(state, request(index, full, source=zero))
+        name = state.validators[index].pubkey
+        izar_spec.process_withdrawal_request(state, request(index, full, other, name))
+        izar_spec.process_withdrawal_request(state, request(index, full, zero, name))
     assert state.hash_tree_root() == before.hash_tree_root()
 
-    # A live validator named by its BLS key exits through the exit queue
+    # A live validator's old BLS key names nothing
     izar_spec.process_withdrawal_request(state, request(live, full))
+    assert state.hash_tree_root() == before.hash_tree_root()
+    # Named by its XMSS name it exits through the exit queue
+    izar_spec.process_withdrawal_request(
+        state, request(live, full, pubkey=state.validators[live].pubkey)
+    )
     assert state.validators[live].exit_epoch != izar_spec.FAR_FUTURE_EPOCH
-    # and a partial withdrawal of its excess is queued
+    # and a partial withdrawal of another's excess is queued
     state.balances[live_partial] += izar_spec.EFFECTIVE_BALANCE_INCREMENT
     izar_spec.process_withdrawal_request(
-        state, request(live_partial, izar_spec.EFFECTIVE_BALANCE_INCREMENT)
+        state,
+        request(
+            live_partial,
+            izar_spec.EFFECTIVE_BALANCE_INCREMENT,
+            pubkey=state.validators[live_partial].pubkey,
+        ),
     )
     assert [w.validator_index for w in state.pending_partial_withdrawals] == [live_partial]
-    # The XMSS name still works too
-    xmss_named = state.validators[4].pubkey
-    state.validators[4].withdrawal_credentials = state.validators[live].withdrawal_credentials
-    izar_spec.process_withdrawal_request(state, request(4, full, pubkey=xmss_named))
-    assert state.validators[4].exit_epoch != izar_spec.FAR_FUTURE_EPOCH
 
     # A frozen validator ignores partial requests and leaves for good on a full exit
     frozen_record = state.validators[frozen].copy()

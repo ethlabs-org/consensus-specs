@@ -17,7 +17,6 @@
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
   - [New `BuilderPreregistrations`](#new-builderpreregistrations)
   - [New `VRFRoots`](#new-vrfroots)
-  - [New `LiveBLSPubkeys`](#new-livebslpubkeys)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
 - [Constants](#constants)
   - [XMSS](#xmss)
@@ -57,7 +56,6 @@
     - [`BuilderPreregistrationRequest`](#builderpreregistrationrequest)
     - [`BuilderPreregistration`](#builderpreregistration)
     - [`VoluntaryExitRequest`](#voluntaryexitrequest)
-    - [`LiveBLSPubkey`](#livebslpubkey)
 - [Helpers](#helpers)
   - [Crypto](#crypto)
     - [New `shake256`](#new-shake256)
@@ -79,7 +77,6 @@
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
     - [New `get_validator_xmss_pubkey`](#new-get_validator_xmss_pubkey)
     - [New `get_validator_execution_address`](#new-get_validator_execution_address)
-    - [New `get_validator_index_by_request_pubkey`](#new-get_validator_index_by_request_pubkey)
     - [New `is_frozen_validator`](#new-is_frozen_validator)
     - [Modified `is_slashable_validator`](#modified-is_slashable_validator)
     - [Modified `is_fully_withdrawable_validator`](#modified-is_fully_withdrawable_validator)
@@ -313,19 +310,6 @@ class VRFRoots(ProgressiveList[VRFRoot]):
     LIMIT = VALIDATOR_REGISTRY_LIMIT
 ```
 
-### New `LiveBLSPubkeys`
-
-*[New in Izar:V-early]*
-
-```python
-class LiveBLSPubkeys(ProgressiveList[LiveBLSPubkey]):
-    """
-    The BLS public keys that the validators made live at the upgrade had before it.
-    """
-
-    LIMIT = VALIDATOR_REGISTRY_LIMIT
-```
-
 ### New `VoluntaryExitRequests`
 
 *[New in Izar:EIP8531]*
@@ -515,7 +499,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=53, gaps=(8, 9, 10, 22, 23, 28, 47))
+    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 22, 23, 28, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -574,8 +558,6 @@ class BeaconState(ProgressiveContainer):
     vrf_roots: VRFRoots
     # [New in Izar:V-early]
     upgrade_total_active_balance: Gwei
-    # [New in Izar:V-early]
-    live_bls_pubkeys: LiveBLSPubkeys
 ```
 
 *Note*: `upgrade_total_active_balance` is the Heze total active balance at the
@@ -586,9 +568,6 @@ holds `XMSS_DEPOSIT_PREFIX` followed by its XMSS public key in `pubkey`, the
 form that deposit and withdrawal requests name it by, and its VRF root in
 `vrf_roots` at its index. Every other validator keeps its BLS public key and its
 withdrawal credentials, including `0x00` ones.
-
-*Note*: `live_bls_pubkeys` keeps the BLS public key of each validator made live
-at the upgrade, so that execution-layer requests can still name it by that key.
 
 #### `Builder`
 
@@ -849,16 +828,6 @@ class BuilderPreregistration(Container):
 ```python
 class VoluntaryExitRequest(Container):
     pubkey: XMSSPubkey
-```
-
-#### `LiveBLSPubkey`
-
-*[New in Izar:V-early]*
-
-```python
-class LiveBLSPubkey(Container):
-    validator_index: ValidatorIndex
-    pubkey: Bytes48
 ```
 
 ## Helpers
@@ -1189,28 +1158,6 @@ def get_validator_execution_address(validator: Validator) -> ExecutionAddress:
     if has_execution_withdrawal_credential(validator):
         return ExecutionAddress(validator.withdrawal_credentials[12:])
     return ExecutionAddress()
-```
-
-#### New `get_validator_index_by_request_pubkey`
-
-*[New in Izar:V-early]*
-
-```python
-def get_validator_index_by_request_pubkey(
-    state: BeaconState, pubkey: Bytes48
-) -> ValidatorIndex | None:
-    """
-    Return the index of the validator that a request names by ``pubkey``: its
-    ``pubkey`` field, or for a live validator also the BLS public key it had
-    before the upgrade.
-    """
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
-    if pubkey in validator_pubkeys:
-        return ValidatorIndex(validator_pubkeys.index(pubkey))
-    for live_bls_pubkey in state.live_bls_pubkeys:
-        if live_bls_pubkey.pubkey == pubkey:
-            return live_bls_pubkey.validator_index
-    return None
 ```
 
 #### New `is_frozen_validator`
@@ -2410,11 +2357,15 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
     ):
         return
 
+    validator_pubkeys = [validator.pubkey for validator in state.validators]
     # Verify pubkey exists
-    # [Modified in Izar:V-early]
-    index = get_validator_index_by_request_pubkey(state, withdrawal_request.validator_pubkey)
-    if index is None:
+    # [Modified in Izar:phase0-validator]
+    # A live validator is named by its prefixed XMSS public key, a frozen one by
+    # its BLS public key
+    request_pubkey = withdrawal_request.validator_pubkey
+    if request_pubkey not in validator_pubkeys:
         return
+    index = ValidatorIndex(validator_pubkeys.index(request_pubkey))
     validator = state.validators[index]
 
     # Verify the execution address
