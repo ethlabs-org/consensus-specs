@@ -454,6 +454,8 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
                 if validator.withdrawal_credentials[:1] == BLS_WITHDRAWAL_PREFIX
             ]
         ),
+        # [New in Izar:V-early]
+        upgrade_total_active_balance=heze.get_total_active_balance(pre),
     )
 
     # [New in Izar:EIP8530]

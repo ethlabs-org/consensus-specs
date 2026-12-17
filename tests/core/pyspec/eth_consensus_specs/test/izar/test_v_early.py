@@ -322,7 +322,7 @@ def test_frozen_0x00_credentials_survive(spec, phases, state):
 @with_presets([MINIMAL], reason="test keys")
 @with_custom_state(balances_fn=v_early_balances, threshold_fn=activation_threshold)
 @spec_test
-def test_pre_fork_slashing_charged_against_all_stake(spec, phases, state):
+def test_pre_fork_slashing_charged_against_heze_total(spec, phases, state):
     izar_spec = get_izar_spec(phases)
     registered = list(range(0, len(state.validators), 2))
     register_xmss_pubkeys(spec, state, registered)
@@ -332,7 +332,9 @@ def test_pre_fork_slashing_charged_against_all_stake(spec, phases, state):
     slashed = 1
     spec.slash_validator(state, slashed)
     spec.process_slots(state, spec.compute_start_slot_at_epoch(FORK_EPOCH))
+    heze_total = spec.get_total_active_balance(state)
     state = izar_spec.upgrade_to_izar(state)
+    assert state.upgrade_total_active_balance == heze_total
     validator = state.validators[slashed]
     assert validator.exit_epoch <= FORK_EPOCH
     assert validator.withdrawable_epoch >= FORK_EPOCH + izar_spec.EPOCHS_PER_SLASHINGS_VECTOR
@@ -344,14 +346,10 @@ def test_pre_fork_slashing_charged_against_all_stake(spec, phases, state):
     izar_spec.process_slashings(state)
     penalty = balance - state.balances[slashed]
 
-    # The penalty is the Heze rule over the stake of every validator that is
-    # live or frozen, not over the live stake alone
+    # The penalty is the Heze rule over the Heze total active balance at the
+    # upgrade, which still counts the slashed validator
     increment = izar_spec.EFFECTIVE_BALANCE_INCREMENT
-    total = sum(
-        v.effective_balance
-        for i, v in enumerate(state.validators)
-        if i != slashed and (i in registered or izar_spec.is_frozen_validator(v))
-    )
+    total = heze_total
     adjusted = min(
         sum(state.slashings) * izar_spec.PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX, total
     )

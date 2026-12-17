@@ -555,7 +555,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=51, gaps=(8, 9, 10, 22, 23, 28, 47))
+    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 22, 23, 28, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -612,7 +612,12 @@ class BeaconState(ProgressiveContainer):
     builder_preregistrations: BuilderPreregistrations
     # [New in Izar:V-early]
     legacy_withdrawal_credentials: LegacyWithdrawalCredentials
+    # [New in Izar:V-early]
+    upgrade_total_active_balance: Gwei
 ```
+
+*Note*: `upgrade_total_active_balance` is the Heze total active balance at the
+upgrade, against which validators slashed before the upgrade are charged.
 
 *Note*: `Validator` has no withdrawal credentials, so the upgrade keeps the
 `0x00` withdrawal credentials of validators in `legacy_withdrawal_credentials`.
@@ -1709,25 +1714,16 @@ def process_rewards_and_penalties(state: BeaconState) -> None:
 
 *Note*: The total active balance after the upgrade is the stake of the live
 validators only. A validator slashed before the upgrade is charged against the
-stake of the live and frozen validators, close to the Heze total it was slashed
-under, rather than many times its Heze penalty. Such a validator exits by the
-upgrade epoch, since the upgrade caps the exit epoch of every validator that is
-not live. A validator slashed after the upgrade exits after it and is charged
-against the live stake, the stake it attacked.
+Heze total active balance at the upgrade, the total it was slashed under, rather
+than many times its Heze penalty. Such a validator exits by the upgrade epoch,
+since the upgrade caps the exit epoch of every validator that is not live. A
+validator slashed after the upgrade exits after it and is charged against the
+live stake, the stake it attacked.
 
 ```python
 def process_slashings(state: BeaconState) -> None:
     epoch = get_current_epoch(state)
     total_balance = get_total_active_balance(state)
-    # [New in Izar:V-early]
-    frozen_balance = get_total_balance(
-        state,
-        {
-            ValidatorIndex(index)
-            for index, validator in enumerate(state.validators)
-            if is_frozen_validator(validator)
-        },
-    )
     increment = (
         EFFECTIVE_BALANCE_INCREMENT  # Factored out from total balance to avoid Uint64 overflow
     )
@@ -1738,8 +1734,8 @@ def process_slashings(state: BeaconState) -> None:
         ):
             # [New in Izar:V-early]
             slashed_balance = total_balance
-            if validator.exit_epoch <= state.fork.epoch:
-                slashed_balance = total_balance + frozen_balance
+            if validator.exit_epoch <= IZAR_FORK_EPOCH:
+                slashed_balance = max(total_balance, state.upgrade_total_active_balance)
             adjusted_total_slashing_balance = min(
                 Gwei(sum(state.slashings)) * PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX,
                 slashed_balance,
