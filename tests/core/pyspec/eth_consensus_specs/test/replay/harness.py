@@ -35,6 +35,7 @@ from eth_consensus_specs.test.helpers.constants import HEZE, IZAR, MINIMAL, PQ
 from eth_consensus_specs.test.helpers.execution_payload import (
     build_empty_execution_payload,
     build_empty_post_gloas_execution_payload_bid,
+    compute_el_block_hash_for_envelope,
 )
 from eth_consensus_specs.test.helpers.genesis import create_genesis_state
 from eth_consensus_specs.test.helpers.keys import (
@@ -121,6 +122,29 @@ class Chain:
         self.requests_at = {}
         self.committed = {}
         self.post_block_states = {}
+        self.payloads = {}
+
+    def payload_for(self, spec, work, block):
+        """
+        The execution payload of ``block``'s envelope, built on the block's
+        post-state, with its block hash computed by the EL helper.
+        """
+        post = work.copy()
+        spec.process_block(post, block)
+        bid = post.latest_execution_payload_bid
+        payload = build_empty_execution_payload(spec, post)
+        payload.parent_hash = post.latest_block_hash
+        payload.gas_limit = bid.gas_limit
+        payload.prev_randao = bid.prev_randao
+        payload.withdrawals = post.payload_expected_withdrawals
+        envelope = spec.ExecutionPayloadEnvelope(
+            payload=payload,
+            execution_requests=self.committed[int(block.slot)],
+            builder_index=bid.builder_index,
+            parent_beacon_block_root=block.parent_root,
+        )
+        payload.block_hash = compute_el_block_hash_for_envelope(spec, envelope)
+        return payload
 
     def is_full(self, spec, slot):
         if spec is self.pre:
@@ -141,12 +165,8 @@ class Chain:
         state = self.post_block_states[int(slot)]
         spec = self.spec_of(state)
         bid = state.latest_execution_payload_bid
-        payload = build_empty_execution_payload(spec, state)
-        payload.parent_hash = state.latest_block_hash
-        payload.block_hash = bid.block_hash
-        payload.gas_limit = bid.gas_limit
-        payload.prev_randao = bid.prev_randao
-        payload.withdrawals = state.payload_expected_withdrawals
+        payload = self.payloads[int(slot)]
+        assert payload.block_hash == bid.block_hash
         envelope = spec.ExecutionPayloadEnvelope(
             payload=payload,
             execution_requests=self.committed[int(slot)],
@@ -351,18 +371,17 @@ class Chain:
         parent_slot = int(parent_bid.slot)
         if parent_slot in self.committed and self.builds_on_full(slot):
             bid.parent_block_hash = parent_bid.block_hash
-            parent_requests = self.committed[parent_slot]
-            if not isinstance(parent_requests, spec.ExecutionRequests):
-                parent_requests = spec.ExecutionRequests()
-            block.body.parent_execution_requests = parent_requests
+            block.body.parent_execution_requests = convert_requests(
+                spec, self.committed[parent_slot]
+            )
         if self.is_full(spec, slot):
             # Commit to this slot's requests
             requests = self.requests_at.pop(int(slot), spec.ExecutionRequests())
-            bid.block_hash = spec.Hash32(
-                spec.sha256(b"replay payload" + int(slot).to_bytes(8, "little"))
-            )
             bid.execution_requests_root = spec.hash_tree_root(requests)
             self.committed[int(slot)] = requests
+            full_slot = int(slot)
+        else:
+            full_slot = None
         signature = (
             spec.BLSSignature(spec.G2_POINT_AT_INFINITY)
             if spec is self.pre
@@ -375,6 +394,12 @@ class Chain:
             block.body.attestations.append(att)
         if mutate:
             mutate(spec, work, block)
+        if full_slot is not None:
+            # Commit the bid to the EL block hash of the payload its envelope
+            # will carry, computed with the RLP/keccak helper
+            payload = self.payload_for(spec, work, block)
+            bid.block_hash = payload.block_hash
+            self.payloads[full_slot] = payload
         post = work.copy()
         spec.process_block(post, block)
         block.state_root = post.hash_tree_root()
@@ -438,6 +463,22 @@ class Chain:
                 self.process_slots(slot)
             if on_slot:
                 on_slot(self)
+
+
+def convert_requests(spec, requests):
+    """
+    ``requests`` as ``spec``'s ``ExecutionRequests``: a full Heze parent's
+    requests reach the first Izar block in the Izar type, field by field.
+    """
+    if isinstance(requests, spec.ExecutionRequests):
+        return requests
+    out = spec.ExecutionRequests()
+    for name in type(requests).model_fields:
+        if name in spec.ExecutionRequests.model_fields:
+            field_type = type(getattr(out, name))
+            value = spec.ssz_deserialize(field_type, spec.ssz_serialize(getattr(requests, name)))
+            setattr(out, name, value)
+    return out
 
 
 def has_attestation_signatures(spec):
