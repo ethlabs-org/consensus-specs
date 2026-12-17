@@ -11,6 +11,7 @@
   - [New `VRFProof`](#new-vrfproof)
   - [New `XMSSPubkey`](#new-xmsspubkey)
   - [New `XMSSSignature`](#new-xmsssignature)
+  - [New `XMSSSignatures`](#new-xmsssignatures)
   - [New `ValidatorPreregistrationRequests`](#new-validatorpreregistrationrequests)
   - [New `BuilderPreregistrationRequests`](#new-builderpreregistrationrequests)
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
@@ -27,8 +28,10 @@
   - [Misc](#misc)
   - [Gwei values](#gwei-values)
   - [Execution](#execution)
+  - [Max operations per block](#max-operations-per-block)
 - [Configs](#configs)
   - [Time parameters](#time-parameters)
+  - [Live validators](#live-validators)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
     - [`Attestation`](#attestation)
@@ -79,10 +82,15 @@
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
     - [Modified `is_pending_validator`](#modified-is_pending_validator)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
+    - [New `is_frozen_validator`](#new-is_frozen_validator)
+    - [Modified `is_slashable_validator`](#modified-is_slashable_validator)
     - [Modified `is_fully_withdrawable_validator`](#modified-is_fully_withdrawable_validator)
     - [Modified `is_partially_withdrawable_validator`](#modified-is_partially_withdrawable_validator)
   - [Beacon state accessors](#beacon-state-accessors)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
+    - [New `get_attestation_signature_count`](#new-get_attestation_signature_count)
+    - [New `get_attester_slashing_signature_count`](#new-get_attester_slashing_signature_count)
+    - [New `has_valid_signature_counts`](#new-has_valid_signature_counts)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
     - [New `get_builder_preregistration`](#new-get_builder_preregistration)
   - [Beacon state mutators](#beacon-state-mutators)
@@ -95,6 +103,10 @@
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
+    - [Pending deposits](#pending-deposits)
+    - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
+    - [Modified `process_rewards_and_penalties`](#modified-process_rewards_and_penalties)
+    - [Modified `process_slashings`](#modified-process_slashings)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
@@ -135,6 +147,8 @@
         - [New `process_voluntary_exit_request`](#new-process_voluntary_exit_request)
       - [Set sweep threshold requests](#set-sweep-threshold-requests)
         - [New `process_set_sweep_threshold_request`](#new-process_set_sweep_threshold_request)
+      - [Deferred PQ registration requests](#deferred-pq-registration-requests)
+        - [Modified `process_validator_pq_registration_request`](#modified-process_validator_pq_registration_request)
     - [Parent execution payload](#parent-execution-payload)
       - [Modified `apply_parent_execution_payload`](#modified-apply_parent_execution_payload)
       - [Modified `process_parent_execution_payload`](#modified-process_parent_execution_payload)
@@ -451,13 +465,25 @@ slashings while `2 * LIVE_VALIDATOR_LIMIT // SLOTS_PER_EPOCH` is at most
 
 *[New in Izar:V-early]*
 
-| Name                   | Value                          |
-| ---------------------- | ------------------------------ |
-| `LIVE_VALIDATOR_LIMIT` | `Uint64(14 * 2**10)` (= 14,336) |
+| Name                    | Value                                 |
+| ----------------------- | ------------------------------------- |
+| `LIVE_VALIDATOR_LIMIT`  | `Uint64(14 * 2**10)` (= 14,336)       |
+| `LIVE_SET_CUTOFF_EPOCH` | `Epoch(18446744073709551615)` **TBD** |
 
 *Note*: The upgrade keeps at most `LIVE_VALIDATOR_LIMIT` registered validators
 live and freezes every other validator. A frozen validator keeps its balance and
 has no duties until a later fork lets it re-enter or exit.
+
+*Note*: `LIVE_VALIDATOR_LIMIT` is a choice, not a protocol bound. It is
+EIP-8558's margin: with every live validator voting once per epoch, a block can
+carry two slots of votes beside a full load of attester slashings,
+`(MAX_ATTESTATION_SIGNATURES_PER_BLOCK - MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK) * SLOTS_PER_EPOCH // 2`,
+so head and source votes are not lost after a missed slot. The enforced rule is
+`has_valid_signature_counts`. One slot of votes per block would allow 28,672
+live validators, at the cost of block size, gossip and verification time.
+
+*Note*: `LIVE_SET_CUTOFF_EPOCH` seals the registrations that can make a
+validator live, before the upgrade epoch is announced.
 
 ## Containers
 
@@ -467,9 +493,9 @@ has no duties until a later fork lets it re-enter or exit.
 
 *[Modified in Izar:EIP8530:EIP8558]*
 
-*Note*: XMSS signatures cannot be aggregated like BLS signatures, so
-`signature` holds one XMSS signature for each attester, in the order of their
-validator indices.
+*Note*: XMSS signatures cannot be aggregated like BLS signatures, so `signature`
+holds one XMSS signature for each attester, in the order of their validator
+indices.
 
 ```python
 class Attestation(ProgressiveContainer):
@@ -1567,12 +1593,23 @@ def process_epoch(state: BeaconState) -> None:
     process_preregistration_expiry(state)
 ```
 
+#### Pending deposits
+
+*[Modified in Izar:V-early]*
+
+*Note*: `process_pending_deposits` no longer runs. Every pending deposit, those
+from before the upgrade and those that deposit requests add after it, stays in
+`pending_deposits` for a later fork to apply. None is dropped or refunded, so a
+deposit with `0x00` withdrawal credentials for a new validator keeps its amount
+too, where the Izar upgrade without V-early would drop it. No validator is
+created after the upgrade, so none can become live.
+
 #### Modified `process_inactivity_updates`
 
 *[Modified in Izar:V-early]*
 
-*Note*: The participation of the epoch before the upgrade is signed with BLS
-and includes frozen validators, so the upgrade clears it and the first epoch
+*Note*: The participation of the epoch before the upgrade is signed with BLS and
+includes frozen validators, so the upgrade clears it and the first epoch
 transition after the upgrade neither updates inactivity scores nor applies
 rewards and penalties.
 
@@ -1624,6 +1661,53 @@ def process_rewards_and_penalties(state: BeaconState) -> None:
         for index in range(len(state.validators)):
             increase_balance(state, ValidatorIndex(index), rewards[index])
             decrease_balance(state, ValidatorIndex(index), penalties[index])
+```
+
+#### Modified `process_slashings`
+
+*[Modified in Izar:V-early]*
+
+*Note*: The total active balance after the upgrade is the stake of the live
+validators only. A validator slashed before the upgrade is charged against the
+stake of the live and frozen validators, close to the Heze total it was slashed
+under, rather than many times its Heze penalty. A validator slashed after the
+upgrade is charged against the live stake, the stake it attacked.
+
+```python
+def process_slashings(state: BeaconState) -> None:
+    epoch = get_current_epoch(state)
+    total_balance = get_total_active_balance(state)
+    # [New in Izar:V-early]
+    frozen_balance = get_total_balance(
+        state,
+        {
+            ValidatorIndex(index)
+            for index, validator in enumerate(state.validators)
+            if is_frozen_validator(validator)
+        },
+    )
+    increment = (
+        EFFECTIVE_BALANCE_INCREMENT  # Factored out from total balance to avoid Uint64 overflow
+    )
+    for index, validator in enumerate(state.validators):
+        if (
+            validator.slashed
+            and epoch + EPOCHS_PER_SLASHINGS_VECTOR // 2 == validator.withdrawable_epoch
+        ):
+            # [New in Izar:V-early]
+            slashed_balance = total_balance
+            if validator.withdrawable_epoch < state.fork.epoch + EPOCHS_PER_SLASHINGS_VECTOR:
+                slashed_balance = total_balance + frozen_balance
+            adjusted_total_slashing_balance = min(
+                Gwei(sum(state.slashings)) * PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX,
+                slashed_balance,
+            )
+            penalty_per_effective_balance_increment = adjusted_total_slashing_balance // (
+                slashed_balance // increment
+            )
+            effective_balance_increments = validator.effective_balance // increment
+            penalty = penalty_per_effective_balance_increment * effective_balance_increments
+            decrease_balance(state, ValidatorIndex(index), penalty)
 ```
 
 #### New `process_preregistration_expiry`
@@ -2666,12 +2750,12 @@ def process_set_sweep_threshold_request(
 
 *Note*: Registrations stay open after the upgrade, but only as a record for a
 later fork: a request never changes the key of a validator. Only a frozen
-validator still holding the key derived from its BLS public key can register,
-so the keys installed by the upgrade are never written. A request is the Heze
-record, naming the validator by its BLS public key, and comes from the
-execution address of the validator. A request for a consolidation is ignored,
-since consolidations are deferred. The latest request of a validator replaces
-its earlier one, as in Heze, and records its slot.
+validator still holding the key derived from its BLS public key can register, so
+the keys installed by the upgrade are never written. A request is the Heze
+record, naming the validator by its BLS public key, and comes from the execution
+address of the validator. A request for a consolidation is ignored, since
+consolidations are deferred. The latest request of a validator replaces its
+earlier one, as in Heze, and records its slot.
 
 ```python
 def process_validator_pq_registration_request(

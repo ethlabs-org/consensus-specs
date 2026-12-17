@@ -181,11 +181,11 @@ still sum to `WEIGHT_DENOMINATOR`.
 
 *[New in PQ:EIP8558]*
 
-| Name                                         | Value                     |
-| -------------------------------------------- | ------------------------- |
-| `MAX_ATTESTATIONS_PQ`                        | `Uint64(2**4)` (= 16)     |
-| `MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**7)` (= 128)    |
-| `MAX_ATTESTER_SLASHINGS_PQ`                  | `Uint64(2**6)` (= 64)     |
+| Name                                         | Value                  |
+| -------------------------------------------- | ---------------------- |
+| `MAX_ATTESTATIONS_PQ`                        | `Uint64(2**4)` (= 16)  |
+| `MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**7)` (= 128) |
+| `MAX_ATTESTER_SLASHINGS_PQ`                  | `Uint64(2**6)` (= 64)  |
 
 *Note*: `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` counts the signatures of
 attestations and attester slashings, and attester slashings take at most

@@ -5,7 +5,6 @@ justifies and finalizes on XMSS votes alone.
 """
 
 from eth_consensus_specs.test.context import (
-    expect_assertion_error,
     get_copy_of_spec,
     spec_test,
     spec_with_config_overrides,
@@ -16,10 +15,15 @@ from eth_consensus_specs.test.context import (
 from eth_consensus_specs.test.helpers.attestations import (
     get_valid_attestation,
     next_epoch_with_attestations,
+    sign_indexed_attestation,
 )
 from eth_consensus_specs.test.helpers.block import build_empty_block_for_next_slot
 from eth_consensus_specs.test.helpers.constants import HEZE, IZAR, MINIMAL
-from eth_consensus_specs.test.helpers.pq.registrations import register_xmss_pubkeys
+from eth_consensus_specs.test.helpers.keys import get_vrf_root, pubkeys, xmss_pubkeys
+from eth_consensus_specs.test.helpers.pq.registrations import (
+    get_registration_pq_data,
+    register_xmss_pubkeys,
+)
 from eth_consensus_specs.test.helpers.state import (
     next_slot,
     state_transition_and_sign_block,
@@ -78,7 +82,7 @@ def run_epoch(izar_spec, state, proposers):
     """
     fill_prev_epoch = izar_spec.get_previous_epoch(state) >= FORK_EPOCH
     _, signed_blocks, state = next_epoch_with_attestations(
-        izar_spec, state, True, fill_prev_epoch
+        izar_spec, state, fill_cur_epoch=True, fill_prev_epoch=fill_prev_epoch
     )
     proposers.update(signed_block.message.proposer_index for signed_block in signed_blocks)
     return state
@@ -126,3 +130,160 @@ def test_minority_crosses_and_finalizes(spec, phases, state):
     for index in frozen:
         assert state.balances[index] == upgraded_balances[index]
         assert state.inactivity_scores[index] == 0
+
+
+def ranked_balances(spec):
+    """
+    64 validators of 32 to 512 ETH, in an order that does not follow the index.
+    """
+    increments = [1 + (i * 37) % 16 for i in range(2 * spec.SLOTS_PER_EPOCH * 4)]
+    return [spec.MIN_ACTIVATION_BALANCE * inc for inc in increments]
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="test keys")
+@with_custom_state(balances_fn=ranked_balances, threshold_fn=activation_threshold)
+@spec_test
+def test_above_limit_keeps_largest(spec, phases, state):
+    limit = 24
+    izar_spec = get_izar_spec(phases, LIVE_VALIDATOR_LIMIT=limit)
+    registered = list(range(48))
+    register_xmss_pubkeys(spec, state, registered)
+    expected = sorted(registered, key=lambda i: (-state.validators[i].effective_balance, i))[:limit]
+    # Ties exist, so the index breaks some of them
+    balances = [state.validators[i].effective_balance for i in registered]
+    assert len(set(balances)) < len(balances)
+
+    state = upgrade(spec, izar_spec, state)
+    live = set(expected)
+    assert izar_spec.get_active_validator_indices(state, FORK_EPOCH) == sorted(live)
+    for index in set(registered) - live:
+        # A registrant above the limit is frozen with its derived key
+        validator = state.validators[index]
+        assert izar_spec.is_frozen_validator(validator)
+        assert validator.pubkey != state.validator_pq_registrations[index].pq_data[:40]
+    assert_duties_live(izar_spec, state, live)
+
+    proposers = set()
+    state = run_epoch(izar_spec, state, proposers)
+    state = run_epoch(izar_spec, state, proposers)
+    assert state.finalized_checkpoint.epoch == FORK_EPOCH
+    assert proposers <= live
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="test keys")
+@with_custom_state(balances_fn=v_early_balances, threshold_fn=activation_threshold)
+@spec_test
+def test_cutoff_freezes_late_overwrite(spec, phases, state):
+    izar_spec = get_izar_spec(phases, LIVE_SET_CUTOFF_EPOCH=1)
+    registered = list(range(0, len(state.validators), 2))
+    register_xmss_pubkeys(spec, state, registered)
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(FORK_EPOCH))
+    # Finality reached epoch 2, so registrations up to its start slot are final
+    state.finalized_checkpoint = spec.Checkpoint(
+        epoch=FORK_EPOCH, root=state.finalized_checkpoint.root
+    )
+    late = registered[0]
+    on_cutoff = registered[1]
+    # A late overwrite: finalized, but written after the cutoff
+    state.validator_pq_registrations[0].slot = spec.compute_start_slot_at_epoch(1) + 1
+    # A write at the cutoff slot still counts
+    state.validator_pq_registrations[1].slot = spec.compute_start_slot_at_epoch(1)
+    registrations = list(state.validator_pq_registrations)
+
+    state = izar_spec.upgrade_to_izar(state)
+    assert izar_spec.is_frozen_validator(state.validators[late])
+    assert state.validators[late].pubkey == izar_spec.compute_legacy_xmss_pubkey(
+        spec.BLSPubkey(pubkeys[late])
+    )
+    assert not izar_spec.is_frozen_validator(state.validators[on_cutoff])
+    # The late write stays recorded for a later fork
+    assert list(state.validator_pq_registrations) == registrations
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="test keys")
+@with_custom_state(balances_fn=v_early_balances, threshold_fn=activation_threshold)
+@spec_test
+def test_bad_and_frozen_signatures_rejected(spec, phases, state):
+    izar_spec = get_izar_spec(phases)
+    registered = list(range(0, len(state.validators), 2))
+    register_xmss_pubkeys(spec, state, registered)
+    state = upgrade(spec, izar_spec, state)
+    next_slot(izar_spec, state)
+
+    # A live attester's corrupted signature makes the block invalid
+    attestation = get_valid_attestation(izar_spec, state, signed=True)
+    signature = bytearray(attestation.signature[0])
+    signature[-1] ^= 1
+    attestation.signature[0] = izar_spec.XMSSSignature(bytes(signature))
+    block = build_empty_block_for_next_slot(izar_spec, state)
+    block.body.attestations.append(attestation)
+    pre = state.copy()
+    state_transition_and_sign_block(izar_spec, pre, block, expect_fail=True)
+
+    # A frozen validator's vote, signed with the XMSS key it holds off chain,
+    # does not verify against its derived key
+    frozen = 1
+    data = attestation.data
+    indexed = izar_spec.IndexedAttestation(
+        attesting_indices=[frozen], data=data, signature=izar_spec.XMSSSignatures()
+    )
+    sign_indexed_attestation(izar_spec, state, indexed)
+    assert not izar_spec.is_valid_indexed_attestation(state, indexed)
+    # The same check accepts a live validator's correct vote
+    live_indexed = izar_spec.IndexedAttestation(
+        attesting_indices=[0], data=data, signature=izar_spec.XMSSSignatures()
+    )
+    sign_indexed_attestation(izar_spec, state, live_indexed)
+    assert izar_spec.is_valid_indexed_attestation(state, live_indexed)
+    # A frozen validator sits on no committee
+    for slot_offset in range(izar_spec.SLOTS_PER_EPOCH):
+        slot = izar_spec.compute_start_slot_at_epoch(FORK_EPOCH) + slot_offset
+        for index in range(izar_spec.get_committee_count_per_slot(state, FORK_EPOCH)):
+            assert frozen not in izar_spec.get_beacon_committee(state, slot, index)
+    # Only a frozen validator can bring an upgraded attester slashing into
+    # effect, and it is not slashable
+    assert not izar_spec.is_slashable_validator(state.validators[frozen], FORK_EPOCH)
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="test keys")
+@with_custom_state(balances_fn=v_early_balances, threshold_fn=activation_threshold)
+@spec_test
+def test_registration_after_fork_is_deferred(spec, phases, state):
+    izar_spec = get_izar_spec(phases)
+    registered = list(range(0, len(state.validators), 2))
+    register_xmss_pubkeys(spec, state, registered)
+    state = upgrade(spec, izar_spec, state)
+    count = len(state.validator_pq_registrations)
+
+    def request(index, source=None):
+        validator = state.validators[index]
+        return izar_spec.ValidatorPQRegistrationRequest(
+            source_address=source or validator.execution_address,
+            validator_pubkey=pubkeys[index],
+            pq_data=get_registration_pq_data(xmss_pubkeys[index], get_vrf_root(index)),
+            sweep_threshold=0,
+        )
+
+    frozen, live = 1, 0
+    live_validator = state.validators[live].copy()
+    frozen_validator = state.validators[frozen].copy()
+    # A live validator's request changes nothing
+    izar_spec.process_validator_pq_registration_request(state, request(live))
+    assert len(state.validator_pq_registrations) == count
+    assert state.validators[live] == live_validator
+    # A request from another address is ignored
+    izar_spec.process_validator_pq_registration_request(
+        state, request(frozen, source=izar_spec.ExecutionAddress(b"\x01" * 20))
+    )
+    assert len(state.validator_pq_registrations) == count
+    # A frozen validator's request is recorded, and its key does not change
+    izar_spec.process_validator_pq_registration_request(state, request(frozen))
+    assert len(state.validator_pq_registrations) == count + 1
+    recorded = state.validator_pq_registrations[count]
+    assert recorded.validator_index == frozen
+    assert recorded.slot == state.slot
+    assert state.validators[frozen] == frozen_validator

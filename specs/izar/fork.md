@@ -13,7 +13,6 @@
   - [New `get_live_validator_indices`](#new-get_live_validator_indices)
   - [New `compute_validators`](#new-compute_validators)
   - [New `compute_builders`](#new-compute_builders)
-  - [New `compute_builders`](#new-compute_builders)
   - [New `compute_pending_deposits`](#new-compute_pending_deposits)
   - [New `compute_builder_pending_withdrawals`](#new-compute_builder_pending_withdrawals)
   - [New `compute_builder_pending_payments`](#new-compute_builder_pending_payments)
@@ -65,20 +64,28 @@ def is_finalized_pq_registration(pre: heze.BeaconState, slot: Slot) -> bool:
 a registration of it is ignored. Otherwise, two validators could share the same
 XMSS public key.
 
+*Note*: `LIVE_SET_CUTOFF_EPOCH` seals the roster before the upgrade: a
+registration last written after the start of that epoch does not count, even if
+finalized. Heze overwrites a registration in place, so a later write by the
+owner of a counted registration leaves that validator frozen. After the cutoff
+the live set can therefore only shrink, through such writes, exits, slashings
+and changes of effective balance, and never gains a validator or changes a key.
+
 ```python
 def get_validator_pq_registrations(
     pre: heze.BeaconState,
 ) -> Sequence[heze.ValidatorPQRegistration]:
     """
-    Return the finalized registrations of validators for themselves, except
-    those whose XMSS public key is derived from the BLS public key of a
-    validator.
+    Return the finalized registrations of validators for themselves, last
+    written by the cutoff, except those whose XMSS public key is derived from
+    the BLS public key of a validator.
     """
     legacy_pubkeys = [compute_legacy_xmss_pubkey(validator.pubkey) for validator in pre.validators]
+    cutoff_epoch = min(pre.finalized_checkpoint.epoch, LIVE_SET_CUTOFF_EPOCH)
     return [
         registration
         for registration in pre.validator_pq_registrations
-        if is_finalized_pq_registration(pre, registration.slot)
+        if registration.slot <= compute_start_slot_at_epoch(cutoff_epoch)
         and registration.target_index == registration.validator_index
         and XMSSPubkey(registration.pq_data[:40]) not in legacy_pubkeys
     ]
@@ -147,8 +154,8 @@ the upgrade epoch at the latest and keeps its withdrawable epoch. A registered
 validator that is not live keeps its registration in
 `validator_pq_registrations` for that later fork.
 
-*Note*: Sweep thresholds are deferred, so each validator's threshold is its
-Heze maximum effective balance.
+*Note*: Sweep thresholds are deferred, so each validator's threshold is its Heze
+maximum effective balance.
 
 ```python
 def compute_validators(pre: heze.BeaconState) -> Validators:
