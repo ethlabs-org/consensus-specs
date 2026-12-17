@@ -12,6 +12,7 @@
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [Modified `get_checkpoint_state`](#modified-get_checkpoint_state)
   - [Modified `get_attestation_score`](#modified-get_attestation_score)
+  - [Modified `update_latest_messages`](#modified-update_latest_messages)
 
 <!-- mdformat-toc end -->
 
@@ -225,12 +226,6 @@ not count, even from a live validator. The state that fork choice passes is from
 the upgrade epoch or later, see `get_checkpoint_state`, so frozen validators are
 not active in it and carry no weight.
 
-*Note*: An attestation whose target is the epoch before the upgrade is valid in
-a block after the upgrade, but `on_attestation` checks it against that target's
-checkpoint state, a Heze state with BLS keys, so its XMSS signatures do not
-verify there and it is not counted. It would not count anyway, as its slot is
-before the upgrade.
-
 ```python
 def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState) -> Gwei:
     # [New in Izar:V-early]
@@ -255,4 +250,34 @@ def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState
             )
         )
     )
+```
+
+### Modified `update_latest_messages`
+
+*[Modified in Izar:V-early]*
+
+*Note*: An attestation for a slot before the upgrade can still be included in a
+block after it, with XMSS signatures from live validators, but it never becomes
+a latest message.
+
+```python
+def update_latest_messages(
+    store: Store, attesting_indices: Sequence[ValidatorIndex], attestation: Attestation
+) -> None:
+    slot = attestation.data.slot
+    # [New in Izar:V-early]
+    if slot < compute_start_slot_at_epoch(IZAR_FORK_EPOCH):
+        return
+    beacon_block_root = attestation.data.beacon_block_root
+    payload_present = attestation.data.index == 1
+    non_equivocating_attesting_indices = [
+        index for index in attesting_indices if index not in store.equivocating_indices
+    ]
+    for i in non_equivocating_attesting_indices:
+        if i not in store.latest_messages or slot > store.latest_messages[i].slot:
+            store.latest_messages[i] = LatestMessage(
+                slot=slot,
+                root=beacon_block_root,
+                payload_present=payload_present,
+            )
 ```
