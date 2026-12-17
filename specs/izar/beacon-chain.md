@@ -2610,9 +2610,17 @@ later fork: a request never changes the key of a validator. Only a frozen
 validator, which still holds its BLS public key, can register, so the keys
 installed by the upgrade are never written. A request is the Heze record, naming
 the validator by its BLS public key, and comes from the execution address of the
-validator. A request for a consolidation is ignored, since consolidations are
-deferred. The latest request of a validator replaces its earlier one, as in
+validator. The latest request of a validator replaces its earlier one, as in
 Heze, and records its slot.
+
+*Note*: A request for a consolidation is recorded as in Heze, for the fork after
+Izar to apply together with the other registrations; it moves no balance and
+changes no key. It names its target as the target's `pubkey` does: a live
+validator by its prefixed XMSS public key, a frozen one by its BLS public key.
+The target must be registered for itself and either live and not exiting, or
+frozen. Initiating an exit no longer removes a registration, so the check on the
+target's exit epoch stands in for that removal; a frozen validator that requested
+a full exit is no longer frozen and cannot be a target.
 
 ```python
 def process_validator_pq_registration_request(
@@ -2635,24 +2643,58 @@ def process_validator_pq_registration_request(
     if get_validator_execution_address(validator) != request.source_address:
         return
 
-    # Verify the request is not a consolidation
-    if request.pq_data[:32] == Bytes32():
-        return
+    # A request is a consolidation if the first 32 bytes of its PQ data are zero
+    if request.pq_data[:32] != Bytes32():
+        target_index = validator_index
+        pq_data = request.pq_data
 
-    # Verify the PQ public key is not the key of a validator or registered by another
-    if Bytes48(XMSS_DEPOSIT_PREFIX + request.pq_data[:40]) in validator_pubkeys:
-        return
-    for registration in state.validator_pq_registrations:
-        if registration.validator_index == validator_index:
-            continue
-        if registration.pq_data[:40] == request.pq_data[:40]:
+        # Verify the PQ public key is not the key of a validator or registered by another
+        if Bytes48(XMSS_DEPOSIT_PREFIX + request.pq_data[:40]) in validator_pubkeys:
+            return
+        for registration in state.validator_pq_registrations:
+            if registration.validator_index == validator_index:
+                continue
+            if registration.pq_data[:40] == request.pq_data[:40]:
+                return
+    else:
+        # The last 48 bytes of the PQ data are the target's `pubkey`
+        target_pubkey = Bytes48(request.pq_data[32:])
+        if target_pubkey not in validator_pubkeys:
+            return
+        target_index = ValidatorIndex(validator_pubkeys.index(target_pubkey))
+        pq_data = Bytes80()
+
+        # Verify the target is another validator
+        if target_index == validator_index:
+            return
+
+        # Verify the sweep threshold is zero
+        if request.sweep_threshold != 0:
+            return
+
+        # Verify the target is live and not exiting, or frozen
+        target_validator = state.validators[target_index]
+        is_live_target = (
+            is_active_validator(target_validator, get_current_epoch(state))
+            and target_validator.exit_epoch == FAR_FUTURE_EPOCH
+        )
+        if not (is_live_target or is_frozen_validator(target_validator)):
+            return
+
+        # Verify the target has registered for itself
+        registered_indices = [
+            registration.validator_index
+            for registration in state.validator_pq_registrations
+            if registration.target_index == registration.validator_index
+        ]
+        if target_index not in registered_indices:
             return
 
     # Overwrite an existing registration for the validator
     for registration in state.validator_pq_registrations:
         if registration.validator_index == validator_index:
-            registration.pq_data = request.pq_data
-            registration.target_index = validator_index
+            registration.pq_data = pq_data
+            registration.target_index = target_index
             registration.sweep_threshold = request.sweep_threshold
             registration.slot = state.slot
             return
@@ -2660,8 +2702,8 @@ def process_validator_pq_registration_request(
     state.validator_pq_registrations.append(
         ValidatorPQRegistration(
             validator_index=validator_index,
-            pq_data=request.pq_data,
-            target_index=validator_index,
+            pq_data=pq_data,
+            target_index=target_index,
             sweep_threshold=request.sweep_threshold,
             slot=state.slot,
         )

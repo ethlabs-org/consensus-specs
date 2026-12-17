@@ -491,3 +491,127 @@ def test_withdrawal_requests_name_live_xmss_and_frozen_bls(spec, phases, state):
     frozen_0x00_record = state.validators[frozen_0x00].copy()
     izar_spec.process_withdrawal_request(state, request(frozen_0x00, full))
     assert state.validators[frozen_0x00] == frozen_0x00_record
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="test keys")
+@with_custom_state(balances_fn=v_early_balances, threshold_fn=activation_threshold)
+@spec_test
+def test_consolidation_registrations_are_recorded(spec, phases, state):
+    izar_spec = get_izar_spec(phases)
+    live, live_exiting = 0, 2
+    source, other_source, third_source = 1, 3, 5
+    frozen_target, unregistered_target, exited_target, pre_fork_source = 7, 9, 11, 13
+    for index in range(1, 15, 2):
+        state.validators[index].withdrawal_credentials = (
+            spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + bytes([index + 1]) * 20
+        )
+    register_xmss_pubkeys(spec, state, range(0, len(state.validators), 2))
+    # A consolidation registered in Heze, into a validator that becomes live
+    state.validator_pq_registrations.append(
+        spec.ValidatorPQRegistration(
+            validator_index=pre_fork_source, pq_data=spec.Bytes80(), target_index=live
+        )
+    )
+    heze_registrations = state.validator_pq_registrations.encode_bytes()
+    state = upgrade(spec, izar_spec, state)
+
+    # Registrations cross the upgrade as written
+    assert state.validator_pq_registrations.encode_bytes() == heze_registrations
+    assert izar_spec.is_frozen_validator(state.validators[pre_fork_source])
+    live_name = state.validators[live].pubkey
+    assert live_name != pubkeys[live]
+
+    balances = list(state.balances)
+    signing_keys = [izar_spec.get_validator_xmss_pubkey(v) for v in state.validators]
+    pending_consolidations = state.pending_consolidations.hash_tree_root()
+
+    def request(index, pq_data, sweep_threshold=0, source_address=None):
+        validator = state.validators[index]
+        return izar_spec.ValidatorPQRegistrationRequest(
+            source_address=source_address or izar_spec.get_validator_execution_address(validator),
+            validator_pubkey=pubkeys[index],
+            pq_data=pq_data,
+            sweep_threshold=sweep_threshold,
+        )
+
+    def into(target_name):
+        return izar_spec.Bytes80(bytes(32) + bytes(target_name))
+
+    def own_key(index):
+        return get_registration_pq_data(xmss_pubkeys[index], get_vrf_root(index))
+
+    def record_of(index):
+        return [r for r in state.validator_pq_registrations if r.validator_index == index]
+
+    def recorded(index, target_index):
+        (record,) = record_of(index)
+        return record.target_index == target_index and record.pq_data == izar_spec.Bytes80()
+
+    # A live target is named by its XMSS name, not its old BLS key
+    izar_spec.process_validator_pq_registration_request(state, request(source, into(pubkeys[live])))
+    assert record_of(source) == []
+    izar_spec.process_validator_pq_registration_request(state, request(source, into(live_name)))
+    assert recorded(source, live)
+
+    # A frozen target must have registered for itself
+    target_name = into(pubkeys[unregistered_target])
+    izar_spec.process_validator_pq_registration_request(state, request(other_source, target_name))
+    assert record_of(other_source) == []
+    izar_spec.process_validator_pq_registration_request(
+        state, request(frozen_target, own_key(frozen_target))
+    )
+    target_name = into(pubkeys[frozen_target])
+    izar_spec.process_validator_pq_registration_request(state, request(other_source, target_name))
+    assert recorded(other_source, frozen_target)
+
+    # A genuinely exited or an exiting target is not taken
+    izar_spec.process_validator_pq_registration_request(
+        state, request(exited_target, own_key(exited_target))
+    )
+    izar_spec.process_withdrawal_request(
+        state,
+        izar_spec.WithdrawalRequest(
+            source_address=izar_spec.get_validator_execution_address(
+                state.validators[exited_target]
+            ),
+            validator_pubkey=pubkeys[exited_target],
+            amount=izar_spec.FULL_EXIT_REQUEST_AMOUNT,
+        ),
+    )
+    assert not izar_spec.is_frozen_validator(state.validators[exited_target])
+    izar_spec.initiate_validator_exit(state, live_exiting)
+    for target in (exited_target, live_exiting):
+        name = state.validators[target].pubkey
+        izar_spec.process_validator_pq_registration_request(
+            state, request(third_source, into(name))
+        )
+    # nor the source itself, a nonzero sweep threshold or another address
+    izar_spec.process_validator_pq_registration_request(
+        state, request(third_source, into(pubkeys[third_source]))
+    )
+    izar_spec.process_validator_pq_registration_request(
+        state, request(third_source, into(live_name), sweep_threshold=1)
+    )
+    other = izar_spec.ExecutionAddress(b"\xee" * 20)
+    izar_spec.process_validator_pq_registration_request(
+        state, request(third_source, into(live_name), source_address=other)
+    )
+    assert record_of(third_source) == []
+
+    # A later request replaces the earlier one either way
+    izar_spec.process_validator_pq_registration_request(state, request(source, own_key(source)))
+    (record,) = record_of(source)
+    assert record.target_index == source
+    assert record.pq_data == own_key(source)
+    izar_spec.process_validator_pq_registration_request(
+        state, request(source, into(pubkeys[frozen_target]))
+    )
+    assert recorded(source, frozen_target)
+
+    # The Heze record still targets the live validator by index
+    assert recorded(pre_fork_source, live)
+    # Recording moves no balance and changes no key
+    assert list(state.balances) == balances
+    assert [izar_spec.get_validator_xmss_pubkey(v) for v in state.validators] == signing_keys
+    assert state.pending_consolidations.hash_tree_root() == pending_consolidations
