@@ -16,7 +16,7 @@
   - [New `BuilderPreregistrationRequests`](#new-builderpreregistrationrequests)
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
   - [New `BuilderPreregistrations`](#new-builderpreregistrations)
-  - [New `LegacyWithdrawalCredentials`](#new-legacywithdrawalcredentials)
+  - [New `VRFRoots`](#new-vrfroots)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
   - [New `SweepThresholdRequests`](#new-sweepthresholdrequests)
 - [Constants](#constants)
@@ -52,14 +52,12 @@
     - [`SignedExecutionPayloadBid`](#signedexecutionpayloadbid)
     - [`SignedExecutionPayloadEnvelope`](#signedexecutionpayloadenvelope)
     - [`SingleAttestation`](#singleattestation)
-    - [`Validator`](#validator)
     - [`WithdrawalRequest`](#withdrawalrequest)
   - [New containers](#new-containers)
     - [`ValidatorPreregistrationRequest`](#validatorpreregistrationrequest)
     - [`ValidatorPreregistration`](#validatorpreregistration)
     - [`BuilderPreregistrationRequest`](#builderpreregistrationrequest)
     - [`BuilderPreregistration`](#builderpreregistration)
-    - [`LegacyWithdrawalCredential`](#legacywithdrawalcredential)
     - [`VoluntaryExitRequest`](#voluntaryexitrequest)
     - [`SetSweepThresholdRequest`](#setsweepthresholdrequest)
 - [Helpers](#helpers)
@@ -84,6 +82,8 @@
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
     - [Modified `is_pending_validator`](#modified-is_pending_validator)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
+    - [New `get_validator_xmss_pubkey`](#new-get_validator_xmss_pubkey)
+    - [New `get_validator_execution_address`](#new-get_validator_execution_address)
     - [New `is_frozen_validator`](#new-is_frozen_validator)
     - [Modified `is_slashable_validator`](#modified-is_slashable_validator)
     - [Modified `is_fully_withdrawable_validator`](#modified-is_fully_withdrawable_validator)
@@ -147,8 +147,6 @@
         - [New `process_builder_preregistration_request`](#new-process_builder_preregistration_request)
       - [Voluntary exit requests](#voluntary-exit-requests)
         - [New `process_voluntary_exit_request`](#new-process_voluntary_exit_request)
-      - [Set sweep threshold requests](#set-sweep-threshold-requests)
-        - [New `process_set_sweep_threshold_request`](#new-process_set_sweep_threshold_request)
       - [Deferred PQ registration requests](#deferred-pq-registration-requests)
         - [Modified `process_validator_pq_registration_request`](#modified-process_validator_pq_registration_request)
     - [Parent execution payload](#parent-execution-payload)
@@ -311,17 +309,17 @@ class BuilderPreregistrations(ProgressiveList[BuilderPreregistration]):
     LIMIT = None
 ```
 
-### New `LegacyWithdrawalCredentials`
+### New `VRFRoots`
 
-*[New in Izar:V-early]*
+*[New in Izar:phase0-validator]*
 
 ```python
-class LegacyWithdrawalCredentials(ProgressiveList[LegacyWithdrawalCredential]):
+class VRFRoots(ProgressiveList[VRFRoot]):
     """
-    The BLS withdrawal credentials of validators, kept from the upgrade.
+    Each validator's VRF root.
     """
 
-    LIMIT = None
+    LIMIT = VALIDATOR_REGISTRY_LIMIT
 ```
 
 ### New `VoluntaryExitRequests`
@@ -610,8 +608,8 @@ class BeaconState(ProgressiveContainer):
     validator_preregistrations: ValidatorPreregistrations
     # [New in Izar:EIP8205]
     builder_preregistrations: BuilderPreregistrations
-    # [New in Izar:V-early]
-    legacy_withdrawal_credentials: LegacyWithdrawalCredentials
+    # [New in Izar:phase0-validator]
+    vrf_roots: VRFRoots
     # [New in Izar:V-early]
     upgrade_total_active_balance: Gwei
 ```
@@ -619,10 +617,11 @@ class BeaconState(ProgressiveContainer):
 *Note*: `upgrade_total_active_balance` is the Heze total active balance at the
 upgrade, against which validators slashed before the upgrade are charged.
 
-*Note*: `Validator` has no withdrawal credentials, so the upgrade keeps the
-`0x00` withdrawal credentials of validators in `legacy_withdrawal_credentials`.
-They commit to the BLS withdrawal key through which a later fork can let the
-owner of such a validator name an execution address.
+*Note*: `Validator` keeps its phase0 layout. A validator that signs with XMSS
+holds `XMSS_DEPOSIT_PREFIX` followed by its XMSS public key in `pubkey`, the
+form that deposit and withdrawal requests name it by, and its VRF root in
+`vrf_roots` at its index. Every other validator keeps its BLS public key and its
+withdrawal credentials, including `0x00` ones.
 
 #### `Builder`
 
@@ -820,35 +819,6 @@ class SingleAttestation(Container):
     signature: XMSSSignature
 ```
 
-#### `Validator`
-
-*[Modified in Izar:EIP8148:EIP8530]*
-
-```python
-# [Modified in Izar]
-class Validator(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=11)
-
-    # [New in Izar]
-    version: Uint8
-    # [Modified in Izar:EIP8530]
-    pubkey: XMSSPubkey
-    # [New in Izar:EIP8530]
-    vrf_root: VRFRoot
-    # [New in Izar]
-    execution_address: ExecutionAddress
-    # [New in Izar:EIP8148]
-    sweep_threshold: Gwei
-    # [Modified in Izar]
-    # Removed `withdrawal_credentials`
-    effective_balance: Gwei
-    slashed: Boolean
-    activation_eligibility_epoch: Epoch
-    activation_epoch: Epoch
-    exit_epoch: Epoch
-    withdrawable_epoch: Epoch
-```
-
 #### `WithdrawalRequest`
 
 *[Modified in Izar:EIP8530]*
@@ -905,16 +875,6 @@ class BuilderPreregistration(Container):
     pubkey: XMSSPubkey
     withdrawal_credentials: Bytes32
     expiry_epoch: Epoch
-```
-
-#### `LegacyWithdrawalCredential`
-
-*[New in Izar:V-early]*
-
-```python
-class LegacyWithdrawalCredential(Container):
-    validator_index: ValidatorIndex
-    withdrawal_credentials: Bytes32
 ```
 
 #### `VoluntaryExitRequest`
@@ -1229,7 +1189,8 @@ def is_valid_vrf_proof(
             value = shake256(proof[height + 1] + value)
         else:
             value = shake256(value + proof[height + 1])
-    return value == state.validators[validator_index].vrf_root
+    # [Modified in Izar:phase0-validator]
+    return value == state.vrf_roots[validator_index]
 ```
 
 #### Modified `is_pending_validator`
@@ -1285,9 +1246,42 @@ def is_valid_indexed_attestation(
     domain = get_domain(state, DOMAIN_BEACON_ATTESTER, indexed_attestation.data.target.epoch)
     signing_root = compute_signing_root(indexed_attestation.data, domain)
     for index, signature in zip(indices, indexed_attestation.signature, strict=True):
-        if not xmss_verify(state.validators[index].pubkey, signing_root, signature):
+        if not xmss_verify(
+            get_validator_xmss_pubkey(state.validators[index]), signing_root, signature
+        ):
             return False
     return True
+```
+
+#### New `get_validator_xmss_pubkey`
+
+*[New in Izar:phase0-validator]*
+
+```python
+def get_validator_xmss_pubkey(validator: Validator) -> XMSSPubkey:
+    """
+    Return the XMSS public key of ``validator``: the key in its ``pubkey``, or,
+    while it holds a BLS public key, the key derived from it, which no one can
+    sign with.
+    """
+    if is_legacy_pubkey(validator.pubkey):
+        return compute_legacy_xmss_pubkey(validator.pubkey)
+    return XMSSPubkey(validator.pubkey[8:])
+```
+
+#### New `get_validator_execution_address`
+
+*[New in Izar:phase0-validator]*
+
+```python
+def get_validator_execution_address(validator: Validator) -> ExecutionAddress:
+    """
+    Return the execution address of the withdrawal credentials of
+    ``validator``, or the zero address for ``0x00`` credentials.
+    """
+    if has_execution_withdrawal_credential(validator):
+        return ExecutionAddress(validator.withdrawal_credentials[12:])
+    return ExecutionAddress()
 ```
 
 #### New `is_frozen_validator`
@@ -1345,7 +1339,7 @@ def is_fully_withdrawable_validator(validator: Validator, balance: Gwei, epoch: 
         validator.withdrawable_epoch <= epoch
         and balance > 0
         # [New in Izar:V-early]
-        and validator.execution_address != ExecutionAddress()
+        and get_validator_execution_address(validator) != ExecutionAddress()
     )
 ```
 
@@ -1362,9 +1356,9 @@ def is_partially_withdrawable_validator(validator: Validator, balance: Gwei) -> 
     Check if ``validator`` is partially withdrawable.
     """
     # [Modified in Izar]
-    has_max_effective_balance = validator.effective_balance == validator.sweep_threshold
+    has_max_effective_balance = validator.effective_balance == get_max_effective_balance(validator)
     # [Modified in Izar]
-    has_excess_balance = balance > validator.sweep_threshold
+    has_excess_balance = balance > get_max_effective_balance(validator)
     # [Modified in Izar]
     return (
         has_max_effective_balance
@@ -1372,7 +1366,7 @@ def is_partially_withdrawable_validator(validator: Validator, balance: Gwei) -> 
         # [New in Izar:V-early]
         and not is_frozen_validator(validator)
         # [New in Izar:V-early]
-        and validator.execution_address != ExecutionAddress()
+        and get_validator_execution_address(validator) != ExecutionAddress()
     )
 ```
 
@@ -1605,7 +1599,7 @@ def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) 
         signed_block.message, get_domain(state, DOMAIN_BEACON_PROPOSER)
     )
     # [Modified in Izar:EIP8530]
-    return xmss_verify(proposer.pubkey, signing_root, signed_block.signature)
+    return xmss_verify(get_validator_xmss_pubkey(proposer), signing_root, signed_block.signature)
 ```
 
 ### Epoch processing
@@ -1797,7 +1791,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
     """
     # [New in Izar:EIP8530]
     pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    validator_pubkeys = [get_validator_xmss_pubkey(validator) for validator in state.validators]
     # [Modified in Izar:EIP8530]
     if pubkey not in validator_pubkeys:
         # Do not create validators with BLS withdrawal credentials
@@ -1854,7 +1848,9 @@ def process_pending_deposits(state: BeaconState) -> None:
         is_validator_withdrawn = False
         # [New in Izar:EIP8530]
         pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
-        validator_pubkeys = [validator.pubkey for validator in state.validators]
+        validator_pubkeys = [
+            get_validator_xmss_pubkey(validator) for validator in state.validators
+        ]
         # [Modified in Izar:EIP8530]
         if pubkey in validator_pubkeys:
             # [Modified in Izar:EIP8530]
@@ -1909,8 +1905,8 @@ def process_effective_balance_updates(state: BeaconState) -> None:
         ):
             validator.effective_balance = min(
                 balance - balance % EFFECTIVE_BALANCE_INCREMENT,
-                # [Modified in Izar]
-                validator.sweep_threshold,
+                # [Modified in Izar:phase0-validator]
+                get_max_effective_balance(validator),
             )
 ```
 
@@ -1999,7 +1995,7 @@ def get_pending_partial_withdrawals(
                     index=withdrawal_index,
                     validator_index=validator_index,
                     # [Modified in Izar]
-                    address=validator.execution_address,
+                    address=get_validator_execution_address(validator),
                     amount=withdrawal_amount,
                 )
             )
@@ -2043,7 +2039,7 @@ def get_validators_sweep_withdrawals(
                     index=withdrawal_index,
                     validator_index=validator_index,
                     # [Modified in Izar]
-                    address=validator.execution_address,
+                    address=get_validator_execution_address(validator),
                     amount=balance,
                 )
             )
@@ -2054,9 +2050,9 @@ def get_validators_sweep_withdrawals(
                     index=withdrawal_index,
                     validator_index=validator_index,
                     # [Modified in Izar]
-                    address=validator.execution_address,
+                    address=get_validator_execution_address(validator),
                     # [Modified in Izar]
-                    amount=balance - validator.sweep_threshold,
+                    amount=balance - get_max_effective_balance(validator),
                 )
             )
             withdrawal_index += 1
@@ -2111,7 +2107,7 @@ def verify_execution_payload_envelope_signature(
     builder_index = signed_envelope.message.builder_index
     if builder_index == BUILDER_INDEX_SELF_BUILD:
         validator_index = state.latest_block_header.proposer_index
-        pubkey = state.validators[validator_index].pubkey
+        pubkey = get_validator_xmss_pubkey(state.validators[validator_index])
     else:
         pubkey = state.builders[builder_index].pubkey
 
@@ -2253,7 +2249,9 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
         )
         signing_root = compute_signing_root(signed_header.message, domain)
         # [Modified in Izar:EIP8530]
-        assert xmss_verify(proposer.pubkey, signing_root, signed_header.signature)
+        assert xmss_verify(
+            get_validator_xmss_pubkey(proposer), signing_root, signed_header.signature
+        )
 
     slash_validator(state, header_1.proposer_index)
 ```
@@ -2265,22 +2263,16 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
 *[Modified in Izar:EIP8205:EIP8530:V-early]*
 
 *Note*: A deposit request that names a BLS public key is queued, not dropped, so
-its amount is kept for a later fork. When the key derived from it is that of a
-frozen validator, the deposit names that key, as `compute_pending_deposits` does
-at the upgrade. Otherwise it keeps the BLS public key, and the later fork
-resolves it.
+its amount is kept for a later fork. A frozen validator still holds its BLS
+public key, so such a deposit names it as it did before the upgrade.
 
 ```python
 def process_deposit_request(state: BeaconState, deposit_request: DepositRequest) -> None:
     # [Modified in Izar:V-early]
     if is_legacy_pubkey(deposit_request.pubkey):
-        deposit_pubkey = deposit_request.pubkey
-        legacy_pubkey = compute_legacy_xmss_pubkey(deposit_request.pubkey)
-        if legacy_pubkey in [validator.pubkey for validator in state.validators]:
-            deposit_pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + legacy_pubkey)
         state.pending_deposits.append(
             PendingDeposit(
-                pubkey=deposit_pubkey,
+                pubkey=deposit_request.pubkey,
                 withdrawal_credentials=deposit_request.withdrawal_credentials,
                 amount=deposit_request.amount,
                 signature=deposit_request.signature,
@@ -2312,38 +2304,19 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
 
 ###### Modified `get_validator_from_deposit`
 
-*[Modified in Izar:EIP8148:EIP8530:EIP8561]*
+*[Modified in Izar:EIP8530:phase0-validator]*
 
 ```python
 def get_validator_from_deposit(
     # [Modified in Izar:EIP8530]
     pubkey: XMSSPubkey,
-    # [New in Izar:EIP8530]
-    vrf_root: VRFRoot,
     withdrawal_credentials: Bytes32,
     amount: Gwei,
 ) -> Validator:
-    # [New in Izar:EIP8148:EIP8561]
-    increments = bytes_to_uint16(withdrawal_credentials[1:3])
-    requested_threshold = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
-    sweep_threshold = requested_threshold
-    # [Modified in Izar:V-early]
-    # EIP-8561 is deferred
-    if requested_threshold < MIN_ACTIVATION_BALANCE:
-        sweep_threshold = MAX_EFFECTIVE_BALANCE_ELECTRA
-    if requested_threshold > MAX_EFFECTIVE_BALANCE_ELECTRA:
-        sweep_threshold = MAX_EFFECTIVE_BALANCE_ELECTRA
-
     validator = Validator(
-        # [New in Izar]
-        version=Uint8(0),
-        pubkey=pubkey,
-        # [New in Izar:EIP8530]
-        vrf_root=vrf_root,
-        # [New in Izar]
-        execution_address=ExecutionAddress(withdrawal_credentials[12:]),
-        # [New in Izar:EIP8148]
-        sweep_threshold=sweep_threshold,
+        # [Modified in Izar:phase0-validator]
+        pubkey=Bytes48(XMSS_DEPOSIT_PREFIX + pubkey),
+        withdrawal_credentials=withdrawal_credentials,
         effective_balance=Gwei(0),
         slashed=Boolean(False),
         activation_eligibility_epoch=FAR_FUTURE_EPOCH,
@@ -2352,9 +2325,11 @@ def get_validator_from_deposit(
         withdrawable_epoch=FAR_FUTURE_EPOCH,
     )
 
-    # [Modified in Izar]
+    # [Modified in Izar:phase0-validator]
+    # EIP-8148 and EIP-8561 are deferred
+    max_effective_balance = get_max_effective_balance(validator)
     validator.effective_balance = min(
-        amount - amount % EFFECTIVE_BALANCE_INCREMENT, validator.sweep_threshold
+        amount - amount % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
     )
 
     return validator
@@ -2376,8 +2351,10 @@ def add_validator_to_registry(
 ) -> None:
     index = get_index_for_new_validator(state)
     # [Modified in Izar:EIP8530]
-    validator = get_validator_from_deposit(pubkey, vrf_root, withdrawal_credentials, amount)
+    validator = get_validator_from_deposit(pubkey, withdrawal_credentials, amount)
     set_or_append_list(state.validators, index, validator)
+    # [New in Izar:phase0-validator]
+    set_or_append_list(state.vrf_roots, index, vrf_root)
     set_or_append_list(state.balances, index, amount)
     set_or_append_list(state.previous_epoch_participation, index, ParticipationFlags(0b0000_0000))
     set_or_append_list(state.current_epoch_participation, index, ParticipationFlags(0b0000_0000))
@@ -2528,8 +2505,8 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
 
     validator_pubkeys = [validator.pubkey for validator in state.validators]
     # Verify pubkey exists
-    # [Modified in Izar:EIP8530]
-    request_pubkey = XMSSPubkey(withdrawal_request.validator_pubkey[8:])
+    # [Modified in Izar:phase0-validator]
+    request_pubkey = withdrawal_request.validator_pubkey
     if request_pubkey not in validator_pubkeys:
         return
     index = ValidatorIndex(validator_pubkeys.index(request_pubkey))
@@ -2537,7 +2514,7 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
 
     # Verify the execution address
     # [Modified in Izar]
-    if validator.execution_address != withdrawal_request.source_address:
+    if get_validator_execution_address(validator) != withdrawal_request.source_address:
         return
     # Verify the validator is active
     if not is_active_validator(validator, get_current_epoch(state)):
@@ -2614,9 +2591,9 @@ def process_consolidation_request(
     validator_pubkeys = [validator.pubkey for validator in state.validators]
     # Verify pubkeys exists
     # [Modified in Izar:EIP8530]
-    request_source_pubkey = XMSSPubkey(consolidation_request.source_pubkey[8:])
+    request_source_pubkey = consolidation_request.source_pubkey
     # [Modified in Izar:EIP8530]
-    request_target_pubkey = XMSSPubkey(consolidation_request.target_pubkey[8:])
+    request_target_pubkey = consolidation_request.target_pubkey
     if request_source_pubkey not in validator_pubkeys:
         return
     if request_target_pubkey not in validator_pubkeys:
@@ -2628,12 +2605,12 @@ def process_consolidation_request(
 
     # Verify the source execution address
     # [Modified in Izar]
-    if source_validator.execution_address != consolidation_request.source_address:
+    if get_validator_execution_address(source_validator) != consolidation_request.source_address:
         return
 
     # [New in Izar]
     consolidated_balance = state.balances[source_index] + state.balances[target_index]
-    if consolidated_balance > target_validator.sweep_threshold + EFFECTIVE_BALANCE_INCREMENT:
+    if consolidated_balance > get_max_effective_balance(target_validator) + EFFECTIVE_BALANCE_INCREMENT:
         return
 
     # Verify the source and the target are active
@@ -2735,9 +2712,11 @@ def process_voluntary_exit_request(state: BeaconState, request: VoluntaryExitReq
     Initiate the exit of the validator with ``request.pubkey`` if it can exit.
     """
     validator_pubkeys = [validator.pubkey for validator in state.validators]
-    if request.pubkey not in validator_pubkeys:
+    # [Modified in Izar:phase0-validator]
+    request_pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + request.pubkey)
+    if request_pubkey not in validator_pubkeys:
         return
-    index = ValidatorIndex(validator_pubkeys.index(request.pubkey))
+    index = ValidatorIndex(validator_pubkeys.index(request_pubkey))
     validator = state.validators[index]
 
     if not is_active_validator(validator, get_current_epoch(state)):
@@ -2752,51 +2731,6 @@ def process_voluntary_exit_request(state: BeaconState, request: VoluntaryExitReq
     initiate_validator_exit(state, index)
 ```
 
-##### Set sweep threshold requests
-
-###### New `process_set_sweep_threshold_request`
-
-*[New in Izar:EIP8148]*
-
-*Note*: Unlike in EIP-8148, any validator can set its threshold, which can be
-raised to `MAX_EFFECTIVE_BALANCE_IZAR`, and a request names the validator by its
-XMSS public key.
-
-*Note*: A request is rejected if its threshold is below the validator's current
-balance. This prevents validators from gaming the sweep cycle to bypass the
-partial withdrawal queue and perform immediate withdrawals. To lower a
-threshold, validators must first request a partial withdrawal, wait for
-processing, then set the desired threshold.
-
-```python
-def process_set_sweep_threshold_request(
-    state: BeaconState, request: SetSweepThresholdRequest
-) -> None:
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
-    if request.validator_pubkey not in validator_pubkeys:
-        return
-
-    index = ValidatorIndex(validator_pubkeys.index(request.validator_pubkey))
-    validator = state.validators[index]
-
-    if validator.execution_address != request.source_address:
-        return
-    if validator.exit_epoch != FAR_FUTURE_EPOCH:
-        return
-    if validator.sweep_threshold == request.threshold:
-        return
-    if request.threshold < state.balances[index]:
-        return
-    if request.threshold % EFFECTIVE_BALANCE_INCREMENT != 0:
-        return
-    if request.threshold < MIN_ACTIVATION_BALANCE:
-        return
-    if request.threshold > MAX_EFFECTIVE_BALANCE_IZAR:
-        return
-
-    validator.sweep_threshold = request.threshold
-```
-
 ##### Deferred PQ registration requests
 
 ###### Modified `process_validator_pq_registration_request`
@@ -2805,22 +2739,22 @@ def process_set_sweep_threshold_request(
 
 *Note*: Registrations stay open after the upgrade, but only as a record for a
 later fork: a request never changes the key of a validator. Only a frozen
-validator still holding the key derived from its BLS public key can register, so
-the keys installed by the upgrade are never written. A request is the Heze
-record, naming the validator by its BLS public key, and comes from the execution
-address of the validator. A request for a consolidation is ignored, since
-consolidations are deferred. The latest request of a validator replaces its
-earlier one, as in Heze, and records its slot.
+validator, which still holds its BLS public key, can register, so the keys
+installed by the upgrade are never written. A request is the Heze record, naming
+the validator by its BLS public key, and comes from the execution address of the
+validator. A request for a consolidation is ignored, since consolidations are
+deferred. The latest request of a validator replaces its earlier one, as in
+Heze, and records its slot.
 
 ```python
 def process_validator_pq_registration_request(
     state: BeaconState, request: ValidatorPQRegistrationRequest
 ) -> None:
     validator_pubkeys = [validator.pubkey for validator in state.validators]
-    legacy_pubkey = compute_legacy_xmss_pubkey(request.validator_pubkey)
-    if legacy_pubkey not in validator_pubkeys:
+    # [Modified in Izar:phase0-validator]
+    if request.validator_pubkey not in validator_pubkeys:
         return
-    validator_index = ValidatorIndex(validator_pubkeys.index(legacy_pubkey))
+    validator_index = ValidatorIndex(validator_pubkeys.index(request.validator_pubkey))
     validator = state.validators[validator_index]
 
     # Verify the validator is frozen
@@ -2828,9 +2762,9 @@ def process_validator_pq_registration_request(
         return
 
     # Verify the request comes from the validator's execution address
-    if validator.execution_address == ExecutionAddress():
+    if get_validator_execution_address(validator) == ExecutionAddress():
         return
-    if validator.execution_address != request.source_address:
+    if get_validator_execution_address(validator) != request.source_address:
         return
 
     # Verify the request is not a consolidation
@@ -2838,7 +2772,7 @@ def process_validator_pq_registration_request(
         return
 
     # Verify the PQ public key is not the key of a validator or registered by another
-    if XMSSPubkey(request.pq_data[:40]) in validator_pubkeys:
+    if Bytes48(XMSS_DEPOSIT_PREFIX + request.pq_data[:40]) in validator_pubkeys:
         return
     for registration in state.validator_pq_registrations:
         if registration.validator_index == validator_index:

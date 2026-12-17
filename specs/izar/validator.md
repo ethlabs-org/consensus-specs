@@ -350,7 +350,7 @@ def is_valid_single_attestation_for_block(
         return False
     domain = get_domain(state, DOMAIN_BEACON_ATTESTER, data.target.epoch)
     return xmss_verify(
-        state.validators[attester_index].pubkey,
+        get_validator_xmss_pubkey(state.validators[attester_index]),
         compute_signing_root(data, domain),
         single_attestation.signature,
     )

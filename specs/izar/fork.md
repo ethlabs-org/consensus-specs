@@ -12,6 +12,7 @@
   - [New `get_builder_pq_registrations`](#new-get_builder_pq_registrations)
   - [New `get_live_validator_indices`](#new-get_live_validator_indices)
   - [New `compute_validators`](#new-compute_validators)
+  - [New `compute_vrf_roots`](#new-compute_vrf_roots)
   - [New `compute_builders`](#new-compute_builders)
   - [New `compute_pending_deposits`](#new-compute_pending_deposits)
   - [New `compute_builder_pending_withdrawals`](#new-compute_builder_pending_withdrawals)
@@ -153,24 +154,22 @@ def get_live_validator_indices(pre: heze.BeaconState) -> set[ValidatorIndex]:
 
 *[New in Izar:EIP8530:V-early]*
 
-*Note*: Every validator that is not live gets keys derived from its BLS public
-key, which no one can sign with. One that is not exiting is frozen: its exit
-epoch is the upgrade epoch and its withdrawable epoch stays `FAR_FUTURE_EPOCH`,
-so it has no duties, no rewards and no penalties, and keeps its balance until a
-later fork lets it re-enter or exit. One that is exiting, or slashed, stops at
-the upgrade epoch at the latest and keeps its withdrawable epoch. A registered
-validator that is not live keeps its registration in
-`validator_pq_registrations` for that later fork.
-
-*Note*: Sweep thresholds are deferred, so each validator's threshold is its Heze
-maximum effective balance.
+*Note*: A live validator's `pubkey` becomes `XMSS_DEPOSIT_PREFIX` followed by
+its registered XMSS public key. Every other validator keeps its BLS public key,
+which no XMSS signature verifies against. One that is not exiting is frozen: its
+exit epoch is the upgrade epoch and its withdrawable epoch stays
+`FAR_FUTURE_EPOCH`, so it has no duties, no rewards and no penalties, and keeps
+its balance until a later fork lets it re-enter or exit. One that is exiting, or
+slashed, stops at the upgrade epoch at the latest and keeps its withdrawable
+epoch. Every validator keeps its withdrawal credentials. A registered validator
+that is not live keeps its registration in `validator_pq_registrations` for that
+later fork.
 
 ```python
 def compute_validators(pre: heze.BeaconState) -> Validators:
     """
-    Return the validators with their XMSS public keys, VRF roots, execution
-    addresses and sweep thresholds. Live validators get their registered keys,
-    and every other validator is frozen or keeps its exit.
+    Return the validators, live ones with their XMSS public keys and every other
+    one frozen or keeping its exit.
     """
     epoch = heze.get_current_epoch(pre)
     live_indices = get_live_validator_indices(pre)
@@ -181,36 +180,37 @@ def compute_validators(pre: heze.BeaconState) -> Validators:
     }
     validators = Validators()
     for index, validator in enumerate(pre.validators):
-        exit_epoch = validator.exit_epoch
-        withdrawable_epoch = validator.withdrawable_epoch
+        validator = validator.copy()
         if ValidatorIndex(index) in registered:
-            registration = registered[ValidatorIndex(index)]
-            pubkey = XMSSPubkey(registration.pq_data[:40])
-            vrf_root = VRFRoot(registration.pq_data[40:])
+            pq_data = registered[ValidatorIndex(index)].pq_data
+            validator.pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + pq_data[:40])
         else:
-            pubkey = compute_legacy_xmss_pubkey(validator.pubkey)
-            vrf_root = compute_legacy_vrf_root(validator.pubkey)
-            exit_epoch = min(validator.exit_epoch, epoch)
-        if heze.has_execution_withdrawal_credential(validator):
-            execution_address = ExecutionAddress(validator.withdrawal_credentials[12:])
-        else:
-            execution_address = ExecutionAddress()
-        validators.append(
-            Validator(
-                version=Uint8(0),
-                pubkey=pubkey,
-                vrf_root=vrf_root,
-                execution_address=execution_address,
-                sweep_threshold=heze.get_max_effective_balance(validator),
-                effective_balance=validator.effective_balance,
-                slashed=validator.slashed,
-                activation_eligibility_epoch=validator.activation_eligibility_epoch,
-                activation_epoch=validator.activation_epoch,
-                exit_epoch=exit_epoch,
-                withdrawable_epoch=withdrawable_epoch,
-            )
-        )
+            validator.exit_epoch = min(validator.exit_epoch, epoch)
+        validators.append(validator)
     return validators
+```
+
+### New `compute_vrf_roots`
+
+*[New in Izar:phase0-validator]*
+
+```python
+def compute_vrf_roots(pre: heze.BeaconState, validators: Validators) -> VRFRoots:
+    """
+    Return each validator's VRF root: the registered one of a live validator,
+    and the one derived from the BLS public key of every other validator.
+    """
+    vrf_roots = VRFRoots()
+    registrations = {
+        registration.validator_index: registration
+        for registration in get_validator_pq_registrations(pre)
+    }
+    for index, validator in enumerate(validators):
+        if is_legacy_pubkey(validator.pubkey):
+            vrf_roots.append(compute_legacy_vrf_root(validator.pubkey))
+        else:
+            vrf_roots.append(VRFRoot(registrations[ValidatorIndex(index)].pq_data[40:]))
+    return vrf_roots
 ```
 
 ### New `compute_builders`
@@ -271,8 +271,8 @@ def compute_pending_deposits(pre: heze.BeaconState, validators: Validators) -> P
     pending_deposits = PendingDeposits()
     for deposit in pre.pending_deposits:
         if deposit.pubkey in validator_pubkeys:
-            validator = validators[validator_pubkeys.index(deposit.pubkey)]
-            pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + validator.pubkey)
+            # [Modified in Izar:phase0-validator]
+            pubkey = validators[validator_pubkeys.index(deposit.pubkey)].pubkey
         elif is_legacy_pubkey(deposit.pubkey):
             pubkey = deposit.pubkey
         else:
@@ -448,16 +448,8 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
         # [New in Izar:EIP8205]
         builder_preregistrations=BuilderPreregistrations(),
         # [New in Izar:V-early]
-        legacy_withdrawal_credentials=LegacyWithdrawalCredentials(
-            data=[
-                LegacyWithdrawalCredential(
-                    validator_index=ValidatorIndex(index),
-                    withdrawal_credentials=validator.withdrawal_credentials,
-                )
-                for index, validator in enumerate(pre.validators)
-                if validator.withdrawal_credentials[:1] == BLS_WITHDRAWAL_PREFIX
-            ]
-        ),
+        # [New in Izar:phase0-validator]
+        vrf_roots=compute_vrf_roots(pre, validators),
         # [New in Izar:V-early]
         upgrade_total_active_balance=heze.get_total_active_balance(pre),
     )

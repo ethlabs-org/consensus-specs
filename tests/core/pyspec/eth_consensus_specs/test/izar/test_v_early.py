@@ -194,9 +194,8 @@ def test_cutoff_freezes_late_overwrite(spec, phases, state):
 
     state = izar_spec.upgrade_to_izar(state)
     assert izar_spec.is_frozen_validator(state.validators[late])
-    assert state.validators[late].pubkey == izar_spec.compute_legacy_xmss_pubkey(
-        spec.BLSPubkey(pubkeys[late])
-    )
+    # A frozen validator keeps its BLS public key
+    assert state.validators[late].pubkey == pubkeys[late]
     assert not izar_spec.is_frozen_validator(state.validators[on_cutoff])
     # The late write stays recorded for a later fork
     assert list(state.validator_pq_registrations) == registrations
@@ -262,7 +261,7 @@ def test_registration_after_fork_is_deferred(spec, phases, state):
     def request(index, source=None):
         validator = state.validators[index]
         return izar_spec.ValidatorPQRegistrationRequest(
-            source_address=source or validator.execution_address,
+            source_address=source or izar_spec.get_validator_execution_address(validator),
             validator_pubkey=pubkeys[index],
             pq_data=get_registration_pq_data(xmss_pubkeys[index], get_vrf_root(index)),
             sweep_threshold=0,
@@ -309,13 +308,16 @@ def test_frozen_0x00_credentials_survive(spec, phases, state):
 
     state = izar_spec.upgrade_to_izar(state)
     kept = [
-        (entry.validator_index, bytes(entry.withdrawal_credentials))
-        for entry in state.legacy_withdrawal_credentials
+        (index, bytes(validator.withdrawal_credentials))
+        for index, validator in enumerate(state.validators)
+        if validator.withdrawal_credentials[:1] == spec.BLS_WITHDRAWAL_PREFIX
     ]
     assert kept == expected
     for index in frozen_0x00:
         assert izar_spec.is_frozen_validator(state.validators[index])
-        assert state.validators[index].execution_address == izar_spec.ExecutionAddress()
+        assert izar_spec.get_validator_execution_address(state.validators[index]) == (
+            izar_spec.ExecutionAddress()
+        )
 
 
 @with_phases(phases=[HEZE], other_phases=[IZAR])

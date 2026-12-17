@@ -18,7 +18,6 @@ from eth_consensus_specs.utils import xmss
     @classmethod
     def deprecate_constants(cls) -> set[str]:
         return {
-            "COMPOUNDING_WITHDRAWAL_PREFIX",
             "CURRENT_SYNC_COMMITTEE_GINDEX_GLOAS",
             "DOMAIN_AGGREGATE_AND_PROOF",
             "DOMAIN_BLS_TO_EXECUTION_CHANGE",
@@ -27,7 +26,6 @@ from eth_consensus_specs.utils import xmss
             "DOMAIN_SYNC_COMMITTEE",
             "DOMAIN_SYNC_COMMITTEE_SELECTION_PROOF",
             "DOMAIN_VOLUNTARY_EXIT",
-            "ETH1_ADDRESS_WITHDRAWAL_PREFIX",
             "G2_POINT_AT_INFINITY",
             "MAX_REQUEST_LIGHT_CLIENT_UPDATES",
             "NEXT_SYNC_COMMITTEE_GINDEX_GLOAS",
@@ -127,7 +125,6 @@ from eth_consensus_specs.utils import xmss
             "get_epoch_signature",
             "get_indexed_payload_attestation",
             "get_lc_execution_root",
-            "get_max_effective_balance",
             "get_next_sync_committee",
             "get_next_sync_committee_indices",
             "get_safety_threshold",
@@ -136,14 +133,10 @@ from eth_consensus_specs.utils import xmss
             "get_sync_committee_selection_proof",
             "get_sync_message_due_ms",
             "get_sync_subcommittee_pubkeys",
-            "has_compounding_withdrawal_credential",
-            "has_eth1_withdrawal_credential",
-            "has_execution_withdrawal_credential",
             "initialize_light_client_store",
             "is_aggregator",
             "is_assigned_to_sync_committee",
             "is_better_update",
-            "is_compounding_withdrawal_credential",
             "is_finality_update",
             "is_next_sync_committee_known",
             "is_non_strict_superset",
