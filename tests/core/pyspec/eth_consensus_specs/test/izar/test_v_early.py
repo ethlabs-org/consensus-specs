@@ -34,8 +34,8 @@ FORK_EPOCH = 2
 
 def v_early_balances(spec):
     """
-    64 validators: the even ones hold 32 ETH and register, the odd ones hold
-    1,024 ETH and do not, so the registered stake is 1,024 / 33,792 = 3.03%.
+    32 validators: the even ones hold 32 ETH and register, the odd ones hold
+    1,024 ETH and do not, so the registered stake is 512 / 16,896 = 3.03%.
     """
     return [
         spec.MIN_ACTIVATION_BALANCE if i % 2 == 0 else 32 * spec.MIN_ACTIVATION_BALANCE
