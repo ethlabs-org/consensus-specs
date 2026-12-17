@@ -595,6 +595,7 @@ def test_pending_consolidation_chain_moves_more_than_booked(spec, state):
     set_compounding_withdrawal_credential_with_balance(spec, state, chain[8], address=address)
     churn = spec.get_consolidation_churn_limit(state)
     assert spec.MIN_ACTIVATION_BALANCE < churn <= source_balance
+    assert churn == 247 * spec.EFFECTIVE_BALANCE_INCREMENT
 
     # Four blocks of two requests, all in one epoch, so every request is accepted first
     for first in range(0, 8, spec.MAX_CONSOLIDATION_REQUESTS_PER_PAYLOAD):
@@ -643,3 +644,8 @@ def test_pending_consolidation_chain_moves_more_than_booked(spec, state):
     assert len(moved) == 8
     assert all(moved[k] > k * source_balance for k in range(1, 8))
     assert sum(moved) > booked
+    assert moved == [
+        e * spec.EFFECTIVE_BALANCE_INCREMENT for e in [256, 512, 768, 1024, 1280, 1536, 1791, 2047]
+    ]
+    assert sum(moved) == 9214 * spec.EFFECTIVE_BALANCE_INCREMENT
+    assert booked == 2048 * spec.EFFECTIVE_BALANCE_INCREMENT
