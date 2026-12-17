@@ -144,22 +144,38 @@ class PrunedKey:
         path = [self._node(level, (e >> level) ^ 1) for level in range(HEIGHT)]
         return e.to_bytes(4, "little") + R + b"".join(chain_values) + b"".join(path)
 
-    def sign_with_digit_sum(self, message: bytes, e: int, digit_sum: int) -> bytes:
+    def sign_with_digit_sum(
+        self,
+        message: bytes,
+        e: int,
+        digit_sum: int,
+        claimed_pubkey: bytes | None = None,
+        claimed_leaf: int | None = None,
+    ) -> bytes:
         """
         Sign the message at leaf e with the first randomizer from R_0 on whose
         digits sum to digit_sum. With TARGET_SUM this is the specification's
         signature (step 3). With another sum, the chain values and the path are
         right for the digits, and only the codeword check rejects it.
+
+        The digits are those a verifier computes for claimed_pubkey and
+        claimed_leaf, by default this key's public key and e. The signature
+        names claimed_leaf, but its chain values and path are leaf e's of this
+        key. With another claim and TARGET_SUM, it passes the codeword check and
+        is rejected only after the chains and the path are computed.
         """
         assert self.first <= e <= self.last
+        pubkey = self.public_key if claimed_pubkey is None else bytes(claimed_pubkey)
+        leaf = e if claimed_leaf is None else claimed_leaf
+        root, P = pubkey[:N], pubkey[N:]
         message = bytes(message)
         R0 = _keccak(self._prf + self.P + _framed(message) + e.to_bytes(4, "big"))[:N]
         start = int.from_bytes(R0, "big")
         for i in range(2**32):
             R = ((start + i) % 2**160).to_bytes(N, "big")
-            x = digits(R, self.P, self.root, message, e)
+            x = digits(R, P, root, message, leaf)
             if sum(x) == digit_sum:
-                return self._signature(e, R, x)
+                return leaf.to_bytes(4, "little") + self._signature(e, R, x)[4:]
         raise ValueError("no randomizer")
 
     def sign(self, message: bytes, e: int) -> bytes:

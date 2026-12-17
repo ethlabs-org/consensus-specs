@@ -24,6 +24,9 @@ OTHER_KEY = 2
 # leanXMSS signs 40-byte messages, the signing roots.
 MESSAGE = b"\x22" * 40
 OTHER_MESSAGE = b"\x33" * 40
+# The shape of compute_signing_root's output: a 32-byte root, then eight zero
+# bytes. No two bytes of the root are equal, so the order of the bytes matters.
+SIGNING_ROOT_MESSAGE = bytes(range(1, 33)) + bytes(8)
 
 # The test keys' leaves all sit below 2**16, so their signatures leave the
 # leaf index's upper 16 bits zero. Keys pruned to other ranges of the same
@@ -104,6 +107,17 @@ def _template_xmss_verify_valid_ranged(leaf_index: int, label: str):
 
 for leaf_index, label in RANGED_LEAVES:
     _template_xmss_verify_valid_ranged(leaf_index, label)
+
+
+@manifest(preset_name="general", suite_name="xmss")
+@with_phases([PQ])
+@spec_test
+@single_phase
+def test_xmss_verify_valid_signing_root_message(spec):
+    signature = spec.xmss_sign(KEY, MIDDLE_LEAF, SIGNING_ROOT_MESSAGE)
+    yield from _run_verify(
+        spec, xmss.SkToPk(KEY), SIGNING_ROOT_MESSAGE, signature, expected_result=True
+    )
 
 
 @manifest(preset_name="general", suite_name="xmss")
@@ -230,6 +244,61 @@ for digit_sum, label in (
     (xmss_ref.TARGET_SUM + 1, "above_target"),
 ):
     _template_xmss_verify_invalid_not_codeword(digit_sum, label)
+
+
+def _sign_at_target_sum(claimed_pubkey, claimed_leaf):
+    """
+    A signature with the chain values and the path of KEY at MIDDLE_LEAF, whose
+    digits sum to the target for the claimed public key and leaf.
+    """
+    key = xmss_ref.pruned_key(_seed(KEY), FIRST_LEAF, LAST_LEAF)
+    assert key.public_key == xmss.SkToPk(KEY)
+    return key.sign_with_digit_sum(
+        MESSAGE, MIDDLE_LEAF, xmss_ref.TARGET_SUM, claimed_pubkey, claimed_leaf
+    )
+
+
+@template_test
+def _template_xmss_verify_invalid_flipped_root(offset: int, label: str):
+    @manifest(preset_name="general", suite_name="xmss")
+    @with_phases([PQ])
+    @spec_test
+    @single_phase
+    def the_test(spec):
+        # The chains and the path lead to the key's root, which differs from
+        # the root in the public key by one bit, so only the final comparison
+        # rejects the signature.
+        pubkey = bytearray(xmss.SkToPk(KEY))
+        pubkey[offset] ^= 0x01
+        pubkey = bytes(pubkey)
+        signature = _sign_at_target_sum(pubkey, MIDDLE_LEAF)
+        yield from _run_verify(spec, pubkey, MESSAGE, signature, expected_result=False)
+
+    return (the_test, f"test_xmss_verify_invalid_flipped_{label}_root_byte")
+
+
+for offset, label in ((0, "first"), (N - 1, "last")):
+    _template_xmss_verify_invalid_flipped_root(offset, label)
+
+
+@manifest(preset_name="general", suite_name="xmss")
+@with_phases([PQ])
+@spec_test
+@single_phase
+def test_xmss_verify_invalid_leaf_plus_one_at_target_sum(spec):
+    pubkey = xmss.SkToPk(KEY)
+    signature = _sign_at_target_sum(pubkey, MIDDLE_LEAF + 1)
+    yield from _run_verify(spec, pubkey, MESSAGE, signature, expected_result=False)
+
+
+@manifest(preset_name="general", suite_name="xmss")
+@with_phases([PQ])
+@spec_test
+@single_phase
+def test_xmss_verify_invalid_other_public_parameter_at_target_sum(spec):
+    pubkey = xmss.SkToPk(KEY)[:N] + xmss.SkToPk(OTHER_KEY)[N:]
+    signature = _sign_at_target_sum(pubkey, MIDDLE_LEAF)
+    yield from _run_verify(spec, pubkey, MESSAGE, signature, expected_result=False)
 
 
 @manifest(preset_name="general", suite_name="xmss")
