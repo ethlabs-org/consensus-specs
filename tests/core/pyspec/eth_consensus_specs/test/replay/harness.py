@@ -1,0 +1,399 @@
+"""
+Independent replay harness for the switch off BLS: a Heze chain upgraded to
+the post-quantum fork and run for several epochs.
+
+The harness drives the specs directly. It builds its own blocks, votes and
+signatures, and dispatches by fork the way a client does, so it does not rely
+on the PQ test helpers that the spec under test ships with. It reads only
+spec functions, the shared test keys, and genesis.
+
+Targets (``REPLAY_TARGET``):
+
+- ``izar``: Heze -> Izar. The bare Izar spec, the base of a minimal Izar.
+- ``pq``: Heze -> Izar -> PQ at the same epoch, as upstream pq-orbit ships.
+
+Profiles (``REPLAY_PROFILE``) fix what happens to a validator that did not
+register:
+
+- ``exit`` (upstream): exited at the fork, withdrawable after a delay.
+- ``freeze`` (V-early): not exited, not slashed, balance kept, no duties.
+
+Crypto: ``xmss.xmss_active`` and ``bls.bls_active`` decide whether signatures
+are real. ``crypto(real_xmss=True)`` makes post-fork XMSS real and keeps
+pre-fork BLS stubbed. VRF proofs are always real hashes.
+"""
+
+import os
+from contextlib import contextmanager
+
+from eth_consensus_specs.test.context import (
+    fork_epochs_at_genesis,
+    get_copy_of_spec,
+    spec_with_config_overrides,
+)
+from eth_consensus_specs.test.helpers.constants import HEZE, IZAR, MINIMAL, PQ
+from eth_consensus_specs.test.helpers.execution_payload import (
+    build_empty_post_gloas_execution_payload_bid,
+)
+from eth_consensus_specs.test.helpers.genesis import create_genesis_state
+from eth_consensus_specs.test.helpers.keys import (
+    get_vrf_proof,
+    get_vrf_root,
+    privkeys,
+    xmss_pubkeys,
+)
+from eth_consensus_specs.test.helpers.signatures import (
+    get_xmss_privkey,
+    XMSS_TEST_LEAF_INDEX,
+)
+from eth_consensus_specs.test.helpers.specs import spec_targets
+from eth_consensus_specs.utils import bls, xmss
+
+TARGET = os.environ.get("REPLAY_TARGET", "izar")
+PROFILE = os.environ.get("REPLAY_PROFILE", "exit")
+# The fork function and spec name of the post-fork spec, overridable for a
+# draft that renames them
+POST_FORK = {"izar": IZAR, "pq": PQ}.get(TARGET, TARGET)
+FORK_EPOCH_KEYS = [
+    k.strip()
+    for k in os.environ.get("REPLAY_FORK_EPOCH_KEYS", "IZAR_FORK_EPOCH,PQ_FORK_EPOCH").split(",")
+]
+
+ADDRESS = b"\x22" * 20
+
+
+@contextmanager
+def crypto(real_xmss=False, real_bls=False):
+    old = (bls.bls_active, xmss.xmss_active)
+    bls.bls_active, xmss.xmss_active = real_bls, real_xmss
+    try:
+        yield
+    finally:
+        bls.bls_active, xmss.xmss_active = old
+
+
+def make_specs(fork_epoch, extra_config=None):
+    overrides = dict(fork_epochs_at_genesis(HEZE))
+    for key in FORK_EPOCH_KEYS:
+        overrides[key] = fork_epoch
+    overrides.update(extra_config or {})
+    targets = spec_targets[MINIMAL]
+
+    def copy(name):
+        spec, _ = spec_with_config_overrides(get_copy_of_spec(targets[name]), overrides)
+        return spec
+
+    pre = copy(HEZE)
+    izar = copy(IZAR)
+    post = izar if POST_FORK == IZAR else copy(POST_FORK)
+    return pre, izar, post
+
+
+class Chain:
+    """
+    One node's view of a chain across the fork: a state, the blocks it
+    applied, and the votes waiting for a block.
+    """
+
+    def __init__(self, balances, fork_epoch=4, extra_config=None, credentials=None):
+        self.pre, self.izar, self.post = make_specs(fork_epoch, extra_config)
+        self.fork_epoch = fork_epoch
+        self.fork_slot = fork_epoch * self.pre.SLOTS_PER_EPOCH
+        self.state = create_genesis_state(self.pre, balances, self.pre.MIN_ACTIVATION_BALANCE)
+        if credentials:
+            for index, cred in credentials.items():
+                self.state.validators[index].withdrawal_credentials = cred
+        self.blocks = []
+        self.block_root_at = {}
+        self.pending_votes = []
+        self.pre_fork_state = None
+        self.upgraded_state = None
+        self.rejected = []
+
+    # Fork dispatch
+
+    @property
+    def is_pre(self):
+        return isinstance(self.state, self.pre.BeaconState)
+
+    def spec_of(self, state):
+        return self.pre if isinstance(state, self.pre.BeaconState) else self.post
+
+    @property
+    def spec(self):
+        return self.spec_of(self.state)
+
+    def upgrade(self, state):
+        state = self.izar.upgrade_to_izar(state)
+        if POST_FORK != IZAR:
+            state = getattr(self.post, f"upgrade_to_{POST_FORK}")(state)
+        return state
+
+    def advance(self, state, slot):
+        """
+        Return ``state`` processed to ``slot``, upgraded at the fork slot, and
+        the states just before and after the upgrade if it happened.
+        """
+        before = after = None
+        if state.slot >= slot:
+            return state, before, after
+        if isinstance(state, self.pre.BeaconState) and slot >= self.fork_slot:
+            if state.slot < self.fork_slot:
+                self.pre.process_slots(state, self.fork_slot)
+            before = state.copy()
+            state = self.upgrade(state)
+            after = state.copy()
+        if state.slot < slot:
+            self.spec_of(state).process_slots(state, slot)
+        return state, before, after
+
+    def process_slots(self, slot):
+        self.state, before, after = self.advance(self.state, slot)
+        if before is not None:
+            self.pre_fork_state, self.upgraded_state = before, after
+
+    # Registration (Heze)
+
+    def register(self, indices, slot=0, sweep_threshold=0, target=None):
+        for index in indices:
+            self.state.validator_pq_registrations.append(
+                self.pre.ValidatorPQRegistration(
+                    validator_index=index,
+                    pq_data=xmss_pubkeys[index] + get_vrf_root(index),
+                    target_index=index if target is None else target,
+                    sweep_threshold=sweep_threshold,
+                    slot=slot,
+                )
+            )
+
+    # Votes
+
+    def head_root(self, state=None):
+        state = self.state if state is None else state
+        header = state.latest_block_header.copy()
+        if header.state_root == b"\x00" * 32:
+            header.state_root = state.hash_tree_root()
+        return header.hash_tree_root()
+
+    def vote_data(self, slot):
+        spec, state = self.spec, self.state
+        epoch = spec.compute_epoch_at_slot(slot)
+        start = spec.compute_start_slot_at_epoch(epoch)
+        head = self.head_root()
+        target_root = head if slot == start else spec.get_block_root(state, epoch)
+        return spec.AttestationData(
+            slot=slot,
+            index=0,
+            beacon_block_root=head,
+            source=state.current_justified_checkpoint,
+            target=spec.Checkpoint(epoch=epoch, root=target_root),
+        )
+
+    def queue_votes(self, voters):
+        """
+        Every member of a committee of the current slot that is in ``voters``
+        votes for the head.
+        """
+        if voters is not None and len(voters) == 0:
+            return
+        spec, state = self.spec, self.state
+        data = self.vote_data(state.slot)
+        count = spec.get_committee_count_per_slot(state, spec.get_current_epoch(state))
+        for committee_index in range(count):
+            committee = list(spec.get_beacon_committee(state, state.slot, committee_index))
+            members = [i for i in committee if voters is None or i in voters]
+            if members:
+                self.pending_votes.append((data, committee_index, committee, members))
+
+    def materialize_votes(self, spec, state, forge=None):
+        """
+        Turn the pending votes that ``state`` can still include into the
+        block's attestations under ``spec``.
+        """
+        epoch = spec.get_current_epoch(state)
+        prev = spec.get_previous_epoch(state)
+        votes = [
+            v
+            for v in self.pending_votes
+            if v[0].target.epoch in (epoch, prev)
+            and v[0].slot + spec.MIN_ATTESTATION_INCLUSION_DELAY <= state.slot
+        ]
+        # Newest first, within the block limit
+        votes = sorted(votes, key=lambda v: -int(v[0].slot))
+        if spec is self.post:
+            # After the fork only a validator that holds its XMSS key can sign
+            votes = [(d, ci, c, [i for i in m if can_sign(state, i)]) for d, ci, c, m in votes]
+            votes = [v for v in votes if v[3]]
+        if spec is not self.post or POST_FORK == IZAR:
+            out = []
+            for data, committee_index, committee, members in votes[: spec.MAX_ATTESTATIONS_ELECTRA]:
+                att = spec.Attestation(
+                    aggregation_bits=spec.AggregationBits(data=[i in members for i in committee]),
+                    data=data,
+                )
+                att.committee_bits[committee_index] = True
+                if spec is self.pre:
+                    att.signature = spec.BLSSignature(spec.G2_POINT_AT_INFINITY)
+                elif has_attestation_signatures(spec):
+                    # One XMSS signature per attester, in index order
+                    domain = spec.get_domain(state, spec.DOMAIN_BEACON_ATTESTER, data.target.epoch)
+                    root = spec.compute_signing_root(data, domain)
+                    sigs = []
+                    for index in sorted(members):
+                        sig = xmss_signature(spec, index, root)
+                        if forge and index in forge:
+                            sig = forge[index](spec, sig)
+                        sigs.append(sig)
+                    att.signature = spec.XMSSSignatures(data=sigs)
+                out.append(att)
+            return out
+        singles = []
+        for data, committee_index, committee, members in votes:
+            domain = spec.get_domain(state, spec.DOMAIN_BEACON_ATTESTER, data.target.epoch)
+            root = spec.compute_signing_root(data, domain)
+            for index in members:
+                sig = xmss_signature(spec, index, root)
+                if forge and index in forge:
+                    sig = forge[index](spec, sig)
+                singles.append(
+                    spec.SingleAttestation(
+                        committee_index=committee_index,
+                        attester_index=index,
+                        data=data,
+                        signature=sig,
+                    )
+                )
+        return spec.compute_block_attestations(state, singles, [])
+
+    # Blocks
+
+    def build_block(self, slot, mutate=None, forge=None):
+        work, _, _ = self.advance(self.state.copy(), slot)
+        spec = self.spec_of(work)
+        proposer = spec.get_beacon_proposer_index(work)
+        block = spec.BeaconBlock(
+            slot=slot,
+            proposer_index=proposer,
+            parent_root=work.latest_block_header.hash_tree_root(),
+        )
+        if spec is self.pre:
+            if bls.bls_active:
+                domain = spec.get_domain(work, spec.DOMAIN_RANDAO)
+                block.body.randao_reveal = bls.Sign(
+                    privkeys[proposer],
+                    spec.compute_signing_root(spec.get_current_epoch(work), domain),
+                )
+            block.body.sync_aggregate.sync_committee_signature = spec.G2_POINT_AT_INFINITY
+        else:
+            block.body.randao_reveal = spec.VRFProof(data=get_vrf_proof(proposer, slot))
+        bid = build_empty_post_gloas_execution_payload_bid(spec, work)
+        signature = (
+            spec.BLSSignature(spec.G2_POINT_AT_INFINITY)
+            if spec is self.pre
+            else spec.XMSSSignature()
+        )
+        block.body.signed_execution_payload_bid = spec.SignedExecutionPayloadBid(
+            message=bid, signature=signature
+        )
+        for att in self.materialize_votes(spec, work, forge):
+            block.body.attestations.append(att)
+        if mutate:
+            mutate(spec, work, block)
+        post = work.copy()
+        spec.process_block(post, block)
+        block.state_root = post.hash_tree_root()
+        return self.sign(spec, work, block)
+
+    def sign(self, spec, state, block, signer=None):
+        signer = block.proposer_index if signer is None else signer
+        domain = spec.get_domain(
+            state, spec.DOMAIN_BEACON_PROPOSER, spec.compute_epoch_at_slot(block.slot)
+        )
+        root = spec.compute_signing_root(block, domain)
+        if spec is self.pre:
+            sig = bls.Sign(privkeys[signer], root) if bls.bls_active else spec.BLSSignature()
+        else:
+            sig = xmss_signature(spec, signer, root)
+        return spec.SignedBeaconBlock(message=block, signature=sig)
+
+    def apply(self, signed):
+        """
+        The state transition, with dispatch at the fork: slots, the block
+        signature, the block, then the state root.
+        """
+        block = signed.message
+        self.process_slots(block.slot)
+        spec = self.spec
+        assert spec.verify_block_signature(self.state, signed)
+        spec.process_block(self.state, block)
+        assert block.state_root == self.state.hash_tree_root()
+        self.blocks.append(signed)
+        self.block_root_at[int(block.slot)] = block.hash_tree_root()
+        included = {
+            (int(a.data.slot), bytes(a.data.hash_tree_root())) for a in block.body.attestations
+        }
+        self.pending_votes = [
+            v
+            for v in self.pending_votes
+            if v[0].target.epoch + 1 >= spec.get_current_epoch(self.state)
+            and (int(v[0].slot), bytes(v[0].hash_tree_root())) not in included
+        ]
+
+    def run(self, to_slot, produce=None, voters=None, on_slot=None):
+        """
+        Advance to ``to_slot``: votes in every slot from ``voters`` (all when
+        ``None``), and a block in every slot that ``produce`` accepts.
+        ``voters`` may be a function of the slot.
+        """
+        while self.state.slot < to_slot:
+            v = voters(self.state.slot) if callable(voters) else voters
+            if self.state.slot > 0 or self.blocks:
+                self.queue_votes(v)
+            slot = self.state.slot + 1
+            if produce is None or produce(slot):
+                self.apply(self.build_block(slot))
+            else:
+                self.process_slots(slot)
+            if on_slot:
+                on_slot(self)
+
+
+def has_attestation_signatures(spec):
+    return "signature" in getattr(spec.Attestation, "model_fields", {}) or hasattr(
+        spec.Attestation(), "signature"
+    )
+
+
+def can_sign(state, index):
+    """
+    Whether the test holds the XMSS key that validator ``index`` has in the
+    post-fork ``state``. A key derived from a BLS public key has no holder.
+    """
+    return bytes(state.validators[index].pubkey) == bytes(xmss_pubkeys[index])
+
+
+def xmss_signature(spec, index, root):
+    return spec.XMSSSignature(
+        xmss.Sign(get_xmss_privkey(privkeys[index]), XMSS_TEST_LEAF_INDEX, root)
+    )
+
+
+def duty_holders(chain, epoch):
+    """
+    Every validator with a duty in ``epoch`` on the post-fork state: proposers,
+    committee members and PTC members.
+    """
+    spec, state = chain.spec, chain.state.copy()
+    epoch = spec.Epoch(epoch)
+    start = spec.compute_start_slot_at_epoch(epoch)
+    proposers, attesters, ptc = set(), set(), set()
+    for offset in range(spec.SLOTS_PER_EPOCH):
+        slot = spec.Slot(start + offset)
+        count = spec.get_committee_count_per_slot(state, epoch)
+        for ci in range(count):
+            attesters |= set(
+                int(i) for i in spec.get_beacon_committee(state, slot, spec.CommitteeIndex(ci))
+            )
+        ptc |= set(int(i) for i in spec.get_ptc(state, slot))
+    proposers |= set(int(i) for i in spec.get_beacon_proposer_indices(state, epoch))
+    return proposers, attesters, ptc
