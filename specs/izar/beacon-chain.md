@@ -2263,16 +2263,24 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
 *[Modified in Izar:EIP8205:EIP8530:V-early]*
 
 *Note*: A deposit request that names a BLS public key is queued, not dropped, so
-its amount is kept for a later fork. A frozen validator still holds its BLS
-public key, so such a deposit names it as it did before the upgrade.
+its amount is kept for a later fork. When it names the BLS public key of a
+frozen validator, which keeps it, the deposit is queued for the key derived from
+it, `get_validator_xmss_pubkey(validator)`, as `compute_pending_deposits` does
+at the upgrade, so that a later fork credits it to that validator. Otherwise it
+keeps the BLS public key.
 
 ```python
 def process_deposit_request(state: BeaconState, deposit_request: DepositRequest) -> None:
     # [Modified in Izar:V-early]
     if is_legacy_pubkey(deposit_request.pubkey):
+        # [Modified in Izar:phase0-validator]
+        deposit_pubkey = deposit_request.pubkey
+        if deposit_request.pubkey in [validator.pubkey for validator in state.validators]:
+            legacy_pubkey = compute_legacy_xmss_pubkey(deposit_request.pubkey)
+            deposit_pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + legacy_pubkey)
         state.pending_deposits.append(
             PendingDeposit(
-                pubkey=deposit_request.pubkey,
+                pubkey=deposit_pubkey,
                 withdrawal_credentials=deposit_request.withdrawal_credentials,
                 amount=deposit_request.amount,
                 signature=deposit_request.signature,

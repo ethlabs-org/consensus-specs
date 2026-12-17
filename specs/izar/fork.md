@@ -272,7 +272,13 @@ def compute_pending_deposits(pre: heze.BeaconState, validators: Validators) -> P
     for deposit in pre.pending_deposits:
         if deposit.pubkey in validator_pubkeys:
             # [Modified in Izar:phase0-validator]
-            pubkey = validators[validator_pubkeys.index(deposit.pubkey)].pubkey
+            validator_pubkey = validators[validator_pubkeys.index(deposit.pubkey)].pubkey
+            if is_legacy_pubkey(validator_pubkey):
+                # A frozen validator keeps its BLS public key, and its deposits
+                # name the key derived from it, which it is found by
+                pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + compute_legacy_xmss_pubkey(validator_pubkey))
+            else:
+                pubkey = validator_pubkey
         elif is_legacy_pubkey(deposit.pubkey):
             pubkey = deposit.pubkey
         else:

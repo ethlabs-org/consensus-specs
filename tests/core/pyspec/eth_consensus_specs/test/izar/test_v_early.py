@@ -359,3 +359,50 @@ def test_pre_fork_slashing_charged_against_heze_total(spec, phases, state):
     assert penalty == expected
     # Charged against the live stake alone, the penalty would be the whole balance
     assert 0 < penalty < validator.effective_balance // 2
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="test keys")
+@with_custom_state(balances_fn=v_early_balances, threshold_fn=activation_threshold)
+@spec_test
+def test_frozen_deposits_name_derived_key(spec, phases, state):
+    izar_spec = get_izar_spec(phases)
+    registered = list(range(0, len(state.validators), 2))
+    register_xmss_pubkeys(spec, state, registered)
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(FORK_EPOCH))
+    frozen = 1
+    credentials = state.validators[frozen].withdrawal_credentials
+    # A BLS-named top-up pending at the upgrade
+    state.pending_deposits.append(
+        spec.PendingDeposit(
+            pubkey=pubkeys[frozen],
+            withdrawal_credentials=credentials,
+            amount=spec.EFFECTIVE_BALANCE_INCREMENT,
+            signature=spec.BLSSignature(),
+            slot=state.slot,
+        )
+    )
+    state = izar_spec.upgrade_to_izar(state)
+    derived = izar_spec.Bytes48(
+        izar_spec.XMSS_DEPOSIT_PREFIX
+        + izar_spec.get_validator_xmss_pubkey(state.validators[frozen])
+    )
+    assert state.validators[frozen].pubkey == pubkeys[frozen]
+    assert state.pending_deposits[-1].pubkey == derived
+    # A BLS-named top-up after the upgrade
+    izar_spec.process_deposit_request(
+        state,
+        izar_spec.DepositRequest(
+            pubkey=pubkeys[frozen],
+            withdrawal_credentials=credentials,
+            amount=spec.EFFECTIVE_BALANCE_INCREMENT,
+            signature=izar_spec.Bytes96(),
+            index=0,
+        ),
+    )
+    assert state.pending_deposits[-1].pubkey == derived
+    # Both resolve to the frozen validator's key
+    for deposit in state.pending_deposits[-2:]:
+        assert izar_spec.compute_deposit_pubkey(
+            deposit.pubkey, deposit.withdrawal_credentials
+        ) == izar_spec.get_validator_xmss_pubkey(state.validators[frozen])
