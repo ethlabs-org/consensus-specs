@@ -785,3 +785,37 @@ def test_pre_fork_slashing_penalty(heze_stake):
         f"\n[slashing {heze_stake}] T_F={t_f / ETH} T_mid={t_mid / ETH} live={live_total / ETH} "
         f"snapshot={izar / ETH} heze_continuing={heze / ETH}"
     )
+
+
+# 15. Pinned roster option
+
+
+@freeze_only
+def test_pinned_roster_limits_live_set():
+    """
+    With a pinned roster, only registrants on it become live: a registrant
+    off the roster is frozen, and a roster entry that never registered does
+    not become live. The chain still finalizes on the roster's stake.
+    """
+    registered = list(range(16))
+    roster = [*range(10), 40]  # 10 registrants and one validator that never registered
+    try:
+        chain = Chain(
+            [32 * ETH] * N,
+            fork_epoch=F,
+            extra_config={"LIVE_ROSTER": [{"VALIDATOR_INDEX": i} for i in roster]},
+        )
+    except Exception as e:
+        pytest.skip(f"no LIVE_ROSTER in this spec: {e}")
+    if not hasattr(chain.post.config, "LIVE_ROSTER"):
+        pytest.skip("no LIVE_ROSTER in this spec")
+    chain.register(registered)
+    expected = set(range(10))
+    run_epochs(chain, F + 3, expected)
+    assert live_set(chain) == expected
+    for i in (*range(10, 16), 40):
+        assert is_frozen(chain, chain.state.validators[i]), i
+    proposers, ptc = lookahead_duties(chain)
+    assert proposers <= expected
+    assert ptc <= expected
+    assert chain.state.finalized_checkpoint.epoch >= F + 1
