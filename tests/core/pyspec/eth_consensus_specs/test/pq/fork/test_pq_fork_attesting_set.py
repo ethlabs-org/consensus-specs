@@ -302,7 +302,7 @@ def test_fork_post_upgrade_consolidation_uses_released_churn(spec, phases, state
     state = post_state
     validator = state.validators[source]
     request = post_spec.ConsolidationRequest(
-        source_address=validator.withdrawal_credentials[12:],
+        source_address=validator.execution_address,
         source_pubkey=post_spec.XMSS_DEPOSIT_PREFIX + validator.pubkey,
         target_pubkey=post_spec.XMSS_DEPOSIT_PREFIX + state.validators[target].pubkey,
     )

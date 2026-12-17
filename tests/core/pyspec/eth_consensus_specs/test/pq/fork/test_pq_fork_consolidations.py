@@ -138,7 +138,7 @@ def test_fork_registered_before_pending_no_replay(spec, phases, state):
     post_spec = phases[PQ]
     post = yield from run_upgrade(post_spec, state)
 
-    assert post.validators[0].withdrawal_credentials == state.validators[0].withdrawal_credentials
+    assert post.validators[0].execution_address == ADDRESS
     assert post.validators[0].sweep_threshold == 80 * ETH
     assert list(post.balances[:3]) == [80 * ETH, 0, 16 * ETH]
     assert [v.effective_balance for v in post.validators[:3]] == [80 * ETH, 0, 16 * ETH]
@@ -153,8 +153,8 @@ def test_fork_registered_before_pending_no_replay(spec, phases, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
-def test_fork_withdrawal_credentials(spec, phases, state):
-    """Only execution credentials permit sweeps, even with an explicit zero address."""
+def test_fork_zero_address_not_swept(spec, phases, state):
+    """Skip a full BLS withdrawal and an explicit zero-address partial sweep."""
     prepare(spec, state, range(1, len(state.validators)))
     state.validators[0].withdrawal_credentials = b"\x00" + b"\xab" * 11 + ADDRESS
     state.validators[1].withdrawal_credentials = b"\x01" + b"\xab" * 11 + bytes(20)
@@ -162,26 +162,24 @@ def test_fork_withdrawal_credentials(spec, phases, state):
     set_threshold(state, 2, 8193)
     for index in range(2):
         set_balance(state, index, 33 * ETH, 32 * ETH)
+    set_balance(state, 2, 2049 * ETH, 2048 * ETH)
     post_spec = phases[PQ]
     post = yield from run_upgrade(post_spec, state)
 
-    for index in range(3):
-        assert (
-            post.validators[index].withdrawal_credentials
-            == state.validators[index].withdrawal_credentials
-        )
+    assert [v.execution_address for v in post.validators[:3]] == [bytes(20), bytes(20), ADDRESS]
     assert [v.sweep_threshold for v in post.validators[:3]] == [32 * ETH, 32 * ETH, 2048 * ETH]
     later = post.copy()
     later.slot = post_spec.compute_start_slot_at_epoch(post.validators[0].withdrawable_epoch)
     later.latest_block_hash = later.latest_execution_payload_bid.block_hash
     post_spec.process_withdrawals(later)
     assert later.balances[0] == 33 * ETH
-    assert later.balances[1] == 32 * ETH
+    assert later.balances[1] == 33 * ETH
+    assert later.balances[2] == 2048 * ETH
     assert [
         (w.validator_index, w.address, w.amount)
         for w in later.payload_expected_withdrawals
         if w.validator_index < len(later.validators)
-    ] == [(1, bytes(20), ETH)]
+    ] == [(2, ADDRESS, ETH)]
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])

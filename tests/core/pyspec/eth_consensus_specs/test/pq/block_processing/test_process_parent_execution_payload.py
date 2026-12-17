@@ -67,7 +67,7 @@ def prepare_new_validator_deposit_requests(spec, state):
 
 
 def prepare_validator_pq_registration_requests(spec, state, validator_index):
-    state.validators[validator_index].withdrawal_credentials = b"\x01" + b"\x00" * 11 + ADDRESS
+    state.validators[validator_index].execution_address = ADDRESS
     return spec.ValidatorPQRegistrationRequests(
         data=[
             spec.ValidatorPQRegistrationRequest(
@@ -84,15 +84,15 @@ def prepare_validator_pq_registration_requests(spec, state, validator_index):
     {"SHARD_COMMITTEE_PERIOD": 0, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 32},
     activate_at_genesis=True,
 )
-def test_parent_payload_requires_execution_credentials(spec, state):
-    """A matching suffix alone cannot authorize an exit, consolidation or threshold change."""
+def test_parent_payload_requires_matching_execution_address(spec, state):
+    """Only the execution address can authorize an exit, consolidation or threshold change."""
     requests = spec.ExecutionRequests()
     threshold = 2 * spec.MIN_ACTIVATION_BALANCE
     state.validators[6].sweep_threshold = threshold
-    for index, prefix in enumerate(
-        (b"\x00", b"\x01", b"\x00", b"\x02", b"\x00", b"\x01", b"\x02", b"\x03")
-    ):
-        state.validators[index].withdrawal_credentials = prefix + b"\xab" * 11 + ADDRESS
+    for index in range(6):
+        state.validators[index].execution_address = (
+            ADDRESS if index % 2 else spec.ExecutionAddress()
+        )
     for index in (0, 1):
         requests.withdrawals.append(
             spec.WithdrawalRequest(
@@ -109,7 +109,7 @@ def test_parent_payload_requires_execution_credentials(spec, state):
                 target_pubkey=spec.XMSS_DEPOSIT_PREFIX + state.validators[6].pubkey,
             )
         )
-    for index in (4, 5, 7):
+    for index in (4, 5):
         requests.sweep_thresholds.append(
             spec.SetSweepThresholdRequest(
                 source_address=ADDRESS,
@@ -125,7 +125,6 @@ def test_parent_payload_requires_execution_credentials(spec, state):
     assert [p.source_index for p in state.pending_consolidations] == [3]
     assert state.validators[4].sweep_threshold == spec.MIN_ACTIVATION_BALANCE
     assert state.validators[5].sweep_threshold == threshold
-    assert state.validators[7].sweep_threshold == spec.MIN_ACTIVATION_BALANCE
 
 
 @with_phases([PQ])

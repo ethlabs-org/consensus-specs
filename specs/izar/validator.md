@@ -234,11 +234,11 @@ bytes. A deposit whose XMSS public key is already in `state.validators` tops up
 that validator. While the key has a validator preregistration, a deposit for it
 is discarded unless its withdrawal credentials and VRF root match the binding.
 
-The validator keeps all 32 bytes of its withdrawal credentials. Only `0x01` and
-`0x02` authorize withdrawals to the address in the last 20 bytes. On a new
-deposit, bytes 1 and 2 can set the sweep threshold in ETH, little-endian, which
-is otherwise `MAX_EFFECTIVE_BALANCE_IZAR`. A deposit with the `0x00` prefix
-creates no validator.
+The last 20 bytes of the withdrawal credentials of a deposit that creates a
+validator become its execution address, and bytes 1 and 2 can set its sweep
+threshold in ETH, little-endian, which is otherwise
+`MAX_EFFECTIVE_BALANCE_IZAR`. A deposit with the `0x00` prefix creates no
+validator.
 
 *Note*: A deposit whose `pubkey` does not start with 8 zero bytes names a BLS
 public key. It is ignored, and its amount is not credited.

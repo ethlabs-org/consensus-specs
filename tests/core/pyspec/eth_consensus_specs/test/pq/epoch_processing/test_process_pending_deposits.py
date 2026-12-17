@@ -42,7 +42,7 @@ def test_new_validator_bls_named_deposit_gets_legacy_key(spec, state):
         pubkeys[index], deposit.withdrawal_credentials
     )
     assert validator.vrf_root == spec.compute_legacy_vrf_root(pubkeys[index])
-    assert validator.withdrawal_credentials == deposit.withdrawal_credentials
+    assert validator.execution_address == deposit.withdrawal_credentials[12:]
     epoch = spec.get_current_epoch(state)
     assert validator.activation_epoch == spec.FAR_FUTURE_EPOCH
     assert validator.exit_epoch == epoch
@@ -75,7 +75,7 @@ def test_new_validator_bls_named_deposits_other_credentials(spec, state):
     assert len(state.validators) == index + 2
     for offset, deposit in enumerate((first, second)):
         validator = state.validators[index + offset]
-        assert validator.withdrawal_credentials == deposit.withdrawal_credentials
+        assert validator.execution_address == deposit.withdrawal_credentials[12:]
         assert validator.exit_epoch == spec.get_current_epoch(state)
         assert state.balances[index + offset] == deposit.amount
     assert len(state.pending_deposits) == 0

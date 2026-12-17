@@ -228,6 +228,12 @@ without a valid self-registration to the upgrade epoch plus
 already withdrawable but not yet swept. A slashed validator keeps its
 withdrawable epoch so `process_slashings` still applies its penalty.
 
+*Note*: A validator with BLS withdrawal credentials cannot hold a PQ
+registration, so it is exited. It gets no execution address, and its credentials
+can no longer be changed, so its balance is locked. To avoid this, it must
+change its credentials before the upgrade, early enough to then register, see
+`remove_unfinalized_pq_registrations`.
+
 ```python
 def compute_validators(
     pre: heze.BeaconState,
@@ -235,9 +241,9 @@ def compute_validators(
     thresholds: dict[ValidatorIndex, Gwei],
 ) -> Validators:
     """
-    Return the validators with their XMSS public keys, VRF roots and sweep
-    thresholds, keeping their withdrawal credentials. An unregistered validator
-    gets keys derived from its BLS public key and is exited.
+    Return the validators with their XMSS public keys, VRF roots, execution
+    addresses and sweep thresholds. An unregistered validator gets keys derived
+    from its BLS public key and is exited.
     """
     epoch = heze.get_current_epoch(pre)
     validators = Validators()
@@ -258,12 +264,16 @@ def compute_validators(
                 withdrawable_epoch = validator.withdrawable_epoch
             else:
                 withdrawable_epoch = Epoch(epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY)
+        if heze.has_execution_withdrawal_credential(validator):
+            execution_address = ExecutionAddress(validator.withdrawal_credentials[12:])
+        else:
+            execution_address = ExecutionAddress()
         validators.append(
             Validator(
                 version=Uint8(0),
                 pubkey=pubkey,
                 vrf_root=vrf_root,
-                withdrawal_credentials=validator.withdrawal_credentials,
+                execution_address=execution_address,
                 sweep_threshold=sweep_threshold,
                 effective_balance=validator.effective_balance,
                 slashed=validator.slashed,

@@ -239,7 +239,10 @@ def run_fork_test(post_spec, pre_state):
         # The threshold is fixed before any consolidation changes effective balances.
         assert post_validator.version == 0
         credentials = pre_validator.withdrawal_credentials
-        assert post_validator.withdrawal_credentials == credentials
+        if credentials[:1] in (b"\x01", b"\x02"):
+            assert post_validator.execution_address == credentials[12:]
+        else:
+            assert post_validator.execution_address == post_spec.ExecutionAddress()
         if credentials[:1] == b"\x02":
             max_effective_balance = post_spec.MAX_EFFECTIVE_BALANCE_ELECTRA
         else:

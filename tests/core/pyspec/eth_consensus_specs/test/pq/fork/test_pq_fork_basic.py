@@ -405,7 +405,7 @@ def test_fork_pending_new_validator_deposit_xmss_pubkey(spec, phases, state):
     post_spec.process_pending_deposits(post_state)
     assert len(post_state.validators) == new_index + 1
     validator = post_state.validators[new_index]
-    assert validator.withdrawal_credentials == legacy_deposit.withdrawal_credentials
+    assert validator.execution_address == legacy_deposit.withdrawal_credentials[12:]
     assert validator.exit_epoch == post_spec.get_current_epoch(post_state)
     assert post_state.balances[new_index] == spec.MIN_ACTIVATION_BALANCE
 
