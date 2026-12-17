@@ -711,3 +711,57 @@ def test_post_fork_registrations_only_for_frozen_and_never_rewrite_keys():
     for epoch in (F + 3,):
         props, attesters, ptc = duty_holders(chain, epoch)
         assert 40 not in props | attesters | ptc
+
+
+# 14. Roster cutoff and pre-fork slashings (V-early v2)
+
+
+@freeze_only
+def test_live_set_cutoff_seals_roster():
+    """
+    With the cutoff at epoch 1, a registration last written at or before its
+    first slot counts and one written after it does not, even though both are
+    finalized by the fork.
+    """
+    chain = Chain([32 * ETH] * N, fork_epoch=F, extra_config={"LIVE_SET_CUTOFF_EPOCH": 1})
+    base = list(range(16))
+    chain.register(base, slot=0)
+    chain.register([20], slot=S)  # exactly the cutoff slot
+    chain.register([21], slot=S + 1)  # after the cutoff, finalized by F
+    run_epochs(chain, F + 2, base + [20])
+    assert chain.pre_fork_state.finalized_checkpoint.epoch * S > S + 1
+    live = live_set(chain)
+    assert 20 in live
+    assert 21 not in live
+    assert is_frozen(chain, chain.state.validators[21])
+
+
+@freeze_only
+def test_pre_fork_slashing_penalty_matches_heze():
+    """
+    The correlation penalty of a validator slashed before the fork is what
+    Heze would charge: the freeze does not shrink the total it is charged
+    against. Heze's own process_slashings on the pre-fork state is the oracle.
+    """
+    registered = list(range(16))
+    chain = make_chain(registered)
+    pre = chain.pre
+    chain.run((F - 1) * S)
+    slashed = list(range(40, 48))
+    for i in slashed:
+        pre.slash_validator(chain.state, pre.ValidatorIndex(i))
+    run_epochs(chain, F + 1, registered)
+    half = pre.EPOCHS_PER_SLASHINGS_VECTOR // 2
+    target = int(chain.state.validators[slashed[0]].withdrawable_epoch)
+
+    def penalty(spec, state):
+        state = state.copy()
+        state.slot = spec.Slot((target - half) * S)
+        before = int(state.balances[slashed[0]])
+        spec.process_slashings(state)
+        return before - int(state.balances[slashed[0]])
+
+    heze_penalty = penalty(pre, chain.pre_fork_state)
+    izar_penalty = penalty(chain.post, chain.state)
+    assert heze_penalty > 0
+    assert izar_penalty == heze_penalty, (izar_penalty, heze_penalty)

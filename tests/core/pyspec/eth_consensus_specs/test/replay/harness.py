@@ -276,6 +276,9 @@ class Chain:
         work, _, _ = self.advance(self.state.copy(), slot)
         spec = self.spec_of(work)
         proposer = spec.get_beacon_proposer_index(work)
+        if work.validators[proposer].slashed:
+            # A slashed proposer cannot propose: the slot is missed
+            return None
         block = spec.BeaconBlock(
             slot=slot,
             proposer_index=proposer,
@@ -368,8 +371,9 @@ class Chain:
             if self.state.slot > 0 or self.blocks:
                 self.queue_votes(v)
             slot = self.state.slot + 1
-            if produce is None or produce(slot):
-                self.apply(self.build_block(slot))
+            signed = self.build_block(slot) if produce is None or produce(slot) else None
+            if signed is not None:
+                self.apply(signed)
             else:
                 self.process_slots(slot)
             if on_slot:
