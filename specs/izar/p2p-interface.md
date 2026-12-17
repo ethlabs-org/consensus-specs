@@ -126,14 +126,14 @@ def get_head_state(store: Store) -> BeaconState:
 *[Modified in Izar:V-early]*
 
 *Note*: Attestations are not aggregated on the network, so a proposer needs the
-`SingleAttestation` of every live validator, from every subnet. Every node
-subscribes to every attestation subnet of the Izar fork digest, and sets every
-bit of `attnets` in its ENR and `MetaData`. The subnets and
+`SingleAttestation` of every validator of the attesting set, from every subnet.
+Every node subscribes to every attestation subnet of the Izar fork digest, and
+sets every bit of `attnets` in its ENR and `MetaData`. The subnets and
 `compute_subnet_for_attestation` are unchanged, so the topics and the subnet of
 each committee stay those of Heze. Clients already support subscribing to every
-subnet. With `LIVE_VALIDATOR_LIMIT` live validators there are at most
-`LIVE_VALIDATOR_LIMIT // SLOTS_PER_EPOCH // TARGET_COMMITTEE_SIZE` (= 3)
-committees per slot, so most subnets are idle in a given slot.
+subnet. With `CORE_SIZE + ORBIT_SIZE` validators in the attesting set there are
+at most `(CORE_SIZE + ORBIT_SIZE) // SLOTS_PER_EPOCH // TARGET_COMMITTEE_SIZE`
+(= 3) committees per slot, so most subnets are idle in a given slot.
 
 ```python
 def compute_subscribed_subnets(node_id: NodeID, epoch: Epoch) -> Sequence[SubnetID]:

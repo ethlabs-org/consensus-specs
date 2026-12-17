@@ -112,10 +112,10 @@ PAYLOAD_DUE_BPS: 5000
 PAYLOAD_ATTESTATION_DUE_BPS: 7500
 
 # Izar
-# 14 * 2**10 (= 14,336) validators
-LIVE_VALIDATOR_LIMIT: 14336
 # Epoch whose start slot seals the registrations of the live set
 LIVE_SET_CUTOFF_EPOCH: 18446744073709551615
+# 2**11 * 10**9 (= 2,048,000,000,000) Gwei, provisional
+REENTRY_CHURN_LIMIT: 2048000000000
 
 # EIP7805
 # 7500 basis points, 75% of SLOT_DURATION_MS
@@ -156,9 +156,9 @@ CONSOLIDATION_CHURN_LIMIT_QUOTIENT: 32
 # [customized] 2**7 * 10**9 (= 128,000,000,000) Gwei
 MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS: 128000000000
 
-# PQ
-# 7 * 2**10 (= 7,168) validators in the core
-CORE_SIZE: 7168
+# Izar: attesting set (EIP-8558)
+# 13 * 2**10 (= 13,312) validators in the core
+CORE_SIZE: 13312
 # 2**10 (= 1,024) validators in the orbit
 ORBIT_SIZE: 1024
 
@@ -252,7 +252,7 @@ MAX_TRANSACTIONS_BYTES_PER_INCLUSION_LIST: 8192
 # 2**12 * 8 * 6,000 (= 196,608,000) milliseconds, ~2.3 days
 MIN_BLOB_DATA_RETENTION_MS: 196608000
 
-# PQ
+# Izar: attesting set (EIP-8558)
 # 1 subnet
 ATTESTATION_SUBNET_COUNT_PQ: 1
 # 1 subnet per node

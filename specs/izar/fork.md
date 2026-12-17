@@ -17,6 +17,7 @@
   - [New `compute_pending_deposits`](#new-compute_pending_deposits)
   - [New `compute_builder_pending_withdrawals`](#new-compute_builder_pending_withdrawals)
   - [New `compute_builder_pending_payments`](#new-compute_builder_pending_payments)
+  - [New `initialize_attesting_sets`](#new-initialize_attesting_sets)
 - [Fork to Izar](#fork-to-izar)
   - [Fork trigger](#fork-trigger)
   - [Upgrading the state](#upgrading-the-state)
@@ -65,20 +66,19 @@ def is_finalized_pq_registration(pre: heze.BeaconState, slot: Slot) -> bool:
 a registration of it is ignored. Otherwise, two validators could share the same
 XMSS public key.
 
-*Note*: `LIVE_SET_CUTOFF_EPOCH` seals the pool of registrations that can make a
-validator live: a registration last written after the start of that epoch does
-not count, even if finalized. Heze overwrites a registration in place, so a
-later write by the owner of a counted registration takes its validator out of
-the pool. After the cutoff no validator outside the pool can become live and no
-key in it changes. The selection within the pool is still made at the upgrade,
-so when the pool holds more than `LIVE_VALIDATOR_LIMIT` validators, an exit,
-slashing or change of effective balance can let a validator of the pool that was
-below the limit in. Queued consolidations can also raise the effective balance
-of a live validator after the upgrade. A validator waiting to activate can
+*Note*: `LIVE_SET_CUTOFF_EPOCH` seals the pool of registrations that make a
+validator live at the upgrade: a registration last written after the start of
+that epoch does not count here, even if finalized. Heze overwrites a
+registration in place, so a later write by the owner of a counted registration
+takes its validator out of the pool. The first core is drawn from the pool
+without entry churn, see `initialize_attesting_sets`, so after the cutoff no
+validator outside the pool can enter it. A validator waiting to activate can
 register for itself in Heze, and becomes live if it activates after the cutoff
-but before the upgrade; among equal effective balances it ranks last, by its
-higher index. The cutoff seals which registrations count, not who makes them, so
-the decision to schedule the upgrade has to screen who holds the pool.
+but before the upgrade. The cutoff seals which registrations count, not who
+makes them, so the decision to schedule the upgrade has to screen who holds the
+pool. A registration that does not count here stays in
+`validator_pq_registrations`, and `process_pq_registrations` makes its validator
+live once it is finalized.
 
 ```python
 def get_validator_pq_registrations(
@@ -125,11 +125,10 @@ def get_builder_pq_registrations(
 
 *[New in Izar:V-early]*
 
-*Note*: The live validators are chosen once, here, and only leave afterwards. A
-registered validator is live if it is active, unslashed and not exiting at the
-upgrade. When more than `LIVE_VALIDATOR_LIMIT` validators qualify, the
-validators with the largest effective balances are live, with ties going to the
-lower index, so that every attestation fits the block signature bounds.
+*Note*: A registered validator is live if it is active, unslashed and not
+exiting at the upgrade. Every live validator is an attesting candidate; the
+attesting set, drawn from them, bounds the signatures of a block, see
+`initialize_attesting_sets`.
 
 ```python
 def get_live_validator_indices(pre: heze.BeaconState) -> set[ValidatorIndex]:
@@ -137,17 +136,13 @@ def get_live_validator_indices(pre: heze.BeaconState) -> set[ValidatorIndex]:
     Return the validators that sign with XMSS after the upgrade.
     """
     epoch = heze.get_current_epoch(pre)
-    candidates = [
+    return {
         registration.validator_index
         for registration in get_validator_pq_registrations(pre)
         if heze.is_active_validator(pre.validators[registration.validator_index], epoch)
         and not pre.validators[registration.validator_index].slashed
         and pre.validators[registration.validator_index].exit_epoch == FAR_FUTURE_EPOCH
-    ]
-    ranked = sorted(
-        candidates, key=lambda index: (-pre.validators[index].effective_balance, index)
-    )
-    return set(ranked[:LIVE_VALIDATOR_LIMIT])
+    }
 ```
 
 ### New `compute_validators`
@@ -347,6 +342,54 @@ def compute_builder_pending_payments(pre: heze.BeaconState) -> BuilderPendingPay
     return BuilderPendingPayments(data=payments)
 ```
 
+### New `initialize_attesting_sets`
+
+*[New in Izar:EIP8558]*
+
+*Note*: The core of the upgrade epoch is its largest non-exiting candidates, the
+live validators, with no entry budget, and the next epoch keeps that core.
+Attesting sets have `MIN_SEED_LOOKAHEAD` epochs of lookahead, so both epochs are
+computed here. The attesting set of the epoch before the upgrade is empty, so no
+attestation with a target before the upgrade is included after it.
+
+```python
+def initialize_attesting_sets(state: BeaconState) -> None:
+    """
+    Set an empty attesting set for the epoch before the current one, and compute
+    the attesting sets of the current epoch and the next.
+    """
+    epoch = get_current_epoch(state)
+    previous_epoch = Epoch(epoch - 1)
+    state.attesting_sets[previous_epoch % ATTESTING_SET_EPOCHS] = AttestingSet(
+        epoch=previous_epoch,
+        core=AttestingSetIndices(),
+        orbit=AttestingSetIndices(),
+        orbit_candidate_count=Uint64(0),
+    )
+    eligible = {
+        index
+        for index in get_attesting_candidates(state, epoch)
+        if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
+    }
+    ranked = sorted(eligible, key=lambda index: get_core_rank(state, epoch, index))
+    upgrade_core = ranked[:CORE_SIZE]
+    core_indices = set(upgrade_core)
+    for next_epoch in (epoch, Epoch(epoch + 1)):
+        orbit_candidates = [
+            index
+            for index in get_attesting_candidates(state, next_epoch)
+            if index not in core_indices
+        ]
+        state.attesting_sets[next_epoch % ATTESTING_SET_EPOCHS] = AttestingSet(
+            epoch=next_epoch,
+            core=AttestingSetIndices(data=upgrade_core),
+            orbit=AttestingSetIndices(
+                data=compute_orbit_indices(state, next_epoch, orbit_candidates)
+            ),
+            orbit_candidate_count=Uint64(len(orbit_candidates)),
+        )
+```
+
 ## Fork to Izar
 
 ### Fork trigger
@@ -372,10 +415,11 @@ recompute it because the state stores only the commitment.
 
 *Note*: The proposers and the payload timeliness committees of the upgrade epoch
 and the next are drawn again from the upgraded state, since those drawn before
-the upgrade can include validators that it exits, which cannot sign. Each
-committee of the epoch before the upgrade keeps its first `PTC_SIZE_IZAR`
-members, which are the members that the Heze `compute_ptc` selects for the
-smaller committee, assuming `PTC_SIZE_IZAR <= PTC_SIZE`.
+the upgrade can include validators that it exits, which cannot sign, and
+committees are drawn from the attesting sets and proposers from the live
+validators. Each committee of the epoch before the upgrade keeps its first
+`PTC_SIZE_IZAR` members, which are the members that the Heze `compute_ptc`
+selects for the smaller committee, assuming `PTC_SIZE_IZAR <= PTC_SIZE`.
 
 ```python
 def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
@@ -458,7 +502,14 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
         vrf_roots=compute_vrf_roots(pre, validators),
         # [New in Izar:V-early]
         upgrade_total_active_balance=heze.get_total_active_balance(pre),
+        # [New in Izar:EIP8558]
+        attesting_sets=AttestingSets(),
+        # [New in Izar:EIP8558]
+        core_entry_balance=Gwei(0),
     )
+
+    # [New in Izar:EIP8558]
+    initialize_attesting_sets(post)
 
     # [New in Izar:EIP8530]
     lookahead: list[ValidatorIndex] = []

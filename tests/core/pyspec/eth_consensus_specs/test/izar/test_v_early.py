@@ -144,24 +144,40 @@ def ranked_balances(spec):
 @with_presets([MINIMAL], reason="test keys")
 @with_custom_state(balances_fn=ranked_balances, threshold_fn=activation_threshold)
 @spec_test
-def test_above_limit_keeps_largest(spec, phases, state):
-    limit = 24
-    izar_spec = get_izar_spec(phases, LIVE_VALIDATOR_LIMIT=limit)
+def test_first_core_keeps_largest(spec, phases, state):
+    """
+    Every registrant is live; the first core is the largest of them, drawn
+    without entry churn, and the orbit is drawn from the rest. Only the core's
+    votes justify.
+    """
+    core_size, orbit_size = 24, 8
+    izar_spec = get_izar_spec(phases, CORE_SIZE=core_size, ORBIT_SIZE=orbit_size)
     registered = list(range(48))
     register_xmss_pubkeys(spec, state, registered)
-    expected = sorted(registered, key=lambda i: (-state.validators[i].effective_balance, i))[:limit]
-    # Ties exist, so the index breaks some of them
+    # Ties exist, so the per-epoch hash breaks some of them
     balances = [state.validators[i].effective_balance for i in registered]
     assert len(set(balances)) < len(balances)
 
     state = upgrade(spec, izar_spec, state)
-    live = set(expected)
-    assert izar_spec.get_active_validator_indices(state, FORK_EPOCH) == sorted(live)
-    for index in set(registered) - live:
-        # A registrant above the limit is frozen with its derived key
-        validator = state.validators[index]
-        assert izar_spec.is_frozen_validator(validator)
-        assert validator.pubkey != state.validator_pq_registrations[index].pq_data[:40]
+    live = set(registered)
+    for index in range(len(state.validators)):
+        assert izar_spec.is_frozen_validator(state.validators[index]) == (index not in live)
+    attesting_set = izar_spec.get_attesting_set(state, FORK_EPOCH)
+    core = list(attesting_set.core)
+    expected = sorted(
+        registered,
+        key=lambda i: izar_spec.get_core_rank(
+            state, izar_spec.Epoch(FORK_EPOCH), izar_spec.ValidatorIndex(i)
+        ),
+    )[:core_size]
+    assert core == expected
+    assert min(state.validators[i].effective_balance for i in core) >= max(
+        state.validators[i].effective_balance for i in live - set(core)
+    )
+    orbit = set(attesting_set.orbit)
+    assert len(orbit) == orbit_size
+    assert orbit <= live - set(core)
+    assert attesting_set.orbit_candidate_count == len(live) - core_size
     assert_duties_live(izar_spec, state, live)
 
     proposers = set()
@@ -197,7 +213,7 @@ def test_cutoff_freezes_late_overwrite(spec, phases, state):
     # A frozen validator keeps its BLS public key
     assert state.validators[late].pubkey == pubkeys[late]
     assert not izar_spec.is_frozen_validator(state.validators[on_cutoff])
-    # The late write stays recorded for a later fork
+    # The late write stays recorded, for process_pq_registrations once finalized
     assert list(state.validator_pq_registrations) == registrations
 
 
@@ -279,7 +295,8 @@ def test_registration_after_fork_is_deferred(spec, phases, state):
         state, request(frozen, source=izar_spec.ExecutionAddress(b"\x01" * 20))
     )
     assert len(state.validator_pq_registrations) == count
-    # A frozen validator's request is recorded, and its key does not change
+    # A frozen validator's request is recorded, and its key does not change until
+    # it is finalized, see process_pq_registrations
     izar_spec.process_validator_pq_registration_request(state, request(frozen))
     assert len(state.validator_pq_registrations) == count + 1
     recorded = state.validator_pq_registrations[count]
@@ -344,6 +361,10 @@ def test_pre_fork_slashing_charged_against_heze_total(spec, phases, state):
     # Move to the epoch of its midpoint penalty and apply it
     midpoint_epoch = validator.withdrawable_epoch - izar_spec.EPOCHS_PER_SLASHINGS_VECTOR // 2
     state.slot = izar_spec.compute_start_slot_at_epoch(midpoint_epoch)
+    # Carry the attesting set over to that epoch, skipped without processing
+    attesting_set = izar_spec.get_attesting_set(state, FORK_EPOCH).copy()
+    attesting_set.epoch = midpoint_epoch
+    state.attesting_sets[midpoint_epoch % izar_spec.ATTESTING_SET_EPOCHS] = attesting_set
     balance = state.balances[slashed]
     izar_spec.process_slashings(state)
     penalty = balance - state.balances[slashed]

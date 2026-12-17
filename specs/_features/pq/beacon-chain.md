@@ -13,13 +13,9 @@
 - [Constants](#constants)
   - [Incentivization weights](#incentivization-weights)
   - [Participation flag weights](#participation-flag-weights)
-  - [Domains](#domains)
 - [Presets](#presets)
   - [Gwei values](#gwei-values)
-  - [Misc](#misc)
   - [Max operations per block](#max-operations-per-block)
-- [Configs](#configs)
-  - [Attesting set](#attesting-set)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
     - [`Attestation`](#attestation)
@@ -157,14 +153,6 @@ still sum to `WEIGHT_DENOMINATOR`.
 | ------------------------------- | ------------------------------------------------------------------------ |
 | `PARTICIPATION_FLAG_WEIGHTS_PQ` | `[TIMELY_SOURCE_WEIGHT_PQ, TIMELY_TARGET_WEIGHT, TIMELY_HEAD_WEIGHT_PQ]` |
 
-### Domains
-
-*[New in PQ:EIP8558]*
-
-| Name           | Value                      |
-| -------------- | -------------------------- |
-| `DOMAIN_ORBIT` | `DomainType("0x12000000")` |
-
 ## Presets
 
 ### Gwei values
@@ -175,26 +163,14 @@ still sum to `WEIGHT_DENOMINATOR`.
 | ---------------------------- | ------------------------------------------- |
 | `MAX_EFFECTIVE_BALANCE_IZAR` | `Gwei(2**13 * 10**9)` (= 8,192,000,000,000) |
 
-### Misc
-
-*[New in PQ:EIP8558]*
-
-| Name                   | Value                      |
-| ---------------------- | -------------------------- |
-| `ATTESTING_SET_EPOCHS` | `Uint64(3)`                |
-| `ATTESTING_SET_LIMIT`  | `Uint64(2**14)` (= 16,384) |
-
-*Note*: `CORE_SIZE + ORBIT_SIZE` must not exceed `ATTESTING_SET_LIMIT`.
-
 ### Max operations per block
 
 *[New in PQ:EIP8558]*
 
-| Name                                         | Value                  |
-| -------------------------------------------- | ---------------------- |
-| `MAX_ATTESTATIONS_PQ`                        | `Uint64(2**4)` (= 16)  |
-| `MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**7)` (= 128) |
-| `MAX_ATTESTER_SLASHINGS_PQ`                  | `Uint64(2**6)` (= 64)  |
+| Name                        | Value                 |
+| --------------------------- | --------------------- |
+| `MAX_ATTESTATIONS_PQ`       | `Uint64(2**4)` (= 16) |
+| `MAX_ATTESTER_SLASHINGS_PQ` | `Uint64(2**6)` (= 64) |
 
 *Note*: `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` counts the signatures of
 attestations and attester slashings, and attester slashings take at most
@@ -211,17 +187,6 @@ as `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` is of all signatures in a slot.
 *Note*: `MAX_ATTESTER_SLASHINGS_PQ` was raised to allow a block to fill
 `MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` with attester slashings of one
 validator each, which carry two signatures.
-
-## Configs
-
-### Attesting set
-
-*[New in PQ:EIP8558]*
-
-| Name         | Value                         |
-| ------------ | ----------------------------- |
-| `CORE_SIZE`  | `Uint64(7 * 2**10)` (= 7,168) |
-| `ORBIT_SIZE` | `Uint64(2**10)` (= 1,024)     |
 
 ## Containers
 

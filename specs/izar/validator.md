@@ -239,7 +239,8 @@ is discarded unless its withdrawal credentials and VRF root match the binding.
 Pending deposits are not processed after the upgrade. Every deposit is queued in
 `state.pending_deposits` and is neither credited nor creates or activates a
 validator until a later fork applies the queue. That fork also decides how a
-deposit that creates a validator sets its execution address, and what a deposit with the `0x00` prefix creates.
+deposit that creates a validator sets its execution address, and what a deposit
+with the `0x00` prefix creates.
 
 *Note*: A deposit whose `pubkey` does not start with 8 zero bytes names a BLS
 public key. It is queued too. When the key derived from that BLS public key is
@@ -264,6 +265,15 @@ changes.
 *Note*: Every attestation is a `SingleAttestation` with its own signature, and
 no node aggregates them, so a proposer needs all of them. A node subscribes to
 every attestation subnet from the upgrade on.
+
+*Note*: A live validator attests in an epoch only if it is in that epoch's
+attesting set, `get_attesting_set(state, epoch)`, in its core or its orbit. The
+attesting set of the next epoch is in the state from the start of the current
+one. A live validator outside the attesting set still proposes in the slots that
+`state.proposer_lookahead` gives it, so it keeps its client running. A frozen
+validator whose registration is bound by `process_pq_registrations` finds its
+index again under its XMSS public key, and has duties from its new activation
+epoch.
 
 ### Block and sidecar proposal
 
@@ -365,15 +375,23 @@ def group_single_attestations(
     Return the valid ``single_attestations`` grouped by data, in order of the
     first single attestation with each data, keeping the first single
     attestation of each attester for each data, within ``signature_budget``
-    signatures and ``MAX_ATTESTATIONS_ELECTRA`` attestations.
+    signatures, ``MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK`` of them from
+    orbit validators, and ``MAX_ATTESTATIONS_ELECTRA`` attestations.
     """
     data_roots: list[Root] = []
     groups: list[list[SingleAttestation]] = []
     signature_count = 0
+    # [New in Izar:EIP8558]
+    orbit_signature_count = 0
     for single_attestation in single_attestations:
         if signature_count == signature_budget:
             break
         if not is_valid_single_attestation_for_block(state, single_attestation):
+            continue
+        # [New in Izar:EIP8558]
+        orbit = get_attesting_set(state, single_attestation.data.target.epoch).orbit
+        is_orbit = single_attestation.attester_index in orbit
+        if is_orbit and orbit_signature_count == MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK:
             continue
         data_root = hash_tree_root(single_attestation.data)
         if data_root not in data_roots:
@@ -386,6 +404,9 @@ def group_single_attestations(
         if single_attestation.attester_index not in attester_indices:
             group.append(single_attestation)
             signature_count += 1
+            # [New in Izar:EIP8558]
+            if is_orbit:
+                orbit_signature_count += 1
     return groups
 ```
 
@@ -501,8 +522,9 @@ zero bytes, and the `bid.value` MUST be zero. All other conditions on
 When building on a full parent from before the fork,
 `store.payloads[head.root].execution_requests` has the Heze `ExecutionRequests`
 type. The proposer converts it to the Izar type by copying its request lists and
-leaving the preregistration and voluntary exit request lists empty, both for `parent_execution_requests` and for the call to
-`apply_parent_execution_payload` in `prepare_execution_payload`.
+leaving the preregistration and voluntary exit request lists empty, both for
+`parent_execution_requests` and for the call to `apply_parent_execution_payload`
+in `prepare_execution_payload`.
 
 ##### Execution requests
 

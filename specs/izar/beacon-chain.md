@@ -17,12 +17,15 @@
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
   - [New `BuilderPreregistrations`](#new-builderpreregistrations)
   - [New `VRFRoots`](#new-vrfroots)
+  - [New `AttestingSetIndices`](#new-attestingsetindices)
+  - [New `AttestingSets`](#new-attestingsets)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
 - [Constants](#constants)
   - [XMSS](#xmss)
   - [VRF](#vrf)
   - [Deposits](#deposits)
   - [Legacy domains](#legacy-domains)
+  - [Domains](#domains)
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
   - [Misc](#misc)
@@ -30,6 +33,7 @@
   - [Max operations per block](#max-operations-per-block)
 - [Configs](#configs)
   - [Live validators](#live-validators)
+  - [Attesting set](#attesting-set)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
     - [`Attestation`](#attestation)
@@ -51,6 +55,7 @@
     - [`SingleAttestation`](#singleattestation)
     - [`WithdrawalRequest`](#withdrawalrequest)
   - [New containers](#new-containers)
+    - [`AttestingSet`](#attestingset)
     - [`ValidatorPreregistrationRequest`](#validatorpreregistrationrequest)
     - [`ValidatorPreregistration`](#validatorpreregistration)
     - [`BuilderPreregistrationRequest`](#builderpreregistrationrequest)
@@ -88,16 +93,35 @@
     - [New `has_valid_signature_counts`](#new-has_valid_signature_counts)
     - [New `get_validator_preregistration`](#new-get_validator_preregistration)
     - [New `get_builder_preregistration`](#new-get_builder_preregistration)
+    - [New `get_attesting_set`](#new-get_attesting_set)
+    - [Modified `get_active_validator_indices`](#modified-get_active_validator_indices)
+    - [Modified `get_eligible_validator_indices`](#modified-get_eligible_validator_indices)
+    - [New `get_attesting_candidates`](#new-get_attesting_candidates)
+    - [New `get_total_active_stake`](#new-get_total_active_stake)
+    - [New `get_total_core_balance`](#new-get_total_core_balance)
+    - [New `get_core_target_balance`](#new-get_core_target_balance)
+    - [Modified `get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices)
+    - [New `get_core_entry_churn_limit`](#new-get_core_entry_churn_limit)
+    - [New `get_core_rank`](#new-get_core_rank)
+    - [New `get_orbit_attestation_signature_count`](#new-get_orbit_attestation_signature_count)
+    - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
+    - [New `get_attester_base_reward`](#new-get_attester_base_reward)
   - [Beacon state mutators](#beacon-state-mutators)
     - [Modified `initiate_validator_exit`](#modified-initiate_validator_exit)
     - [Modified `initiate_validator_consolidation`](#modified-initiate_validator_consolidation)
     - [Modified `initiate_builder_exit`](#modified-initiate_builder_exit)
     - [New `remove_validator_preregistration`](#new-remove_validator_preregistration)
     - [New `remove_builder_preregistration`](#new-remove_builder_preregistration)
+    - [New `compute_core_indices_and_update_churn`](#new-compute_core_indices_and_update_churn)
+    - [New `compute_orbit_indices`](#new-compute_orbit_indices)
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
+    - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
+    - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
+    - [New `process_pq_registrations`](#new-process_pq_registrations)
+    - [New `process_attesting_set_update`](#new-process_attesting_set_update)
     - [Pending deposits](#pending-deposits)
     - [Modified `process_inactivity_updates`](#modified-process_inactivity_updates)
     - [Modified `process_rewards_and_penalties`](#modified-process_rewards_and_penalties)
@@ -119,6 +143,7 @@
       - [Modified `process_execution_payload_bid`](#modified-process_execution_payload_bid)
     - [Operations](#operations)
       - [Modified `process_operations`](#modified-process_operations)
+      - [Modified `process_attestation`](#modified-process_attestation)
       - [Modified `process_proposer_slashing`](#modified-process_proposer_slashing)
       - [Deposit requests](#deposit-requests)
         - [Modified `process_deposit_request`](#modified-process_deposit_request)
@@ -159,6 +184,8 @@ Izar is a consensus-layer upgrade containing a number of features. Including:
   Post-Quantum Consensus Signatures
 - [EIP-8531](https://github.com/frisitano/EIPs/blob/caebdb20acad081f068a882f6b834838aa5fe421/EIPS/eip-8531.md):
   EL-Triggered Validator Voluntary Exits
+- [EIP-8558](https://github.com/ethereum/EIPs/blob/92808c5065daa5690cd46c1e6973bd30e8ae6be2/EIPS/eip-8558.md):
+  Post-Quantum Orbit Consensus
 
 *Note*: These EIPs are in draft and may change or be removed. Each link above
 points to the specific version targeted by this specification, which may differ
@@ -310,6 +337,33 @@ class VRFRoots(ProgressiveList[VRFRoot]):
     LIMIT = VALIDATOR_REGISTRY_LIMIT
 ```
 
+### New `AttestingSetIndices`
+
+*[New in Izar:EIP8558]*
+
+```python
+class AttestingSetIndices(ProgressiveList[ValidatorIndex]):
+    """
+    Validator indices of a core or an orbit.
+    """
+
+    LIMIT = ATTESTING_SET_LIMIT
+```
+
+### New `AttestingSets`
+
+*[New in Izar:EIP8558]*
+
+```python
+class AttestingSets(Vector[AttestingSet]):
+    """
+    The attesting sets of the previous, current and next epochs, indexed by
+    epoch modulo ``ATTESTING_SET_EPOCHS``.
+    """
+
+    LENGTH = ATTESTING_SET_EPOCHS
+```
+
 ### New `VoluntaryExitRequests`
 
 *[New in Izar:EIP8531]*
@@ -360,6 +414,14 @@ class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
 | `LEGACY_VRF_ROOT_DOMAIN`       | `Bytes1("0x01")` |
 | `LEGACY_DEPOSIT_PUBKEY_DOMAIN` | `Bytes1("0x02")` |
 
+### Domains
+
+*[New in Izar:EIP8558]*
+
+| Name           | Value                      |
+| -------------- | -------------------------- |
+| `DOMAIN_ORBIT` | `DomainType("0x12000000")` |
+
 ### Execution-layer triggered requests
 
 *[New in Izar:EIP8205]*
@@ -384,6 +446,15 @@ class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
 | Name            | Value                 |
 | --------------- | --------------------- |
 | `PTC_SIZE_IZAR` | `Uint64(2**5)` (= 32) |
+
+*[New in Izar:EIP8558]*
+
+| Name                   | Value                      |
+| ---------------------- | -------------------------- |
+| `ATTESTING_SET_EPOCHS` | `Uint64(3)`                |
+| `ATTESTING_SET_LIMIT`  | `Uint64(2**14)` (= 16,384) |
+
+*Note*: `CORE_SIZE + ORBIT_SIZE` must not exceed `ATTESTING_SET_LIMIT`.
 
 ### Execution
 
@@ -410,13 +481,21 @@ class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
 | -------------------------------------------- | ------------------------- |
 | `MAX_ATTESTATION_SIGNATURES_PER_BLOCK`       | `Uint64(2**10)` (= 1,024) |
 | `MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` | `Uint64(2**7)` (= 128)    |
+| `MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK` | `Uint64(2**6)` (= 64)     |
 
 *Note*: `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` counts the signatures of
 attestations and attester slashings, and attester slashings take at most
-`MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` of them. With every live validator
-voting once per epoch, a block fits two slots of votes beside its attester
-slashings while `2 * LIVE_VALIDATOR_LIMIT // SLOTS_PER_EPOCH` is at most
+`MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` of them. With every validator of
+the attesting set voting once per epoch, a block fits two slots of votes beside
+its attester slashings while `2 * (CORE_SIZE + ORBIT_SIZE) // SLOTS_PER_EPOCH`
+is at most
 `MAX_ATTESTATION_SIGNATURES_PER_BLOCK - MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK`.
+
+*Note*: `MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK` bounds the signatures of
+orbit validators in the attestations of a block, so that after missed slots the
+rest is left to the core, whose votes count toward justification. It is two
+slots of orbit votes, `2 * ORBIT_SIZE // SLOTS_PER_EPOCH`, as the block budget
+is two slots of all votes.
 
 ## Configs
 
@@ -424,25 +503,44 @@ slashings while `2 * LIVE_VALIDATOR_LIMIT // SLOTS_PER_EPOCH` is at most
 
 *[New in Izar:V-early]*
 
-| Name                    | Value                                 |
-| ----------------------- | ------------------------------------- |
-| `LIVE_VALIDATOR_LIMIT`  | `Uint64(14 * 2**10)` (= 14,336)       |
-| `LIVE_SET_CUTOFF_EPOCH` | `Epoch(18446744073709551615)` **TBD** |
+| Name                    | Value                                       |
+| ----------------------- | ------------------------------------------- |
+| `LIVE_SET_CUTOFF_EPOCH` | `Epoch(18446744073709551615)` **TBD**       |
+| `REENTRY_CHURN_LIMIT`   | `Gwei(2**11 * 10**9)` (= 2,048,000,000,000) |
 
-*Note*: The upgrade keeps at most `LIVE_VALIDATOR_LIMIT` registered validators
-live and freezes every other validator. A frozen validator keeps its balance and
-has no duties until a later fork lets it re-enter or exit.
+*Note*: The upgrade makes every validator with a counted registration live and
+freezes every other validator. A frozen validator keeps its balance and has no
+duties until its finalized registration binds it to its XMSS key, see
+`process_pq_registrations`, or a later fork lets it exit.
 
-*Note*: `LIVE_VALIDATOR_LIMIT` is a choice, not a protocol bound. It is
-EIP-8558's margin: with every live validator voting once per epoch, a block can
-carry two slots of votes beside a full load of attester slashings,
-`(MAX_ATTESTATION_SIGNATURES_PER_BLOCK - MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK) * SLOTS_PER_EPOCH // 2`,
-so head and source votes are not lost after a missed slot. The enforced rule is
-`has_valid_signature_counts`. One slot of votes per block would allow 28,672
-live validators, at the cost of block size, gossip and verification time.
+*Note*: `LIVE_SET_CUTOFF_EPOCH` seals the registrations that make a validator
+live at the upgrade, and so the candidates for the first core, before the
+upgrade epoch is announced. Later registrations make their validators live after
+the upgrade, and these enter the core only within its entry churn.
 
-*Note*: `LIVE_SET_CUTOFF_EPOCH` seals the registrations that can make a
-validator live, before the upgrade epoch is announced.
+*Note*: `REENTRY_CHURN_LIMIT` is the effective balance of frozen validators that
+`process_pq_registrations` makes live per epoch, 460,800 ETH a day. It is
+provisional. It must be at least `MAX_EFFECTIVE_BALANCE_ELECTRA`, so that any
+validator can re-enter in an epoch. It paces who becomes an attesting candidate,
+not the core: core entry and exits keep their own churn, and only the core's
+votes count for justification and fork choice.
+
+### Attesting set
+
+*[New in Izar:EIP8558]*
+
+| Name         | Value                           |
+| ------------ | ------------------------------- |
+| `CORE_SIZE`  | `Uint64(13 * 2**10)` (= 13,312) |
+| `ORBIT_SIZE` | `Uint64(2**10)` (= 1,024)       |
+
+*Note*: Every live validator is an attesting candidate: it proposes, and it is
+drawn into the orbit when it is outside the core. Only the core's votes count
+for justification and fork choice. `CORE_SIZE + ORBIT_SIZE` is the earlier
+live-validator limit,
+`(MAX_ATTESTATION_SIGNATURES_PER_BLOCK - MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK) * SLOTS_PER_EPOCH // 2`
+(= 14,336), so a block still carries two slots of votes beside a full load of
+attester slashings.
 
 ## Containers
 
@@ -499,7 +597,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 22, 23, 28, 47))
+    ACTIVE_FIELDS = active_fields(width=54, gaps=(8, 9, 10, 22, 23, 28, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -558,6 +656,10 @@ class BeaconState(ProgressiveContainer):
     vrf_roots: VRFRoots
     # [New in Izar:V-early]
     upgrade_total_active_balance: Gwei
+    # [New in Izar:EIP8558]
+    attesting_sets: AttestingSets
+    # [New in Izar:EIP8558]
+    core_entry_balance: Gwei
 ```
 
 *Note*: `upgrade_total_active_balance` is the Heze total active balance at the
@@ -776,6 +878,22 @@ class WithdrawalRequest(Container):
 ```
 
 ### New containers
+
+#### `AttestingSet`
+
+*[New in Izar:EIP8558]*
+
+*Note*: `core` is in core rank order, best first, as of the last update that
+ranked it. `orbit` is sorted by validator index. `orbit_candidate_count` is the
+number of candidates the orbit was drawn from.
+
+```python
+class AttestingSet(Container):
+    epoch: Epoch
+    core: AttestingSetIndices
+    orbit: AttestingSetIndices
+    orbit_candidate_count: Uint64
+```
 
 #### `ValidatorPreregistrationRequest`
 
@@ -1358,6 +1476,237 @@ def get_builder_preregistration(
     return None
 ```
 
+#### New `get_attesting_set`
+
+*[New in Izar:EIP8558]*
+
+```python
+def get_attesting_set(state: BeaconState, epoch: Epoch) -> AttestingSet:
+    """
+    Return the attesting set of ``epoch``.
+    """
+    attesting_set = state.attesting_sets[epoch % ATTESTING_SET_EPOCHS]
+    assert attesting_set.epoch == epoch
+    return attesting_set
+```
+
+#### Modified `get_active_validator_indices`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: Committees, and the stake totals that `get_total_active_balance` gives,
+are drawn from the attesting set. `get_total_active_stake` gives the stake of
+all active validators.
+
+```python
+def get_active_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+    """
+    Return the attesting set (core and orbit) of ``epoch``.
+    """
+    # [Modified in Izar:EIP8558]
+    attesting_set = get_attesting_set(state, epoch)
+    return sorted(list(attesting_set.core) + list(attesting_set.orbit))
+```
+
+#### Modified `get_eligible_validator_indices`
+
+*[Modified in Izar:EIP8558]*
+
+```python
+def get_eligible_validator_indices(state: BeaconState) -> Sequence[ValidatorIndex]:
+    previous_epoch = get_previous_epoch(state)
+    # [New in Izar:EIP8558]
+    attesting_indices = set(get_active_validator_indices(state, previous_epoch))
+    return [
+        ValidatorIndex(index)
+        for index, validator in enumerate(state.validators)
+        # [Modified in Izar:EIP8558]
+        if index in attesting_indices
+        or (validator.slashed and previous_epoch + 1 < validator.withdrawable_epoch)
+    ]
+```
+
+#### New `get_attesting_candidates`
+
+*[New in Izar:EIP8558]*
+
+*Note*: The candidates are the live validators: a frozen validator's exit epoch
+is the upgrade epoch, so it is not active after the upgrade.
+
+```python
+def get_attesting_candidates(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+    """
+    Return the validators that can be in the attesting set at ``epoch``.
+    """
+    return [
+        ValidatorIndex(index)
+        for index, validator in enumerate(state.validators)
+        if is_active_validator(validator, epoch) and not validator.slashed
+    ]
+```
+
+#### New `get_total_active_stake`
+
+*[New in Izar:EIP8558]*
+
+```python
+def get_total_active_stake(state: BeaconState) -> Gwei:
+    """
+    Return the combined effective balance of all active validators, including
+    those outside the attesting set.
+    """
+    epoch = get_current_epoch(state)
+    return get_total_balance(
+        state,
+        {
+            ValidatorIndex(index)
+            for index, validator in enumerate(state.validators)
+            if is_active_validator(validator, epoch)
+        },
+    )
+```
+
+#### New `get_total_core_balance`
+
+*[New in Izar:EIP8558]*
+
+```python
+def get_total_core_balance(state: BeaconState) -> Gwei:
+    """
+    Return the combined effective balance of the core of the current epoch.
+    """
+    return get_total_balance(state, set(get_attesting_set(state, get_current_epoch(state)).core))
+```
+
+#### New `get_core_target_balance`
+
+*[New in Izar:EIP8558]*
+
+```python
+def get_core_target_balance(state: BeaconState, epoch: Epoch) -> Gwei:
+    """
+    Return the combined effective balance of the core of ``epoch`` that voted
+    for the target.
+    """
+    participants = get_unslashed_participating_indices(state, TIMELY_TARGET_FLAG_INDEX, epoch)
+    core_participants = participants.intersection(get_attesting_set(state, epoch).core)
+    return get_total_balance(state, core_participants)
+```
+
+#### Modified `get_beacon_proposer_indices`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: Proposers are drawn from all attesting candidates, not only the
+attesting set.
+
+```python
+def get_beacon_proposer_indices(state: BeaconState, epoch: Epoch) -> ProposerIndices:
+    """
+    Return the proposer indices for the given ``epoch``.
+    """
+    # [Modified in Izar:EIP8558]
+    indices = get_attesting_candidates(state, epoch)
+    seed = get_seed(state, epoch, DOMAIN_BEACON_PROPOSER)
+    return compute_proposer_indices(state, epoch, seed, indices)
+```
+
+#### New `get_core_entry_churn_limit`
+
+*[New in Izar:EIP8558]*
+
+*Note*: The limit is in units of quorum drift: an entrant's effective balance
+counts once and a displaced core validator's twice. See
+`compute_core_indices_and_update_churn` for the full entry budget.
+
+```python
+def get_core_entry_churn_limit(state: BeaconState) -> Gwei:
+    """
+    Return the per-epoch churn limit for core entry.
+    """
+    return get_exit_churn_limit(state)
+```
+
+#### New `get_core_rank`
+
+*[New in Izar:EIP8558]*
+
+*Note*: Ties in effective balance are broken by a per-epoch hash so tied
+validators rotate through the core. The maximum effective balance stays
+`MAX_EFFECTIVE_BALANCE_ELECTRA`.
+
+```python
+def get_core_rank(
+    state: BeaconState,
+    epoch: Epoch,
+    index: ValidatorIndex,
+) -> tuple[Gwei, Uint64, ValidatorIndex]:
+    """
+    Return the rank of validator ``index`` for the core of ``epoch``, lowest
+    first.
+    """
+    seed = get_seed(state, epoch, DOMAIN_ORBIT)
+    return (
+        Gwei(MAX_EFFECTIVE_BALANCE_ELECTRA - state.validators[index].effective_balance),
+        bytes_to_uint64(sha256(seed + uint_to_bytes(index))[0:8]),
+        index,
+    )
+```
+
+#### New `get_orbit_attestation_signature_count`
+
+*[New in Izar:EIP8558]*
+
+```python
+def get_orbit_attestation_signature_count(state: BeaconState, body: BeaconBlockBody) -> Uint64:
+    """
+    Return the number of signatures of orbit validators that the attestations
+    of ``body`` carry.
+    """
+    count = 0
+    for attestation in body.attestations:
+        orbit = set(get_attesting_set(state, attestation.data.target.epoch).orbit)
+        count += len(get_attesting_indices(state, attestation).intersection(orbit))
+    return Uint64(count)
+```
+
+#### Modified `get_base_reward_per_increment`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: The base reward is computed from the stake of all live validators, not
+only the attesting set.
+
+```python
+def get_base_reward_per_increment(state: BeaconState) -> Gwei:
+    return Gwei(
+        EFFECTIVE_BALANCE_INCREMENT
+        * BASE_REWARD_FACTOR
+        # [Modified in Izar:EIP8558]
+        // integer_squareroot(get_total_active_stake(state))
+    )
+```
+
+#### New `get_attester_base_reward`
+
+*[New in Izar:EIP8558]*
+
+*Note*: The proposer reward for an orbit validator's attestation is scaled as
+that validator's flag rewards are, see `get_flag_index_deltas`.
+
+```python
+def get_attester_base_reward(state: BeaconState, index: ValidatorIndex, epoch: Epoch) -> Gwei:
+    """
+    Return the base reward of the validator at ``index`` for attesting at
+    ``epoch``, multiplied for a validator of the orbit as its flag rewards are.
+    """
+    base_reward = get_base_reward(state, index)
+    attesting_set = get_attesting_set(state, epoch)
+    if index not in attesting_set.orbit:
+        return base_reward
+    return Gwei(base_reward * attesting_set.orbit_candidate_count // len(attesting_set.orbit))
+```
+
 ### Beacon state mutators
 
 #### Modified `initiate_validator_exit`
@@ -1462,6 +1811,84 @@ def remove_builder_preregistration(state: BeaconState, pubkey: XMSSPubkey) -> No
     )
 ```
 
+#### New `compute_core_indices_and_update_churn`
+
+*[New in Izar:EIP8558]*
+
+*Note*: Core validators stay in the core while active, slashed ones until their
+exit epoch, as active validators do, so a departure frees a seat but adds no
+entry budget. A displacement costs twice the displaced validator's effective
+balance on top of the entrant's, since a leaving validator moves the quorum
+twice as much as an entering one. The carried budget stays below
+`3 * MAX_EFFECTIVE_BALANCE_ELECTRA`.
+
+```python
+def compute_core_indices_and_update_churn(
+    state: BeaconState,
+    epoch: Epoch,
+) -> Sequence[ValidatorIndex]:
+    """
+    Update ``state.core_entry_balance`` and return the core of ``epoch``.
+    """
+    previous_core = get_attesting_set(state, Epoch(epoch - 1)).core
+    # Core validators stay while active, slashed ones until their exit epoch
+    core = {index for index in previous_core if is_active_validator(state.validators[index], epoch)}
+    # During an inactivity leak no validator enters a non-empty core
+    if is_in_inactivity_leak(state) and len(core) > 0:
+        return [index for index in previous_core if index in core]
+    budget = state.core_entry_balance + get_core_entry_churn_limit(state)
+
+    # The target core is the top of the core and the non-exiting candidates
+    candidates = get_attesting_candidates(state, epoch)
+    eligible = core.union(
+        index for index in candidates if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
+    )
+    target = sorted(eligible, key=lambda index: get_core_rank(state, epoch, index))[:CORE_SIZE]
+    # Target validators outside the core enter in rank order while the budget lasts
+    entrants = [index for index in target if index not in core]
+    staying = sorted(core, key=lambda index: get_core_rank(state, epoch, index))
+    admitted: list[ValidatorIndex] = []
+    for index in entrants:
+        # Each entrant takes a free seat or displaces the lowest-ranked core
+        # validator, which counts twice
+        cost = state.validators[index].effective_balance
+        displaces = len(staying) + len(admitted) >= CORE_SIZE
+        if displaces:
+            cost += 2 * state.validators[staying[-1]].effective_balance
+        if cost > budget:
+            break
+        if displaces:
+            staying.pop()
+        admitted.append(index)
+        budget -= cost
+    # The leftover budget is kept only while an entrant waits
+    state.core_entry_balance = budget if len(admitted) < len(entrants) else Gwei(0)
+    return sorted(staying + admitted, key=lambda index: get_core_rank(state, epoch, index))
+```
+
+#### New `compute_orbit_indices`
+
+*[New in Izar:EIP8558]*
+
+```python
+def compute_orbit_indices(
+    state: BeaconState,
+    epoch: Epoch,
+    orbit_candidates: Sequence[ValidatorIndex],
+) -> Sequence[ValidatorIndex]:
+    """
+    Return ``ORBIT_SIZE`` validators of ``orbit_candidates``, the candidates
+    outside the core, drawn uniformly without replacement, in the order of
+    their indices.
+    """
+    seed = get_seed(state, epoch, DOMAIN_ORBIT)
+    total = Uint64(len(orbit_candidates))
+    orbit = []
+    for i in range(min(ORBIT_SIZE, total)):
+        orbit.append(orbit_candidates[compute_shuffled_index(Uint64(i), total, seed)])
+    return sorted(orbit)
+```
+
 ## Beacon chain state transition function
 
 ### Modified `verify_block_signature`
@@ -1482,7 +1909,11 @@ def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) 
 
 #### Modified `process_epoch`
 
-*[Modified in Izar:EIP8205:EIP8390]*
+*[Modified in Izar:EIP8205:EIP8390:EIP8558:V-early]*
+
+*Note*: `process_attesting_set_update` runs after
+`process_effective_balance_updates` and before `process_ptc_window`, which reads
+the committees of the epoch after next.
 
 ```python
 def process_epoch(state: BeaconState) -> None:
@@ -1490,6 +1921,8 @@ def process_epoch(state: BeaconState) -> None:
     process_inactivity_updates(state)
     process_rewards_and_penalties(state)
     process_registry_updates(state)
+    # [New in Izar:V-early]
+    process_pq_registrations(state)
     process_slashings(state)
     # [Modified in Izar:V-early]
     # Removed `process_pending_deposits`, deferred to a later fork
@@ -1503,9 +1936,186 @@ def process_epoch(state: BeaconState) -> None:
     # [Modified in Izar:EIP8390]
     # Removed `process_sync_committee_updates`
     process_proposer_lookahead(state)
+    # [New in Izar:EIP8558]
+    process_attesting_set_update(state)
     process_ptc_window(state)
     # [New in Izar:EIP8205]
     process_preregistration_expiry(state)
+```
+
+#### Modified `process_justification_and_finalization`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: Only target votes of the core count, against the stake of the current
+epoch's core. The first two epochs are still skipped, since the initial
+checkpoints have a `0x00` stub for `root`.
+
+```python
+def process_justification_and_finalization(state: BeaconState) -> None:
+    if get_current_epoch(state) <= GENESIS_EPOCH + 1:
+        return
+    weigh_justification_and_finalization(
+        state,
+        get_total_core_balance(state),
+        get_core_target_balance(state, get_previous_epoch(state)),
+        get_core_target_balance(state, get_current_epoch(state)),
+    )
+```
+
+#### Modified `get_flag_index_deltas`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: Participation in the previous epoch is weighed against the stake of the
+previous epoch's attesting set. The rewards and penalties of an orbit validator
+are multiplied by `orbit_candidate_count` over the orbit size, so that a live
+validator outside the core earns in expectation what a core validator does;
+inactivity penalties are not multiplied.
+
+```python
+def get_flag_index_deltas(
+    state: BeaconState,
+    flag_index: int,
+) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
+    """
+    Return the deltas for a given ``flag_index`` by scanning through the
+    participation flags.
+    """
+    rewards = [Gwei(0)] * len(state.validators)
+    penalties = [Gwei(0)] * len(state.validators)
+    previous_epoch = get_previous_epoch(state)
+    unslashed_participating_indices = get_unslashed_participating_indices(
+        state, flag_index, previous_epoch
+    )
+    weight = PARTICIPATION_FLAG_WEIGHTS[flag_index]
+    unslashed_participating_balance = get_total_balance(state, unslashed_participating_indices)
+    unslashed_participating_increments = (
+        unslashed_participating_balance // EFFECTIVE_BALANCE_INCREMENT
+    )
+    # [Modified in Izar:EIP8558]
+    previous_attesting_balance = get_total_balance(
+        state, set(get_active_validator_indices(state, previous_epoch))
+    )
+    active_increments = previous_attesting_balance // EFFECTIVE_BALANCE_INCREMENT
+    for index in get_eligible_validator_indices(state):
+        base_reward = get_base_reward(state, index)
+        if index in unslashed_participating_indices:
+            if not is_in_inactivity_leak(state):
+                reward_numerator = base_reward * weight * unslashed_participating_increments
+                rewards[index] += reward_numerator // (active_increments * WEIGHT_DENOMINATOR)
+        elif flag_index != TIMELY_HEAD_FLAG_INDEX:
+            penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
+    # [New in Izar:EIP8558]
+    attesting_set = get_attesting_set(state, previous_epoch)
+    orbit = attesting_set.orbit
+    count = attesting_set.orbit_candidate_count
+    for index in orbit:
+        rewards[index] = Gwei(rewards[index] * count // len(orbit))
+        penalties[index] = Gwei(penalties[index] * count // len(orbit))
+    return rewards, penalties
+```
+
+#### New `process_pq_registrations`
+
+*[New in Izar:V-early]*
+
+*Note*: A frozen validator whose registration for itself is finalized becomes
+live: its `pubkey` becomes `XMSS_DEPOSIT_PREFIX` followed by its registered XMSS
+public key, its VRF root the registered one, and it is active from the epoch
+that `compute_activation_exit_epoch` gives, like a validator activated by
+`process_registry_updates`. From then it is an attesting candidate: it proposes,
+it is drawn into the orbit, and it enters the core within the core's entry
+churn, see `compute_core_indices_and_update_churn`. Becoming live changes no
+vote that justification or fork choice counts, so its pace,
+`REENTRY_CHURN_LIMIT`, is separate from and larger than the activation churn.
+
+*Note*: A registration counts once finalized, as at the upgrade, so branches
+that agree on finality bind each validator to the same key. A validator stays
+frozen until then, so it can still write a new registration or request a full
+exit, after which it is no longer frozen and is skipped. A validator that never
+reached the activation balance is skipped too. A key that is the `pubkey` of a
+validator, or derived from the BLS public key of one, is skipped, since deposits
+for a frozen validator name its derived key. Pending deposits that name the
+bound validator's derived key are renamed to its new `pubkey`. A later deposit
+naming its BLS public key names an unknown key, as for every live validator.
+Once live, the validator exits through the exit queue like any live validator,
+no longer outside the churn as a frozen validator does.
+
+*Note*: The registrations are visited in order, and validators are bound while
+their effective balances fit in `REENTRY_CHURN_LIMIT` for the epoch; the rest
+wait, in order, for the next epoch. An unused budget is not carried over. The
+registrations stay in `validator_pq_registrations`, as the targets that
+consolidation registrations name.
+
+```python
+def process_pq_registrations(state: BeaconState) -> None:
+    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    legacy_pubkeys = {
+        compute_legacy_xmss_pubkey(pubkey)
+        for pubkey in validator_pubkeys
+        if is_legacy_pubkey(pubkey)
+    }
+    finalized_slot = compute_start_slot_at_epoch(state.finalized_checkpoint.epoch)
+    reentry_balance = REENTRY_CHURN_LIMIT
+    renamed_deposit_pubkeys: dict[Bytes48, Bytes48] = {}
+    for registration in state.validator_pq_registrations:
+        index = registration.validator_index
+        validator = state.validators[index]
+        # Only finalized registrations of frozen validators for themselves
+        if registration.target_index != index:
+            continue
+        if registration.slot > finalized_slot:
+            continue
+        if not is_frozen_validator(validator):
+            continue
+        if validator.activation_eligibility_epoch == FAR_FUTURE_EPOCH:
+            continue
+        xmss_pubkey = XMSSPubkey(registration.pq_data[:40])
+        pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + xmss_pubkey)
+        if pubkey in validator_pubkeys or xmss_pubkey in legacy_pubkeys:
+            continue
+        # The rest wait for the next epoch once the budget is spent
+        if validator.effective_balance > reentry_balance:
+            break
+        reentry_balance -= validator.effective_balance
+
+        # Pending deposits for the validator name the key derived from its BLS public key
+        deposit_pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + compute_legacy_xmss_pubkey(validator.pubkey))
+        renamed_deposit_pubkeys[deposit_pubkey] = pubkey
+        validator.pubkey = pubkey
+        validator_pubkeys[index] = pubkey
+        state.vrf_roots[index] = VRFRoot(registration.pq_data[40:])
+        validator.activation_epoch = compute_activation_exit_epoch(get_current_epoch(state))
+        validator.exit_epoch = FAR_FUTURE_EPOCH
+
+    if len(renamed_deposit_pubkeys) > 0:
+        for deposit in state.pending_deposits:
+            if deposit.pubkey in renamed_deposit_pubkeys:
+                deposit.pubkey = renamed_deposit_pubkeys[deposit.pubkey]
+```
+
+#### New `process_attesting_set_update`
+
+*[New in Izar:EIP8558]*
+
+```python
+def process_attesting_set_update(state: BeaconState) -> None:
+    """
+    Fix the attesting set of the epoch after next.
+    """
+    epoch = Epoch(get_current_epoch(state) + MIN_SEED_LOOKAHEAD + 1)
+    core = compute_core_indices_and_update_churn(state, epoch)
+    core_indices = set(core)
+    orbit_candidates = [
+        index for index in get_attesting_candidates(state, epoch) if index not in core_indices
+    ]
+    state.attesting_sets[epoch % ATTESTING_SET_EPOCHS] = AttestingSet(
+        epoch=epoch,
+        core=AttestingSetIndices(data=core),
+        orbit=AttestingSetIndices(data=compute_orbit_indices(state, epoch, orbit_candidates)),
+        orbit_candidate_count=Uint64(len(orbit_candidates)),
+    )
 ```
 
 #### Pending deposits
@@ -2052,7 +2662,7 @@ def process_execution_payload_bid(
 
 ##### Modified `process_operations`
 
-*[Modified in Izar:EIP8530:EIP8531]*
+*[Modified in Izar:EIP8530:EIP8531:EIP8558]*
 
 ```python
 def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: Slot) -> None:
@@ -2066,12 +2676,105 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)
     for_ops(body.attestations, process_attestation, parent_slot)
+    # [New in Izar:EIP8558]
+    orbit_signature_count = get_orbit_attestation_signature_count(state, body)
+    assert orbit_signature_count <= MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK
     # [Modified in Izar:EIP8531]
     # Removed `process_voluntary_exit`
     # [Modified in Izar:EIP8530]
     # Removed `process_bls_to_execution_change`
     # [Modified in Izar:EIP8530]
     # Removed `process_payload_attestation`
+```
+
+##### Modified `process_attestation`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: The proposer reward counts each attester's base reward through
+`get_attester_base_reward`.
+
+```python
+def process_attestation(
+    state: BeaconState,
+    attestation: Attestation,
+    parent_slot: Slot,
+) -> None:
+    data = attestation.data
+    assert data.target.epoch in (get_previous_epoch(state), get_current_epoch(state))
+    assert data.target.epoch == compute_epoch_at_slot(data.slot)
+    assert data.slot + MIN_ATTESTATION_INCLUSION_DELAY <= state.slot
+
+    assert data.index < 2
+    committee_indices = get_committee_indices(attestation.committee_bits)
+    committee_offset = 0
+    for committee_index in committee_indices:
+        assert committee_index < get_committee_count_per_slot(state, data.target.epoch)
+        committee = get_beacon_committee(state, data.slot, committee_index)
+        committee_attesters = {
+            attester_index
+            for index, attester_index in enumerate(committee)
+            if attestation.aggregation_bits[committee_offset + index]
+        }
+        assert len(committee_attesters) > 0
+        committee_offset += len(committee)
+
+    # Bitfield length matches total number of participants
+    assert len(attestation.aggregation_bits) == committee_offset
+
+    # Participation flag indices
+    participation_flag_indices = get_attestation_participation_flag_indices(
+        state, data, state.slot - data.slot, parent_slot
+    )
+
+    # Verify signature
+    assert is_valid_indexed_attestation(state, get_indexed_attestation(state, attestation))
+
+    if data.target.epoch == get_current_epoch(state):
+        current_epoch_target = True
+        epoch_participation = state.current_epoch_participation
+        payment = state.builder_pending_payments[SLOTS_PER_EPOCH + data.slot % SLOTS_PER_EPOCH]
+    else:
+        current_epoch_target = False
+        epoch_participation = state.previous_epoch_participation
+        payment = state.builder_pending_payments[data.slot % SLOTS_PER_EPOCH]
+
+    proposer_reward_numerator = 0
+    for index in get_attesting_indices(state, attestation):
+        had_no_participation = epoch_participation[index] == 0b0000_0000
+        will_set_new_flag = False
+
+        for flag_index, weight in enumerate(PARTICIPATION_FLAG_WEIGHTS):
+            if flag_index in participation_flag_indices and not has_flag(
+                epoch_participation[index], flag_index
+            ):
+                epoch_participation[index] = add_flag(epoch_participation[index], flag_index)
+                # [Modified in Izar:EIP8558]
+                proposer_reward_numerator += (
+                    get_attester_base_reward(state, index, data.target.epoch) * weight
+                )
+                will_set_new_flag = True
+
+        if (
+            will_set_new_flag
+            and had_no_participation
+            and is_attestation_same_slot(state, data)
+            and payment.withdrawal.amount > 0
+        ):
+            payment.weight += state.validators[index].effective_balance
+
+    # Reward proposer
+    proposer_reward_denominator = (
+        (WEIGHT_DENOMINATOR - PROPOSER_WEIGHT) * WEIGHT_DENOMINATOR // PROPOSER_WEIGHT
+    )
+    proposer_reward = Gwei(proposer_reward_numerator // proposer_reward_denominator)
+    increase_balance(state, get_beacon_proposer_index(state), proposer_reward)
+
+    # Update builder payment weight
+    if current_epoch_target:
+        state.builder_pending_payments[SLOTS_PER_EPOCH + data.slot % SLOTS_PER_EPOCH] = payment
+    else:
+        state.builder_pending_payments[data.slot % SLOTS_PER_EPOCH] = payment
 ```
 
 ##### Modified `process_proposer_slashing`
@@ -2619,8 +3322,8 @@ changes no key. It names its target as the target's `pubkey` does: a live
 validator by its prefixed XMSS public key, a frozen one by its BLS public key.
 The target must be registered for itself and either live and not exiting, or
 frozen. Initiating an exit no longer removes a registration, so the check on the
-target's exit epoch stands in for that removal; a frozen validator that requested
-a full exit is no longer frozen and cannot be a target.
+target's exit epoch stands in for that removal; a frozen validator that
+requested a full exit is no longer frozen and cannot be a target.
 
 ```python
 def process_validator_pq_registration_request(

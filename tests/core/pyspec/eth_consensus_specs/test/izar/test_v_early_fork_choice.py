@@ -132,13 +132,3 @@ def test_proposer_boost_is_a_fraction_of_live_stake(spec, phases, state):
     assert izar_spec.get_weight(store, node_b) == live_boost
     assert live_boost < votes < heze_boost
     assert izar_spec.get_head(store).root == root_a
-
-    # With the Heze justified state as the denominator, B would take the head
-    get_checkpoint_state = izar_spec.get_checkpoint_state
-    izar_spec.get_checkpoint_state = lambda store, checkpoint: store.checkpoint_states[checkpoint]
-    try:
-        assert izar_spec.get_weight(store, node_b) == heze_boost
-        assert izar_spec.get_head(store).root == root_b
-    finally:
-        izar_spec.get_checkpoint_state = get_checkpoint_state
-    assert izar_spec.get_head(store).root == root_a

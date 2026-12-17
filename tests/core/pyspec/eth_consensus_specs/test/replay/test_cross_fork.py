@@ -253,7 +253,12 @@ def test_checkpoint_restart_converges(anchor):
     expected = registration_bytes(chain.post_block_states[F * S + 4])
     assert registration_bytes(head_state) == expected
     assert registration_bytes(reference.store.block_states[ref_head]) == expected
-    assert node.post.is_frozen_validator(head_state.validators[FROZEN])
+    # and, once finalized, binds the validator to its registered key on both nodes
+    assert not node.post.is_frozen_validator(head_state.validators[FROZEN])
+    assert not node.post.is_legacy_pubkey(head_state.validators[FROZEN].pubkey)
+    assert (
+        reference.store.block_states[ref_head].validators[FROZEN] == head_state.validators[FROZEN]
+    )
     # A node restarted after the fork never verifies BLS
     if anchor == "post_fork_finalized":
         assert recorder.of("bls") == []

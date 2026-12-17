@@ -295,6 +295,8 @@ class Chain:
         # Newest first, within the block limit
         votes = sorted(votes, key=lambda v: -int(v[0].slot))
         if spec is self.post:
+            # After the fork no attestation with a target before it is included
+            votes = [v for v in votes if v[0].target.epoch >= self.fork_epoch]
             # After the fork only a validator that holds its XMSS key can sign
             votes = [(d, ci, c, [i for i in m if can_sign(state, i)]) for d, ci, c, m in votes]
             votes = [v for v in votes if v[3]]

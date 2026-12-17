@@ -448,7 +448,7 @@ def test_queued_consolidations_conserve_claims():
 # 8. Registrations whose last write is after the finalized slot
 
 
-def test_late_registration_is_dropped():
+def test_late_registration_is_live_once_finalized():
     registered = list(range(16))
     chain = make_chain(registered)
     late = 20
@@ -458,8 +458,10 @@ def test_late_registration_is_dropped():
     chain.register([late], slot=chain.state.slot)
     assert chain.state.slot > finalized_slot
     chain.run((F + 2) * S, voters=lambda s: None if s < F * S else reg)
-    assert late not in live_set(chain)
-    assert is_frozen(chain, chain.state.validators[late])
+    # Not live at the fork, but bound once its registration is finalized
+    assert is_frozen(chain, chain.upgraded_state.validators[late])
+    assert late in live_set(chain)
+    assert not is_frozen(chain, chain.state.validators[late])
 
 
 def test_registration_exactly_at_finalized_slot_counts():
@@ -472,33 +474,6 @@ def test_registration_exactly_at_finalized_slot_counts():
     reg = set(registered) | {edge}
     chain.run((F + 2) * S, voters=lambda s: None if s < F * S else reg)
     assert edge in live_set(chain)
-
-
-# 9. Live set cap (V-early only)
-
-
-@pytest.mark.skipif(PROFILE != "freeze", reason="LIVE_VALIDATOR_LIMIT is V-early only")
-def test_live_set_capped_by_effective_balance_then_index():
-    limit = 10
-    balances = [32 * ETH] * N
-    for i in (7, 9, 11):
-        balances[i] = 64 * ETH
-    chain = Chain(balances, fork_epoch=F, extra_config={"LIVE_VALIDATOR_LIMIT": limit})
-    for i in (7, 9, 11):
-        chain.state.validators[i].withdrawal_credentials = compounding(chain.pre)
-    registered = list(range(16))
-    chain.register(registered)
-    expected = {7, 9, 11} | set(sorted(set(registered) - {7, 9, 11})[: limit - 3])
-    run_epochs(chain, F + 3, expected)
-    assert live_set(chain) == expected
-    # Registrants above the limit are frozen before the F and F+1 duties
-    # are drawn, so none of them proposes or sits on a PTC
-    proposers, ptc = lookahead_duties(chain)
-    assert proposers <= expected, proposers - expected
-    assert ptc <= expected, ptc - expected
-    for i in set(registered) - expected:
-        assert is_frozen(chain, chain.state.validators[i])
-    assert chain.state.finalized_checkpoint.epoch >= F + 1
 
 
 # 10. Restart convergence
@@ -701,10 +676,28 @@ def test_live_set_cutoff_seals_roster():
     chain.register([21], slot=S + 1)  # after the cutoff, finalized by F
     run_epochs(chain, F + 2, base + [20])
     assert chain.pre_fork_state.finalized_checkpoint.epoch * S > S + 1
+    # The late write does not count at the fork; it binds after it
+    upgraded = chain.upgraded_state
+    assert not is_frozen(chain, upgraded.validators[20])
+    assert is_frozen(chain, upgraded.validators[21])
     live = live_set(chain)
     assert 20 in live
-    assert 21 not in live
-    assert is_frozen(chain, chain.state.validators[21])
+    assert 21 in live
+
+
+def at_epoch_without_processing(spec, state, epoch):
+    """
+    A copy of ``state`` moved to the start of ``epoch`` without processing,
+    carrying its attesting set over when it has one.
+    """
+    state = state.copy()
+    current = spec.get_current_epoch(state)
+    state.slot = spec.Slot(epoch * S)
+    if hasattr(state, "attesting_sets"):
+        source = state.attesting_sets[current % spec.ATTESTING_SET_EPOCHS].copy()
+        source.epoch = epoch
+        state.attesting_sets[epoch % spec.ATTESTING_SET_EPOCHS] = source
+    return state
 
 
 def slashing_penalty(spec, state, index, epoch):
@@ -712,8 +705,7 @@ def slashing_penalty(spec, state, index, epoch):
     What ``spec.process_slashings`` takes from ``index`` when run at ``epoch``
     on a copy of ``state``.
     """
-    state = state.copy()
-    state.slot = spec.Slot(epoch * S)
+    state = at_epoch_without_processing(spec, state, epoch)
     before = int(state.balances[index])
     spec.process_slashings(state)
     return before - int(state.balances[index])
@@ -760,8 +752,7 @@ def test_pre_fork_slashing_penalty(heze_stake):
 
     t_f = int(pre.get_total_active_balance(heze_at_f))
     assert int(state.upgrade_total_active_balance) == t_f
-    at_epoch = state.copy()
-    at_epoch.slot = post.Slot(epoch * S)
+    at_epoch = at_epoch_without_processing(post, state, epoch)
     live_total = int(post.get_total_active_balance(at_epoch))
     heze_mid = heze_at_f.copy()
     heze_mid.slot = pre.Slot(epoch * S)
