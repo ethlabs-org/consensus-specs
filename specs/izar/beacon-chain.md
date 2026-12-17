@@ -18,7 +18,6 @@
   - [New `BuilderPreregistrations`](#new-builderpreregistrations)
   - [New `VRFRoots`](#new-vrfroots)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
-  - [New `SweepThresholdRequests`](#new-sweepthresholdrequests)
 - [Constants](#constants)
   - [XMSS](#xmss)
   - [VRF](#vrf)
@@ -27,11 +26,9 @@
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
   - [Misc](#misc)
-  - [Gwei values](#gwei-values)
   - [Execution](#execution)
   - [Max operations per block](#max-operations-per-block)
 - [Configs](#configs)
-  - [Time parameters](#time-parameters)
   - [Live validators](#live-validators)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
@@ -59,17 +56,13 @@
     - [`BuilderPreregistrationRequest`](#builderpreregistrationrequest)
     - [`BuilderPreregistration`](#builderpreregistration)
     - [`VoluntaryExitRequest`](#voluntaryexitrequest)
-    - [`SetSweepThresholdRequest`](#setsweepthresholdrequest)
 - [Helpers](#helpers)
-  - [Math](#math)
-    - [New `bytes_to_uint16`](#new-bytes_to_uint16)
   - [Crypto](#crypto)
     - [New `shake256`](#new-shake256)
     - [New `xmss_sign`](#new-xmss_sign)
     - [New `xmss_verify`](#new-xmss_verify)
   - [Misc](#misc-1)
     - [Modified `compute_signing_root`](#modified-compute_signing_root)
-    - [Modified `compute_balance_weighted_selection`](#modified-compute_balance_weighted_selection)
     - [Modified `compute_ptc`](#modified-compute_ptc)
     - [New `compute_legacy_xmss_pubkey`](#new-compute_legacy_xmss_pubkey)
     - [New `compute_legacy_vrf_root`](#new-compute_legacy_vrf_root)
@@ -112,7 +105,6 @@
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
-    - [Modified `process_effective_balance_updates`](#modified-process_effective_balance_updates)
   - [Block processing](#block-processing)
     - [Modified `process_block`](#modified-process_block)
     - [Modified `process_randao`](#modified-process_randao)
@@ -159,8 +151,6 @@
 
 Izar is a consensus-layer upgrade containing a number of features. Including:
 
-- [EIP-8148](https://github.com/ethereum/EIPs/blob/fdb2d92d73d8118920889f6d0afa47169879a06f/EIPS/eip-8148.md):
-  Custom sweep threshold for validators
 - [EIP-8205](https://github.com/ethereum/EIPs/blob/26eb9245919439fad389fc6802a34f9589aa1929/EIPS/eip-8205.md):
   Withdrawal credentials preregistration
 - [EIP-8390](https://github.com/ethereum/EIPs/blob/432053151fc6498519e0f118b38bac4f07b6b5ae/EIPS/eip-8390.md):
@@ -169,8 +159,6 @@ Izar is a consensus-layer upgrade containing a number of features. Including:
   Post-Quantum Consensus Signatures
 - [EIP-8531](https://github.com/frisitano/EIPs/blob/caebdb20acad081f068a882f6b834838aa5fe421/EIPS/eip-8531.md):
   EL-Triggered Validator Voluntary Exits
-- [EIP-8561](https://github.com/ethereum/EIPs/blob/7dcb5d6f9035d9b0316f1c62680096a52b712fac/EIPS/eip-8561.md):
-  Raise Maximum Effective Balance to 8192 ETH
 
 *Note*: These EIPs are in draft and may change or be removed. Each link above
 points to the specific version targeted by this specification, which may differ
@@ -335,20 +323,6 @@ class VoluntaryExitRequests(ProgressiveList[VoluntaryExitRequest]):
     LIMIT = MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD
 ```
 
-### New `SweepThresholdRequests`
-
-*[New in Izar:EIP8148]*
-
-```python
-class SweepThresholdRequests(ProgressiveList[SetSweepThresholdRequest]):
-    """
-    The set-sweep-threshold requests pertaining to a single execution
-    payload.
-    """
-
-    LIMIT = MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD
-```
-
 ## Constants
 
 ### XMSS
@@ -401,12 +375,6 @@ class SweepThresholdRequests(ProgressiveList[SetSweepThresholdRequest]):
 | ----------------------------- | ---------------- |
 | `VOLUNTARY_EXIT_REQUEST_TYPE` | `Bytes1("0x09")` |
 
-*[New in Izar:EIP8148]*
-
-| Name                           | Value            |
-| ------------------------------ | ---------------- |
-| `SWEEP_THRESHOLD_REQUEST_TYPE` | `Bytes1("0x0a")` |
-
 ## Presets
 
 ### Misc
@@ -416,14 +384,6 @@ class SweepThresholdRequests(ProgressiveList[SetSweepThresholdRequest]):
 | Name            | Value                 |
 | --------------- | --------------------- |
 | `PTC_SIZE_IZAR` | `Uint64(2**5)` (= 32) |
-
-### Gwei values
-
-*[New in Izar:EIP8561]*
-
-| Name                         | Value                                       |
-| ---------------------------- | ------------------------------------------- |
-| `MAX_EFFECTIVE_BALANCE_IZAR` | `Gwei(2**13 * 10**9)` (= 8,192,000,000,000) |
 
 ### Execution
 
@@ -442,12 +402,6 @@ class SweepThresholdRequests(ProgressiveList[SetSweepThresholdRequest]):
 | ----------------------------------------- | --------------------- |
 | `MAX_VOLUNTARY_EXIT_REQUESTS_PER_PAYLOAD` | `Uint64(2**4)` (= 16) |
 
-*[New in Izar:EIP8148]*
-
-| Name                                           | Value                 |
-| ---------------------------------------------- | --------------------- |
-| `MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD` | `Uint64(2**4)` (= 16) |
-
 ### Max operations per block
 
 *[New in Izar:EIP8558]*
@@ -465,14 +419,6 @@ slashings while `2 * LIVE_VALIDATOR_LIMIT // SLOTS_PER_EPOCH` is at most
 `MAX_ATTESTATION_SIGNATURES_PER_BLOCK - MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK`.
 
 ## Configs
-
-### Time parameters
-
-*[New in Izar:EIP8530]*
-
-| Name                                           | Value                     |
-| ---------------------------------------------- | ------------------------- |
-| `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**14)` (= 16,384) |
 
 ### Live validators
 
@@ -693,7 +639,7 @@ class DepositRequest(Container):
 
 #### `ExecutionRequests`
 
-*[Modified in Izar:EIP8148:EIP8205:EIP8531]*
+*[Modified in Izar:EIP8205:EIP8531]*
 
 *Note*: The PQ registration request lists are kept but no longer processed. They
 let the first block after the upgrade carry the requests of a full parent from
@@ -702,7 +648,7 @@ longer produces them.
 
 ```python
 class ExecutionRequests(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=11)
+    ACTIVE_FIELDS = active_fields(width=10)
 
     deposits: DepositRequests
     withdrawals: WithdrawalRequests
@@ -717,8 +663,6 @@ class ExecutionRequests(ProgressiveContainer):
     builder_preregistrations: BuilderPreregistrationRequests
     # [New in Izar:EIP8531]
     voluntary_exits: VoluntaryExitRequests
-    # [New in Izar:EIP8148]
-    sweep_thresholds: SweepThresholdRequests
 ```
 
 #### `IndexedAttestation`
@@ -886,33 +830,7 @@ class VoluntaryExitRequest(Container):
     pubkey: XMSSPubkey
 ```
 
-#### `SetSweepThresholdRequest`
-
-*[New in Izar:EIP8148]*
-
-```python
-class SetSweepThresholdRequest(Container):
-    source_address: ExecutionAddress
-    validator_pubkey: XMSSPubkey
-    threshold: Gwei
-```
-
 ## Helpers
-
-### Math
-
-#### New `bytes_to_uint16`
-
-*[New in Izar:EIP8148]*
-
-```python
-def bytes_to_uint16(data: bytes) -> Uint16:
-    """
-    Return the integer deserialization of ``data`` interpreted as
-    ``ENDIANNESS``-endian.
-    """
-    return Uint16(int.from_bytes(data, ENDIANNESS))
-```
 
 ### Crypto
 
@@ -973,48 +891,6 @@ def compute_signing_root(ssz_object: SSZObject, domain: Domain) -> Bytes40:
     )
     # [Modified in Izar:EIP8530]
     return Bytes40(signing_root + Bytes8())
-```
-
-#### Modified `compute_balance_weighted_selection`
-
-*[Modified in Izar:EIP8561]*
-
-```python
-def compute_balance_weighted_selection(
-    state: BeaconState,
-    indices: Sequence[ValidatorIndex],
-    seed: Bytes32,
-    size: Uint64,
-    shuffle_indices: bool,
-) -> Sequence[ValidatorIndex]:
-    """
-    Return ``size`` indices sampled by effective balance, using ``indices``
-    as candidates. If ``shuffle_indices`` is ``True``, candidate indices
-    are themselves sampled from ``indices`` by shuffling it, otherwise
-    ``indices`` is traversed in order. The returned list can contain duplicates.
-    """
-    MAX_RANDOM_VALUE = 2**16 - 1
-    total = Uint64(len(indices))
-    assert total > 0
-    effective_balances = [state.validators[index].effective_balance for index in indices]
-    selected: list[ValidatorIndex] = []
-    i = Uint64(0)
-    while len(selected) < size:
-        offset = i % 16 * 2
-        if offset == 0:
-            random_bytes = sha256(seed + uint_to_bytes(i // 16))
-        next_index = i % total
-        if shuffle_indices:
-            next_index = compute_shuffled_index(next_index, total, seed)
-        weight = effective_balances[next_index] * MAX_RANDOM_VALUE
-        random_value = bytes_to_uint64(random_bytes[offset : offset + 2])
-        # [Modified in Izar:V-early]
-        # EIP-8561 is deferred, so effective balances stay at most `MAX_EFFECTIVE_BALANCE_ELECTRA`
-        threshold = MAX_EFFECTIVE_BALANCE_ELECTRA * random_value
-        if weight >= threshold:
-            selected.append(indices[next_index])
-        i += 1
-    return selected
 ```
 
 #### Modified `compute_ptc`
@@ -1886,30 +1762,6 @@ def process_pending_deposits(state: BeaconState) -> None:
         state.deposit_balance_to_consume = Gwei(0)
 ```
 
-#### Modified `process_effective_balance_updates`
-
-*[Modified in Izar]*
-
-```python
-def process_effective_balance_updates(state: BeaconState) -> None:
-    # Update effective balances with hysteresis
-    for index, validator in enumerate(state.validators):
-        balance = state.balances[index]
-        HYSTERESIS_INCREMENT = Uint64(EFFECTIVE_BALANCE_INCREMENT // HYSTERESIS_QUOTIENT)
-        DOWNWARD_THRESHOLD = HYSTERESIS_INCREMENT * HYSTERESIS_DOWNWARD_MULTIPLIER
-        UPWARD_THRESHOLD = HYSTERESIS_INCREMENT * HYSTERESIS_UPWARD_MULTIPLIER
-
-        if (
-            balance + DOWNWARD_THRESHOLD < validator.effective_balance
-            or validator.effective_balance + UPWARD_THRESHOLD < balance
-        ):
-            validator.effective_balance = min(
-                balance - balance % EFFECTIVE_BALANCE_INCREMENT,
-                # [Modified in Izar:phase0-validator]
-                get_max_effective_balance(validator),
-            )
-```
-
 ### Block processing
 
 #### Modified `process_block`
@@ -2067,7 +1919,7 @@ def get_validators_sweep_withdrawals(
 
 ##### Modified `get_execution_requests_list`
 
-*[Modified in Izar:EIP8148:EIP8205:EIP8531]*
+*[Modified in Izar:EIP8205:EIP8531]*
 
 ```python
 def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequence[bytes]:
@@ -2085,8 +1937,6 @@ def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequen
         (BUILDER_PREREGISTRATION_REQUEST_TYPE, execution_requests.builder_preregistrations),
         # [New in Izar:EIP8531]
         (VOLUNTARY_EXIT_REQUEST_TYPE, execution_requests.voluntary_exits),
-        # [New in Izar:EIP8148]
-        (SWEEP_THRESHOLD_REQUEST_TYPE, execution_requests.sweep_thresholds),
     ]
 
     return [
@@ -2334,7 +2184,7 @@ def get_validator_from_deposit(
     )
 
     # [Modified in Izar:phase0-validator]
-    # EIP-8148 and EIP-8561 are deferred
+    # Effective balances keep their Heze bound
     max_effective_balance = get_max_effective_balance(validator)
     validator.effective_balance = min(
         amount - amount % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
@@ -2812,7 +2662,7 @@ def process_validator_pq_registration_request(
 
 ##### Modified `apply_parent_execution_payload`
 
-*[Modified in Izar:EIP8148:EIP8205:EIP8530:EIP8531]*
+*[Modified in Izar:EIP8205:EIP8530:EIP8531]*
 
 ```python
 def apply_parent_execution_payload(
@@ -2864,8 +2714,6 @@ def apply_parent_execution_payload(
     for_ops(requests.builder_preregistrations, process_builder_preregistration_request)
     # [New in Izar:EIP8531]
     for_ops(requests.voluntary_exits, process_voluntary_exit_request)
-    # [Modified in Izar:V-early]
-    # Removed `process_set_sweep_threshold_request`, deferred to a later fork
 
     # Update parent payload availability and latest block hash
     state.execution_payload_availability[parent_slot % SLOTS_PER_HISTORICAL_ROOT] = Boolean(True)
@@ -2874,7 +2722,7 @@ def apply_parent_execution_payload(
 
 ##### Modified `process_parent_execution_payload`
 
-*[Modified in Izar:EIP8148:EIP8205:EIP8530:EIP8531]*
+*[Modified in Izar:EIP8205:EIP8530:EIP8531]*
 
 *Note*: The bid of a full parent from before the fork commits to the Heze
 `ExecutionRequests`, so the parent's execution requests are checked against that
@@ -2899,8 +2747,6 @@ def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> 
         assert len(requests.builder_preregistrations) == 0
         # [New in Izar:EIP8531]
         assert len(requests.voluntary_exits) == 0
-        # [New in Izar:EIP8148]
-        assert len(requests.sweep_thresholds) == 0
         # [Modified in Izar:EIP8530]
         requests_root = compute_pre_fork_execution_requests_root(requests)
     else:

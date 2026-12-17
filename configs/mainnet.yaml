@@ -116,8 +116,6 @@ PAYLOAD_DUE_BPS: 5000
 PAYLOAD_ATTESTATION_DUE_BPS: 7500
 
 # Izar
-# 2**14 (= 16,384) epochs
-UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY: 16384
 # 14 * 2**10 (= 14,336) validators
 LIVE_VALIDATOR_LIMIT: 14336
 # Epoch whose start slot seals the registrations of the live set

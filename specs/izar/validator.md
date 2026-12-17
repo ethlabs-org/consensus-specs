@@ -239,8 +239,7 @@ is discarded unless its withdrawal credentials and VRF root match the binding.
 Pending deposits are not processed after the upgrade. Every deposit is queued in
 `state.pending_deposits` and is neither credited nor creates or activates a
 validator until a later fork applies the queue. That fork also decides how a
-deposit that creates a validator sets its execution address and sweep threshold,
-and what a deposit with the `0x00` prefix creates.
+deposit that creates a validator sets its execution address, and what a deposit with the `0x00` prefix creates.
 
 *Note*: A deposit whose `pubkey` does not start with 8 zero bytes names a BLS
 public key. It is queued too. When the key derived from that BLS public key is
@@ -502,13 +501,12 @@ zero bytes, and the `bid.value` MUST be zero. All other conditions on
 When building on a full parent from before the fork,
 `store.payloads[head.root].execution_requests` has the Heze `ExecutionRequests`
 type. The proposer converts it to the Izar type by copying its request lists and
-leaving the preregistration, voluntary exit, and sweep threshold request lists
-empty, both for `parent_execution_requests` and for the call to
+leaving the preregistration and voluntary exit request lists empty, both for `parent_execution_requests` and for the call to
 `apply_parent_execution_payload` in `prepare_execution_payload`.
 
 ##### Execution requests
 
-*[Modified in Izar:EIP8148:EIP8205:EIP8531]*
+*[Modified in Izar:EIP8205:EIP8531]*
 
 ```python
 def get_execution_requests(execution_requests_list: Sequence[bytes]) -> ExecutionRequests:
@@ -525,8 +523,6 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
     builder_preregistrations = BuilderPreregistrationRequests()
     # [New in Izar:EIP8531]
     voluntary_exits = VoluntaryExitRequests()
-    # [New in Izar:EIP8148]
-    sweep_thresholds = SweepThresholdRequests()
 
     request_types = [
         DEPOSIT_REQUEST_TYPE,
@@ -542,8 +538,6 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         BUILDER_PREREGISTRATION_REQUEST_TYPE,
         # [New in Izar:EIP8531]
         VOLUNTARY_EXIT_REQUEST_TYPE,
-        # [New in Izar:EIP8148]
-        SWEEP_THRESHOLD_REQUEST_TYPE,
     ]
 
     prev_request_type = None
@@ -586,9 +580,6 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         # [New in Izar:EIP8531]
         elif request_type == VOLUNTARY_EXIT_REQUEST_TYPE:
             voluntary_exits = ssz_deserialize(VoluntaryExitRequests, request_data)
-        # [New in Izar:EIP8148]
-        elif request_type == SWEEP_THRESHOLD_REQUEST_TYPE:
-            sweep_thresholds = ssz_deserialize(SweepThresholdRequests, request_data)
 
     return ExecutionRequests(
         deposits=deposits,
@@ -604,8 +595,6 @@ def get_execution_requests(execution_requests_list: Sequence[bytes]) -> Executio
         builder_preregistrations=builder_preregistrations,
         # [New in Izar:EIP8531]
         voluntary_exits=voluntary_exits,
-        # [New in Izar:EIP8148]
-        sweep_thresholds=sweep_thresholds,
     )
 ```
 

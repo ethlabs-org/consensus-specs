@@ -15,6 +15,7 @@
   - [Participation flag weights](#participation-flag-weights)
   - [Domains](#domains)
 - [Presets](#presets)
+  - [Gwei values](#gwei-values)
   - [Misc](#misc)
   - [Max operations per block](#max-operations-per-block)
 - [Configs](#configs)
@@ -165,6 +166,14 @@ still sum to `WEIGHT_DENOMINATOR`.
 | `DOMAIN_ORBIT` | `DomainType("0x12000000")` |
 
 ## Presets
+
+### Gwei values
+
+*[New in PQ:EIP8561]*
+
+| Name                         | Value                                       |
+| ---------------------------- | ------------------------------------------- |
+| `MAX_EFFECTIVE_BALANCE_IZAR` | `Gwei(2**13 * 10**9)` (= 8,192,000,000,000) |
 
 ### Misc
 
