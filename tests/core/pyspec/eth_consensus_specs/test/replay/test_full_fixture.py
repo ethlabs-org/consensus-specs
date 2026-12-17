@@ -42,6 +42,12 @@ LATE = 1  # frozen validator that registers late
 LATE_REQUEST_SLOT = 13  # in the envelope of this slot, recorded by the next block
 CROSSING_SLOT = F * S - 1  # its payload's requests cross the upgrade
 LAST_SLOT = (F + 3) * S - 1
+# Optional top-ups: deposits naming existing validators' BLS keys, before the
+# fork (still pending at F) and after it. Off by default, so the first FULL
+# fixture reproduces byte for byte.
+TOPUPS = os.environ.get("REPLAY_FIXTURE_TOPUPS") == "1"
+TOPUP_PRE_SLOT = 10  # payload slot; validators 3 (frozen) and 2 (live)
+TOPUP_POST_SLOT = 20  # payload slot; validator 5 (frozen)
 GENESIS_FORKS = ["ALTAIR", "BELLATRIX", "CAPELLA", "DENEB", "ELECTRA", "FULU", "GLOAS", "HEZE"]
 
 
@@ -102,6 +108,19 @@ def build_chain():
             )
         ]
     )
+    if TOPUPS:
+        chain.requests_at[TOPUP_PRE_SLOT] = pre.ExecutionRequests(
+            deposits=[
+                prepare_deposit_request(pre, i, ETH, pubkey=pubkeys[i], signed=True) for i in (3, 2)
+            ]
+        )
+        post = chain.post
+        heze_deposits = pre.DepositRequests(
+            data=[prepare_deposit_request(pre, 5, ETH, pubkey=pubkeys[5], signed=True)]
+        )
+        chain.requests_at[TOPUP_POST_SLOT] = post.ExecutionRequests(
+            deposits=post.ssz_deserialize(post.DepositRequests, pre.ssz_serialize(heze_deposits))
+        )
     chain.full_pre_fork = set(range(1, F * S))
     chain.full_payloads = True
     return chain
@@ -212,6 +231,31 @@ def test_full_transition_fixture():
     frozen = sorted(i for i, v in enumerate(up.validators) if post.is_frozen_validator(v))
     assert live == LIVE
     assert LATE in frozen
+    topups = {}
+    if TOPUPS:
+        # A deposit naming a validator's BLS key is queued for that validator's
+        # key: its registered XMSS key if live, else the key derived from its
+        # BLS key. Expected values come from the keys, not from the spec.
+        def deposit_key(index):
+            if index in LIVE:
+                return b"\x00" * 8 + bytes(xmss_pubkeys[index])
+            return b"\x00" * 8 + bytes(post.compute_legacy_xmss_pubkey(pubkeys[index]))
+
+        at_fork = [bytes(d.pubkey) for d in up.pending_deposits]
+        for index in (3, 2):
+            assert deposit_key(index) in at_fork, index
+        f_post = chain.post_block_states[TOPUP_POST_SLOT + 1]
+        queued = [bytes(d.pubkey) for d in f_post.pending_deposits]
+        assert queued[-1] == deposit_key(5)
+        topups = {
+            "pre_fork_payload_slot": TOPUP_PRE_SLOT,
+            "post_fork_payload_slot": TOPUP_POST_SLOT,
+            "expected_pending_pubkeys": {i: hexs(deposit_key(i)) for i in (3, 2, 5)},
+            "pending_deposits_root_at_fork": hexs(up.pending_deposits.hash_tree_root()),
+            "pending_deposits_root_after_post_fork_topup": hexs(
+                f_post.pending_deposits.hash_tree_root()
+            ),
+        }
     # F is justified at the end of F and finalized at the end of F + 1
     assert by_slot[(F + 1) * S]["state_justified"]["epoch"] == F
     assert by_slot[(F + 2) * S]["state_finalized"]["epoch"] == F
@@ -264,7 +308,10 @@ def test_full_transition_fixture():
     (states / f"upgraded_{F * S}.ssz").write_bytes(serialize(up))
 
     expected = {
-        "head_sha_note": "generated on consensus-specs minimal-izar v6 6b5492f90 with the replay harness",
+        "head_sha_note": os.environ.get(
+            "FULL_FIXTURE_SPEC_NOTE",
+            "generated on consensus-specs minimal-izar v6 6b5492f90 with the replay harness",
+        ),
         "preset": "minimal",
         "fork_epoch": F,
         "fork_slot": F * S,
@@ -313,5 +360,7 @@ def test_full_transition_fixture():
             "not_exercised": "Heze attestations (no pre-fork votes), PTC messages, blobs, p2p",
         },
     }
+    if topups:
+        expected["topups"] = topups
     (out / "expected.json").write_text(json.dumps(expected, indent=1))
     (out / "expected.yaml").write_text(yaml.safe_dump(expected, sort_keys=False))
