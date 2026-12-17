@@ -109,6 +109,11 @@ class Chain:
         self.pre_fork_state = None
         self.upgraded_state = None
         self.rejected = []
+        # Full payloads after the fork: requests to commit at a slot, and the
+        # requests each full payload committed to
+        self.full_payloads = False
+        self.requests_at = {}
+        self.committed = {}
 
     # Fork dispatch
 
@@ -287,6 +292,19 @@ class Chain:
         else:
             block.body.randao_reveal = spec.VRFProof(data=get_vrf_proof(proposer, slot))
         bid = build_empty_post_gloas_execution_payload_bid(spec, work)
+        if spec is self.post and self.full_payloads:
+            # Deliver every post-fork payload: build on the parent's payload
+            # when it was full, and commit to this slot's requests
+            parent_bid = work.latest_execution_payload_bid
+            if int(parent_bid.slot) in self.committed:
+                bid.parent_block_hash = parent_bid.block_hash
+                block.body.parent_execution_requests = self.committed[int(parent_bid.slot)]
+            requests = self.requests_at.pop(int(slot), spec.ExecutionRequests())
+            bid.block_hash = spec.Hash32(
+                spec.sha256(b"replay payload" + int(slot).to_bytes(8, "little"))
+            )
+            bid.execution_requests_root = spec.hash_tree_root(requests)
+            self.committed[int(slot)] = requests
         signature = (
             spec.BLSSignature(spec.G2_POINT_AT_INFINITY)
             if spec is self.pre

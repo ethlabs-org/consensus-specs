@@ -9,7 +9,7 @@ profiles. Run with:
 
 import pytest
 
-from eth_consensus_specs.test.helpers.keys import pubkeys
+from eth_consensus_specs.test.helpers.keys import get_vrf_root, pubkeys, xmss_pubkeys
 from eth_consensus_specs.test.replay.harness import (
     can_sign,
     Chain,
@@ -401,31 +401,44 @@ def test_pending_queues_lose_no_claim_at_upgrade():
         assert holders, ("deposit lost", bytes(cred)[:1].hex())
 
 
-def test_frozen_claims_unchanged_by_queues():
+def test_queued_consolidations_conserve_claims():
     """
-    A frozen validator's claim is not changed by a partial-withdrawal sweep or
-    by being a consolidation target.
+    Consolidations queued before the fork, from exiting sources into a frozen
+    and into a live target, still run after it. The stake moves, and no claim
+    is created or lost; a frozen target stays frozen and without duties.
     """
     registered = list(range(24))
     chain = make_chain(registered)
     pre = chain.pre
-    for i in (0, 40, 41):
-        chain.state.validators[i].withdrawal_credentials = compounding(pre, bytes([i]) * 20)
+    pairs = [(30, 41), (31, 1)]  # source -> frozen target, source -> live target
+    for i in (1, 30, 31, 41):
+        chain.state.validators[i].withdrawal_credentials = compounding(pre, bytes([i + 1]) * 20)
     chain.run((F - 1) * S)
     state = chain.state
-    state.balances[40] += 3 * ETH
-    state.pending_partial_withdrawals.append(
-        pre.PendingPartialWithdrawal(validator_index=40, amount=2 * ETH, withdrawable_epoch=F)
-    )
-    state.pending_consolidations.append(pre.PendingConsolidation(source_index=0, target_index=41))
-    run_epochs(chain, F + 4, registered)
+    for source, target in pairs:
+        # The source initiated the consolidation: it exits and becomes withdrawable
+        state.validators[source].exit_epoch = F
+        state.validators[source].withdrawable_epoch = F + 2
+        state.pending_consolidations.append(
+            pre.PendingConsolidation(
+                source_index=pre.ValidatorIndex(source), target_index=pre.ValidatorIndex(target)
+            )
+        )
+    chain.full_payloads = True
+    run_epochs(chain, F + 5, registered)
     up, end = chain.upgraded_state, chain.state
-    claim = lambda st, i: int(st.balances[i])  # noqa: E731
-    # The partial withdrawal is not paid from a frozen validator
-    if PROFILE == "freeze":
-        assert claim(end, 40) == claim(up, 40)
-    # The live source's stake is not lost into the frozen target: the sum is kept
-    assert claim(end, 0) + claim(end, 41) >= claim(up, 0) + claim(up, 41) - 2 * ETH
+    assert len(end.pending_consolidations) == 0, "queued consolidations did not run"
+    for source, target in pairs:
+        moved = int(end.balances[target]) - int(up.balances[target])
+        assert moved >= int(pre.MIN_ACTIVATION_BALANCE) - ETH, (source, target, moved)
+    # The frozen target gains exactly what its source lost to it, nothing else
+    s, t = pairs[0]
+    lost = int(up.balances[s]) - int(end.balances[s])
+    gained = int(end.balances[t]) - int(up.balances[t])
+    assert gained <= lost, (gained, lost)
+    assert chain.post.is_frozen_validator(end.validators[t])
+    props, attesters, ptc = duty_holders(chain, F + 5)
+    assert t not in props | attesters | ptc
 
 
 # 8. Registrations whose last write is after the finalized slot
@@ -590,3 +603,111 @@ def test_real_xmss_bad_attestation_signature_rejected():
         chain.build_block(chain.state.slot + 1)
         with pytest.raises(AssertionError):
             chain.build_block(chain.state.slot + 1, mutate=corrupt)
+
+
+# 12. Sweeps with delivered payloads (V-early)
+
+freeze_only = pytest.mark.skipif(PROFILE != "freeze", reason="V-early rules only")
+
+
+@freeze_only
+def test_sweeps_run_and_skip_frozen():
+    """
+    With every post-fork payload delivered, the sweep pays a live
+    validator's excess and its pending partial withdrawal, and pays nothing
+    from a frozen one: its excess stays and its pending partial withdrawal is
+    dropped without payment.
+    """
+    registered = list(range(24))
+    chain = make_chain(registered)
+    pre = chain.pre
+    live, frozen = 0, 40
+    for i in (live, frozen):
+        chain.state.validators[i].withdrawal_credentials = compounding(pre, bytes([i + 1]) * 20)
+    chain.run((F - 1) * S)
+    state = chain.state
+    for i in (live, frozen):
+        state.balances[i] += 3 * ETH
+        state.pending_partial_withdrawals.append(
+            pre.PendingPartialWithdrawal(
+                validator_index=pre.ValidatorIndex(i), amount=ETH, withdrawable_epoch=F
+            )
+        )
+    chain.full_payloads = True
+    run_epochs(chain, F + 4, registered)
+    up, end = chain.upgraded_state, chain.state
+    # The sweep ran: the live validator was paid down to its threshold
+    assert end.balances[live] < up.balances[live]
+    assert len(end.pending_partial_withdrawals) == 0
+    # The frozen validator was not paid anything
+    assert end.balances[frozen] == up.balances[frozen]
+    assert chain.post.is_frozen_validator(end.validators[frozen])
+
+
+# 13. Post-fork 0x05 registrations (V-early)
+
+
+def registration_request(spec, source, bls_pubkey, xmss_index, sweep=0):
+    return spec.ValidatorPQRegistrationRequest(
+        source_address=source,
+        validator_pubkey=bls_pubkey,
+        pq_data=xmss_pubkeys[xmss_index] + get_vrf_root(xmss_index),
+        sweep_threshold=sweep,
+    )
+
+
+@freeze_only
+def test_post_fork_registrations_only_for_frozen_and_never_rewrite_keys():
+    registered = list(range(24))
+    chain = make_chain(registered)
+    pre = chain.pre
+    addr = {i: bytes([0x50 + i]) * 20 for i in (2, 40, 41, 42, 43)}
+    for i, a in addr.items():
+        chain.state.validators[i].withdrawal_credentials = (
+            pre.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + a
+        )
+    bls_pubkeys = [v.pubkey for v in chain.state.validators]
+    chain.full_payloads = True
+    run_epochs(chain, F + 1, registered)
+    spec = chain.post
+    live_key_before = chain.state.validators[2].pubkey
+    count_before = len(chain.state.validator_pq_registrations)
+    first = int(chain.state.slot) + 2
+    chain.requests_at[first] = spec.ExecutionRequests(
+        validator_pq_registrations=[
+            # Frozen 40, from its own address: recorded
+            registration_request(spec, addr[40], bls_pubkeys[40], 40),
+            # Live 2, from its own address: ignored, its key is installed
+            registration_request(spec, addr[2], bls_pubkeys[2], 50),
+            # Frozen 41, from another address: ignored
+            registration_request(spec, addr[40], bls_pubkeys[41], 41),
+            # Frozen 44, with a zero execution address (0x00 credentials): ignored
+            registration_request(spec, b"\x00" * 20, bls_pubkeys[44], 44),
+            # Frozen 42 claiming the installed key of live 3: ignored
+            registration_request(spec, addr[42], bls_pubkeys[42], 3),
+            # Frozen 43 claiming the key that 40 just registered: ignored
+            registration_request(spec, addr[43], bls_pubkeys[43], 40),
+        ]
+    )
+    # A later request by 40 overwrites its own registration
+    second = first + 3
+    chain.requests_at[second] = spec.ExecutionRequests(
+        validator_pq_registrations=[registration_request(spec, addr[40], bls_pubkeys[40], 45)]
+    )
+    run_epochs(chain, F + 3, registered)
+    state = chain.state
+    new = list(state.validator_pq_registrations)[count_before:]
+    by_index = {int(r.validator_index): r for r in state.validator_pq_registrations}
+    assert {int(r.validator_index) for r in new} == {40}, [int(r.validator_index) for r in new]
+    assert bytes(by_index[40].pq_data[:40]) == bytes(
+        registration_request(spec, addr[40], bls_pubkeys[40], 45).pq_data[:40]
+    )
+    # The write is stamped with the slot of the block that applied it
+    assert int(by_index[40].slot) == second + 1
+    # Installed keys never change and registering does not unfreeze
+    assert state.validators[2].pubkey == live_key_before
+    for i in (40, 41, 42, 43, 44):
+        assert spec.is_frozen_validator(state.validators[i])
+    for epoch in (F + 3,):
+        props, attesters, ptc = duty_holders(chain, epoch)
+        assert 40 not in props | attesters | ptc
