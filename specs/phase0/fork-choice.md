@@ -282,7 +282,9 @@ def compute_slots_since_epoch_start(slot: Slot) -> Slot:
 ```python
 def get_ancestor(store: Store, node: ForkChoiceNode, slot: Slot) -> ForkChoiceNode:
     block = store.blocks[node.root]
-    if block.slot > slot:
+    # A store started from an anchor does not know the anchor's parent, so
+    # the anchor is the oldest ancestor it can return
+    if block.slot > slot and block.parent_root in store.blocks:
         parent = ForkChoiceNode(root=block.parent_root)
         return get_ancestor(store, parent, slot)
     return node

@@ -392,7 +392,9 @@ def is_parent_node_full(store: Store, block: BeaconBlock) -> bool:
 ```python
 def get_ancestor(store: Store, node: ForkChoiceNode, slot: Slot) -> ForkChoiceNode:
     block = store.blocks[node.root]
-    if block.slot > slot:
+    # A store started from an anchor does not know the anchor's parent, so
+    # the anchor is the oldest ancestor it can return
+    if block.slot > slot and block.parent_root in store.blocks:
         # [Modified in Gloas:EIP7732]
         parent = ForkChoiceNode(
             root=block.parent_root,
