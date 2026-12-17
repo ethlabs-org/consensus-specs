@@ -287,3 +287,75 @@ def test_registration_after_fork_is_deferred(spec, phases, state):
     assert recorded.validator_index == frozen
     assert recorded.slot == state.slot
     assert state.validators[frozen] == frozen_validator
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="test keys")
+@with_custom_state(balances_fn=v_early_balances, threshold_fn=activation_threshold)
+@spec_test
+def test_frozen_0x00_credentials_survive(spec, phases, state):
+    izar_spec = get_izar_spec(phases)
+    # The 32 ETH validators have 0x00 credentials; only half of them register
+    registered = list(range(0, len(state.validators), 4))
+    register_xmss_pubkeys(spec, state, registered)
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(FORK_EPOCH))
+    expected = [
+        (index, bytes(validator.withdrawal_credentials))
+        for index, validator in enumerate(state.validators)
+        if validator.withdrawal_credentials[:1] == spec.BLS_WITHDRAWAL_PREFIX
+    ]
+    frozen_0x00 = [index for index, _ in expected if index not in registered]
+    assert len(frozen_0x00) > 0
+
+    state = izar_spec.upgrade_to_izar(state)
+    kept = [
+        (entry.validator_index, bytes(entry.withdrawal_credentials))
+        for entry in state.legacy_withdrawal_credentials
+    ]
+    assert kept == expected
+    for index in frozen_0x00:
+        assert izar_spec.is_frozen_validator(state.validators[index])
+        assert state.validators[index].execution_address == izar_spec.ExecutionAddress()
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="test keys")
+@with_custom_state(balances_fn=v_early_balances, threshold_fn=activation_threshold)
+@spec_test
+def test_pre_fork_slashing_charged_against_all_stake(spec, phases, state):
+    izar_spec = get_izar_spec(phases)
+    registered = list(range(0, len(state.validators), 2))
+    register_xmss_pubkeys(spec, state, registered)
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(FORK_EPOCH - 1))
+    # An unregistered validator is slashed the epoch before the upgrade. On the
+    # minimal preset its withdrawable epoch comes from the exit queue.
+    slashed = 1
+    spec.slash_validator(state, slashed)
+    spec.process_slots(state, spec.compute_start_slot_at_epoch(FORK_EPOCH))
+    state = izar_spec.upgrade_to_izar(state)
+    validator = state.validators[slashed]
+    assert validator.exit_epoch <= FORK_EPOCH
+    assert validator.withdrawable_epoch >= FORK_EPOCH + izar_spec.EPOCHS_PER_SLASHINGS_VECTOR
+
+    # Move to the epoch of its midpoint penalty and apply it
+    midpoint_epoch = validator.withdrawable_epoch - izar_spec.EPOCHS_PER_SLASHINGS_VECTOR // 2
+    state.slot = izar_spec.compute_start_slot_at_epoch(midpoint_epoch)
+    balance = state.balances[slashed]
+    izar_spec.process_slashings(state)
+    penalty = balance - state.balances[slashed]
+
+    # The penalty is the Heze rule over the stake of every validator that is
+    # live or frozen, not over the live stake alone
+    increment = izar_spec.EFFECTIVE_BALANCE_INCREMENT
+    total = sum(
+        v.effective_balance
+        for i, v in enumerate(state.validators)
+        if i != slashed and (i in registered or izar_spec.is_frozen_validator(v))
+    )
+    adjusted = min(
+        sum(state.slashings) * izar_spec.PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX, total
+    )
+    expected = adjusted // (total // increment) * (validator.effective_balance // increment)
+    assert penalty == expected
+    # Charged against the live stake alone, the penalty would be the whole balance
+    assert 0 < penalty < validator.effective_balance // 2

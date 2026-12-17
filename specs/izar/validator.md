@@ -252,6 +252,17 @@ upgrade epoch and the next again, so a validator learns its duties in those
 epochs from its head state processed through `upgrade_to_izar`, not from a state
 before the upgrade.
 
+*Note*: A validator finds its index at the upgrade by looking up its XMSS public
+key in its head state processed through `upgrade_to_izar` with `process_slots`,
+without waiting for a block after the upgrade. A validator whose key is not
+found there is frozen and has no duties. Its duties in the upgrade epoch and the
+next depend on the head state, so they are computed again whenever the head
+changes.
+
+*Note*: Every attestation is a `SingleAttestation` with its own signature, and
+no node aggregates them, so a proposer needs all of them. A node subscribes to
+every attestation subnet from the upgrade on.
+
 ### Block and sidecar proposal
 
 #### Broadcasting `SignedProposerPreferences`
@@ -307,37 +318,141 @@ proposer's VRF proof for `block.slot`.
 
 ##### Attestations
 
-*[Modified in Izar:EIP8530]*
+*[Modified in Izar:EIP8530:EIP8558]*
 
-Attestations no longer carry a signature, so the proposer no longer aggregates
-signatures when it constructs an on chain aggregate:
+Attestations are not aggregated on the network. The proposer builds the block's
+attestations with `compute_block_attestations`, from the `SingleAttestation`s it
+received that are valid for inclusion in the block, in order of priority, within
+the signatures the block's attester slashings leave. A node that already
+verified the same signature bytes for the same public key and signing root need
+not verify them again. XMSS signatures are not unique, so the bytes must match,
+not only the key and the message.
 
 ```python
-def compute_on_chain_aggregate(network_aggregates: Sequence[Attestation]) -> Attestation:
-    aggregates = sorted(
-        network_aggregates, key=lambda a: get_committee_indices(a.committee_bits)[0]
+def is_valid_single_attestation_for_block(
+    state: BeaconState,
+    single_attestation: SingleAttestation,
+) -> bool:
+    """
+    Check that the attester of ``single_attestation`` is in its committee in
+    ``state``, and that its signature verifies against its public key in
+    ``state``.
+    """
+    data = single_attestation.data
+    committee_index = single_attestation.committee_index
+    attester_index = single_attestation.attester_index
+    if committee_index >= get_committee_count_per_slot(state, compute_epoch_at_slot(data.slot)):
+        return False
+    if attester_index not in get_beacon_committee(state, data.slot, committee_index):
+        return False
+    domain = get_domain(state, DOMAIN_BEACON_ATTESTER, data.target.epoch)
+    return xmss_verify(
+        state.validators[attester_index].pubkey,
+        compute_signing_root(data, domain),
+        single_attestation.signature,
     )
+```
 
-    data = aggregates[0].data
-    aggregation_bits = AggregationBits()
-    for a in aggregates:
-        for b in a.aggregation_bits:
-            aggregation_bits.append(b)
+```python
+def group_single_attestations(
+    state: BeaconState,
+    single_attestations: Sequence[SingleAttestation],
+    signature_budget: Uint64,
+) -> Sequence[Sequence[SingleAttestation]]:
+    """
+    Return the valid ``single_attestations`` grouped by data, in order of the
+    first single attestation with each data, keeping the first single
+    attestation of each attester for each data, within ``signature_budget``
+    signatures and ``MAX_ATTESTATIONS_ELECTRA`` attestations.
+    """
+    data_roots: list[Root] = []
+    groups: list[list[SingleAttestation]] = []
+    signature_count = 0
+    for single_attestation in single_attestations:
+        if signature_count == signature_budget:
+            break
+        if not is_valid_single_attestation_for_block(state, single_attestation):
+            continue
+        data_root = hash_tree_root(single_attestation.data)
+        if data_root not in data_roots:
+            if len(groups) == MAX_ATTESTATIONS_ELECTRA:
+                continue
+            data_roots.append(data_root)
+            groups.append([])
+        group = groups[data_roots.index(data_root)]
+        attester_indices = [single.attester_index for single in group]
+        if single_attestation.attester_index not in attester_indices:
+            group.append(single_attestation)
+            signature_count += 1
+    return groups
+```
 
-    committee_indices = [
-        get_committee_indices(aggregate.committee_bits)[0] for aggregate in aggregates
+```python
+def compute_attestation_from_group(
+    state: BeaconState,
+    group: Sequence[SingleAttestation],
+) -> Attestation:
+    """
+    Return the attestation that ``group``, single attestations with the same
+    data from distinct attesters, makes up.
+    """
+    data = group[0].data
+    committee_indices = sorted({single.committee_index for single in group})
+    attester_indices = [single.attester_index for single in group]
+
+    aggregation_bits = []
+    for committee_index in committee_indices:
+        for validator_index in get_beacon_committee(state, data.slot, committee_index):
+            aggregation_bits.append(validator_index in attester_indices)
+
+    signature = [
+        single.signature for single in sorted(group, key=lambda single: single.attester_index)
     ]
-    committee_flags = [(index in committee_indices) for index in range(MAX_COMMITTEES_PER_SLOT)]
-    committee_bits = CommitteeBits(data=committee_flags)
 
     return Attestation(
         aggregation_bits=AggregationBits(data=aggregation_bits),
         data=data,
-        # [Modified in Izar:EIP8530]
-        # Removed `signature`
-        committee_bits=CommitteeBits(data=committee_bits),
+        signature=XMSSSignatures(data=signature),
+        committee_bits=CommitteeBits(
+            data=[index in committee_indices for index in range(MAX_COMMITTEES_PER_SLOT)]
+        ),
     )
 ```
+
+```python
+def compute_block_attestations(
+    state: BeaconState,
+    single_attestations: Sequence[SingleAttestation],
+    attester_slashings: Sequence[AttesterSlashing],
+) -> Sequence[Attestation]:
+    """
+    Return the attestations that ``single_attestations`` make up, in order of
+    the first single attestation with each data, within the signatures that
+    ``attester_slashings``, the block's attester slashings, leave.
+    """
+    slashing_signature_count = sum(
+        len(attester_slashing.attestation_1.attesting_indices)
+        + len(attester_slashing.attestation_2.attesting_indices)
+        for attester_slashing in attester_slashings
+    )
+    signature_budget = MAX_ATTESTATION_SIGNATURES_PER_BLOCK - slashing_signature_count
+    attestations = []
+    for group in group_single_attestations(state, single_attestations, signature_budget):
+        attestations.append(compute_attestation_from_group(state, group))
+    return attestations
+```
+
+A block holds at most `MAX_ATTESTATIONS_ELECTRA` attestations, one per data, and
+`MAX_ATTESTATION_SIGNATURES_PER_BLOCK` signatures, counting those of its
+attester slashings. After missed slots, the single attestations of several slots
+wait for one block and can exceed these limits, so the proposer orders the
+single attestations by the reward they bring:
+
+1. Only those that would earn their attester a flag it does not yet have for the
+   data's target epoch are included.
+2. Among those, the previous slot's come first, then those still timely for the
+   source flag, then the rest, those with a target in the previous epoch first.
+3. Within a slot, data with more attesters comes first.
 
 ##### Voluntary exits
 
@@ -536,8 +651,8 @@ def get_block_signature(
 
 *[Modified in Izar:EIP8530]*
 
-An attestation carries no signature. The validator broadcasts it as a
-`SingleAttestation`, whose `signature` is obtained from:
+The validator broadcasts its attestation as a `SingleAttestation`, whose
+`signature` is obtained from:
 
 ```python
 def get_attestation_signature(

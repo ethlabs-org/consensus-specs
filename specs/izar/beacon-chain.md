@@ -16,6 +16,7 @@
   - [New `BuilderPreregistrationRequests`](#new-builderpreregistrationrequests)
   - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
   - [New `BuilderPreregistrations`](#new-builderpreregistrations)
+  - [New `LegacyWithdrawalCredentials`](#new-legacywithdrawalcredentials)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
   - [New `SweepThresholdRequests`](#new-sweepthresholdrequests)
 - [Constants](#constants)
@@ -58,6 +59,7 @@
     - [`ValidatorPreregistration`](#validatorpreregistration)
     - [`BuilderPreregistrationRequest`](#builderpreregistrationrequest)
     - [`BuilderPreregistration`](#builderpreregistration)
+    - [`LegacyWithdrawalCredential`](#legacywithdrawalcredential)
     - [`VoluntaryExitRequest`](#voluntaryexitrequest)
     - [`SetSweepThresholdRequest`](#setsweepthresholdrequest)
 - [Helpers](#helpers)
@@ -309,6 +311,19 @@ class BuilderPreregistrations(ProgressiveList[BuilderPreregistration]):
     LIMIT = None
 ```
 
+### New `LegacyWithdrawalCredentials`
+
+*[New in Izar:V-early]*
+
+```python
+class LegacyWithdrawalCredentials(ProgressiveList[LegacyWithdrawalCredential]):
+    """
+    The BLS withdrawal credentials of validators, kept from the upgrade.
+    """
+
+    LIMIT = None
+```
+
 ### New `VoluntaryExitRequests`
 
 *[New in Izar:EIP8531]*
@@ -540,7 +555,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 47))
+    ACTIVE_FIELDS = active_fields(width=51, gaps=(8, 9, 10, 22, 23, 28, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -595,7 +610,14 @@ class BeaconState(ProgressiveContainer):
     validator_preregistrations: ValidatorPreregistrations
     # [New in Izar:EIP8205]
     builder_preregistrations: BuilderPreregistrations
+    # [New in Izar:V-early]
+    legacy_withdrawal_credentials: LegacyWithdrawalCredentials
 ```
+
+*Note*: `Validator` has no withdrawal credentials, so the upgrade keeps the
+`0x00` withdrawal credentials of validators in `legacy_withdrawal_credentials`.
+They commit to the BLS withdrawal key through which a later fork can let the
+owner of such a validator name an execution address.
 
 #### `Builder`
 
@@ -880,6 +902,16 @@ class BuilderPreregistration(Container):
     expiry_epoch: Epoch
 ```
 
+#### `LegacyWithdrawalCredential`
+
+*[New in Izar:V-early]*
+
+```python
+class LegacyWithdrawalCredential(Container):
+    validator_index: ValidatorIndex
+    withdrawal_credentials: Bytes32
+```
+
 #### `VoluntaryExitRequest`
 
 *[New in Izar:EIP8531]*
@@ -1022,7 +1054,11 @@ def compute_balance_weighted_selection(
 
 #### Modified `compute_ptc`
 
-*[Modified in Izar]*
+*[Modified in Izar:V-early]*
+
+*Note*: The upgrade can leave fewer live validators than slots in an epoch, so a
+slot with no attesters draws its committee from all live validators of the
+epoch.
 
 ```python
 def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
@@ -1037,6 +1073,10 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
     for i in range(committees_per_slot):
         committee = get_beacon_committee(state, slot, CommitteeIndex(i))
         indices.extend(committee)
+    # [New in Izar:V-early]
+    # With fewer live validators than slots, a slot can have no attesters
+    if len(indices) == 0:
+        indices = list(get_active_validator_indices(state, epoch))
     return PayloadTimelinessCommittee(
         data=compute_balance_weighted_selection(
             state,
@@ -1670,8 +1710,10 @@ def process_rewards_and_penalties(state: BeaconState) -> None:
 *Note*: The total active balance after the upgrade is the stake of the live
 validators only. A validator slashed before the upgrade is charged against the
 stake of the live and frozen validators, close to the Heze total it was slashed
-under, rather than many times its Heze penalty. A validator slashed after the
-upgrade is charged against the live stake, the stake it attacked.
+under, rather than many times its Heze penalty. Such a validator exits by the
+upgrade epoch, since the upgrade caps the exit epoch of every validator that is
+not live. A validator slashed after the upgrade exits after it and is charged
+against the live stake, the stake it attacked.
 
 ```python
 def process_slashings(state: BeaconState) -> None:
@@ -1696,7 +1738,7 @@ def process_slashings(state: BeaconState) -> None:
         ):
             # [New in Izar:V-early]
             slashed_balance = total_balance
-            if validator.withdrawable_epoch < state.fork.epoch + EPOCHS_PER_SLASHINGS_VECTOR:
+            if validator.exit_epoch <= state.fork.epoch:
                 slashed_balance = total_balance + frozen_balance
             adjusted_total_slashing_balance = min(
                 Gwei(sum(state.slashings)) * PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX,
@@ -2221,17 +2263,31 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
 
 ###### Modified `process_deposit_request`
 
-*[Modified in Izar:EIP8205:EIP8530]*
+*[Modified in Izar:EIP8205:EIP8530:V-early]*
 
-*Note*: A deposit request that names a BLS public key is ignored, and its amount
-is not credited, including one from the last payload before the upgrade, which
-is applied after it. Only deposits already pending at the upgrade can name a BLS
-public key, see `compute_pending_deposits`.
+*Note*: A deposit request that names a BLS public key is queued, not dropped, so
+its amount is kept for a later fork. When the key derived from it is that of a
+frozen validator, the deposit names that key, as `compute_pending_deposits` does
+at the upgrade. Otherwise it keeps the BLS public key, and the later fork
+resolves it.
 
 ```python
 def process_deposit_request(state: BeaconState, deposit_request: DepositRequest) -> None:
-    # [New in Izar:EIP8530]
+    # [Modified in Izar:V-early]
     if is_legacy_pubkey(deposit_request.pubkey):
+        deposit_pubkey = deposit_request.pubkey
+        legacy_pubkey = compute_legacy_xmss_pubkey(deposit_request.pubkey)
+        if legacy_pubkey in [validator.pubkey for validator in state.validators]:
+            deposit_pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + legacy_pubkey)
+        state.pending_deposits.append(
+            PendingDeposit(
+                pubkey=deposit_pubkey,
+                withdrawal_credentials=deposit_request.withdrawal_credentials,
+                amount=deposit_request.amount,
+                signature=deposit_request.signature,
+                slot=state.slot,
+            )
+        )
         return
     # [New in Izar:EIP8530]
     pubkey = compute_deposit_pubkey(deposit_request.pubkey, deposit_request.withdrawal_credentials)

@@ -64,12 +64,16 @@ def is_finalized_pq_registration(pre: heze.BeaconState, slot: Slot) -> bool:
 a registration of it is ignored. Otherwise, two validators could share the same
 XMSS public key.
 
-*Note*: `LIVE_SET_CUTOFF_EPOCH` seals the roster before the upgrade: a
-registration last written after the start of that epoch does not count, even if
-finalized. Heze overwrites a registration in place, so a later write by the
-owner of a counted registration leaves that validator frozen. After the cutoff
-the live set can therefore only shrink, through such writes, exits, slashings
-and changes of effective balance, and never gains a validator or changes a key.
+*Note*: `LIVE_SET_CUTOFF_EPOCH` seals the pool of registrations that can make a
+validator live: a registration last written after the start of that epoch does
+not count, even if finalized. Heze overwrites a registration in place, so a
+later write by the owner of a counted registration takes its validator out of
+the pool. After the cutoff no validator outside the pool can become live and no
+key in it changes. The selection within the pool is still made at the upgrade,
+so when the pool holds more than `LIVE_VALIDATOR_LIMIT` validators, an exit,
+slashing or change of effective balance can let a validator of the pool that was
+below the limit in. Queued consolidations can also raise the effective balance
+of a live validator after the upgrade.
 
 ```python
 def get_validator_pq_registrations(
@@ -433,6 +437,17 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
         validator_preregistrations=ValidatorPreregistrations(),
         # [New in Izar:EIP8205]
         builder_preregistrations=BuilderPreregistrations(),
+        # [New in Izar:V-early]
+        legacy_withdrawal_credentials=LegacyWithdrawalCredentials(
+            data=[
+                LegacyWithdrawalCredential(
+                    validator_index=ValidatorIndex(index),
+                    withdrawal_credentials=validator.withdrawal_credentials,
+                )
+                for index, validator in enumerate(pre.validators)
+                if validator.withdrawal_credentials[:1] == BLS_WITHDRAWAL_PREFIX
+            ]
+        ),
     )
 
     # [New in Izar:EIP8530]

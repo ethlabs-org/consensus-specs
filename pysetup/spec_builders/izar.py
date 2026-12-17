@@ -105,6 +105,7 @@ from eth_consensus_specs.utils import xmss
             "apply_light_client_update",
             "block_to_light_client_header",
             "bls_aggregate_signatures",
+            "compute_on_chain_aggregate",
             "compute_subnets_for_sync_committee",
             "compute_sync_committee_period",
             "compute_sync_committee_period_at_slot",
