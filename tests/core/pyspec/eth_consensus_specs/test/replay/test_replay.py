@@ -739,32 +739,82 @@ def test_live_set_cutoff_seals_roster():
     assert is_frozen(chain, chain.state.validators[21])
 
 
-@freeze_only
-def test_pre_fork_slashing_penalty_matches_heze():
+def slashing_penalty(spec, state, index, epoch):
     """
-    The correlation penalty of a validator slashed before the fork is what
-    Heze would charge: the freeze does not shrink the total it is charged
-    against. Heze's own process_slashings on the pre-fork state is the oracle.
+    What ``spec.process_slashings`` takes from ``index`` when run at ``epoch``
+    on a copy of ``state``.
+    """
+    state = state.copy()
+    state.slot = spec.Slot(epoch * S)
+    before = int(state.balances[index])
+    spec.process_slashings(state)
+    return before - int(state.balances[index])
+
+
+def proportional_penalty(spec, slashings, total, effective_balance):
+    """The Bellatrix proportional slashing formula, written out."""
+    increment = int(spec.EFFECTIVE_BALANCE_INCREMENT)
+    adjusted = min(int(slashings) * int(spec.PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX), total)
+    return adjusted // (total // increment) * (int(effective_balance) // increment)
+
+
+@freeze_only
+@pytest.mark.parametrize("heze_stake", ["shrinks", "grows"])
+def test_pre_fork_slashing_penalty(heze_stake):
+    """
+    A validator slashed before the fork is charged the proportional penalty
+    against max(live total, Heze total active balance at F): the snapshot
+    rule. Separately, compare with a Heze chain that continues to the
+    penalty epoch with the activations and exits already scheduled at F
+    (no new deposits or exits after F).
+
+    - shrinks: the 8 slashed validators exit between F and the penalty
+      epoch, so Heze's total there is smaller than at F.
+    - grows: in addition, 24 validators are scheduled to activate at F+1,
+      so Heze's total there is larger than at F.
     """
     registered = list(range(16))
     chain = make_chain(registered)
     pre = chain.pre
+    if heze_stake == "grows":
+        for i in range(N - 24, N):
+            v = chain.state.validators[i]
+            v.activation_eligibility_epoch = 0
+            v.activation_epoch = F + 1
     chain.run((F - 1) * S)
-    slashed = list(range(40, 48))
+    slashed = list(range(24, 32))
     for i in slashed:
         pre.slash_validator(chain.state, pre.ValidatorIndex(i))
     run_epochs(chain, F + 1, registered)
-    half = pre.EPOCHS_PER_SLASHINGS_VECTOR // 2
-    target = int(chain.state.validators[slashed[0]].withdrawable_epoch)
+    post, heze_at_f, state = chain.post, chain.pre_fork_state, chain.state
+    victim = slashed[0]
+    epoch = int(state.validators[victim].withdrawable_epoch) - pre.EPOCHS_PER_SLASHINGS_VECTOR // 2
 
-    def penalty(spec, state):
-        state = state.copy()
-        state.slot = spec.Slot((target - half) * S)
-        before = int(state.balances[slashed[0]])
-        spec.process_slashings(state)
-        return before - int(state.balances[slashed[0]])
+    t_f = int(pre.get_total_active_balance(heze_at_f))
+    assert int(state.upgrade_total_active_balance) == t_f
+    at_epoch = state.copy()
+    at_epoch.slot = post.Slot(epoch * S)
+    live_total = int(post.get_total_active_balance(at_epoch))
+    heze_mid = heze_at_f.copy()
+    heze_mid.slot = pre.Slot(epoch * S)
+    t_mid = int(pre.get_total_active_balance(heze_mid))
+    slashings = sum(int(x) for x in state.slashings)
+    eb = state.validators[victim].effective_balance
 
-    heze_penalty = penalty(pre, chain.pre_fork_state)
-    izar_penalty = penalty(chain.post, chain.state)
-    assert heze_penalty > 0
-    assert izar_penalty == heze_penalty, (izar_penalty, heze_penalty)
+    expected_snapshot = proportional_penalty(post, slashings, max(live_total, t_f), eb)
+    izar = slashing_penalty(post, state, victim, epoch)
+    heze = slashing_penalty(pre, heze_at_f, victim, epoch)
+    assert heze == proportional_penalty(pre, slashings, t_mid, eb)
+    # v5 charges exactly the snapshot rule
+    assert izar == expected_snapshot, (izar, expected_snapshot)
+    # Against a continuing Heze chain, the order follows the totals
+    if heze_stake == "shrinks":
+        assert t_mid < t_f
+        assert izar < heze, (izar, heze)
+    else:
+        assert t_mid > t_f
+        assert izar > heze, (izar, heze)
+    print(
+        f"\n[slashing {heze_stake}] T_F={t_f / ETH} T_mid={t_mid / ETH} live={live_total / ETH} "
+        f"snapshot={izar / ETH} heze_continuing={heze / ETH}"
+    )

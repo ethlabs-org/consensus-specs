@@ -33,6 +33,7 @@ from eth_consensus_specs.test.context import (
 )
 from eth_consensus_specs.test.helpers.constants import HEZE, IZAR, MINIMAL, PQ
 from eth_consensus_specs.test.helpers.execution_payload import (
+    build_empty_execution_payload,
     build_empty_post_gloas_execution_payload_bid,
 )
 from eth_consensus_specs.test.helpers.genesis import create_genesis_state
@@ -100,6 +101,7 @@ class Chain:
         self.fork_epoch = fork_epoch
         self.fork_slot = fork_epoch * self.pre.SLOTS_PER_EPOCH
         self.state = create_genesis_state(self.pre, balances, self.pre.MIN_ACTIVATION_BALANCE)
+        self.genesis_state = None
         if credentials:
             for index, cred in credentials.items():
                 self.state.validators[index].withdrawal_credentials = cred
@@ -112,8 +114,55 @@ class Chain:
         # Full payloads after the fork: requests to commit at a slot, and the
         # requests each full payload committed to
         self.full_payloads = False
+        # Slots before the fork whose payload is delivered, and slots whose
+        # block takes a full parent as empty
+        self.full_pre_fork = set()
+        self.empty_parent_at = set()
         self.requests_at = {}
         self.committed = {}
+        self.post_block_states = {}
+
+    def is_full(self, spec, slot):
+        if spec is self.pre:
+            return int(slot) in self.full_pre_fork
+        return bool(self.full_payloads)
+
+    def builds_on_full(self, slot):
+        return int(slot) not in self.empty_parent_at
+
+    def envelope(self, slot):
+        """
+        The signed execution payload envelope of the block at ``slot``, built
+        against that block's post-state and signed by its proposer: with BLS
+        before the fork, with XMSS after it.
+        """
+        signed_block = next(b for b in self.blocks if b.message.slot == slot)
+        block = signed_block.message
+        state = self.post_block_states[int(slot)]
+        spec = self.spec_of(state)
+        bid = state.latest_execution_payload_bid
+        payload = build_empty_execution_payload(spec, state)
+        payload.parent_hash = state.latest_block_hash
+        payload.block_hash = bid.block_hash
+        payload.gas_limit = bid.gas_limit
+        payload.prev_randao = bid.prev_randao
+        payload.withdrawals = state.payload_expected_withdrawals
+        envelope = spec.ExecutionPayloadEnvelope(
+            payload=payload,
+            execution_requests=self.committed[int(slot)],
+            builder_index=bid.builder_index,
+            beacon_block_root=block.hash_tree_root(),
+            parent_beacon_block_root=block.parent_root,
+        )
+        root = spec.compute_signing_root(
+            envelope, spec.get_domain(state, spec.DOMAIN_BEACON_BUILDER)
+        )
+        proposer = int(block.proposer_index)
+        if spec is self.pre:
+            signature = bls.Sign(privkeys[proposer], root)
+        else:
+            signature = xmss_signature(spec, proposer, root)
+        return spec.SignedExecutionPayloadEnvelope(message=envelope, signature=signature)
 
     # Fork dispatch
 
@@ -295,13 +344,19 @@ class Chain:
         else:
             block.body.randao_reveal = spec.VRFProof(data=get_vrf_proof(proposer, slot))
         bid = build_empty_post_gloas_execution_payload_bid(spec, work)
-        if spec is self.post and self.full_payloads:
-            # Deliver every post-fork payload: build on the parent's payload
-            # when it was full, and commit to this slot's requests
-            parent_bid = work.latest_execution_payload_bid
-            if int(parent_bid.slot) in self.committed:
-                bid.parent_block_hash = parent_bid.block_hash
-                block.body.parent_execution_requests = self.committed[int(parent_bid.slot)]
+        # Build on the parent's payload when it was delivered and this block
+        # takes it as full. A pre-fork parent's requests are empty, so a
+        # post-fork child sends its own empty type.
+        parent_bid = work.latest_execution_payload_bid
+        parent_slot = int(parent_bid.slot)
+        if parent_slot in self.committed and self.builds_on_full(slot):
+            bid.parent_block_hash = parent_bid.block_hash
+            parent_requests = self.committed[parent_slot]
+            if not isinstance(parent_requests, spec.ExecutionRequests):
+                parent_requests = spec.ExecutionRequests()
+            block.body.parent_execution_requests = parent_requests
+        if self.is_full(spec, slot):
+            # Commit to this slot's requests
             requests = self.requests_at.pop(int(slot), spec.ExecutionRequests())
             bid.block_hash = spec.Hash32(
                 spec.sha256(b"replay payload" + int(slot).to_bytes(8, "little"))
@@ -343,6 +398,10 @@ class Chain:
         signature, the block, then the state root.
         """
         block = signed.message
+        if self.genesis_state is None and self.state.slot == 0:
+            # The anchor a node starts from: genesis with everything written
+            # into it before the first block
+            self.genesis_state = self.state.copy()
         self.process_slots(block.slot)
         spec = self.spec
         assert spec.verify_block_signature(self.state, signed)
@@ -350,6 +409,7 @@ class Chain:
         assert block.state_root == self.state.hash_tree_root()
         self.blocks.append(signed)
         self.block_root_at[int(block.slot)] = block.hash_tree_root()
+        self.post_block_states[int(block.slot)] = self.state.copy()
         included = {
             (int(a.data.slot), bytes(a.data.hash_tree_root())) for a in block.body.attestations
         }
