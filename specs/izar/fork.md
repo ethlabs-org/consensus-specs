@@ -355,9 +355,9 @@ change is made to upgrade to Izar.
 
 *Note*: The execution payload envelope of the last block before the upgrade is
 verified against that block's Heze state, so with its builder's BLS key, even
-when it arrives after the upgrade. It is the last BLS verification. If the first
-block after the upgrade builds on that block as EMPTY, no envelope from before
-the upgrade is applied and no BLS verification follows the upgrade.
+when it arrives after the upgrade, and whether the first block after the upgrade
+builds on that block as FULL or as EMPTY. It is the last BLS verification. If
+the envelope is never delivered, no BLS verification follows the upgrade.
 
 *Note*: `latest_execution_payload_bid` keeps its `execution_requests_root`,
 which may commit to the Heze `ExecutionRequests` type, whose root differs from
