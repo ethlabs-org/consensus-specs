@@ -150,7 +150,10 @@ def test_history_preserved_across_fork():
 def test_sparse_registrations_finalize(count):
     registered = range(count)
     chain = make_chain(registered)
-    run_epochs(chain, F + 4, registered)
+    # With fewer live validators than slots, only the last slots of an epoch
+    # have committees, so the last vote lands in the next epoch and each
+    # epoch is justified one epoch late: finality lags 4 epochs, not 2
+    run_epochs(chain, F + 4 if count >= S else F + 5, registered)
     state = chain.state
     assert live_set(chain) == set(registered)
     assert state.current_justified_checkpoint.epoch >= F + 2
