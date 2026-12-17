@@ -12,7 +12,7 @@ def test_self_consolidation_is_ignored(spec, state):
     changes the validator's sweep threshold nor exits it.
     """
     index = 0
-    state.validators[index].execution_address = ADDRESS
+    state.validators[index].withdrawal_credentials = b"\x01" + b"\x00" * 11 + ADDRESS
     state.balances[index] = 3000 * spec.EFFECTIVE_BALANCE_INCREMENT
     pubkey = spec.XMSS_DEPOSIT_PREFIX + state.validators[index].pubkey
     request = spec.ConsolidationRequest(

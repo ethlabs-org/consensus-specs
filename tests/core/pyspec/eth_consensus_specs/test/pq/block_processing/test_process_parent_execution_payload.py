@@ -67,7 +67,7 @@ def prepare_new_validator_deposit_requests(spec, state):
 
 
 def prepare_validator_pq_registration_requests(spec, state, validator_index):
-    state.validators[validator_index].execution_address = ADDRESS
+    state.validators[validator_index].withdrawal_credentials = b"\x01" + b"\x00" * 11 + ADDRESS
     return spec.ValidatorPQRegistrationRequests(
         data=[
             spec.ValidatorPQRegistrationRequest(
@@ -77,6 +77,55 @@ def prepare_validator_pq_registration_requests(spec, state, validator_index):
             )
         ]
     )
+
+
+@with_phases([PQ])
+@spec_configured_state_test(
+    {"SHARD_COMMITTEE_PERIOD": 0, "CONSOLIDATION_CHURN_LIMIT_QUOTIENT": 32},
+    activate_at_genesis=True,
+)
+def test_parent_payload_requires_execution_credentials(spec, state):
+    """A matching suffix alone cannot authorize an exit, consolidation or threshold change."""
+    requests = spec.ExecutionRequests()
+    threshold = 2 * spec.MIN_ACTIVATION_BALANCE
+    state.validators[6].sweep_threshold = threshold
+    for index, prefix in enumerate(
+        (b"\x00", b"\x01", b"\x00", b"\x02", b"\x00", b"\x01", b"\x02", b"\x03")
+    ):
+        state.validators[index].withdrawal_credentials = prefix + b"\xab" * 11 + ADDRESS
+    for index in (0, 1):
+        requests.withdrawals.append(
+            spec.WithdrawalRequest(
+                source_address=ADDRESS,
+                validator_pubkey=spec.XMSS_DEPOSIT_PREFIX + state.validators[index].pubkey,
+                amount=spec.FULL_EXIT_REQUEST_AMOUNT,
+            )
+        )
+    for index in (2, 3):
+        requests.consolidations.append(
+            spec.ConsolidationRequest(
+                source_address=ADDRESS,
+                source_pubkey=spec.XMSS_DEPOSIT_PREFIX + state.validators[index].pubkey,
+                target_pubkey=spec.XMSS_DEPOSIT_PREFIX + state.validators[6].pubkey,
+            )
+        )
+    for index in (4, 5, 7):
+        requests.sweep_thresholds.append(
+            spec.SetSweepThresholdRequest(
+                source_address=ADDRESS,
+                validator_pubkey=state.validators[index].pubkey,
+                threshold=threshold,
+            )
+        )
+
+    yield from run_parent_execution_payload_processing(spec, state, requests)
+
+    assert state.validators[0].exit_epoch == spec.FAR_FUTURE_EPOCH
+    assert state.validators[1].exit_epoch < spec.FAR_FUTURE_EPOCH
+    assert [p.source_index for p in state.pending_consolidations] == [3]
+    assert state.validators[4].sweep_threshold == spec.MIN_ACTIVATION_BALANCE
+    assert state.validators[5].sweep_threshold == threshold
+    assert state.validators[7].sweep_threshold == spec.MIN_ACTIVATION_BALANCE
 
 
 @with_phases([PQ])

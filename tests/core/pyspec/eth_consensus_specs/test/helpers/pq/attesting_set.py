@@ -85,7 +85,7 @@ def move_outside_attesting_set(spec, state, index, registered=True):
     never attests.
     """
     validator = state.validators[index]
-    validator.execution_address = ADDRESS
+    validator.withdrawal_credentials = spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
     remove_from_attesting_sets(spec, state, index)
     if not registered:
         validator.pubkey = spec.compute_legacy_xmss_pubkey(pubkeys[index])

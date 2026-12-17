@@ -298,13 +298,44 @@ def test_fork_exiting_validator_not_registered(spec, phases, state):
     pre_withdrawable_epoch = state.validators[exiting_index].withdrawable_epoch
     post_state = yield from run_fork_test(phases[PQ], state)
 
-    # The validator was already due to become withdrawable before the delay ends
     validator = post_state.validators[exiting_index]
     assert validator.exit_epoch == post_state.fork.epoch
-    assert validator.withdrawable_epoch == pre_withdrawable_epoch
-    assert validator.withdrawable_epoch < (
-        post_state.fork.epoch + phases[PQ].config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
-    )
+    delay = phases[PQ].config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    assert pre_withdrawable_epoch < post_state.fork.epoch + delay
+    assert validator.withdrawable_epoch == post_state.fork.epoch + delay
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_renews_unswept_withdrawal_delay(spec, phases, state):
+    """An already eligible validator and one due at the fork both wait the full delay."""
+    epoch = spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY + 2
+    state.slot = spec.compute_start_slot_at_epoch(epoch)
+    for index in (0, 1):
+        validator = state.validators[index]
+        validator.withdrawal_credentials = spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x11" * 31
+        validator.exit_epoch = 1 + index
+        validator.withdrawable_epoch = epoch - 1 + index
+        assert spec.is_fully_withdrawable_validator(validator, state.balances[index], epoch)
+    register_xmss_pubkeys(spec, state, range(2, len(state.validators)))
+    # Keep both validator slots available in the minimal withdrawal payload.
+    register_builder_xmss_pubkeys(spec, state)
+    post_spec = phases[PQ]
+    post = yield from run_fork_test(post_spec, state)
+
+    due = epoch + 2**14
+    for index in (0, 1):
+        assert post.validators[index].exit_epoch == 1 + index
+        assert post.validators[index].withdrawable_epoch == due
+    for sweep_epoch in (epoch, due - 1, due):
+        later = post.copy()
+        later.slot = post_spec.compute_start_slot_at_epoch(sweep_epoch)
+        later.latest_block_hash = later.latest_execution_payload_bid.block_hash
+        post_spec.process_withdrawals(later)
+        for index in (0, 1):
+            assert later.balances[index] == (0 if sweep_epoch == due else state.balances[index])
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
@@ -374,7 +405,7 @@ def test_fork_pending_new_validator_deposit_xmss_pubkey(spec, phases, state):
     post_spec.process_pending_deposits(post_state)
     assert len(post_state.validators) == new_index + 1
     validator = post_state.validators[new_index]
-    assert validator.execution_address == legacy_deposit.withdrawal_credentials[12:]
+    assert validator.withdrawal_credentials == legacy_deposit.withdrawal_credentials
     assert validator.exit_epoch == post_spec.get_current_epoch(post_state)
     assert post_state.balances[new_index] == spec.MIN_ACTIVATION_BALANCE
 

@@ -13,7 +13,6 @@ from eth_consensus_specs.test.helpers.keys import get_request_pubkey
 from eth_consensus_specs.test.helpers.registry import get_validators
 from eth_consensus_specs.test.helpers.state import next_epoch
 from eth_consensus_specs.test.helpers.withdrawals import (
-    get_withdrawal_credentials,
     set_compounding_withdrawal_credential_with_balance,
 )
 
@@ -213,7 +212,7 @@ def set_some_pending_deposits(spec, state, rng):
 
             pending_deposit = spec.PendingDeposit(
                 pubkey=get_request_pubkey(spec, state.validators[index].pubkey),
-                withdrawal_credentials=get_withdrawal_credentials(spec, validator),
+                withdrawal_credentials=validator.withdrawal_credentials,
                 amount=amount,
                 signature=get_placeholder_deposit_signature(spec),
                 slot=spec.GENESIS_SLOT,

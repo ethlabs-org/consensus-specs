@@ -71,12 +71,10 @@ def build_mock_validator(spec, i: int, balance: int):
         balance - balance % spec.EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
     )
     if is_post_izar(spec):
-        # The validator that the Izar upgrade makes of a registered one, with an
-        # execution address even for BLS withdrawal credentials
         return spec.Validator(
             pubkey=xmss_pubkeys[i],
             vrf_root=get_vrf_root(i),
-            execution_address=spec.ExecutionAddress(spec.sha256(withdrawal_pubkey)[12:]),
+            withdrawal_credentials=withdrawal_credentials,
             sweep_threshold=max_effective_balance
             if balance > spec.MIN_ACTIVATION_BALANCE
             else spec.MIN_ACTIVATION_BALANCE,

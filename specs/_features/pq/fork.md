@@ -159,6 +159,11 @@ def upgrade_to_pq(pre: izar.BeaconState) -> BeaconState:
     initialize_attesting_sets(post)
 
     # [New in PQ:EIP8558]
+    # If Izar just cleared the queue, size the fresh churn limit to the attesting set
+    if pre.fork.epoch == epoch:
+        post.consolidation_balance_to_consume = get_consolidation_churn_limit(post)
+
+    # [New in PQ:EIP8558]
     lookahead: list[ValidatorIndex] = []
     for i in range(MIN_SEED_LOOKAHEAD + 1):
         lookahead.extend(get_beacon_proposer_indices(post, Epoch(epoch + i)))

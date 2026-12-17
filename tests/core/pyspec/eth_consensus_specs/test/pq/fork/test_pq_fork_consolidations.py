@@ -73,6 +73,121 @@ def run_upgrade(post_spec, state):
 @spec_test
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_consolidations_require_finalized_self_target(spec, phases, state):
+    """Never redirect a pending transfer or use an unfinalized or legacy key."""
+    post_spec = phases[PQ]
+    state.slot = 2 * spec.SLOTS_PER_EPOCH
+    prepare(spec, state, range(7, len(state.validators)))
+    register(spec, state, 0)
+    register(spec, state, 1, target=0)
+    queue(spec, state, 2, 1, 3)
+    register(spec, state, 3)
+    state.validator_pq_registrations[-1].slot = 1
+    register(spec, state, 4, target=3)
+    register(spec, state, 5)
+    state.validator_pq_registrations[-1].pq_data = post_spec.compute_legacy_xmss_pubkey(
+        state.validators[6].pubkey
+    ) + bytes(40)
+    register(spec, state, 6, target=5)
+
+    post = yield from run_upgrade(post_spec, state)
+
+    assert list(post.balances[:7]) == [64 * ETH, 0, *([32 * ETH] * 5)]
+    assert len(post.pending_consolidations) == 0
+    for index in range(1, 7):
+        assert post.validators[index].exit_epoch == post.fork.epoch
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_consolidations_with_unswept_rewards(spec, phases, state):
+    """Four 2048 ETH validators fill the target and leave 3.5 ETH on the last source."""
+    prepare(spec, state, [i for i in range(len(state.validators)) if i not in (1, 2, 3)])
+    set_threshold(state, 0, 8192)
+    for index, rewards in enumerate((ETH // 2, ETH, ETH, ETH)):
+        set_balance(state, index, 2048 * ETH + rewards, 2048 * ETH)
+    # The last source in registration order has the lowest index.
+    for source in (3, 2, 1):
+        register(spec, state, source, target=0)
+
+    post = yield from run_upgrade(phases[PQ], state)
+
+    assert sum(post.balances) == sum(state.balances)
+    assert list(post.balances[:4]) == [8192 * ETH, 7 * ETH // 2, 0, 0]
+    assert [v.effective_balance for v in post.validators[:4]] == [8192 * ETH, 3 * ETH, 0, 0]
+    assert post.validators[0].sweep_threshold == 8192 * ETH
+    assert post.validators[1].exit_epoch == post.fork.epoch
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_registered_before_pending_no_replay(spec, phases, state):
+    """The registered source gets the first 32 ETH of room, the pending source only 16."""
+    prepare(spec, state, [i for i in range(len(state.validators)) if i not in (1, 2)])
+    for index in range(3):
+        set_balance(state, index, 32 * ETH)
+    state.validators[0].withdrawal_credentials = b"\x01" + b"\xab" * 11 + ADDRESS
+    set_threshold(state, 0, 80)
+    register(spec, state, 1, target=0)
+    queue(spec, state, 2, 0, spec.get_current_epoch(state) + 1)
+
+    post_spec = phases[PQ]
+    post = yield from run_upgrade(post_spec, state)
+
+    assert post.validators[0].withdrawal_credentials == state.validators[0].withdrawal_credentials
+    assert post.validators[0].sweep_threshold == 80 * ETH
+    assert list(post.balances[:3]) == [80 * ETH, 0, 16 * ETH]
+    assert [v.effective_balance for v in post.validators[:3]] == [80 * ETH, 0, 16 * ETH]
+    assert len(post.pending_consolidations) == 0
+    later = post.copy()
+    later.slot = post_spec.compute_start_slot_at_epoch(post.validators[2].withdrawable_epoch)
+    post_spec.process_pending_consolidations(later)
+    assert later.balances == post.balances
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_withdrawal_credentials(spec, phases, state):
+    """Only execution credentials permit sweeps, even with an explicit zero address."""
+    prepare(spec, state, range(1, len(state.validators)))
+    state.validators[0].withdrawal_credentials = b"\x00" + b"\xab" * 11 + ADDRESS
+    state.validators[1].withdrawal_credentials = b"\x01" + b"\xab" * 11 + bytes(20)
+    set_threshold(state, 1, 31)
+    set_threshold(state, 2, 8193)
+    for index in range(2):
+        set_balance(state, index, 33 * ETH, 32 * ETH)
+    post_spec = phases[PQ]
+    post = yield from run_upgrade(post_spec, state)
+
+    for index in range(3):
+        assert (
+            post.validators[index].withdrawal_credentials
+            == state.validators[index].withdrawal_credentials
+        )
+    assert [v.sweep_threshold for v in post.validators[:3]] == [32 * ETH, 32 * ETH, 2048 * ETH]
+    later = post.copy()
+    later.slot = post_spec.compute_start_slot_at_epoch(post.validators[0].withdrawable_epoch)
+    later.latest_block_hash = later.latest_execution_payload_bid.block_hash
+    post_spec.process_withdrawals(later)
+    assert later.balances[0] == 33 * ETH
+    assert later.balances[1] == 32 * ETH
+    assert [
+        (w.validator_index, w.address, w.amount)
+        for w in later.payload_expected_withdrawals
+        if w.validator_index < len(later.validators)
+    ] == [(1, bytes(20), ETH)]
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_consolidations_fill_fixed_threshold(spec, phases, state):
     """
     Registered and pending consolidations fill their target up to its sweep
@@ -124,7 +239,7 @@ def test_fork_consolidations_fill_fixed_threshold(spec, phases, state):
     set_balance(state, 23, 32 * ETH)
     register(spec, state, 23, target=22)
     # Pending: 8 into 7 at 48 ETH keeps 16 ETH; 10 into 9 moves all; 16 into 15,
-    # full at 32 ETH, stays queued; slashed 17 into 9 stays queued
+    # full at 32 ETH, and slashed 17 into 9 both keep their balances
     set_threshold(state, 7, 48)
     set_balance(state, 7, 32 * ETH)
     set_balance(state, 15, 32 * ETH)
@@ -160,30 +275,30 @@ def test_fork_consolidations_fill_fixed_threshold(spec, phases, state):
         assert validators[index].effective_balance == effective_balance
         assert validators[index].sweep_threshold == threshold
         assert validators[index].exit_epoch == post_spec.FAR_FUTURE_EPOCH
-    # (index, balance, effective balance, withdrawable epoch); sources
+    # (index, balance, effective balance, withdrawable epoch); sources, emptied
+    # or not, take the epochs of an unregistered validator
     for index, balance, effective_balance, withdrawable_epoch in [
-        (1, 0, 0, epoch),
+        (1, 0, 0, epoch + delay),
         (2, 16 * ETH, 16 * ETH, epoch + delay),
         (4, 32 * ETH, 32 * ETH, epoch + delay),
         (6, 8 * ETH + ETH // 2, 8 * ETH, epoch + delay),
-        (12, 0, 0, epoch),
+        (12, 0, 0, epoch + delay),
         (14, 32 * ETH, 32 * ETH, epoch + delay),
         (8, 16 * ETH, 16 * ETH, epoch + delay),
-        (10, 0, 0, epoch),
-        (19, 0, 0, epoch),
+        (10, 0, 0, epoch + delay),
+        (19, 0, 0, epoch + delay),
         (21, 32 * ETH, 32 * ETH, epoch + delay),
         (23, ETH, ETH, epoch + delay),
-        (24, 0, 0, epoch),
+        (24, 0, 0, epoch + delay),
     ]:
         assert post_state.balances[index] == balance
         assert validators[index].effective_balance == effective_balance
         assert validators[index].exit_epoch <= epoch
         assert validators[index].withdrawable_epoch == withdrawable_epoch
     assert validators[24].exit_epoch == epoch - 1
-    # Applied pending consolidations leave the queue; the others stay
-    assert [
-        (int(p.source_index), int(p.target_index)) for p in post_state.pending_consolidations
-    ] == [
-        (16, 15),
-        (17, 9),
-    ]
+    assert post_state.balances[16] == post_state.balances[17] == 32 * ETH
+    assert len(post_state.pending_consolidations) == 0
+    later = post_state.copy()
+    later.slot = post_spec.compute_start_slot_at_epoch(validators[16].withdrawable_epoch)
+    post_spec.process_pending_consolidations(later)
+    assert later.balances == post_state.balances

@@ -68,11 +68,11 @@ def test_voluntary_exit_request(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_voluntary_exit_request_zero_execution_address(spec, state):
+def test_voluntary_exit_request_bls_credentials(spec, state):
     advance_past_shard_committee_period(spec, state)
     validator_index = 0
     # The validator has no execution address, but its exit needs none
-    state.validators[validator_index].execution_address = spec.ExecutionAddress()
+    state.validators[validator_index].withdrawal_credentials = spec.Bytes32()
     voluntary_exit_request = prepare_voluntary_exit_request(spec, validator_index)
 
     yield from run_voluntary_exit_request_processing(spec, state, voluntary_exit_request)
