@@ -1713,10 +1713,13 @@ def process_rewards_and_penalties(state: BeaconState) -> None:
 *[Modified in Izar:V-early]*
 
 *Note*: The total active balance after the upgrade is the stake of the live
-validators only. A validator slashed before the upgrade is charged against the
-Heze total active balance at the upgrade, the total it was slashed under, rather
-than many times its Heze penalty. Such a validator exits by the upgrade epoch,
-since the upgrade caps the exit epoch of every validator that is not live. A
+validators only. A validator slashed before the upgrade exits by the upgrade
+epoch, since the upgrade caps the exit epoch of every validator that is not
+live, and is charged against the larger of the live total and the Heze total
+active balance at the upgrade, rather than many times its Heze penalty. Heze
+would charge against its total at the midpoint epoch instead, so the charge is
+lower than Heze's when that total would have shrunk by then, and higher when
+stake queued to activate, which V-early freezes, would have grown it. A
 validator slashed after the upgrade exits after it and is charged against the
 live stake, the stake it attacked.
 

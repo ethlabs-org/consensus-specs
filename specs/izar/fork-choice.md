@@ -196,6 +196,12 @@ after the upgrade, so only they carry weight. The proposer boost is still a
 fraction of the justified state's total active balance, which includes frozen
 validators until then.
 
+*Note*: An attestation whose target is the epoch before the upgrade is valid in
+a block after the upgrade, but `on_attestation` checks it against that target's
+checkpoint state, a Heze state with BLS keys, so its XMSS signatures do not
+verify there and it is not counted. It would not count anyway, as its slot is
+before the upgrade.
+
 ```python
 def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState) -> Gwei:
     # [New in Izar:V-early]

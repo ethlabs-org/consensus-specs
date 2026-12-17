@@ -73,7 +73,11 @@ key in it changes. The selection within the pool is still made at the upgrade,
 so when the pool holds more than `LIVE_VALIDATOR_LIMIT` validators, an exit,
 slashing or change of effective balance can let a validator of the pool that was
 below the limit in. Queued consolidations can also raise the effective balance
-of a live validator after the upgrade.
+of a live validator after the upgrade. A validator waiting to activate can
+register for itself in Heze, and becomes live if it activates after the cutoff
+but before the upgrade; among equal effective balances it ranks last, by its
+higher index. The cutoff seals which registrations count, not who makes them, so
+the decision to schedule the upgrade has to screen who holds the pool.
 
 ```python
 def get_validator_pq_registrations(
