@@ -248,7 +248,7 @@ class Chain:
                 out.append(att)
             return out
         singles = []
-        for data, committee_index, committee, members in votes:
+        for data, committee_index, _committee, members in votes:
             domain = spec.get_domain(state, spec.DOMAIN_BEACON_ATTESTER, data.target.epoch)
             root = spec.compute_signing_root(data, domain)
             for index in members:
@@ -391,9 +391,9 @@ def duty_holders(chain, epoch):
         slot = spec.Slot(start + offset)
         count = spec.get_committee_count_per_slot(state, epoch)
         for ci in range(count):
-            attesters |= set(
+            attesters |= {
                 int(i) for i in spec.get_beacon_committee(state, slot, spec.CommitteeIndex(ci))
-            )
-        ptc |= set(int(i) for i in spec.get_ptc(state, slot))
-    proposers |= set(int(i) for i in spec.get_beacon_proposer_indices(state, epoch))
+            }
+        ptc |= {int(i) for i in spec.get_ptc(state, slot)}
+    proposers |= {int(i) for i in spec.get_beacon_proposer_indices(state, epoch)}
     return proposers, attesters, ptc

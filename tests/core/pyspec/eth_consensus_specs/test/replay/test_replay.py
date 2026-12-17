@@ -9,6 +9,7 @@ profiles. Run with:
 
 import pytest
 
+from eth_consensus_specs.test.helpers.keys import pubkeys
 from eth_consensus_specs.test.replay.harness import (
     can_sign,
     Chain,
@@ -108,7 +109,7 @@ def test_fork_boundary_and_skipped_slots(skip):
         assert isinstance(signed, expected.SignedBeaconBlock)
     # The chain is one chain: each block's parent is the block before it
     roots = [b.message.hash_tree_root() for b in chain.blocks]
-    for parent, child in zip(roots, chain.blocks[1:]):
+    for parent, child in zip(roots, chain.blocks[1:], strict=False):
         assert child.message.parent_root == parent
     # First PQ finality is reached despite the skipped slots
     assert state.finalized_checkpoint.epoch >= F + 1
@@ -221,7 +222,7 @@ def test_frozen_never_hold_duties():
         if st.slot >= F * S and st.slot % S == 0:
             epoch = int(st.slot) // S
             holders[epoch] = duty_holders(c, epoch)
-            eligible = set(int(i) for i in c.post.get_eligible_validator_indices(st))
+            eligible = {int(i) for i in c.post.get_eligible_validator_indices(st)}
             holders[epoch] += (eligible,)
 
     chain.run((F + 4) * S, voters=lambda s: None if s < F * S else reg, on_slot=on_slot)
@@ -354,8 +355,6 @@ def test_pending_queues_lose_no_claim_at_upgrade():
     slot = state.slot
     new_eth1 = pre.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x33" * 20
     new_bls = pre.BLS_WITHDRAWAL_PREFIX + b"\x44" * 31
-    from eth_consensus_specs.test.helpers.keys import pubkeys
-
     deposits = [
         (state.validators[2].pubkey, state.validators[2].withdrawal_credentials),  # live
         (state.validators[40].pubkey, state.validators[40].withdrawal_credentials),  # frozen
@@ -390,7 +389,7 @@ def test_pending_queues_lose_no_claim_at_upgrade():
     # pending, or held by a validator that pays out to its address. A deposit
     # for an existing validator is credited to it when dequeued.
     end = chain.state
-    for pubkey, cred in deposits[2:]:
+    for _pubkey, cred in deposits[2:]:
         if any(bytes(d.withdrawal_credentials) == bytes(cred) for d in end.pending_deposits):
             continue
         holders = [
@@ -496,7 +495,7 @@ def test_restart_from_ssz_snapshot_converges():
     for snapshot_slot in (F * S - 3, F * S + 5):
         node = make_chain(registered)
         reg = set(registered)
-        node.run(snapshot_slot, voters=lambda s: None if s < F * S else reg)
+        node.run(snapshot_slot, voters=lambda s, reg=reg: None if s < F * S else reg)
         spec = node.spec
         node.state = spec.BeaconState.decode_bytes(node.state.encode_bytes())
         for signed in blocks:
