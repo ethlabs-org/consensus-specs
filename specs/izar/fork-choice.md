@@ -10,6 +10,7 @@
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
 - [Helpers](#helpers)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
+  - [Modified `get_checkpoint_state`](#modified-get_checkpoint_state)
   - [Modified `get_attestation_score`](#modified-get_attestation_score)
 
 <!-- mdformat-toc end -->
@@ -185,16 +186,44 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
     )
 ```
 
+### Modified `get_checkpoint_state`
+
+*[Modified in Izar:V-early]*
+
+*Note*: Until a checkpoint at or after the upgrade is justified, the justified
+checkpoint state is a Heze state, in which every frozen validator is still
+active. Fork choice reads it through `get_checkpoint_state` for the weights of
+votes, the proposer boost, the re-org thresholds of `is_head_weak` and
+`is_parent_strong`, and the keys of `on_attester_slashing`. For a checkpoint
+from before the upgrade, the state is therefore its block state advanced across
+the upgrade to `IZAR_FORK_EPOCH`, in which only live validators are active, and
+cached under `(IZAR_FORK_EPOCH, checkpoint.root)`, as `get_head_state` does. The
+proposer boost is then `PROPOSER_SCORE_BOOST` percent of a slot's share of the
+live stake, as after the first justification after the upgrade, rather than of
+the Heze stake, which can exceed the stake of all live validators.
+
+*Note*: The live set of the advanced state is the one that the justified block's
+own chain would select. It differs from that of a branch of the head only by
+validators whose registration was finalized, or that exited or were slashed,
+between the justified block and the upgrade.
+
+```python
+def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
+    # [New in Izar:V-early]
+    if checkpoint.epoch < IZAR_FORK_EPOCH:
+        checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=checkpoint.root)
+        store_target_checkpoint_state(store, checkpoint)
+    return store.checkpoint_states[checkpoint]
+```
+
 ### Modified `get_attestation_score`
 
 *[Modified in Izar:V-early]*
 
 *Note*: A latest message from before the upgrade is signed with BLS, so it does
-not count. Until a checkpoint after the upgrade is justified, the justified
-state is a Heze state, but only live validators can have a latest message from
-after the upgrade, so only they carry weight. The proposer boost is still a
-fraction of the justified state's total active balance, which includes frozen
-validators until then.
+not count, even from a live validator. The state that fork choice passes is from
+the upgrade epoch or later, see `get_checkpoint_state`, so frozen validators are
+not active in it and carry no weight.
 
 *Note*: An attestation whose target is the epoch before the upgrade is valid in
 a block after the upgrade, but `on_attestation` checks it against that target's

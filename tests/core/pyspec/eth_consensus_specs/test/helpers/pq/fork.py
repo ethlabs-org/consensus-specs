@@ -384,13 +384,17 @@ def core_tie_rank(spec, state, epoch, index):
     return int.from_bytes(digest[:8], "little")
 
 
-def enable_cross_fork_dispatch(pre_spec, post_spec):
+def enable_cross_fork_dispatch(pre_spec, post_spec, upgrade=None, fork_epoch=None):
     """
     Give a copy of ``post_spec`` polymorphic dispatch across the Heze -> PQ
     boundary for state-transition and committee helpers, matching how clients
-    dispatch by fork.
+    dispatch by fork. ``upgrade`` and ``fork_epoch`` default to the PQ upgrade.
     """
-    fork_slot = post_spec.compute_start_slot_at_epoch(post_spec.config.PQ_FORK_EPOCH)
+    if upgrade is None:
+        upgrade = upgrade_to_pq
+    if fork_epoch is None:
+        fork_epoch = post_spec.config.PQ_FORK_EPOCH
+    fork_slot = post_spec.compute_start_slot_at_epoch(fork_epoch)
     post_process_slots = post_spec.process_slots
     post_state_transition = post_spec.state_transition
     post_process_justification = post_spec.process_justification_and_finalization
@@ -405,7 +409,7 @@ def enable_cross_fork_dispatch(pre_spec, post_spec):
                 return
             if state.slot < fork_slot:
                 pre_spec.process_slots(state, fork_slot)
-            upgraded = upgrade_to_pq(post_spec, state)
+            upgraded = upgrade(post_spec, state)
             state.__class__ = type(upgraded)
             state.__dict__.clear()
             state.__dict__.update(upgraded.__dict__)
