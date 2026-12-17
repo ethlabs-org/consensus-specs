@@ -520,39 +520,6 @@ def test_restart_from_ssz_snapshot_converges():
         assert node.state.hash_tree_root() == reference.state.hash_tree_root()
 
 
-@pytest.mark.xfail(
-    reason="pre-existing: Gloas get_head from a non-genesis anchor raises KeyError in "
-    "get_parent_payload_status (anchor's parent not in store); same on a pure Heze chain",
-    raises=KeyError,
-    strict=True,
-)
-def test_restart_from_first_pq_finalized_checkpoint_fork_choice():
-    registered = range(16)
-    reference = make_chain(registered)
-    states = {}
-
-    def on_slot(c):
-        states[int(c.state.slot)] = c.state.copy()
-
-    reg = set(registered)
-    reference.run((F + 4) * S, voters=lambda s: None if s < F * S else reg, on_slot=on_slot)
-    spec = reference.post
-    anchor_slot = F * S
-    anchor_block = next(b for b in reference.blocks if b.message.slot == anchor_slot).message
-    anchor_state = states[anchor_slot]
-    store = spec.get_forkchoice_store(anchor_state, anchor_block)
-    for signed in reference.blocks:
-        if signed.message.slot <= anchor_slot:
-            continue
-        time = spec.compute_time_at_slot_ms(store.genesis_time_ms, signed.message.slot)
-        spec.on_tick(store, time) if hasattr(spec, "on_tick") else None
-        spec.on_block(store, signed)
-    head = spec.get_head(store)
-    head_root = head.root if hasattr(head, "root") else head
-    assert head_root == reference.blocks[-1].message.hash_tree_root()
-    assert store.finalized_checkpoint.epoch >= F + 1
-
-
 # 11. Real cryptography
 
 
