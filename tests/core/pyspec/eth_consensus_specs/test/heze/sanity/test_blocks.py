@@ -1,13 +1,7 @@
-from eth_consensus_specs.test.context import (
-    spec_state_test,
-    with_all_phases_from_except,
-)
+from eth_consensus_specs.test.context import spec_state_test, with_all_phases_from_except
 from eth_consensus_specs.test.helpers.block import build_empty_block_for_next_slot
 from eth_consensus_specs.test.helpers.bls_to_execution_changes import get_signed_address_change
-from eth_consensus_specs.test.helpers.constants import (
-    HEZE,
-    PQ,
-)
+from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.proposer_slashings import get_valid_proposer_slashing
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
 from eth_consensus_specs.test.helpers.voluntary_exits import prepare_signed_exits
@@ -78,6 +72,7 @@ def test_bls_to_execution_change_and_parent_payload_pq_registration(spec, state)
                 source_address=address,
                 validator_pubkey=validator.pubkey,
                 pq_data=b"\x33" * 80,
+                sweep_threshold=32,
             )
         ),
     )

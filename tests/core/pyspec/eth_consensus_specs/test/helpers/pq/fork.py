@@ -7,6 +7,7 @@ from eth_consensus_specs.test.helpers.constants import (
 from eth_consensus_specs.test.helpers.fork_choice import get_genesis_forkchoice_store_and_block
 from eth_consensus_specs.test.helpers.forks import is_post_pq
 from eth_consensus_specs.test.helpers.pq.registrations import register_xmss_pubkeys
+from eth_consensus_specs.test.helpers.pq.upgrade import upgrade_to_pq
 
 PQ_FORK_TEST_META_TAGS = {
     "fork": PQ,
@@ -77,10 +78,11 @@ def quorum_of(post_spec, pre_state):
 def run_fork_test(post_spec, pre_state):
     yield "pre", pre_state
 
-    post_state = post_spec.upgrade_to_pq(pre_state.copy())
+    post_state = upgrade_to_pq(post_spec, pre_state.copy())
 
-    # Every field but the fork, the validators, the proposer lookahead and the
-    # PTC window is kept, and the sync committees are removed
+    # Every field but the fork, the validators, their balances, the queues
+    # that the upgrade consolidates from, the proposer lookahead and the PTC
+    # window is kept, and the sync committees are removed
     stable_fields = [
         "genesis_time",
         "genesis_validators_root",
@@ -89,7 +91,6 @@ def run_fork_test(post_spec, pre_state):
         "block_roots",
         "state_roots",
         "historical_roots",
-        "balances",
         "randao_mixes",
         "slashings",
         "previous_epoch_participation",
@@ -105,7 +106,6 @@ def run_fork_test(post_spec, pre_state):
         "historical_summaries",
         "deposit_balance_to_consume",
         "pending_partial_withdrawals",
-        "pending_consolidations",
         "next_withdrawal_builder_index",
         "execution_payload_availability",
         "latest_execution_payload_bid",
@@ -151,12 +151,12 @@ def run_fork_test(post_spec, pre_state):
     assert list(post_state.builder_pending_withdrawals) == (
         list(pre_state.builder_pending_withdrawals) + paid
     )
-    # The exit and consolidation queues are carried
+    # Only the exit queue carries its reservations across the upgrade
     assert post_state.earliest_exit_epoch == pre_state.earliest_exit_epoch
     assert post_state.exit_balance_to_consume == pre_state.exit_balance_to_consume
-    assert post_state.earliest_consolidation_epoch == pre_state.earliest_consolidation_epoch
+    assert post_state.earliest_consolidation_epoch == post_spec.compute_activation_exit_epoch(epoch)
     assert post_state.consolidation_balance_to_consume == (
-        pre_state.consolidation_balance_to_consume
+        post_spec.get_consolidation_churn_limit(post_state)
     )
     # Pending deposits for existing validators are renamed to their XMSS keys,
     # and the others that name an XMSS key are removed
@@ -198,11 +198,17 @@ def run_fork_test(post_spec, pre_state):
     # drawn from the others. Every validator without a finalized registration
     # is exited.
     finalized_slot = post_spec.compute_start_slot_at_epoch(pre_state.finalized_checkpoint.epoch)
-    registered = {
-        int(registration.validator_index): registration.pq_data
+    legacy_pubkeys = [
+        post_spec.compute_legacy_xmss_pubkey(validator.pubkey) for validator in pre_state.validators
+    ]
+    registrations = {
+        int(registration.validator_index): registration
         for registration in pre_state.validator_pq_registrations
         if registration.slot <= finalized_slot
+        and registration.target_index == registration.validator_index
+        and registration.pq_data[:40] not in legacy_pubkeys
     }
+    registered = {index: registration.pq_data for index, registration in registrations.items()}
     fork_epoch = post_state.fork.epoch
 
     def is_active(validator):
@@ -216,7 +222,7 @@ def run_fork_test(post_spec, pre_state):
         ranked = sorted(
             (index for index in registered if is_candidate(index)),
             key=lambda index: (
-                -int(pre_state.validators[index].effective_balance),
+                -int(post_state.validators[index].effective_balance),
                 core_tie_rank(post_spec, post_state, epoch, index),
                 index,
             ),
@@ -226,11 +232,50 @@ def run_fork_test(post_spec, pre_state):
     ranked_signers = get_signers(fork_epoch)
     signers = set(ranked_signers)
     assert len(post_state.validators) == len(pre_state.validators)
+    assert sum(post_state.balances) == sum(pre_state.balances)
     for index, (pre_validator, post_validator) in enumerate(
         zip(pre_state.validators, post_state.validators, strict=True)
     ):
-        assert post_validator.withdrawal_credentials == pre_validator.withdrawal_credentials
-        assert post_validator.effective_balance == pre_validator.effective_balance
+        # The threshold is fixed before any consolidation changes effective balances.
+        assert post_validator.version == 0
+        credentials = pre_validator.withdrawal_credentials
+        assert post_validator.withdrawal_credentials == credentials
+        if credentials[:1] == b"\x02":
+            max_effective_balance = post_spec.MAX_EFFECTIVE_BALANCE_ELECTRA
+        else:
+            max_effective_balance = post_spec.MIN_ACTIVATION_BALANCE
+        if index in registrations:
+            threshold = int(registrations[index].sweep_threshold) * int(
+                post_spec.EFFECTIVE_BALANCE_INCREMENT
+            )
+            if not (
+                post_spec.MIN_ACTIVATION_BALANCE
+                <= threshold
+                <= post_spec.MAX_EFFECTIVE_BALANCE_IZAR
+            ):
+                threshold = max_effective_balance
+            assert post_validator.sweep_threshold == max(threshold, pre_validator.effective_balance)
+        else:
+            assert post_validator.sweep_threshold == max_effective_balance
+        # A validator that the upgrade consolidates from moves its balance into
+        # a registered one, which counts it at once
+        if post_state.balances[index] < pre_state.balances[index]:
+            assert index not in registered
+            balance = post_state.balances[index]
+            assert post_validator.effective_balance == min(
+                pre_validator.effective_balance,
+                balance - balance % post_spec.EFFECTIVE_BALANCE_INCREMENT,
+            )
+        elif post_state.balances[index] > pre_state.balances[index]:
+            assert index in registered
+            balance = post_state.balances[index]
+            assert balance <= post_validator.sweep_threshold
+            assert post_validator.effective_balance == max(
+                balance - balance % post_spec.EFFECTIVE_BALANCE_INCREMENT,
+                pre_validator.effective_balance,
+            )
+        else:
+            assert post_validator.effective_balance == pre_validator.effective_balance
         assert post_validator.slashed == pre_validator.slashed
         # Its XMSS public key and VRF root are those it registered, if it did,
         # and otherwise derived from its BLS public key
@@ -261,16 +306,15 @@ def run_fork_test(post_spec, pre_state):
             assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
         else:
             assert post_validator.activation_epoch == pre_validator.activation_epoch
-            # Exited at the fork, and withdrawable after the delay unless due
-            # sooner or slashed
             assert post_validator.exit_epoch == min(pre_validator.exit_epoch, fork_epoch)
             if pre_validator.slashed:
                 assert post_validator.withdrawable_epoch == pre_validator.withdrawable_epoch
             else:
-                assert post_validator.withdrawable_epoch == min(
-                    pre_validator.withdrawable_epoch,
-                    fork_epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY,
+                assert post_validator.withdrawable_epoch == (
+                    fork_epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
                 )
+
+    assert len(post_state.pending_consolidations) == 0
 
     # The cores of the fork epoch and the next are the signers still candidates
     # then, in the fork epoch's rank order (the next epoch keeps the fork
@@ -299,13 +343,14 @@ def run_fork_test(post_spec, pre_state):
     for pre_ptc, post_ptc in zip(
         pre_state.ptc_window[:slots_per_epoch], post_state.ptc_window[:slots_per_epoch], strict=True
     ):
-        assert list(post_ptc) == list(pre_ptc)[: post_spec.PTC_SIZE_PQ]
+        assert list(post_ptc) == list(pre_ptc)[: post_spec.PTC_SIZE_IZAR]
     start_slot = post_spec.compute_start_slot_at_epoch(fork_epoch)
     for offset in range(slots_per_epoch, len(post_state.ptc_window)):
         slot = start_slot + offset - slots_per_epoch
         assert post_state.ptc_window[offset] == post_spec.compute_ptc(post_state, slot)
 
-    assert pre_state.fork.current_version == post_state.fork.previous_version
+    # The Heze state is upgraded through Izar at the same epoch
+    assert post_state.fork.previous_version == post_spec.config.IZAR_FORK_VERSION
     assert post_state.fork.current_version == post_spec.config.PQ_FORK_VERSION
     assert post_state.fork.epoch == post_spec.get_current_epoch(post_state)
 
@@ -346,7 +391,7 @@ def enable_cross_fork_dispatch(pre_spec, post_spec):
                 return
             if state.slot < fork_slot:
                 pre_spec.process_slots(state, fork_slot)
-            upgraded = post_spec.upgrade_to_pq(state)
+            upgraded = upgrade_to_pq(post_spec, state)
             state.__class__ = type(upgraded)
             state.__dict__.clear()
             state.__dict__.update(upgraded.__dict__)

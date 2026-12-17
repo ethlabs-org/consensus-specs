@@ -1,6 +1,8 @@
 from eth_consensus_specs.test.helpers.keys import get_request_pubkey
 from eth_consensus_specs.test.helpers.registry import get_validators
-from eth_consensus_specs.test.helpers.withdrawals import set_eth1_withdrawal_credential_with_balance
+from eth_consensus_specs.test.helpers.withdrawals import (
+    set_eth1_withdrawal_credential_with_balance,
+)
 
 
 def prepare_switch_to_compounding_request(spec, state, validator_index, address=None):

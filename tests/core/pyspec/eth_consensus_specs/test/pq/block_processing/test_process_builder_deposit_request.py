@@ -159,3 +159,58 @@ def test_returning_builder_preregisters_against_front_run(spec, state):
     assert state.builders[again].pubkey == key
     assert state.builders[again].execution_address == ADDRESS
     assert state.builders[again].withdrawable_epoch == spec.FAR_FUTURE_EPOCH
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_legacy_builder_deposit_not_front_run(spec, state):
+    """
+    A legacy builder deposit's key is bound to its withdrawal credentials, and
+    the deposit tops up only a builder with its own address. Someone who sees
+    the deposit and first creates a builder with the key it would have got
+    under another address does not receive it.
+    """
+    legacy_pubkey = spec.BLSPubkey(b"\x99" * 48)
+    legacy = spec.BuilderDepositRequest(
+        pubkey=legacy_pubkey,
+        withdrawal_credentials=builder_credentials(spec),
+        amount=spec.MIN_DEPOSIT_AMOUNT,
+        signature=spec.BLSSignature(),
+    )
+    key = spec.compute_deposit_pubkey(legacy.pubkey, legacy.withdrawal_credentials)
+    # The key differs from that of the same BLS key under other credentials
+    assert key != spec.compute_deposit_pubkey(
+        legacy.pubkey, builder_credentials(spec, OTHER_ADDRESS)
+    )
+    # The front-runner takes the key with its own address first
+    front_run = prepare_xmss_builder_deposit_request(spec, key, address=OTHER_ADDRESS)
+    spec.process_builder_deposit_request(state, front_run)
+    builder_index = builder_index_of(state, front_run)
+    pre_balance = state.builders[builder_index].balance
+    pre_count = len(state.builders)
+
+    yield from run_builder_deposit_request(spec, state, legacy)
+
+    # The legacy deposit is ignored, and its amount is not credited
+    assert len(state.builders) == pre_count
+    assert state.builders[builder_index].balance == pre_balance
+    assert state.builders[builder_index].execution_address == OTHER_ADDRESS
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_legacy_builder_deposit_tops_up_own_address(spec, state):
+    legacy = spec.BuilderDepositRequest(
+        pubkey=spec.BLSPubkey(b"\x98" * 48),
+        withdrawal_credentials=builder_credentials(spec),
+        amount=spec.MIN_DEPOSIT_AMOUNT,
+        signature=spec.BLSSignature(),
+    )
+    spec.process_builder_deposit_request(state, legacy)
+    key = spec.compute_deposit_pubkey(legacy.pubkey, legacy.withdrawal_credentials)
+    builder_index = [builder.pubkey for builder in state.builders].index(key)
+    pre_balance = state.builders[builder_index].balance
+
+    yield from run_builder_deposit_request(spec, state, legacy)
+
+    assert state.builders[builder_index].balance == pre_balance + spec.MIN_DEPOSIT_AMOUNT
