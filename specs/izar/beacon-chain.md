@@ -228,6 +228,19 @@ class XMSSSignature(ByteVector):
     LENGTH = XMSS_SIGNATURE_SIZE
 ```
 
+### New `XMSSSignatures`
+
+*[New in Izar:EIP8558]*
+
+```python
+class XMSSSignatures(ProgressiveList[XMSSSignature]):
+    """
+    The XMSS signatures of the participants of an attestation.
+    """
+
+    LIMIT = MAX_VALIDATORS_PER_COMMITTEE * MAX_COMMITTEES_PER_SLOT
+```
+
 ### New `ValidatorPreregistrationRequests`
 
 *[New in Izar:EIP8205]*
@@ -408,6 +421,22 @@ class SweepThresholdRequests(ProgressiveList[SetSweepThresholdRequest]):
 | ---------------------------------------------- | --------------------- |
 | `MAX_SET_SWEEP_THRESHOLD_REQUESTS_PER_PAYLOAD` | `Uint64(2**4)` (= 16) |
 
+### Max operations per block
+
+*[New in Izar:EIP8558]*
+
+| Name                                         | Value                     |
+| -------------------------------------------- | ------------------------- |
+| `MAX_ATTESTATION_SIGNATURES_PER_BLOCK`       | `Uint64(2**10)` (= 1,024) |
+| `MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` | `Uint64(2**7)` (= 128)    |
+
+*Note*: `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` counts the signatures of
+attestations and attester slashings, and attester slashings take at most
+`MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK` of them. With every live validator
+voting once per epoch, a block fits two slots of votes beside its attester
+slashings while `2 * LIVE_VALIDATOR_LIMIT // SLOTS_PER_EPOCH` is at most
+`MAX_ATTESTATION_SIGNATURES_PER_BLOCK - MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK`.
+
 ## Configs
 
 ### Time parameters
@@ -418,27 +447,38 @@ class SweepThresholdRequests(ProgressiveList[SetSweepThresholdRequest]):
 | ---------------------------------------------- | ------------------------- |
 | `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**14)` (= 16,384) |
 
+### Live validators
+
+*[New in Izar:V-early]*
+
+| Name                   | Value                          |
+| ---------------------- | ------------------------------ |
+| `LIVE_VALIDATOR_LIMIT` | `Uint64(14 * 2**10)` (= 14,336) |
+
+*Note*: The upgrade keeps at most `LIVE_VALIDATOR_LIMIT` registered validators
+live and freezes every other validator. A frozen validator keeps its balance and
+has no duties until a later fork lets it re-enter or exit.
+
 ## Containers
 
 ### Modified containers
 
 #### `Attestation`
 
-*[Modified in Izar:EIP8530]*
+*[Modified in Izar:EIP8530:EIP8558]*
 
-*Note*: XMSS signatures cannot be aggregated like BLS signatures, so an
-attestation no longer carries a signature. The signatures of attestations, and
-of the indexed attestations in attester slashings, are not verified.
+*Note*: XMSS signatures cannot be aggregated like BLS signatures, so
+`signature` holds one XMSS signature for each attester, in the order of their
+validator indices.
 
 ```python
 class Attestation(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=4, gaps=(2,))
+    ACTIVE_FIELDS = active_fields(width=4)
 
     aggregation_bits: AggregationBits
     data: AttestationData
-    # [Modified in Izar:EIP8530]
-    # Removed `signature`
-    # TODO: Add a field that proves the signatures of the attesters
+    # [Modified in Izar:EIP8558]
+    signature: XMSSSignatures
     committee_bits: CommitteeBits
 ```
 
@@ -474,7 +514,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -520,8 +560,9 @@ class BeaconState(ProgressiveContainer):
     latest_execution_payload_bid: ExecutionPayloadBid
     payload_expected_withdrawals: Withdrawals
     ptc_window: PayloadTimelinessCommitteeWindow
-    # [Modified in Izar:EIP8530]
-    # Removed `validator_pq_registrations`
+    # [Modified in Izar:V-early]
+    # Kept, as the deferred registrations of frozen validators
+    validator_pq_registrations: ValidatorPQRegistrations
     # [Modified in Izar:EIP8530]
     # Removed `builder_pq_registrations`
     # [New in Izar:EIP8205]
@@ -634,13 +675,12 @@ class ExecutionRequests(ProgressiveContainer):
 
 ```python
 class IndexedAttestation(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=2)
+    ACTIVE_FIELDS = active_fields(width=3)
 
     attesting_indices: AttestingIndices
     data: AttestationData
-    # [Modified in Izar:EIP8530]
-    # Removed `signature`
-    # TODO: Add a field that proves the signatures of the attesters
+    # [Modified in Izar:EIP8558]
+    signature: XMSSSignatures
 ```
 
 #### `PayloadAttestationMessage`
@@ -945,8 +985,9 @@ def compute_balance_weighted_selection(
             next_index = compute_shuffled_index(next_index, total, seed)
         weight = effective_balances[next_index] * MAX_RANDOM_VALUE
         random_value = bytes_to_uint64(random_bytes[offset : offset + 2])
-        # [Modified in Izar:EIP8561]
-        threshold = MAX_EFFECTIVE_BALANCE_IZAR * random_value
+        # [Modified in Izar:V-early]
+        # EIP-8561 is deferred, so effective balances stay at most `MAX_EFFECTIVE_BALANCE_ELECTRA`
+        threshold = MAX_EFFECTIVE_BALANCE_ELECTRA * random_value
         if weight >= threshold:
             selected.append(indices[next_index])
         i += 1
@@ -1145,27 +1186,78 @@ def is_pending_validator(
 
 #### Modified `is_valid_indexed_attestation`
 
-*[Modified in Izar:EIP8530]*
+*[Modified in Izar:EIP8530:EIP8558]*
 
-*Note*: Looking up the public keys of the attesters rejected indices outside the
-validator registry. With no signature to verify, the indices are checked against
-the registry directly.
+*Note*: A frozen validator that never registered holds a key derived from its
+BLS public key, for which no one knows a secret key, so no signature of it
+verifies.
 
 ```python
 def is_valid_indexed_attestation(
     state: BeaconState, indexed_attestation: IndexedAttestation
 ) -> bool:
     """
-    Check if ``indexed_attestation`` is not empty and has sorted and unique
-    indices of validators in ``state``.
+    Check if ``indexed_attestation`` is not empty, has sorted and unique indices
+    of validators in ``state`` and has a valid signature for each index.
     """
     # Verify indices are sorted and unique
     indices = indexed_attestation.attesting_indices
     if len(indices) == 0 or list(indices) != sorted(set(indices)):
         return False
     # [Modified in Izar:EIP8530]
-    # TODO: Verify the signatures of the attesters
-    return all(index < len(state.validators) for index in indices)
+    if not all(index < len(state.validators) for index in indices):
+        return False
+    # [New in Izar:EIP8558]
+    # Verify one signature for each index
+    if len(indexed_attestation.signature) != len(indices):
+        return False
+    domain = get_domain(state, DOMAIN_BEACON_ATTESTER, indexed_attestation.data.target.epoch)
+    signing_root = compute_signing_root(indexed_attestation.data, domain)
+    for index, signature in zip(indices, indexed_attestation.signature, strict=True):
+        if not xmss_verify(state.validators[index].pubkey, signing_root, signature):
+            return False
+    return True
+```
+
+#### New `is_frozen_validator`
+
+*[New in Izar:V-early]*
+
+*Note*: The upgrade freezes a validator by setting its exit epoch to the upgrade
+epoch and leaving its withdrawable epoch at `FAR_FUTURE_EPOCH`. No other path
+sets a finite exit epoch without a finite withdrawable epoch, so this marks the
+validators that a later fork lets re-enter or exit.
+
+```python
+def is_frozen_validator(validator: Validator) -> bool:
+    """
+    Check if ``validator`` was frozen by the upgrade.
+    """
+    return (
+        validator.exit_epoch != FAR_FUTURE_EPOCH
+        and validator.withdrawable_epoch == FAR_FUTURE_EPOCH
+    )
+```
+
+#### Modified `is_slashable_validator`
+
+*[Modified in Izar:V-early]*
+
+*Note*: A frozen validator holds a key no one can sign with, so it cannot be
+slashed anyway. Excluding it keeps a slashed validator from ever carrying the
+`FAR_FUTURE_EPOCH` withdrawable epoch of a frozen one.
+
+```python
+def is_slashable_validator(validator: Validator, epoch: Epoch) -> bool:
+    """
+    Check if ``validator`` is slashable.
+    """
+    return (
+        (not validator.slashed)
+        and (validator.activation_epoch <= epoch < validator.withdrawable_epoch)
+        # [New in Izar:V-early]
+        and not is_frozen_validator(validator)
+    )
 ```
 
 #### Modified `is_fully_withdrawable_validator`
@@ -1178,8 +1270,16 @@ def is_fully_withdrawable_validator(validator: Validator, balance: Gwei, epoch: 
     Check if ``validator`` is fully withdrawable.
     """
     # [Modified in Izar]
-    return validator.withdrawable_epoch <= epoch and balance > 0
+    return (
+        validator.withdrawable_epoch <= epoch
+        and balance > 0
+        # [New in Izar:V-early]
+        and validator.execution_address != ExecutionAddress()
+    )
 ```
+
+*Note*: A validator with `0x00` withdrawal credentials has no execution address,
+so its balance stays in the beacon state for a later fork to pay out.
 
 #### Modified `is_partially_withdrawable_validator`
 
@@ -1195,7 +1295,14 @@ def is_partially_withdrawable_validator(validator: Validator, balance: Gwei) -> 
     # [Modified in Izar]
     has_excess_balance = balance > validator.sweep_threshold
     # [Modified in Izar]
-    return has_max_effective_balance and has_excess_balance
+    return (
+        has_max_effective_balance
+        and has_excess_balance
+        # [New in Izar:V-early]
+        and not is_frozen_validator(validator)
+        # [New in Izar:V-early]
+        and validator.execution_address != ExecutionAddress()
+    )
 ```
 
 ### Beacon state accessors
@@ -1214,8 +1321,63 @@ def get_indexed_attestation(state: BeaconState, attestation: Attestation) -> Ind
     return IndexedAttestation(
         attesting_indices=AttestingIndices(data=sorted(attesting_indices)),
         data=attestation.data,
-        # [Modified in Izar:EIP8530]
-        # Removed `signature`
+        # [Modified in Izar:EIP8558]
+        signature=attestation.signature,
+    )
+```
+
+#### New `get_attestation_signature_count`
+
+*[New in Izar:EIP8558]*
+
+```python
+def get_attestation_signature_count(body: BeaconBlockBody) -> Uint64:
+    """
+    Return the number of attestation signatures that ``body`` carries, in its
+    attestations and its attester slashings.
+    """
+    return Uint64(
+        sum(get_set_bit_count(attestation.aggregation_bits) for attestation in body.attestations)
+        + get_attester_slashing_signature_count(body)
+    )
+```
+
+#### New `get_attester_slashing_signature_count`
+
+*[New in Izar:EIP8558]*
+
+```python
+def get_attester_slashing_signature_count(body: BeaconBlockBody) -> Uint64:
+    """
+    Return the number of signatures that the attester slashings of ``body``
+    carry, in both indexed attestations of each.
+    """
+    return Uint64(
+        sum(
+            len(attester_slashing.attestation_1.attesting_indices)
+            + len(attester_slashing.attestation_2.attesting_indices)
+            for attester_slashing in body.attester_slashings
+        )
+    )
+```
+
+#### New `has_valid_signature_counts`
+
+*[New in Izar:EIP8558]*
+
+*Note*: Block processing and the `beacon_block` gossip topic both check a block
+with this function.
+
+```python
+def has_valid_signature_counts(body: BeaconBlockBody) -> bool:
+    """
+    Check that ``body`` carries no more attestation signatures, and no more
+    attester slashing signatures, than a block can.
+    """
+    return (
+        get_attestation_signature_count(body) <= MAX_ATTESTATION_SIGNATURES_PER_BLOCK
+        and get_attester_slashing_signature_count(body)
+        <= MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
     )
 ```
 
@@ -1388,7 +1550,8 @@ def process_epoch(state: BeaconState) -> None:
     process_rewards_and_penalties(state)
     process_registry_updates(state)
     process_slashings(state)
-    process_pending_deposits(state)
+    # [Modified in Izar:V-early]
+    # Removed `process_pending_deposits`, deferred to a later fork
     process_pending_consolidations(state)
     process_builder_pending_payments(state)
     process_effective_balance_updates(state)
@@ -1402,6 +1565,65 @@ def process_epoch(state: BeaconState) -> None:
     process_ptc_window(state)
     # [New in Izar:EIP8205]
     process_preregistration_expiry(state)
+```
+
+#### Modified `process_inactivity_updates`
+
+*[Modified in Izar:V-early]*
+
+*Note*: The participation of the epoch before the upgrade is signed with BLS
+and includes frozen validators, so the upgrade clears it and the first epoch
+transition after the upgrade neither updates inactivity scores nor applies
+rewards and penalties.
+
+```python
+def process_inactivity_updates(state: BeaconState) -> None:
+    # Skip the genesis epoch as score updates are based on the previous epoch participation
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+    # [New in Izar:V-early]
+    # Skip the epoch before the upgrade
+    if get_previous_epoch(state) < state.fork.epoch:
+        return
+
+    for index in get_eligible_validator_indices(state):
+        # Increase the inactivity score of inactive validators
+        if index in get_unslashed_participating_indices(
+            state, TIMELY_TARGET_FLAG_INDEX, get_previous_epoch(state)
+        ):
+            state.inactivity_scores[index] = saturating_sub(state.inactivity_scores[index], 1)
+        else:
+            state.inactivity_scores[index] += INACTIVITY_SCORE_BIAS
+        # Decrease the inactivity score of all eligible validators during a leak-free epoch
+        if not is_in_inactivity_leak(state):
+            state.inactivity_scores[index] = saturating_sub(
+                state.inactivity_scores[index], INACTIVITY_SCORE_RECOVERY_RATE
+            )
+```
+
+#### Modified `process_rewards_and_penalties`
+
+*[Modified in Izar:V-early]*
+
+```python
+def process_rewards_and_penalties(state: BeaconState) -> None:
+    # No rewards are applied at the end of `GENESIS_EPOCH` because rewards are for work done in the previous epoch
+    if get_current_epoch(state) == GENESIS_EPOCH:
+        return
+    # [New in Izar:V-early]
+    # Skip the epoch before the upgrade
+    if get_previous_epoch(state) < state.fork.epoch:
+        return
+
+    flag_deltas = [
+        get_flag_index_deltas(state, flag_index)
+        for flag_index in range(len(PARTICIPATION_FLAG_WEIGHTS))
+    ]
+    deltas = flag_deltas + [get_inactivity_penalty_deltas(state)]
+    for rewards, penalties in deltas:
+        for index in range(len(state.validators)):
+            increase_balance(state, ValidatorIndex(index), rewards[index])
+            decrease_balance(state, ValidatorIndex(index), penalties[index])
 ```
 
 #### New `process_preregistration_expiry`
@@ -1867,6 +2089,9 @@ def process_operations(state: BeaconState, body: BeaconBlockBody, parent_slot: S
         for operation in operations:
             fn(state, operation, *args)
 
+    # [New in Izar:EIP8558]
+    assert has_valid_signature_counts(body)
+
     for_ops(body.proposer_slashings, process_proposer_slashing)
     for_ops(body.attester_slashings, process_attester_slashing)
     for_ops(body.attestations, process_attestation, parent_slot)
@@ -1963,10 +2188,12 @@ def get_validator_from_deposit(
     increments = bytes_to_uint16(withdrawal_credentials[1:3])
     requested_threshold = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
     sweep_threshold = requested_threshold
+    # [Modified in Izar:V-early]
+    # EIP-8561 is deferred
     if requested_threshold < MIN_ACTIVATION_BALANCE:
-        sweep_threshold = MAX_EFFECTIVE_BALANCE_IZAR
-    if requested_threshold > MAX_EFFECTIVE_BALANCE_IZAR:
-        sweep_threshold = MAX_EFFECTIVE_BALANCE_IZAR
+        sweep_threshold = MAX_EFFECTIVE_BALANCE_ELECTRA
+    if requested_threshold > MAX_EFFECTIVE_BALANCE_ELECTRA:
+        sweep_threshold = MAX_EFFECTIVE_BALANCE_ELECTRA
 
     validator = Validator(
         # [New in Izar]
@@ -2431,6 +2658,75 @@ def process_set_sweep_threshold_request(
     validator.sweep_threshold = request.threshold
 ```
 
+##### Deferred PQ registration requests
+
+###### Modified `process_validator_pq_registration_request`
+
+*[Modified in Izar:V-early]*
+
+*Note*: Registrations stay open after the upgrade, but only as a record for a
+later fork: a request never changes the key of a validator. Only a frozen
+validator still holding the key derived from its BLS public key can register,
+so the keys installed by the upgrade are never written. A request is the Heze
+record, naming the validator by its BLS public key, and comes from the
+execution address of the validator. A request for a consolidation is ignored,
+since consolidations are deferred. The latest request of a validator replaces
+its earlier one, as in Heze, and records its slot.
+
+```python
+def process_validator_pq_registration_request(
+    state: BeaconState, request: ValidatorPQRegistrationRequest
+) -> None:
+    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    legacy_pubkey = compute_legacy_xmss_pubkey(request.validator_pubkey)
+    if legacy_pubkey not in validator_pubkeys:
+        return
+    validator_index = ValidatorIndex(validator_pubkeys.index(legacy_pubkey))
+    validator = state.validators[validator_index]
+
+    # Verify the validator is frozen
+    if not is_frozen_validator(validator):
+        return
+
+    # Verify the request comes from the validator's execution address
+    if validator.execution_address == ExecutionAddress():
+        return
+    if validator.execution_address != request.source_address:
+        return
+
+    # Verify the request is not a consolidation
+    if request.pq_data[:32] == Bytes32():
+        return
+
+    # Verify the PQ public key is not the key of a validator or registered by another
+    if XMSSPubkey(request.pq_data[:40]) in validator_pubkeys:
+        return
+    for registration in state.validator_pq_registrations:
+        if registration.validator_index == validator_index:
+            continue
+        if registration.pq_data[:40] == request.pq_data[:40]:
+            return
+
+    # Overwrite an existing registration for the validator
+    for registration in state.validator_pq_registrations:
+        if registration.validator_index == validator_index:
+            registration.pq_data = request.pq_data
+            registration.target_index = validator_index
+            registration.sweep_threshold = request.sweep_threshold
+            registration.slot = state.slot
+            return
+
+    state.validator_pq_registrations.append(
+        ValidatorPQRegistration(
+            validator_index=validator_index,
+            pq_data=request.pq_data,
+            target_index=validator_index,
+            sweep_threshold=request.sweep_threshold,
+            slot=state.slot,
+        )
+    )
+```
+
 #### Parent execution payload
 
 ##### Modified `apply_parent_execution_payload`
@@ -2473,11 +2769,12 @@ def apply_parent_execution_payload(
 
     for_ops(requests.deposits, process_deposit_request)
     for_ops(requests.withdrawals, process_withdrawal_request)
-    for_ops(requests.consolidations, process_consolidation_request)
+    # [Modified in Izar:V-early]
+    # Removed `process_consolidation_request`, deferred to a later fork
     for_ops(requests.builder_deposits, process_builder_deposit_request)
     for_ops(requests.builder_exits, process_builder_exit_request)
-    # [Modified in Izar:EIP8530]
-    # Removed `process_validator_pq_registration_request`
+    # [Modified in Izar:V-early]
+    for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
     # [Modified in Izar:EIP8530]
     # Removed `process_builder_pq_registration_request`
     # [New in Izar:EIP8205]
@@ -2486,8 +2783,8 @@ def apply_parent_execution_payload(
     for_ops(requests.builder_preregistrations, process_builder_preregistration_request)
     # [New in Izar:EIP8531]
     for_ops(requests.voluntary_exits, process_voluntary_exit_request)
-    # [New in Izar:EIP8148]
-    for_ops(requests.sweep_thresholds, process_set_sweep_threshold_request)
+    # [Modified in Izar:V-early]
+    # Removed `process_set_sweep_threshold_request`, deferred to a later fork
 
     # Update parent payload availability and latest block hash
     state.execution_payload_availability[parent_slot % SLOTS_PER_HISTORICAL_ROOT] = Boolean(True)

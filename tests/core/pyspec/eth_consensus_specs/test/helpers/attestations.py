@@ -7,6 +7,7 @@ from eth_consensus_specs.test.helpers.forks import (
     is_post_deneb,
     is_post_electra,
     is_post_gloas,
+    is_post_izar,
     is_post_pq,
 )
 from eth_consensus_specs.test.helpers.keys import privkeys
@@ -180,7 +181,7 @@ def sign_aggregate_attestation(spec, state, attestation_data, participants: list
                 privkey,
             )
         )
-    if is_post_pq(spec):
+    if is_post_izar(spec):
         return spec.XMSSSignatures(data=signatures)
     return bls.Aggregate(signatures)
 
@@ -191,7 +192,7 @@ def get_unsigned_attestation_signature(spec, participant_count):
     participants: before PQ the zero signature, and from PQ onwards a zero
     signature for each participant.
     """
-    if is_post_pq(spec):
+    if is_post_izar(spec):
         return spec.XMSSSignatures(data=[spec.XMSSSignature()] * participant_count)
     return spec.BLSSignature()
 
@@ -366,7 +367,7 @@ def compute_on_chain_aggregate(spec, state, attestations):
     attestation. From PQ onwards there are no network aggregates, so the
     signatures are listed in the order of the attesting indices.
     """
-    if not is_post_pq(spec):
+    if not is_post_izar(spec):
         return spec.compute_on_chain_aggregate(attestations)
     attestations = sorted(
         attestations, key=lambda a: spec.get_committee_indices(a.committee_bits)[0]

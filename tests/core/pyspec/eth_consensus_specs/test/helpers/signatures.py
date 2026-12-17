@@ -1,4 +1,4 @@
-from eth_consensus_specs.test.helpers.forks import is_post_pq
+from eth_consensus_specs.test.helpers.forks import is_post_izar
 from eth_consensus_specs.test.helpers.keys import xmss_privkey_of_builder_privkey
 from eth_consensus_specs.utils import bls, xmss
 
@@ -20,7 +20,7 @@ def sign(spec, privkey, signing_root):
     """
     Sign ``signing_root`` with BLS, or from PQ onwards with XMSS.
     """
-    if is_post_pq(spec):
+    if is_post_izar(spec):
         return spec.XMSSSignature(
             xmss.Sign(get_xmss_privkey(privkey), XMSS_TEST_LEAF_INDEX, signing_root)
         )
@@ -31,7 +31,7 @@ def get_execution_payload_bid_signature(spec, state, bid, privkey):
     """
     Sign ``bid`` with the key of its builder.
     """
-    if is_post_pq(spec):
+    if is_post_izar(spec):
         return spec.get_execution_payload_bid_signature(
             state, bid, get_xmss_privkey(privkey), XMSS_TEST_LEAF_INDEX
         )
@@ -42,7 +42,7 @@ def get_execution_payload_envelope_signature(spec, state, envelope, privkey):
     """
     Sign ``envelope`` with ``privkey``.
     """
-    if is_post_pq(spec):
+    if is_post_izar(spec):
         return spec.get_execution_payload_envelope_signature(
             state, envelope, get_xmss_privkey(privkey), XMSS_TEST_LEAF_INDEX
         )
@@ -53,7 +53,7 @@ def get_payload_attestation_message_signature(spec, state, attestation, privkey)
     """
     Sign ``attestation`` with ``privkey``.
     """
-    if is_post_pq(spec):
+    if is_post_izar(spec):
         return spec.get_payload_attestation_message_signature(
             state, attestation, privkey, XMSS_TEST_LEAF_INDEX
         )
@@ -65,7 +65,7 @@ def get_placeholder_signature(spec):
     The signature placed where there is nothing to sign, such as a self-build
     bid.
     """
-    if is_post_pq(spec):
+    if is_post_izar(spec):
         return spec.XMSSSignature()
     return spec.bls.G2_POINT_AT_INFINITY
 
@@ -74,7 +74,7 @@ def get_dummy_signature(spec):
     """
     The zero signature, for a message that is not signed.
     """
-    if is_post_pq(spec):
+    if is_post_izar(spec):
         return spec.XMSSSignature()
     return spec.BLSSignature()
 
@@ -84,7 +84,7 @@ def get_empty_aggregate_signature(spec):
     The signature of no signers: the BLS point at infinity, or from PQ onwards
     no XMSS signatures.
     """
-    if is_post_pq(spec):
+    if is_post_izar(spec):
         return spec.XMSSSignatures()
     return spec.bls.G2_POINT_AT_INFINITY
 
@@ -95,6 +95,6 @@ def get_invalid_signature(spec):
     signature: the zero BLS signature, or from PQ onwards an XMSS signature of
     nonzero bytes, since the placeholder XMSS signature is the zero one.
     """
-    if is_post_pq(spec):
+    if is_post_izar(spec):
         return spec.XMSSSignature(b"\xff" * spec.XMSS_SIGNATURE_SIZE)
     return spec.BLSSignature()

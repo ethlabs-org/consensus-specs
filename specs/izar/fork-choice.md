@@ -10,6 +10,7 @@
   - [Modified `on_payload_attestation_message`](#modified-on_payload_attestation_message)
 - [Helpers](#helpers)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
+  - [Modified `get_attestation_score`](#modified-get_attestation_score)
 
 <!-- mdformat-toc end -->
 
@@ -181,5 +182,42 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
         payload_timeliness_vote={anchor_root: [None] * PTC_SIZE_IZAR},
         # [Modified in Izar]
         payload_data_availability_vote={anchor_root: [None] * PTC_SIZE_IZAR},
+    )
+```
+
+### Modified `get_attestation_score`
+
+*[Modified in Izar:V-early]*
+
+*Note*: A latest message from before the upgrade is signed with BLS, so it does
+not count. Until a checkpoint after the upgrade is justified, the justified
+state is a Heze state, but only live validators can have a latest message from
+after the upgrade, so only they carry weight. The proposer boost is still a
+fraction of the justified state's total active balance, which includes frozen
+validators until then.
+
+```python
+def get_attestation_score(store: Store, node: ForkChoiceNode, state: BeaconState) -> Gwei:
+    # [New in Izar:V-early]
+    upgrade_slot = compute_start_slot_at_epoch(IZAR_FORK_EPOCH)
+    unslashed_and_active_indices = [
+        index
+        for index in get_active_validator_indices(state, get_current_epoch(state))
+        if not state.validators[index].slashed
+    ]
+    return Gwei(
+        sum(
+            state.validators[index].effective_balance
+            for index in unslashed_and_active_indices
+            if (
+                index in store.latest_messages
+                and index not in store.equivocating_indices
+                # [New in Izar:V-early]
+                and store.latest_messages[index].slot >= upgrade_slot
+                and is_ancestor(
+                    store, get_supported_node(store, store.latest_messages[index]), node
+                )
+            )
+        )
     )
 ```

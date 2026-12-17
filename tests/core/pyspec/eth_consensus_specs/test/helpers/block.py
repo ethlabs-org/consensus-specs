@@ -9,7 +9,7 @@ from eth_consensus_specs.test.helpers.forks import (
     is_post_electra,
     is_post_gloas,
     is_post_heze,
-    is_post_pq,
+    is_post_izar,
 )
 from eth_consensus_specs.test.helpers.keys import get_vrf_proof, privkeys
 from eth_consensus_specs.test.helpers.signatures import sign
@@ -34,7 +34,7 @@ def get_proposer_index_maybe(spec, state, slot, proposer_index=None):
 def apply_randao_reveal(spec, state, block, proposer_index):
     assert state.slot <= block.slot
 
-    if is_post_pq(spec):
+    if is_post_izar(spec):
         block.body.randao_reveal = spec.VRFProof(data=get_vrf_proof(proposer_index, block.slot))
     else:
         sign_randao_reveal(spec, state, block, proposer_index)
@@ -118,7 +118,7 @@ def build_empty_block(spec, state, slot=None, proposer_index=None):
 
     apply_randao_reveal(spec, state, empty_block, proposer_index)
 
-    if is_post_altair(spec) and not is_post_pq(spec):
+    if is_post_altair(spec) and not is_post_izar(spec):
         empty_block.body.sync_aggregate.sync_committee_signature = spec.G2_POINT_AT_INFINITY
 
     if is_post_gloas(spec):
@@ -171,7 +171,7 @@ def build_block_and_payload(
 
     apply_randao_reveal(spec, state, block, proposer_index)
 
-    if is_post_altair(spec) and not is_post_pq(spec):
+    if is_post_altair(spec) and not is_post_izar(spec):
         block.body.sync_aggregate.sync_committee_signature = spec.G2_POINT_AT_INFINITY
 
     if not is_post_bellatrix(spec):

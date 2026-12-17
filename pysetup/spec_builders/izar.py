@@ -95,8 +95,6 @@ from eth_consensus_specs.utils import xmss
             "SyncCommitteePubkeys",
             "SyncSubcommitteeBits",
             "Syncnets",
-            "ValidatorPQRegistration",
-            "ValidatorPQRegistrations",
             "VoluntaryExit",
             "VoluntaryExits",
         }
@@ -167,7 +165,6 @@ from eth_consensus_specs.utils import xmss
             "process_sync_aggregate",
             "process_sync_committee_contributions",
             "process_sync_committee_updates",
-            "process_validator_pq_registration_request",
             "process_voluntary_exit",
             "queue_excess_active_balance",
             "remove_builder_pq_registration",
