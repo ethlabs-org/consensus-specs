@@ -18,6 +18,7 @@ from eth_consensus_specs.test.replay.harness import (
     has_attestation_signatures,
     PROFILE,
     TARGET,
+    validator_execution_address,
 )
 
 ETH = 10**9
@@ -399,7 +400,7 @@ def test_pending_queues_lose_no_claim_at_upgrade():
             i
             for i, v in enumerate(end.validators)
             if bytes(cred)[:1] != bytes(pre.BLS_WITHDRAWAL_PREFIX)
-            and bytes(v.execution_address) == bytes(cred)[12:]
+            and validator_execution_address(chain.post, v) == bytes(cred)[12:]
         ]
         assert holders, ("deposit lost", bytes(cred)[:1].hex())
 

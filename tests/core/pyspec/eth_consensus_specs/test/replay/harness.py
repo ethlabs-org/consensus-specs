@@ -492,7 +492,27 @@ def can_sign(state, index):
     Whether the test holds the XMSS key that validator ``index`` has in the
     post-fork ``state``. A key derived from a BLS public key has no holder.
     """
-    return bytes(state.validators[index].pubkey) == bytes(xmss_pubkeys[index])
+    return validator_xmss_key(state.validators[index]) == bytes(xmss_pubkeys[index])
+
+
+def validator_xmss_key(validator):
+    """
+    The XMSS public key in a post-fork validator record, in either layout: a
+    40-byte XMSS key (the draft's Izar Validator), or a phase0 Validator whose
+    48-byte key is the 8-byte zero prefix and the XMSS key. A frozen phase0
+    record keeps its BLS key, which holds no XMSS key.
+    """
+    pubkey = bytes(validator.pubkey)
+    if len(pubkey) == 40:
+        return pubkey
+    return pubkey[8:] if pubkey[:8] == b"\x00" * 8 else None
+
+
+def validator_execution_address(spec, validator):
+    """The execution address of a post-fork validator record, in either layout."""
+    if hasattr(spec, "get_validator_execution_address"):
+        return bytes(spec.get_validator_execution_address(validator))
+    return bytes(validator.execution_address)
 
 
 def xmss_signature(spec, index, root):
