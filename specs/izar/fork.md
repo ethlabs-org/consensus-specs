@@ -13,6 +13,7 @@
   - [New `get_live_validator_indices`](#new-get_live_validator_indices)
   - [New `compute_validators`](#new-compute_validators)
   - [New `compute_vrf_roots`](#new-compute_vrf_roots)
+  - [New `compute_live_bls_pubkeys`](#new-compute_live_bls_pubkeys)
   - [New `compute_builders`](#new-compute_builders)
   - [New `compute_pending_deposits`](#new-compute_pending_deposits)
   - [New `compute_builder_pending_withdrawals`](#new-compute_builder_pending_withdrawals)
@@ -211,6 +212,24 @@ def compute_vrf_roots(pre: heze.BeaconState, validators: Validators) -> VRFRoots
         else:
             vrf_roots.append(VRFRoot(registrations[ValidatorIndex(index)].pq_data[40:]))
     return vrf_roots
+```
+
+### New `compute_live_bls_pubkeys`
+
+*[New in Izar:V-early]*
+
+```python
+def compute_live_bls_pubkeys(pre: heze.BeaconState, validators: Validators) -> LiveBLSPubkeys:
+    """
+    Return the BLS public key that each validator made live had before the upgrade.
+    """
+    return LiveBLSPubkeys(
+        data=[
+            LiveBLSPubkey(validator_index=ValidatorIndex(index), pubkey=pre.validators[index].pubkey)
+            for index, validator in enumerate(validators)
+            if not is_legacy_pubkey(validator.pubkey)
+        ]
+    )
 ```
 
 ### New `compute_builders`
@@ -458,6 +477,8 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
         vrf_roots=compute_vrf_roots(pre, validators),
         # [New in Izar:V-early]
         upgrade_total_active_balance=heze.get_total_active_balance(pre),
+        # [New in Izar:V-early]
+        live_bls_pubkeys=compute_live_bls_pubkeys(pre, validators),
     )
 
     # [New in Izar:EIP8530]
