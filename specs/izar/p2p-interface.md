@@ -10,6 +10,7 @@
 - [Helpers](#helpers)
   - [Modified `compute_fork_version`](#modified-compute_fork_version)
   - [New `get_head_state`](#new-get_head_state)
+  - [Modified `compute_subscribed_subnets`](#modified-compute_subscribed_subnets)
 - [MetaData](#metadata)
 - [The gossip domain: gossipsub](#the-gossip-domain-gossipsub)
   - [Topics and messages](#topics-and-messages)
@@ -26,7 +27,9 @@
     - [Attestation subnets](#attestation-subnets)
       - [Modified `beacon_attestation_{subnet_id}`](#modified-beacon_attestation_subnet_id)
     - [Sync committee subnets](#sync-committee-subnets)
+  - [Transitioning the gossip](#transitioning-the-gossip)
 - [The Req/Resp domain](#the-reqresp-domain)
+  - [Blocks across the upgrade](#blocks-across-the-upgrade)
   - [Messages](#messages)
     - [BeaconBlocksByRange v2](#beaconblocksbyrange-v2)
     - [BeaconBlocksByRoot v2](#beaconblocksbyroot-v2)
@@ -116,6 +119,26 @@ def get_head_state(store: Store) -> BeaconState:
         store_target_checkpoint_state(store, checkpoint)
         return store.checkpoint_states[checkpoint]
     return state
+```
+
+### Modified `compute_subscribed_subnets`
+
+*[Modified in Izar:V-early]*
+
+*Note*: Attestations are not aggregated on the network, so a proposer needs the
+`SingleAttestation` of every live validator, from every subnet. Every node
+subscribes to every attestation subnet of the Izar fork digest, and sets every
+bit of `attnets` in its ENR and `MetaData`. The subnets and
+`compute_subnet_for_attestation` are unchanged, so the topics and the subnet of
+each committee stay those of Heze. Clients already support subscribing to every
+subnet. With `LIVE_VALIDATOR_LIMIT` live validators there are at most
+`LIVE_VALIDATOR_LIMIT // SLOTS_PER_EPOCH // TARGET_COMMITTEE_SIZE` (= 3)
+committees per slot, so most subnets are idle in a given slot.
+
+```python
+def compute_subscribed_subnets(node_id: NodeID, epoch: Epoch) -> Sequence[SubnetID]:
+    # [Modified in Izar:V-early]
+    return [SubnetID(subnet_id) for subnet_id in range(ATTESTATION_SUBNET_COUNT)]
 ```
 
 ## MetaData
@@ -230,6 +253,11 @@ def validate_beacon_block_gossip(
     if len(bid.blob_kzg_commitments) > max_blobs:
         raise GossipReject("too many blob kzg commitments")
 
+    # [New in Izar:EIP8558]
+    # [REJECT] The block carries no more attestation signatures than a block can
+    if not has_valid_signature_counts(block.body):
+        raise GossipReject("too many attestation signatures")
+
     # [REJECT] The bid's parent equals the block's parent
     if bid.parent_block_root != block.parent_root:
         raise GossipReject("bid's parent does not equal block's parent")
@@ -339,6 +367,12 @@ Sync committees are removed in Izar, so this topic is no longer used.
 ##### Modified `payload_attestation_message`
 
 *[Modified in Izar:EIP8530]*
+
+*Note*: The upgrade draws the payload timeliness committees of the upgrade epoch
+and the next again, from the live validators, so the message of a frozen
+validator fails the committee check and is rejected. A message for a slot before
+the upgrade is a Heze message on a Heze topic, see
+[Transitioning the gossip](#transitioning-the-gossip).
 
 ```python
 def validate_payload_attestation_message_gossip(
@@ -637,6 +671,19 @@ def validate_proposer_preferences_gossip(
 
 *[Modified in Izar:EIP8530]*
 
+*Note*: The committees are read from the head state at or after the upgrade, in
+which only live validators are active, so the vote of a frozen validator fails
+the committee check and is rejected. It could not pass the signature check
+either, since a frozen validator holds a key derived from its BLS public key.
+
+*Note*: `signature` is one `XMSSSignature` of `XMSS_SIGNATURE_SIZE` (= 2,264)
+bytes, so a message of another length does not decode and is rejected. The
+signature carries the index of its leaf, which the validator chooses (see the
+honest validator guide), and `xmss_verify` checks it at that leaf. Gossip sets
+no rule on the leaf: XMSS signatures are not unique, so two valid signatures of
+the same validator for the same target epoch can differ in their leaves or their
+data, and only the first one is forwarded.
+
 ```python
 def validate_beacon_attestation_gossip(
     seen: Seen,
@@ -746,7 +793,58 @@ def validate_beacon_attestation_gossip(
 Sync committees are removed in Izar, so the `sync_committee_{subnet_id}` topics
 are no longer used.
 
+### Transitioning the gossip
+
+*[New in Izar:V-early]*
+
+See the [Altair document](../altair/p2p-interface.md#transitioning-the-gossip)
+for how topics move to the Izar fork digest. In advance of the upgrade a node
+subscribes to the Izar topics, and to every Izar attestation subnet, see
+`compute_subscribed_subnets`.
+
+The Heze topics carry only BLS-signed messages, for slots before the upgrade,
+which are validated with the Heze rules against Heze states. After the upgrade,
+only three kinds of them can still matter:
+
+- `beacon_block` for slots before the upgrade, a late block at the last Heze
+  slot in particular.
+- `execution_payload` and `data_column_sidecar_{subnet_id}` of the last Heze
+  block, which can arrive after the upgrade. The envelope is verified against
+  the Heze state of its block, with its builder's BLS key, the last BLS
+  verification (see `upgrade_to_izar`).
+- `payload_attestation_message` for the last Heze slot, which the current-slot
+  rule lets through only within the clock disparity of the upgrade.
+
+A node keeps these Heze topics for two epochs after the upgrade, as in earlier
+upgrades. Every other Heze topic carries messages that nothing after the upgrade
+uses, so a node unsubscribes from it at the upgrade and does not forward its
+messages:
+
+- `beacon_attestation_{subnet_id}` and `beacon_aggregate_and_proof`: fork choice
+  ignores votes from before the upgrade (see `get_attestation_score`), and an
+  Izar block cannot include a BLS-signed attestation.
+- `proposer_slashing`, `attester_slashing`, `voluntary_exit` and
+  `bls_to_execution_change`: an Izar block verifies signatures against XMSS
+  keys, so it cannot include BLS-signed operations. Evidence of a slashable
+  offence from before the upgrade can no longer be included.
+- `execution_payload_bid`, `proposer_preferences`, the sync committee topics and
+  the light client topics: they are for slots before the upgrade.
+
 ## The Req/Resp domain
+
+### Blocks across the upgrade
+
+*[New in Izar:V-early]*
+
+The context of each chunk is the fork digest of its slot's epoch, so blocks and
+envelopes of slots before `IZAR_FORK_EPOCH` are served as their Heze types,
+BLS-signed. A node that syncs forward from a state before the upgrade applies
+them with the Heze state transition, and so verifies BLS signatures until the
+upgrade. A node that syncs forward from a state at or after the upgrade verifies
+no BLS signature. Backfilling blocks before that state checks each block by its
+root against its child, and the envelopes of blocks before the upgrade are not
+verified, see `verify_backfilled_execution_payload_envelope_signature`, so
+backfill needs no BLS key either.
 
 ### Messages
 
