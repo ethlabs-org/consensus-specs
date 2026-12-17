@@ -9,6 +9,7 @@ BLS signatures (blocks, votes) are stubbed, and recorded but not checked.
 
 import pytest
 
+from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_pubkeys
 from eth_consensus_specs.test.replay.cross_fork import CrossForkNode, Recorder
 from eth_consensus_specs.test.replay.harness import Chain, crypto, PROFILE
 
@@ -42,7 +43,7 @@ def genesis_anchor(chain):
     return state, block
 
 
-def replay(chain, node, recorder, deliver_late_envelope, from_slot=0):
+def replay(chain, node, recorder, deliver_late_envelope, from_slot=0, envelopes=False):
     """
     Feed ``node`` every block after ``from_slot`` in order, with its
     attestations. The last Heze block's envelope, when delivered, arrives
@@ -61,6 +62,8 @@ def replay(chain, node, recorder, deliver_late_envelope, from_slot=0):
                 node.on_envelope(envelope, at_slot=F * S)
         recorder.label = "pre" if slot < F * S else "post"
         node.on_block(signed)
+        if envelopes and slot >= F * S and slot in chain.committed:
+            node.on_envelope(chain.envelope(slot), at_slot=slot)
         spec = node.spec_for_slot(slot)
         for att in signed.message.body.attestations:
             try:
@@ -141,3 +144,120 @@ def test_last_bls_verification(case):
         "xmss_after_upgrade": len(recorder.of("xmss", {"post"})),
         "finality": finality,
     }
+
+
+# Checkpoint restart
+
+FROZEN = 40
+ADDRESS = b"\x40" * 20
+
+
+def build_restart_chain():
+    """
+    A chain whose post-fork payloads are all delivered, in which frozen
+    validator 40 registers with a post-fork 0x05 request at F+0, slot 3.
+    """
+    chain = Chain([32 * ETH] * N, fork_epoch=F)
+    pre = chain.pre
+    chain.state.validators[FROZEN].withdrawal_credentials = (
+        pre.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+    )
+    chain.register(sorted(REGISTERED))
+    chain.full_payloads = True
+    bls_pubkey = chain.state.validators[FROZEN].pubkey
+    post = chain.post
+    chain.requests_at[F * S + 3] = post.ExecutionRequests(
+        validator_pq_registrations=[
+            post.ValidatorPQRegistrationRequest(
+                source_address=ADDRESS,
+                validator_pubkey=bls_pubkey,
+                pq_data=xmss_pubkeys[FROZEN] + get_vrf_root(FROZEN),
+                sweep_threshold=0,
+            )
+        ]
+    )
+    chain.run((F + 5) * S, voters=lambda s: None if s < F * S else REGISTERED)
+    return chain
+
+
+def registration_bytes(state):
+    return [
+        bytes(r.encode_bytes())
+        for r in state.validator_pq_registrations
+        if int(r.validator_index) == FROZEN
+    ]
+
+
+def follow(chain, anchor_slot):
+    """
+    A node that starts from the block at ``anchor_slot`` (genesis when 0) and
+    follows the rest of the chain. Return it, its finality per epoch, and
+    its recorder.
+    """
+    if anchor_slot == 0:
+        anchor_state, anchor_block = genesis_anchor(chain)
+    else:
+        anchor_block = next(b for b in chain.blocks if b.message.slot == anchor_slot).message
+        anchor_state = chain.post_block_states[anchor_slot]
+    recorder = Recorder()
+    with recorder.active():
+        node = CrossForkNode(chain, anchor_state, anchor_block)
+        if anchor_slot >= F * S and anchor_slot in chain.committed:
+            # A restarting node fetches the anchor's payload with it
+            node.on_envelope(chain.envelope(anchor_slot), at_slot=anchor_slot)
+        finality, head, _ = replay(
+            chain,
+            node,
+            recorder,
+            deliver_late_envelope=False,
+            from_slot=anchor_slot,
+            envelopes=True,
+        )
+    return node, finality, head, recorder
+
+
+@freeze_only
+@pytest.mark.parametrize("anchor", ["pre_fork_finalized", "post_fork_finalized"])
+def test_checkpoint_restart_converges(anchor):
+    with crypto(real_xmss=True):
+        chain = build_restart_chain()
+        # The registration is in the state from the block after the request
+        assert registration_bytes(chain.post_block_states[F * S + 4])
+        reference, ref_finality, ref_head, _ = follow(chain, 0)
+        if anchor == "pre_fork_finalized":
+            # Finalized at the fork: epoch F-2, a Heze checkpoint
+            epoch = int(chain.pre_fork_state.finalized_checkpoint.epoch)
+            assert epoch < F
+        else:
+            # The first post-fork checkpoint finalized after the registration
+            epoch = F + 1
+            assert int(chain.state.finalized_checkpoint.epoch) >= epoch
+        anchor_slot = epoch * S
+        node, finality, head, recorder = follow(chain, anchor_slot)
+
+    # The restarted node reaches the same head and checkpoints
+    assert head == ref_head == chain.blocks[-1].message.hash_tree_root()
+    assert node.store.justified_checkpoint == reference.store.justified_checkpoint
+    assert node.store.finalized_checkpoint == reference.store.finalized_checkpoint
+    assert int(node.store.finalized_checkpoint.epoch) >= F + 3
+    # Every block after the anchor has the same post-state on both nodes
+    for signed in chain.blocks:
+        if signed.message.slot > anchor_slot:
+            root = signed.message.hash_tree_root()
+            assert (
+                node.store.block_states[root].hash_tree_root()
+                == reference.store.block_states[root].hash_tree_root()
+            )
+    # The frozen validator's post-fork registration survives byte for byte
+    head_state = node.store.block_states[head]
+    expected = registration_bytes(chain.post_block_states[F * S + 4])
+    assert registration_bytes(head_state) == expected
+    assert registration_bytes(reference.store.block_states[ref_head]) == expected
+    assert node.post.is_frozen_validator(head_state.validators[FROZEN])
+    # A node restarted after the fork never verifies BLS
+    if anchor == "post_fork_finalized":
+        assert recorder.of("bls") == []
+    # Late epochs agree on finality
+    for e in finality:
+        if e >= epoch + 2:
+            assert finality[e] == ref_finality[e], (e, finality[e], ref_finality[e])
