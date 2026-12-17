@@ -230,18 +230,21 @@ anyone can resubmit the old binding once it expires.
 After the upgrade, a deposit carries no signature. Its `pubkey` is
 `XMSS_DEPOSIT_PREFIX`, 8 zero bytes, followed by the validator's XMSS public
 key, and its `signature` holds the validator's VRF root followed by 56 zero
-bytes. A deposit whose XMSS public key is already in `state.validators` tops up
+bytes. A deposit whose XMSS public key is already in `state.validators` is for
 that validator. While the key has a validator preregistration, a deposit for it
 is discarded unless its withdrawal credentials and VRF root match the binding.
 
-The last 20 bytes of the withdrawal credentials of a deposit that creates a
-validator become its execution address, and bytes 1 and 2 can set its sweep
-threshold in ETH, little-endian, which is otherwise
-`MAX_EFFECTIVE_BALANCE_IZAR`. A deposit with the `0x00` prefix creates no
-validator.
+*[Modified in Izar:V-early]*
+
+Pending deposits are not processed after the upgrade. Every deposit is queued in
+`state.pending_deposits` and is neither credited nor creates or activates a
+validator until a later fork applies the queue. That fork also decides how a
+deposit that creates a validator sets its execution address and sweep threshold,
+and what a deposit with the `0x00` prefix creates.
 
 *Note*: A deposit whose `pubkey` does not start with 8 zero bytes names a BLS
-public key. It is ignored, and its amount is not credited.
+public key. It is queued too. When the key derived from that BLS public key is
+the key of a frozen validator, the deposit is queued for that key.
 
 ## Beacon chain responsibilities
 
