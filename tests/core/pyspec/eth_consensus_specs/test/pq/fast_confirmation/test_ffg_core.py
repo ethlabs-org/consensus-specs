@@ -218,8 +218,8 @@ Test will_current_target_be_justified against the core's stake
 @never_bls
 def test_will_current_target_be_justified_passes_at_two_thirds_of_core(spec, state):
     """
-    With 48 of 64 validators in the core, 44 core validators of the epoch's
-    past committees vote for the current target and 4 do not. The honest
+    With 48 of 64 validators in the core, all but four core validators in the
+    past committees vote for the current target. The honest
     support is then 3/4 of the core's 1,536 ETH less 128 ETH, 1,024 ETH,
     exactly 2/3 of the core's stake but short of 2/3 of the 2,048 ETH of
     active stake, which also counts the orbit. The target is estimated to be
