@@ -650,8 +650,7 @@ def test_fork_choice_last_heze_block_orphaned_by_boost(
     have a target before the upgrade, so fork choice refuses them from the
     upgrade on, and B has no weight. The first Izar block C, on the parent of B,
     is then the head. In the same layout at a later epoch boundary, the votes
-    count and the earlier block stays the head. This is what the spec does now,
-    not a client bug.
+    count and the earlier block stays the head.
     """
     overrides = get_izar_overrides(post_spec, fork_epoch)
     spec, post_spec, store, anchor_block, config = setup(

@@ -1,5 +1,5 @@
 """
-Blocks across the Heze to Izar upgrade on which client implementations split.
+Blocks across the Heze to Izar upgrade.
 
 The vectors are those of a single Izar upgrade, see ``helpers/pq/izar.py``.
 """
@@ -58,9 +58,9 @@ def run_first_block_with_vote_before_fork(
     """
     The first block of the upgrade epoch carries the attestation that
     ``get_vote`` makes from the vote data of the last Heze slot and the first
-    committee that Heze drew for it. The block's state root is that of a client
-    that has the bug ``make_lenient`` gives a copy of the spec, so the
-    attestation is the only reason to reject the block.
+    committee that Heze drew for it. The block's state root is computed with the
+    copy of the spec that ``make_lenient`` changes to accept the attestation, so
+    the attestation is the only reason to reject the block.
     """
     spec, post_spec, config = get_izar_transition_specs(spec, post_spec, fork_epoch)
     register_xmss_pubkeys(spec, state)
@@ -100,11 +100,11 @@ def first_committee_bits(spec):
 
 @with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=2)])
 @always_bls
-def test_invalid_client_split_vote_of_heze_committee_before_fork(
+def test_invalid_izar_vote_of_heze_committee_before_fork(
     state, fork_epoch, spec, post_spec, pre_tag, post_tag
 ):
     """
-    Nimbus accepts a vote with a target before the upgrade, signed by the committee Heze drew.
+    A vote with a target before the upgrade, signed by the committee Heze drew, is invalid.
     """
 
     def get_vote(spec, state, data, committee):
@@ -134,18 +134,18 @@ def test_invalid_client_split_vote_of_heze_committee_before_fork(
 
 @with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=2)])
 @always_bls
-def test_invalid_client_split_vote_of_empty_committee_before_fork(
+def test_invalid_izar_vote_of_empty_committee_before_fork(
     state, fork_epoch, spec, post_spec, pre_tag, post_tag
 ):
     """
-    Nimbus accepts a vote with a target before the upgrade, where every committee is empty.
+    A vote with a target before the upgrade, with no attesters, is invalid.
     """
 
     def get_vote(spec, state, data, committee):
         return spec.Attestation(data=data, committee_bits=first_committee_bits(spec))
 
     def make_lenient(spec, vote_slot, committee):
-        # With no attesters, a client that accepts the vote changes no state
+        # With no attesters, the vote would change no state
         spec.process_attestation = lambda state, attestation, parent_slot: None
 
     yield from run_first_block_with_vote_before_fork(
@@ -188,13 +188,13 @@ def run_candidates_change_in_last_heze_block(
     fork_slot = spec.compute_start_slot_at_epoch(fork_epoch)
     blocks = [pre_tag(block) for block in state_transition_across_slots(spec, state, fork_slot - 2)]
 
-    stale_state = state.copy()
+    unchanged_state = state.copy()
     state_transition_and_sign_block(
-        spec, stale_state, build_empty_block_for_next_slot(spec, stale_state)
+        spec, unchanged_state, build_empty_block_for_next_slot(spec, unchanged_state)
     )
-    stale_state = upgrade_at_fork_slot(spec, post_spec, stale_state, fork_epoch)
-    stale_draws = get_draws(post_spec, stale_state, fork_epoch)
-    removed = sorted(set(stale_state.proposer_lookahead[:2]))
+    unchanged_state = upgrade_at_fork_slot(spec, post_spec, unchanged_state, fork_epoch)
+    unchanged_draws = get_draws(post_spec, unchanged_state, fork_epoch)
+    removed = sorted(set(unchanged_state.proposer_lookahead[:2]))
 
     block = build_empty_block_for_next_slot(spec, state)
     add_operation(spec, state, block, removed)
@@ -203,12 +203,11 @@ def run_candidates_change_in_last_heze_block(
 
     state = upgrade_at_fork_slot(spec, post_spec, state, fork_epoch)
     candidates = post_spec.get_attesting_candidates(state, fork_epoch)
-    assert set(post_spec.get_attesting_candidates(stale_state, fork_epoch)) - set(candidates) == (
-        set(removed)
-    )
+    unchanged_candidates = post_spec.get_attesting_candidates(unchanged_state, fork_epoch)
+    assert set(unchanged_candidates) - set(candidates) == set(removed)
     draws = get_draws(post_spec, state, fork_epoch)
-    for draw, stale_draw in zip(draws, stale_draws, strict=True):
-        assert draw != stale_draw
+    for draw, unchanged_draw in zip(draws, unchanged_draws, strict=True):
+        assert draw != unchanged_draw
 
     blocks.append(post_tag(_state_transition_and_sign_block_at_slot(post_spec, state)))
     while state.slot < fork_slot + post_spec.SLOTS_PER_EPOCH - 1:
@@ -226,11 +225,9 @@ def run_candidates_change_in_last_heze_block(
 @with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=2)])
 @with_presets([MINIMAL], reason="too slow")
 @always_bls
-def test_client_split_slashing_in_last_heze_block(
-    state, fork_epoch, spec, post_spec, pre_tag, post_tag
-):
+def test_izar_slashing_in_last_heze_block(state, fork_epoch, spec, post_spec, pre_tag, post_tag):
     """
-    Prysm and Nimbus keep committees cached before a slashing in the last Heze block.
+    The upgrade draws committees and proposers without validators slashed in the last Heze block.
     """
 
     def add_operation(spec, state, block, indices):
@@ -250,11 +247,9 @@ def test_client_split_slashing_in_last_heze_block(
 @with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=66)])
 @with_presets([MINIMAL], reason="too slow")
 @always_bls
-def test_client_split_exit_in_last_heze_block(
-    state, fork_epoch, spec, post_spec, pre_tag, post_tag
-):
+def test_izar_exit_in_last_heze_block(state, fork_epoch, spec, post_spec, pre_tag, post_tag):
     """
-    Prysm and Nimbus keep committees cached before an exit in the last Heze block.
+    The upgrade draws committees and proposers without validators exited in the last Heze block.
     """
 
     # The exit removes the PQ registration, so the upgrade exits the validator
@@ -273,11 +268,11 @@ def test_client_split_exit_in_last_heze_block(
 @with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=4)])
 @with_presets([MINIMAL], reason="too slow")
 @always_bls
-def test_client_split_builder_bid_in_first_izar_block(
+def test_izar_builder_bid_in_first_izar_block(
     state, fork_epoch, spec, post_spec, pre_tag, post_tag
 ):
     """
-    Lodestar rejects a first Izar block that carries a builder's bid.
+    The first Izar block can carry the bid of a registered, active builder.
     """
     spec, post_spec, config = get_izar_transition_specs(spec, post_spec, fork_epoch)
     register_xmss_pubkeys(spec, state)
@@ -322,11 +317,9 @@ def test_client_split_builder_bid_in_first_izar_block(
 @with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=2)])
 @with_presets([MINIMAL], reason="too slow")
 @always_bls
-def test_client_split_slashing_of_voter_before_fork(
-    state, fork_epoch, spec, post_spec, pre_tag, post_tag
-):
+def test_izar_slashing_of_voter_before_fork(state, fork_epoch, spec, post_spec, pre_tag, post_tag):
     """
-    Lodestar underflows its previous target balance on a slashing of a voter of the last Heze epoch.
+    A validator that voted in the last Heze epoch can be slashed in the first Izar block.
     """
     spec, post_spec, config = get_izar_transition_specs(spec, post_spec, fork_epoch)
     register_xmss_pubkeys(spec, state)

@@ -300,9 +300,9 @@ def test_xmss_deposit_below_activation_balance(spec, state):
 
 @with_phases([PQ])
 @spec_izar_state_test
-def test_client_split_deposits_to_zero_key(spec, state):
+def test_izar_deposits_to_zero_key(spec, state):
     """
-    Grandine makes two validators of two deposits to the zero key, a valid XMSS public key.
+    Two deposits to the zero key, a valid XMSS public key, make one validator.
     """
     index = len(state.validators)
     assert not spec.is_legacy_pubkey(spec.Bytes48())

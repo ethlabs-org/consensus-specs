@@ -440,23 +440,22 @@ def test_invalid_attester_slashing_signatures_one_over_limit(spec, state):
     yield "post", None
 
 
-# Blocks on which client implementations split, with the vectors of a single
-# Izar fork, see ``helpers/pq/izar.py``
+# Blocks with the vectors of a single Izar fork, see ``helpers/pq/izar.py``
 
 
 @with_phases([PQ])
 @spec_izar_state_test
-def test_invalid_client_split_attestation_without_committees(spec, state):
+def test_invalid_izar_attestation_without_committees(spec, state):
     """
-    Nimbus accepts an attestation with no committee bits, aggregation bits or signatures.
+    An attestation with no committee bits, aggregation bits or signatures is invalid.
     """
     next_slots(spec, state, 1)
     data = build_attestation_data(spec, state, state.slot, 0)
     block = build_empty_block_for_next_slot(spec, state)
     block.body.attestations.append(spec.Attestation(data=data))
 
-    # With no attesters, a client that accepts the attestation changes no
-    # state, so the attestation is the only reason to reject the block
+    # With no attesters, the attestation would change no state, and the block has
+    # the state root for that, so the attestation is the only reason to reject it
     lenient_spec = get_copy_of_spec(spec)
     lenient_spec.process_attestation = lambda state, attestation, parent_slot: None
     post = state.copy()
@@ -472,9 +471,9 @@ def test_invalid_client_split_attestation_without_committees(spec, state):
 
 @with_phases([PQ])
 @spec_izar_state_test
-def test_client_split_two_attester_slashings(spec, state):
+def test_izar_two_attester_slashings(spec, state):
     """
-    Prysm rejects a second attester slashing, since it keeps Electra's limit of one.
+    A block can carry two attester slashings.
     """
     yield from run_block_with_attester_slashings(spec, state, [[0], [1]])
     assert state.validators[0].slashed
@@ -483,9 +482,9 @@ def test_client_split_two_attester_slashings(spec, state):
 
 @with_phases([PQ])
 @spec_izar_state_test
-def test_client_split_max_attester_slashings(spec, state):
+def test_izar_max_attester_slashings(spec, state):
     """
-    Prysm rejects the most attester slashings a block can carry, by Electra's limit of one.
+    A block can carry ``MAX_ATTESTER_SLASHINGS_PQ`` attester slashings.
     """
     count = int(spec.MAX_ATTESTER_SLASHINGS_PQ)
     yield from run_block_with_attester_slashings(spec, state, [[i] for i in range(count)])
@@ -515,18 +514,18 @@ def run_block_with_slashing_of_target_epoch(spec, state, target_epoch):
 
 @with_phases([PQ])
 @spec_izar_state_test
-def test_client_split_slashing_with_max_target_epoch(spec, state):
+def test_izar_slashing_with_max_target_epoch(spec, state):
     """
-    Lodestar panics on a double vote whose target epoch, 2**64 - 1, has no start slot.
+    A double vote with target epoch 2**64 - 1 is slashable.
     """
     yield from run_block_with_slashing_of_target_epoch(spec, state, spec.Epoch(2**64 - 1))
 
 
 @with_phases([PQ])
 @spec_izar_state_test
-def test_client_split_slashing_with_overflowing_target_slot(spec, state):
+def test_izar_slashing_with_large_target_epoch(spec, state):
     """
-    Lodestar panics on a double vote for the first epoch whose start slot overflows 64 bits.
+    A double vote with target epoch 2**64 // SLOTS_PER_EPOCH is slashable.
     """
     epoch = spec.Epoch(2**64 // int(spec.SLOTS_PER_EPOCH))
     yield from run_block_with_slashing_of_target_epoch(spec, state, epoch)
@@ -534,9 +533,9 @@ def test_client_split_slashing_with_overflowing_target_slot(spec, state):
 
 @with_phases([PQ])
 @spec_izar_state_test
-def test_client_split_sweep_threshold_above_safe_integer(spec, state):
+def test_izar_sweep_threshold_above_maximum(spec, state):
     """
-    Lodestar cannot decode a sweep threshold above 2**53, in a request that must be ignored.
+    A request for a sweep threshold above the maximum effective balance is ignored.
     """
     for index in range(3):
         state.validators[index].execution_address = ADDRESS
