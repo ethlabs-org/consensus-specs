@@ -7,7 +7,7 @@
 - [Introduction](#introduction)
 - [Configs](#configs)
 - [Helpers](#helpers)
-  - [New `remove_exited_pq_registrations`](#new-remove_exited_pq_registrations)
+  - [New `remove_exited_builder_pq_registrations`](#new-remove_exited_builder_pq_registrations)
   - [New `compute_pq_registration_cutoff_slot`](#new-compute_pq_registration_cutoff_slot)
   - [New `select_pq_registrations`](#new-select_pq_registrations)
   - [New `get_consolidation_targets`](#new-get_consolidation_targets)
@@ -43,27 +43,22 @@ Warning: this configuration is not definitive.
 
 ## Helpers
 
-### New `remove_exited_pq_registrations`
+### New `remove_exited_builder_pq_registrations`
 
 *[New in Izar:EIP8530]*
 
 *Note*: A builder registration is retained if its BLS public key belongs to a
 builder that has not initiated an exit, even if the registration predates the
-creation of the current builder registry entry.
+creation of the current builder registry entry. Validator registrations are
+kept whatever the exit status of their validator, so that an exit, slashing or
+consolidation request in an unfinalized block cannot change the key of an index
+on one branch only.
 
 ```python
-def remove_exited_pq_registrations(pre: heze.BeaconState) -> None:
+def remove_exited_builder_pq_registrations(pre: heze.BeaconState) -> None:
     """
-    Remove registrations for validators and builders that have initiated an exit.
+    Remove registrations for builders that have initiated an exit.
     """
-    pre.validator_pq_registrations = heze.ValidatorPQRegistrations(
-        data=[
-            registration
-            for registration in pre.validator_pq_registrations
-            if pre.validators[registration.validator_index].exit_epoch == FAR_FUTURE_EPOCH
-        ]
-    )
-
     not_exiting_builder_pubkeys: set[BLSPubkey] = set()
     for builder in pre.builders:
         if builder.withdrawable_epoch == FAR_FUTURE_EPOCH:
@@ -153,14 +148,17 @@ def get_consolidation_targets(
 ) -> Sequence[tuple[ValidatorIndex, ValidatorIndex]]:
     """
     Return the source and target of each consolidation into a validator that
-    holds a registration for itself. Consolidations via PQ registration whose
+    holds a registration for itself and has not initiated an exit. Consolidations via PQ registration whose
     source has activated come first, ordered by the slot of their latest write
     and then by source index. Pending consolidations whose source is not slashed
     follow, in queue order.
     """
     epoch = heze.get_current_epoch(pre)
+    # [Modified] Registrations outlive exits, so a target must not be exiting
     registered = {
-        registration.validator_index for registration in get_validator_pq_registrations(pre)
+        registration.validator_index
+        for registration in get_validator_pq_registrations(pre)
+        if pre.validators[registration.validator_index].exit_epoch == FAR_FUTURE_EPOCH
     }
     registrations = sorted(
         pre.validator_pq_registrations,
@@ -173,6 +171,9 @@ def get_consolidation_targets(
         if registration.target_index not in registered:
             continue
         if pre.validators[registration.validator_index].activation_epoch > epoch:
+            continue
+        # [New] Registrations outlive slashing, whose penalty a move would escape
+        if pre.validators[registration.validator_index].slashed:
             continue
         consolidations.append((
             registration.validator_index,
@@ -222,13 +223,14 @@ withdraws the rest as for any unregistered validator. A pending consolidation
 stays in the queue only if its source is slashed or its target does not hold a
 registration for itself.
 
-*Note*: `remove_exited_pq_registrations` ensures that no consolidation target
-still registered for itself has initiated an exit. Since a target must be active
-when a consolidation into it is requested, every such target is active. It also
-ensures that no source of a pending consolidation has a registration, so the
-source exits no later than the upgrade. Applying the consolidation at the
-upgrade keeps its stake from sitting idle until its withdrawable epoch.
-Consolidation churn already consumed is not released.
+*Note*: Only validators that hold a registration for themselves and have not
+initiated an exit are targets. Since a target must be active when a
+consolidation into it is requested, every target is active. An exiting target
+receives nothing, since added balance would leave without consuming exit churn.
+The source of a pending consolidation is exiting; if it holds a key it keeps it
+and its exit epoch, otherwise it exits at the upgrade. Applying the consolidation at the upgrade keeps its
+stake from sitting idle until its withdrawable epoch. Consolidation churn
+already consumed is not released.
 
 *Note*: A pending deposit for a consolidated source stays on the source to be
 withdrawn by the sweep, and its pending partial withdrawals are not processed,
@@ -280,24 +282,24 @@ def process_validator_pq_registrations(pre: heze.BeaconState) -> dict[ValidatorI
 
 *[New in Izar:EIP8530]*
 
-*Note*: Anyone can compute the key derived from a validator's BLS public key, so
-a registration of it is ignored. Otherwise, two validators could share the same
-XMSS public key.
+*Note*: The predeploy contract checks a proof of possession of every registered
+PQ public key. A key derived from a BLS public key ends in eight zero bytes and
+no one holds its secret key, so it cannot be registered. Unique keys in the
+registry therefore rest on the contract, and no key is filtered here: a filter
+against the keys derived from the validators of ``pre`` would depend on which
+validators a branch has created.
 
 ```python
 def get_validator_pq_registrations(
     pre: heze.BeaconState,
 ) -> Sequence[heze.ValidatorPQRegistration]:
     """
-    Return the registrations of validators for themselves, except those whose
-    XMSS public key is derived from the BLS public key of a validator.
+    Return the registrations of validators for themselves.
     """
-    legacy_pubkeys = [compute_legacy_xmss_pubkey(validator.pubkey) for validator in pre.validators]
     return [
         registration
         for registration in pre.validator_pq_registrations
         if registration.target_index == registration.validator_index
-        and XMSSPubkey(registration.pq_data[:40]) not in legacy_pubkeys
     ]
 ```
 
@@ -310,15 +312,10 @@ def get_builder_pq_registrations(
     pre: heze.BeaconState,
 ) -> Sequence[heze.BuilderPQRegistration]:
     """
-    Return the builder registrations, except those whose XMSS public key is
-    derived from the BLS public key of a builder.
+    Return the builder registrations. As for validators, the predeploy contract's
+    proof of possession keeps derived keys out.
     """
-    legacy_pubkeys = [compute_legacy_xmss_pubkey(builder.pubkey) for builder in pre.builders]
-    return [
-        registration
-        for registration in pre.builder_pq_registrations
-        if XMSSPubkey(registration.pq_data) not in legacy_pubkeys
-    ]
+    return list(pre.builder_pq_registrations)
 ```
 
 ### New `get_upgrade_sweep_threshold`
@@ -347,6 +344,10 @@ def get_upgrade_sweep_threshold(
 ### New `compute_validators`
 
 *[New in Izar:EIP8148:EIP8530]*
+
+*Note*: A validator that holds a registration for itself gets its key whatever
+its exit status, and keeps its exit and withdrawable epochs: one whose exit is
+scheduled after the upgrade keeps its duties until then.
 
 *Note*: A slashed validator without a PQ registration keeps its withdrawable
 epoch, so `process_slashings` still applies its penalty.
@@ -623,7 +624,7 @@ selects for the smaller committee, assuming `PTC_SIZE_IZAR <= PTC_SIZE`.
 def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
     epoch = heze.get_current_epoch(pre)
     # [New in Izar:EIP8530]
-    remove_exited_pq_registrations(pre)
+    remove_exited_builder_pq_registrations(pre)
     # [New in Izar:EIP8530]
     select_pq_registrations(pre)
     # [New in Izar:EIP8148:EIP8530:EIP8561]

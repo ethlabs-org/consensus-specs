@@ -135,3 +135,99 @@ def test_unfinalized_record_before_the_cutoff_not_counted():
     validator = post.validators[V]
     assert validator.pubkey == izar.compute_legacy_xmss_pubkey(state.validators[V].pubkey)
     assert validator.exit_epoch == F
+
+
+def test_late_exit_on_one_branch_keeps_the_key():
+    """
+    V starts an exit after the cutoff on branch A only. V keeps its key on both
+    branches, and on A it keeps its duties until its scheduled exit epoch, with
+    its normal withdrawable epoch.
+    """
+    a = registered_chain()
+    b = a.copy()
+    heze.initiate_validator_exit(a, V)
+    exit_epoch = a.validators[V].exit_epoch
+    assert exit_epoch > F
+
+    post_a = upgrade(a, CUTOFF_EPOCH)
+    post_b = upgrade(b, CUTOFF_EPOCH)
+
+    assert post_a.validators[V].pubkey == post_b.validators[V].pubkey == key(V)
+    assert post_a.validators[V].exit_epoch == exit_epoch
+    assert post_a.validators[V].withdrawable_epoch == a.validators[V].withdrawable_epoch
+    assert izar.is_active_validator(post_a.validators[V], F)
+    assert post_b.validators[V].exit_epoch == izar.FAR_FUTURE_EPOCH
+
+
+def test_registration_of_a_derived_key_not_filtered():
+    """
+    The spec assumes that the registration contract's proof of possession keeps
+    keys derived from BLS public keys out of the registry. The upgrade does not
+    filter them. This test builds a state that violates the assumption: V's
+    registration names the key derived from another validator's BLS key, and V
+    gets that key.
+    """
+    state = registered_chain()
+    derived = izar.compute_legacy_xmss_pubkey(state.validators[V + 1].pubkey)
+    for registration in state.validator_pq_registrations:
+        if registration.validator_index == V:
+            registration.pq_data = heze.Bytes80(bytes(derived) + bytes(40))
+
+    post = upgrade(state, CUTOFF_EPOCH)
+
+    assert post.validators[V].pubkey == derived
+
+
+def pending_bls_deposit_registries(signed):
+    """
+    The same finalized deposit for a new BLS key, processed by Heze before the
+    upgrade on one branch and by Izar after it on the other. Return the keys of
+    the validators it creates on each.
+    """
+    from eth_consensus_specs.test.helpers.deposits import prepare_pending_deposit
+    from eth_consensus_specs.utils import bls
+
+    state = registered_chain()
+    previous = bls.bls_active
+    bls.bls_active = True
+    try:
+        deposit = prepare_pending_deposit(
+            heze,
+            COUNT,
+            heze.MIN_ACTIVATION_BALANCE,
+            withdrawal_credentials=heze.ETH1_ADDRESS_WITHDRAWAL_PREFIX
+            + b"\x00" * 11
+            + b"\x11" * 20,
+            signed=signed,
+            slot=heze.compute_start_slot_at_epoch(CUTOFF_EPOCH),
+        )
+        by_heze, by_izar = state.copy(), state.copy()
+        heze.apply_pending_deposit(by_heze, deposit)
+        by_izar.pending_deposits.append(deposit)
+        post_heze = upgrade(by_heze, CUTOFF_EPOCH)
+        post_izar = upgrade(by_izar, CUTOFF_EPOCH)
+        izar.process_pending_deposits(post_izar)
+    finally:
+        bls.bls_active = previous
+    return (
+        [bytes(v.pubkey) for v in post_heze.validators[COUNT:]],
+        [bytes(v.pubkey) for v in post_izar.validators[COUNT:]],
+    )
+
+
+def test_pending_bls_deposit_same_registry_on_both_paths():
+    """
+    A BLS-named deposit pending at the upgrade creates the same validator, with
+    the key derived from the BLS key alone, whether Heze or Izar processes it.
+    """
+    by_heze, by_izar = pending_bls_deposit_registries(signed=True)
+    assert len(by_heze) == 1
+    assert by_heze == by_izar
+
+
+def test_pending_bls_deposit_without_proof_of_possession_creates_nothing():
+    """
+    Without a valid proof of possession, the deposit creates no validator on
+    either path, as in Heze.
+    """
+    assert pending_bls_deposit_registries(signed=False) == ([], [])
