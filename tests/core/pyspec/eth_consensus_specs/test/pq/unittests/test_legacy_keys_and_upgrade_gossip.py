@@ -87,13 +87,15 @@ def test_legacy_derivations_match_their_definition(spec, state):
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @spec_test
 @with_state
-def test_fork_registration_of_another_validators_derived_key_ignored(spec, phases, state):
+def test_fork_registration_of_another_validators_derived_key_not_filtered(spec, phases, state):
     """
-    Validator 1 registers, from its withdrawal address, the XMSS key derived
-    from validator 2's BLS key, and Heze accepts it. Validator 2 does not
-    register, so the upgrade gives it that derived key. The registration of
-    validator 1 is ignored: it is exited with its own derived key, and no two
-    validators share a key.
+    The spec assumes that the registration contract's proof of possession keeps
+    derived keys out of the registry: no one holds the secret key of a key
+    derived from a BLS public key. The upgrade does not filter them, so unique
+    keys rest on that assumption. This test builds a state that violates it:
+    validator 1's registration names the key derived from validator 2's BLS
+    key, and validator 2 does not register. Both then hold that key. The
+    contract-side check belongs in the EIP-8483 tests.
     """
     post_spec = phases[PQ]
     register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i not in (1, 2)])
@@ -116,21 +118,23 @@ def test_fork_registration_of_another_validators_derived_key_ignored(spec, phase
     post = upgrade_to_pq(post_spec, state.copy())
 
     assert bytes(post.validators[2].pubkey) == derived_2
-    assert bytes(post.validators[1].pubkey) == expected_legacy_pubkey(state.validators[1].pubkey)
-    assert post.validators[1].exit_epoch == post.fork.epoch
-    keys = [bytes(validator.pubkey) for validator in post.validators]
-    assert len(set(keys)) == len(keys)
+    assert bytes(post.validators[1].pubkey) == derived_2
+    assert post.validators[1].exit_epoch == spec.FAR_FUTURE_EPOCH
 
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @spec_test
 @with_state
-def test_fork_builder_registration_of_another_builders_derived_key_ignored(spec, phases, state):
+def test_fork_builder_registration_of_another_builders_derived_key_not_filtered(
+    spec, phases, state
+):
     """
-    Builder 0 registers, from its execution address, the XMSS key derived from
-    builder 1's BLS key, and Heze accepts it. Builder 1 does not register. The
-    registration is ignored: builder 0 gets its own derived key and is exited,
-    and no two builders share a key.
+    The spec assumes that the registration contract's proof of possession keeps
+    derived keys out of the builder registry. The upgrade does not filter them,
+    so unique keys rest on that assumption. This test builds a state that
+    violates it: builder 0's registration names the key derived from builder
+    1's BLS key, and builder 1 does not register. Both then hold that key. The
+    contract-side check belongs in the EIP-8483 tests.
     """
     post_spec = phases[PQ]
     assert len(state.builders) >= 2
@@ -157,21 +161,19 @@ def test_fork_builder_registration_of_another_builders_derived_key_ignored(spec,
     post = upgrade_to_pq(post_spec, state.copy())
 
     assert bytes(post.builders[1].pubkey) == derived_1
-    assert bytes(post.builders[0].pubkey) == expected_legacy_pubkey(state.builders[0].pubkey)
-    assert post.builders[0].withdrawable_epoch == post.fork.epoch
-    keys = [bytes(builder.pubkey) for builder in post.builders]
-    assert len(set(keys)) == len(keys)
+    assert bytes(post.builders[0].pubkey) == derived_1
+    assert post.builders[0].withdrawable_epoch == spec.FAR_FUTURE_EPOCH
 
 
 @with_phases([PQ])
 @spec_state_test
 def test_preregistration_of_key_with_pending_bls_named_deposit_ignored(spec, state):
     """
-    A deposit named by a BLS key is pending; it is for the key derived from
-    that BLS key and its withdrawal credentials. A preregistration of that key
-    is ignored, as for any key with a pending deposit. A preregistration of the
-    key derived from the BLS key alone, which no pending deposit is for, is
-    accepted.
+    A deposit named by a BLS key is pending; as in Heze, it is for the key
+    derived from that BLS key alone. A preregistration of that key is ignored,
+    as for any key with a pending deposit. A preregistration of the key derived
+    from the BLS key and the withdrawal credentials, which no pending deposit is
+    for, is accepted.
     """
     bls_pubkey = pubkeys[len(state.validators)]
     withdrawal_credentials = spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
@@ -199,11 +201,11 @@ def test_preregistration_of_key_with_pending_bls_named_deposit_ignored(spec, sta
             ),
         )
 
-    preregister(bound_pubkey)
+    preregister(unbound_pubkey)
     assert len(state.validator_preregistrations) == 0
 
-    preregister(unbound_pubkey)
-    assert [bytes(p.pubkey) for p in state.validator_preregistrations] == [unbound_pubkey]
+    preregister(bound_pubkey)
+    assert [bytes(p.pubkey) for p in state.validator_preregistrations] == [bound_pubkey]
 
 
 @with_phases([PQ])

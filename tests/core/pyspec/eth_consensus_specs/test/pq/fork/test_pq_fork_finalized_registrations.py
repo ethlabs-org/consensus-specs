@@ -167,3 +167,45 @@ def test_fork_drops_unfinalized_builder_registrations(spec, phases, state):
     builder = post_state.builders[2]
     assert builder.pubkey == post_spec.compute_legacy_xmss_pubkey(state.builders[2].pubkey)
     assert builder.withdrawable_epoch == epoch
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_registered_exiting_validator_keeps_key_and_duties(spec, phases, state):
+    """
+    A registered validator whose exit is scheduled after the fork gets its key,
+    stays active with normal duties, and exits at its scheduled exit epoch with
+    its normal withdrawable epoch. A registered validator that has exited
+    before the fork also keeps its key. Neither gets the unregistered
+    withdrawable epoch.
+    """
+    register_xmss_pubkeys(spec, state)
+    finalize_at(spec, state, FINALIZED_EPOCH)
+    fork_epoch = spec.get_current_epoch(state)
+    scheduled, exited = 1, 2
+    state.validators[scheduled].exit_epoch = fork_epoch + 3
+    state.validators[scheduled].withdrawable_epoch = (
+        fork_epoch + 3 + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
+    state.validators[exited].exit_epoch = fork_epoch
+    state.validators[exited].withdrawable_epoch = (
+        fork_epoch + spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    )
+
+    post_spec = phases[PQ]
+    post_state = yield from run_fork_test(post_spec, state)
+
+    for index in (scheduled, exited):
+        validator = post_state.validators[index]
+        assert validator.pubkey == xmss_pubkeys[index]
+        assert validator.exit_epoch == state.validators[index].exit_epoch
+        assert validator.withdrawable_epoch == state.validators[index].withdrawable_epoch
+    validator = post_state.validators[scheduled]
+    assert post_spec.is_active_validator(validator, fork_epoch + 2)
+    assert scheduled in post_spec.get_attesting_candidates(post_state, fork_epoch)
+    # The orbit feature's initial core takes only validators with no exit scheduled
+    assert scheduled not in post_spec.get_attesting_set(post_state, fork_epoch).core
+    assert not post_spec.is_active_validator(validator, fork_epoch + 3)
+    assert not post_spec.is_active_validator(post_state.validators[exited], fork_epoch)

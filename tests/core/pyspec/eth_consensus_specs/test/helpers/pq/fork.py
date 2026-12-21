@@ -195,21 +195,30 @@ def run_fork_test(post_spec, pre_state):
     # Registered validators that are active form the core up to the cap, by
     # effective balance, largest first, ties by the epoch's tie-break (see
     # ``core_tie_rank``), and the orbit is
-    # drawn from the others. Every validator without a finalized registration
-    # is exited.
+    # drawn from the others. Each validator's latest registration before the
+    # start of the era of the epoch before the fork counts if it is finalized
+    # and for itself. Every validator without one is exited.
+    fork_epoch = post_state.fork.epoch
     finalized_slot = post_spec.compute_start_slot_at_epoch(pre_state.finalized_checkpoint.epoch)
-    legacy_pubkeys = [
-        post_spec.compute_legacy_xmss_pubkey(validator.pubkey) for validator in pre_state.validators
-    ]
+    era_epochs = int(post_spec.config.PQ_REGISTRATION_ERA_EPOCHS)
+    last_epoch = max(int(fork_epoch) - 1, 0)
+    cutoff_slot = max(
+        post_spec.compute_start_slot_at_epoch(last_epoch // era_epochs * era_epochs), 1
+    )
+    latest = {}
+    for registration in pre_state.validator_pq_registrations:
+        index = int(registration.validator_index)
+        if registration.slot < cutoff_slot and (
+            index not in latest or registration.slot > latest[index].slot
+        ):
+            latest[index] = registration
     registrations = {
-        int(registration.validator_index): registration
-        for registration in pre_state.validator_pq_registrations
+        index: registration
+        for index, registration in latest.items()
         if registration.slot <= finalized_slot
         and registration.target_index == registration.validator_index
-        and registration.pq_data[:40] not in legacy_pubkeys
     }
     registered = {index: registration.pq_data for index, registration in registrations.items()}
-    fork_epoch = post_state.fork.epoch
 
     def is_active(validator):
         return validator.activation_epoch <= fork_epoch < validator.exit_epoch
@@ -219,8 +228,14 @@ def run_fork_test(post_spec, pre_state):
         return is_active(post_state.validators[index])
 
     def get_signers(epoch):
+        # The initial core takes only validators with no exit scheduled
         ranked = sorted(
-            (index for index in registered if is_candidate(index)),
+            (
+                index
+                for index in registered
+                if is_candidate(index)
+                and post_state.validators[index].exit_epoch == post_spec.FAR_FUTURE_EPOCH
+            ),
             key=lambda index: (
                 -int(post_state.validators[index].effective_balance),
                 core_tie_rank(post_spec, post_state, epoch, index),

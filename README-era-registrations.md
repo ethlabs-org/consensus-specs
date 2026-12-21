@@ -37,3 +37,14 @@ order is not write order, since a third era replaces the older record in place.)
 
 **What this gives:** on two branches that both finalized the start of the fork's era, every
 shared index has the same key, whatever was written, exited or slashed after it.
+
+**Tests:** upstream's Heze and PQ suites pass on minimal (379 passed, 40 skipped). On top of the
+minimal branch's tests: the BLS-named pending-deposit tests now expect the key derived from the
+BLS key alone and a valid proof of possession; the two derived-key tests state the assumption
+that the contract's proof of possession keeps derived keys out and build a state that violates
+it; the fork-test oracle models the era cutoff, no derived-key filter, and an initial core of
+validators with no exit scheduled; and a new fork test checks that a registered validator
+exiting after the fork keeps its key, duties and withdrawable epoch.
+
+**Open, not in this branch:** the orbit feature's initial core still excludes validators with an
+exit scheduled; #6025; #6039; a contract-side test that derived keys can't be registered.

@@ -7,17 +7,38 @@ from eth_consensus_specs.test.context import (
 from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.deposits import prepare_pending_deposit
 from eth_consensus_specs.test.helpers.epoch_processing import run_epoch_processing_with
-from eth_consensus_specs.test.helpers.keys import get_vrf_root, pubkeys, xmss_pubkeys
+from eth_consensus_specs.test.helpers.keys import get_vrf_root, privkeys, pubkeys, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.attesting_set import (
     get_core,
     move_outside_attesting_set,
     prepare_xmss_deposit,
     set_fork_in_past,
 )
+from eth_consensus_specs.utils import bls
 
 
 def run_process_pending_deposits(spec, state):
     yield from run_epoch_processing_with(spec, state, "process_pending_deposits")
+
+
+def sign_bls_named_deposit(spec, deposit, index):
+    """
+    Sign ``deposit`` with the BLS key at ``index`` over the 32-byte signing root
+    that the deposit contract and Heze use.
+    """
+    deposit.pubkey = pubkeys[index]
+    message = spec.DepositMessage(
+        pubkey=deposit.pubkey,
+        withdrawal_credentials=deposit.withdrawal_credentials,
+        amount=deposit.amount,
+    )
+    signing_root = spec.hash_tree_root(
+        spec.SigningData(
+            object_root=spec.hash_tree_root(message),
+            domain=spec.compute_domain(spec.DOMAIN_DEPOSIT),
+        )
+    )
+    deposit.signature = bls.Sign(privkeys[index], signing_root)
 
 
 @with_phases([PQ])
@@ -25,22 +46,20 @@ def run_process_pending_deposits(spec, state):
 def test_new_validator_bls_named_deposit_gets_legacy_key(spec, state):
     """
     A pending deposit that names a new validator by a BLS public key creates
-    it with the key derived from that key and its withdrawal credentials, and
-    exits it at once.
+    it, given a valid proof of possession, with the key derived from that BLS
+    key alone, as the upgrade derives it, and exits it at once.
     """
     index = len(state.validators)
     amount = spec.MIN_ACTIVATION_BALANCE
     deposit = prepare_pending_deposit(spec, index, amount)
-    deposit.pubkey = pubkeys[index]
+    sign_bls_named_deposit(spec, deposit, index)
     state.pending_deposits.append(deposit)
 
     yield from run_process_pending_deposits(spec, state)
 
     assert len(state.validators) == index + 1
     validator = state.validators[index]
-    assert validator.pubkey == spec.compute_deposit_pubkey(
-        pubkeys[index], deposit.withdrawal_credentials
-    )
+    assert validator.pubkey == spec.compute_legacy_xmss_pubkey(pubkeys[index])
     assert validator.vrf_root == spec.compute_legacy_vrf_root(pubkeys[index])
     assert validator.execution_address == deposit.withdrawal_credentials[12:]
     epoch = spec.get_current_epoch(state)
@@ -53,11 +72,12 @@ def test_new_validator_bls_named_deposit_gets_legacy_key(spec, state):
 
 @with_phases([PQ])
 @spec_state_test
-def test_new_validator_bls_named_deposits_other_credentials(spec, state):
+def test_new_validator_bls_named_deposits_other_credentials_top_up_first(spec, state):
     """
     Two pending deposits that name the same BLS public key with different
-    withdrawal credentials each create their own validator, so the second does
-    not top up the first.
+    withdrawal credentials are for one validator, as in Heze: the first creates
+    it, exited at once, and the second is a top-up postponed until it is
+    withdrawable.
     """
     index = len(state.validators)
     other_credentials = b"\x01" + b"\x00" * 11 + b"\x66" * 20
@@ -66,19 +86,18 @@ def test_new_validator_bls_named_deposits_other_credentials(spec, state):
     )
     second = prepare_pending_deposit(spec, index, spec.MIN_ACTIVATION_BALANCE)
     for deposit in (first, second):
-        deposit.pubkey = pubkeys[index]
+        sign_bls_named_deposit(spec, deposit, index)
         state.pending_deposits.append(deposit)
     assert first.withdrawal_credentials != second.withdrawal_credentials
 
     yield from run_process_pending_deposits(spec, state)
 
-    assert len(state.validators) == index + 2
-    for offset, deposit in enumerate((first, second)):
-        validator = state.validators[index + offset]
-        assert validator.execution_address == deposit.withdrawal_credentials[12:]
-        assert validator.exit_epoch == spec.get_current_epoch(state)
-        assert state.balances[index + offset] == deposit.amount
-    assert len(state.pending_deposits) == 0
+    assert len(state.validators) == index + 1
+    validator = state.validators[index]
+    assert validator.execution_address == first.withdrawal_credentials[12:]
+    assert validator.exit_epoch == spec.get_current_epoch(state)
+    assert state.balances[index] == first.amount
+    assert list(state.pending_deposits) == [second]
 
 
 @with_phases([PQ])
@@ -181,7 +200,7 @@ def test_repeat_deposit_to_new_legacy_validator_is_postponed(spec, state):
     index = len(state.validators)
     amount = spec.MIN_ACTIVATION_BALANCE
     deposit = prepare_pending_deposit(spec, index, amount)
-    deposit.pubkey = pubkeys[index]
+    sign_bls_named_deposit(spec, deposit, index)
     state.pending_deposits.append(deposit)
     state.pending_deposits.append(deposit)
 
@@ -295,3 +314,22 @@ def test_xmss_deposit_below_activation_balance(spec, state):
     assert len(state.validators) == index + 1
     assert state.validators[index].pubkey == xmss_pubkeys[index]
     assert not spec.is_eligible_for_activation_queue(state.validators[index])
+
+
+@with_phases([PQ])
+@spec_state_test
+def test_new_validator_bls_named_deposit_without_proof_of_possession(spec, state):
+    """
+    A pending deposit that names a new validator by a BLS public key without a
+    valid proof of possession creates nothing, as in Heze.
+    """
+    index = len(state.validators)
+    deposit = prepare_pending_deposit(spec, index, spec.MIN_ACTIVATION_BALANCE)
+    sign_bls_named_deposit(spec, deposit, index + 1)
+    deposit.pubkey = pubkeys[index]
+    state.pending_deposits.append(deposit)
+
+    yield from run_process_pending_deposits(spec, state)
+
+    assert len(state.validators) == index
+    assert len(state.pending_deposits) == 0
