@@ -1655,9 +1655,7 @@ def is_pending_validator(
 -            pending_deposit.amount,
 -            pending_deposit.signature,
 -        ):
-+        deposit_pubkey = compute_deposit_pubkey(
-+            pending_deposit.pubkey, pending_deposit.withdrawal_credentials
-+        )
++        deposit_pubkey = compute_validator_deposit_pubkey(pending_deposit.pubkey)
 +        if deposit_pubkey == pubkey:
              return True
      return False
@@ -2158,7 +2156,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
      """
      Applies ``deposit`` to the ``state`` without creating validators with BLS withdrawal credentials.
      """
-+    pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
++    pubkey = compute_validator_deposit_pubkey(deposit.pubkey)
      validator_pubkeys = [validator.pubkey for validator in state.validators]
 -    if deposit.pubkey not in validator_pubkeys:
 +    if pubkey not in validator_pubkeys:
@@ -2166,10 +2164,16 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
              return
 -        if is_valid_deposit_signature(
 -            deposit.pubkey, deposit.withdrawal_credentials, deposit.amount, deposit.signature
--        ):
++        if is_legacy_pubkey(deposit.pubkey) and not heze.is_valid_deposit_signature(
++            BLSPubkey(deposit.pubkey),
++            deposit.withdrawal_credentials,
++            deposit.amount,
++            deposit.signature,
+         ):
 -            add_validator_to_registry(
 -                state, deposit.pubkey, deposit.withdrawal_credentials, deposit.amount
 -            )
++            return
 +        index = get_index_for_new_validator(state)
 +        add_validator_to_registry(
 +            state,
@@ -2277,7 +2281,7 @@ def process_pending_deposits(state: BeaconState) -> None:
 
          is_validator_exited = False
          is_validator_withdrawn = False
-+        pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
++        pubkey = compute_validator_deposit_pubkey(deposit.pubkey)
          validator_pubkeys = [validator.pubkey for validator in state.validators]
 -        if deposit.pubkey in validator_pubkeys:
 -            validator = state.validators[ValidatorIndex(validator_pubkeys.index(deposit.pubkey))]
