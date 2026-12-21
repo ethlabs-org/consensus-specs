@@ -231,3 +231,49 @@ def test_pending_bls_deposit_without_proof_of_possession_creates_nothing():
     either path, as in Heze.
     """
     assert pending_bls_deposit_registries(signed=False) == ([], [])
+
+
+def consolidate(state, index, target):
+    validator = state.validators[index]
+    heze.process_validator_pq_registration_request(
+        state,
+        heze.ValidatorPQRegistrationRequest(
+            source_address=validator.withdrawal_credentials[12:],
+            validator_pubkey=validator.pubkey,
+            pq_data=b"\x00" * 32 + state.validators[target].pubkey,
+            sweep_threshold=0,
+        ),
+    )
+
+
+def test_exiting_consolidation_source_keeps_its_balance():
+    """
+    V registers a consolidation into a target, then initiates an exit. V's
+    registration is kept, but V is not consolidated at the upgrade: an exiting
+    validator's stake must not return to the active set through its target. A
+    consolidation source that is not exiting moves its balance as usual.
+    """
+    state = create_genesis_state(
+        heze, [heze.MIN_ACTIVATION_BALANCE] * COUNT, heze.MIN_ACTIVATION_BALANCE
+    )
+    for index in range(COUNT):
+        state.validators[index].withdrawal_credentials = (
+            heze.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + bytes([index + 1]) * 20
+        )
+    heze.process_slots(state, 1)
+    for index in range(COUNT):
+        register(state, index, index, sweep_threshold=2048 if index in (10, 11) else 32)
+    heze.process_slots(state, heze.compute_start_slot_at_epoch(2))
+    consolidate(state, V, 10)
+    consolidate(state, V + 1, 11)
+    heze.initiate_validator_exit(state, V)
+    heze.process_slots(state, heze.compute_start_slot_at_epoch(CUTOFF_EPOCH) + 1)
+
+    post = upgrade(state, CUTOFF_EPOCH)
+
+    pre = state.copy()
+    heze.process_slots(pre, heze.compute_start_slot_at_epoch(F))
+    assert post.balances[V] == pre.balances[V] > 0
+    assert post.balances[10] == pre.balances[10]
+    assert post.balances[V + 1] == 0
+    assert post.balances[11] == pre.balances[11] + pre.balances[V + 1]
