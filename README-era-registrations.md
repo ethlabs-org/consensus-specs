@@ -1,12 +1,14 @@
-# Era registrations, full
+# Era registrations, full, with #6025
 
-Branch `pq-orbit-era-registrations-full`, on top of `pq-orbit-era-registrations-minimal`,
+Branch `pq-orbit-era-registrations-full-6025`: `pq-orbit-era-registrations-full` (`f9bc9b6d2`)
+plus exactly #6025 at `b7b46c28b` (spec and tests; not merged), for consumers whose baseline is
+upstream `pq-orbit` plus #6025. Built on `pq-orbit-era-registrations-minimal`,
 on upstream `pq-orbit` `9954c20cef5b2e7978788f819f6b6e1db1d53a33`.
 
 **Depends on #6037.** The base applies ethereum/consensus-specs#6037 at its head
 `b3ba0609ed19a99915c25940f875a3a4fc98396e` (not merged): registrations are kept through exits
 and consolidation requests in Heze, and a consolidation into an exiting target is refused.
-#6025 is not included, so the diffs show only registration consistency.
+The last commit adds #6025; the earlier ones show only registration consistency.
 
 ## Commits
 
@@ -38,7 +40,7 @@ order is not write order, since a third era replaces the older record in place.)
 **What this gives:** on two branches that both finalized the start of the fork's era, every
 shared index has the same key, whatever was written, exited or slashed after it.
 
-**Tests:** upstream's Heze and PQ suites pass on minimal (379 passed, 40 skipped). On top of the
+**Tests:** upstream's Heze and PQ suites pass on minimal (381 passed, 40 skipped, with #6025). On top of the
 minimal branch's tests: the BLS-named pending-deposit tests now expect the key derived from the
 BLS key alone and a valid proof of possession; the two derived-key tests state the assumption
 that the contract's proof of possession keeps derived keys out and build a state that violates
@@ -47,4 +49,4 @@ validators with no exit scheduled; and a new fork test checks that a registered 
 exiting after the fork keeps its key, duties and withdrawable epoch.
 
 **Open, not in this branch:** the orbit feature's initial core still excludes validators with an
-exit scheduled; #6025; #6039; a contract-side test that derived keys can't be registered.
+exit scheduled; #6039; a contract-side test that derived keys can't be registered.
