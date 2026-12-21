@@ -2,10 +2,10 @@ from eth_consensus_specs.test.helpers.forks import is_post_pq
 from eth_consensus_specs.test.helpers.keys import xmss_privkey_of_builder_privkey
 from eth_consensus_specs.utils import bls, xmss
 
-# The leaf at which tests sign every XMSS message. Verification accepts a
-# signature at any leaf that is not reserved, and signing at a single leaf keeps
-# real signing fast.
-XMSS_TEST_LEAF_INDEX = 2**15
+# The leaf at which tests sign every XMSS message, one of the leaves of the test
+# keys. Verification accepts a signature at any leaf, and signing at a single
+# leaf keeps real signing fast.
+XMSS_TEST_LEAF_INDEX = 2**9
 
 
 def get_xmss_privkey(privkey):

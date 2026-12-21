@@ -6,13 +6,12 @@ from eth_consensus_specs.test.utils.manifest import manifest
 from eth_consensus_specs.test.utils.template_test import template_test
 from eth_consensus_specs.utils import xmss
 
-# The test keys hold the leaves from TEST_KEY_FIRST_LEAF to
-# TEST_KEY_FIRST_LEAF + TEST_KEY_LEAVES - 1, so a signature can only be made at
-# one of those. A signature carries the leaf it was made at in its first four
-# bytes, little-endian.
-FIRST_LEAF = xmss.TEST_KEY_FIRST_LEAF
-MIDDLE_LEAF = 2**15
-LAST_LEAF = xmss.TEST_KEY_FIRST_LEAF + xmss.TEST_KEY_LEAVES - 1
+# The test keys hold their first TEST_KEY_LEAVES leaves, so a signature can only
+# be made at one of those. A signature carries the leaf it was made at in its
+# first four bytes, big-endian.
+FIRST_LEAF = 0
+MIDDLE_LEAF = 2**9
+LAST_LEAF = xmss.TEST_KEY_LEAVES - 1
 BEYOND_KEY_LEAF = LAST_LEAF + 1
 
 KEY = 1
@@ -95,7 +94,7 @@ def test_xmss_verify_invalid_flipped_signature_byte(spec):
 def test_xmss_verify_invalid_leaf_beyond_key(spec):
     signature = bytearray(spec.xmss_sign(KEY, LAST_LEAF, MESSAGE))
     # A valid signature whose leaf bytes name a leaf beyond the key's range.
-    signature[:4] = BEYOND_KEY_LEAF.to_bytes(4, "little")
+    signature[:4] = BEYOND_KEY_LEAF.to_bytes(4, "big")
     yield from _run_verify(spec, xmss.SkToPk(KEY), MESSAGE, bytes(signature), expected_result=False)
 
 

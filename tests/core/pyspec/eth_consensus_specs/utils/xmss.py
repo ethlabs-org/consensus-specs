@@ -18,11 +18,10 @@ SEED_SIZE = 32
 STUB_SIGNATURE = b"\x11" * SIGNATURE_SIZE
 
 # A full key hashes all 2**32 one-time keys, which takes hours, so test keys are
-# pruned to the TEST_KEY_LEAVES leaves from TEST_KEY_FIRST_LEAF on, which hold
-# the last reserved leaves and the first ones above them. Their public keys are
-# not those of the full keys of the same seeds
-TEST_KEY_FIRST_LEAF = 2**15 - 2**9
-TEST_KEY_LEAVES = 2**10
+# pruned to their first TEST_KEY_LEAVES leaves. Their public keys are not those
+# of the full keys of the same seeds
+TEST_KEY_LEAVES_LOG2 = 10
+TEST_KEY_LEAVES = 2**TEST_KEY_LEAVES_LOG2
 
 ################################################################################
 # Decorators
@@ -68,11 +67,10 @@ def _sk_to_seed(SK):
 @lru_cache(maxsize=256)
 def _secret_key(seed):
     """
-    The test key grown from ``seed``, pruned to its ``TEST_KEY_LEAVES`` leaves
-    from ``TEST_KEY_FIRST_LEAF`` on.
+    The test key grown from ``seed``, pruned to its first ``TEST_KEY_LEAVES``
+    leaves.
     """
-    last_leaf = TEST_KEY_FIRST_LEAF + TEST_KEY_LEAVES - 1
-    return leanpq.XmssSecretKey.from_seed_pruned(seed, TEST_KEY_FIRST_LEAF, last_leaf)
+    return leanpq.XmssSecretKey.from_seed_pruned(seed, TEST_KEY_LEAVES_LOG2)
 
 
 def _verify(PK, message, signature):
@@ -127,10 +125,10 @@ def Sign(SK, leaf_index, message):
 def LeafIndex(signature):
     """
     The index of the leaf that ``signature`` was made at, its first 4 bytes
-    little-endian. When XMSS is inactive, the last leaf is returned, so that no
+    big-endian. When XMSS is inactive, the last leaf is returned, so that no
     leaf is rejected.
     """
-    return int.from_bytes(bytes(signature)[:4], "little")
+    return int.from_bytes(bytes(signature)[:4], "big")
 
 
 @only_with_xmss(alt_return=True)
