@@ -2,6 +2,7 @@ from eth_consensus_specs.test.context import (
     default_activation_threshold,
     expect_assertion_error,
     fork_epochs_at_genesis,
+    get_copy_of_spec,
     large_validator_set,
     never_bls,
     single_phase,
@@ -33,8 +34,11 @@ from eth_consensus_specs.test.helpers.pq.attesting_set import (
     prepare_xmss_deposit,
     set_fork_in_past,
 )
+from eth_consensus_specs.test.helpers.pq.izar import spec_izar_state_test
+from eth_consensus_specs.test.helpers.pq.slashings import get_double_vote_slashing
 from eth_consensus_specs.test.helpers.state import next_slots, state_transition_and_sign_block
 
+ADDRESS = b"\x22" * 20
 CAP = 60
 
 
@@ -434,3 +438,143 @@ def test_invalid_attester_slashing_signatures_one_over_limit(spec, state):
     yield "pre", state
     yield "blocks", [signed_block]
     yield "post", None
+
+
+# Blocks on which client implementations split, with the vectors of a single
+# Izar fork, see ``helpers/pq/izar.py``
+
+
+@with_phases([PQ])
+@spec_izar_state_test
+def test_invalid_client_split_attestation_without_committees(spec, state):
+    """
+    Nimbus accepts an attestation with no committee bits, aggregation bits or signatures.
+    """
+    next_slots(spec, state, 1)
+    data = build_attestation_data(spec, state, state.slot, 0)
+    block = build_empty_block_for_next_slot(spec, state)
+    block.body.attestations.append(spec.Attestation(data=data))
+
+    # With no attesters, a client that accepts the attestation changes no
+    # state, so the attestation is the only reason to reject the block
+    lenient_spec = get_copy_of_spec(spec)
+    lenient_spec.process_attestation = lambda state, attestation, parent_slot: None
+    post = state.copy()
+    transition_unsigned_block(lenient_spec, post, block)
+    block.state_root = post.hash_tree_root()
+    signed_block = sign_block(spec, post, block)
+
+    yield "pre", state
+    expect_assertion_error(lambda: spec.state_transition(state, signed_block))
+    yield "blocks", [signed_block]
+    yield "post", None
+
+
+@with_phases([PQ])
+@spec_izar_state_test
+def test_client_split_two_attester_slashings(spec, state):
+    """
+    Prysm rejects a second attester slashing, since it keeps Electra's limit of one.
+    """
+    yield from run_block_with_attester_slashings(spec, state, [[0], [1]])
+    assert state.validators[0].slashed
+    assert state.validators[1].slashed
+
+
+@with_phases([PQ])
+@spec_izar_state_test
+def test_client_split_max_attester_slashings(spec, state):
+    """
+    Prysm rejects the most attester slashings a block can carry, by Electra's limit of one.
+    """
+    count = int(spec.MAX_ATTESTER_SLASHINGS_PQ)
+    yield from run_block_with_attester_slashings(spec, state, [[i] for i in range(count)])
+    for index in range(count):
+        assert state.validators[index].slashed
+
+
+def run_block_with_slashing_of_target_epoch(spec, state, target_epoch):
+    index = len(state.validators) - 1
+    slashing = get_double_vote_slashing(
+        spec,
+        state,
+        index,
+        slot=state.slot,
+        source=state.current_justified_checkpoint,
+        target=spec.Checkpoint(epoch=target_epoch),
+        block_root=spec.Root(b"\x22" * 32),
+    )
+    yield "pre", state
+    block = build_empty_block_for_next_slot(spec, state)
+    block.body.attester_slashings.append(slashing)
+    signed_block = state_transition_and_sign_block(spec, state, block)
+    yield "blocks", [signed_block]
+    yield "post", state
+    assert state.validators[index].slashed
+
+
+@with_phases([PQ])
+@spec_izar_state_test
+def test_client_split_slashing_with_max_target_epoch(spec, state):
+    """
+    Lodestar panics on a double vote whose target epoch, 2**64 - 1, has no start slot.
+    """
+    yield from run_block_with_slashing_of_target_epoch(spec, state, spec.Epoch(2**64 - 1))
+
+
+@with_phases([PQ])
+@spec_izar_state_test
+def test_client_split_slashing_with_overflowing_target_slot(spec, state):
+    """
+    Lodestar panics on a double vote for the first epoch whose start slot overflows 64 bits.
+    """
+    epoch = spec.Epoch(2**64 // int(spec.SLOTS_PER_EPOCH))
+    yield from run_block_with_slashing_of_target_epoch(spec, state, epoch)
+
+
+@with_phases([PQ])
+@spec_izar_state_test
+def test_client_split_sweep_threshold_above_safe_integer(spec, state):
+    """
+    Lodestar cannot decode a sweep threshold above 2**53, in a request that must be ignored.
+    """
+    for index in range(3):
+        state.validators[index].execution_address = ADDRESS
+    increment = int(spec.EFFECTIVE_BALANCE_INCREMENT)
+    # The first is wrong only in being above the maximum effective balance
+    ignored = [(2**53 // increment + 1) * increment, 2**64 - 2]
+    # The request after the ignored ones is processed
+    accepted = 64 * increment
+    pre_thresholds = [state.validators[index].max_effective_balance for index in range(3)]
+    assert accepted not in pre_thresholds
+    requests = spec.ExecutionRequests(
+        sweep_thresholds=spec.SweepThresholdRequests(
+            data=[
+                spec.SetSweepThresholdRequest(
+                    source_address=ADDRESS,
+                    validator_pubkey=state.validators[index].pubkey,
+                    threshold=threshold,
+                )
+                for index, threshold in enumerate([*ignored, accepted])
+            ]
+        )
+    )
+    yield "pre", state
+
+    # The payload with the requests, then the block that processes them
+    block_hash = spec.Hash32(b"\x42" * 32)
+    block = build_empty_block_for_next_slot(spec, state)
+    bid = block.body.signed_execution_payload_bid.message
+    bid.block_hash = block_hash
+    bid.execution_requests_root = spec.hash_tree_root(requests)
+    blocks = [state_transition_and_sign_block(spec, state, block)]
+    block = build_empty_block_for_next_slot(spec, state)
+    block.body.signed_execution_payload_bid.message.parent_block_hash = block_hash
+    block.body.parent_execution_requests = requests
+    blocks.append(state_transition_and_sign_block(spec, state, block))
+    yield "blocks", blocks
+    yield "post", state
+
+    assert state.validators[0].max_effective_balance == pre_thresholds[0]
+    assert state.validators[1].max_effective_balance == pre_thresholds[1]
+    assert state.validators[2].max_effective_balance == accepted

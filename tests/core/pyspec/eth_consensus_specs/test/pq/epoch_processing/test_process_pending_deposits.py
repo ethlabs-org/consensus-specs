@@ -14,6 +14,7 @@ from eth_consensus_specs.test.helpers.pq.attesting_set import (
     prepare_xmss_deposit,
     set_fork_in_past,
 )
+from eth_consensus_specs.test.helpers.pq.izar import spec_izar_state_test
 
 
 def run_process_pending_deposits(spec, state):
@@ -295,3 +296,30 @@ def test_xmss_deposit_below_activation_balance(spec, state):
     assert len(state.validators) == index + 1
     assert state.validators[index].pubkey == xmss_pubkeys[index]
     assert not spec.is_eligible_for_activation_queue(state.validators[index])
+
+
+@with_phases([PQ])
+@spec_izar_state_test
+def test_client_split_deposits_to_zero_key(spec, state):
+    """
+    Grandine makes two validators of two deposits to the zero key, a valid XMSS public key.
+    """
+    index = len(state.validators)
+    assert not spec.is_legacy_pubkey(spec.Bytes48())
+    for eth in (1, 2):
+        state.pending_deposits.append(
+            spec.PendingDeposit(
+                pubkey=spec.Bytes48(),
+                withdrawal_credentials=b"\x01" + b"\x00" * 11 + b"\x22" * 20,
+                amount=eth * spec.EFFECTIVE_BALANCE_INCREMENT,
+                signature=spec.Bytes96(),
+                slot=spec.GENESIS_SLOT,
+            )
+        )
+
+    yield from run_process_pending_deposits(spec, state)
+
+    assert len(state.validators) == index + 1
+    assert state.validators[index].pubkey == spec.XMSSPubkey()
+    assert state.balances[index] == 3 * spec.EFFECTIVE_BALANCE_INCREMENT
+    assert len(state.pending_deposits) == 0

@@ -37,10 +37,17 @@ from eth_consensus_specs.test.helpers.fork_transition import (
 )
 from eth_consensus_specs.test.helpers.gossip import get_seen, run_validate_gossip
 from eth_consensus_specs.test.helpers.keys import privkeys, xmss_pubkeys
-from eth_consensus_specs.test.helpers.pq.attestations import state_transition_with_attestations
+from eth_consensus_specs.test.helpers.pq.attestations import (
+    get_block_attestations_at_slot,
+    state_transition_with_attestations,
+)
 from eth_consensus_specs.test.helpers.pq.attesting_set import NO_ORBIT
 from eth_consensus_specs.test.helpers.pq.fork import (
     enable_cross_fork_dispatch,
+)
+from eth_consensus_specs.test.helpers.pq.izar import (
+    get_emitted_izar_config,
+    get_izar_overrides,
 )
 from eth_consensus_specs.test.helpers.pq.registrations import (
     register_xmss_pubkeys,
@@ -626,5 +633,95 @@ def test_fork_choice_ptc_redrawn_at_f_and_f_plus_1(
         assert differing_slots[epoch] > 0
         assert valid_messages[epoch] > 0
         assert invalid_messages[epoch] > 0
+
+    yield "steps", test_steps
+
+
+@with_fork_metas([ForkMeta(pre_fork_name=HEZE, post_fork_name=PQ, fork_epoch=FORK_EPOCH)])
+@with_presets([MINIMAL], reason="too slow")
+@never_bls
+def test_fork_choice_last_heze_block_orphaned_by_boost(
+    state, fork_epoch, spec, post_spec, pre_tag, post_tag
+):
+    """
+    The first Izar proposer orphans a timely last Heze block with proposer boost alone.
+
+    The whole committee of the last Heze slot votes for its block B. Those votes
+    have a target before the upgrade, so fork choice refuses them from the
+    upgrade on, and B has no weight. The first Izar block C, on the parent of B,
+    is then the head. In the same layout at a later epoch boundary, the votes
+    count and the earlier block stays the head. This is what the spec does now,
+    not a client bug.
+    """
+    overrides = get_izar_overrides(post_spec, fork_epoch)
+    spec, post_spec, store, anchor_block, config = setup(
+        spec, post_spec, state, fork_epoch, overrides
+    )
+    yield "config", "cfg", get_emitted_izar_config(config)
+    yield "anchor_state", state
+    yield "anchor_block", anchor_block
+    test_steps = []
+    fork_slot = spec.compute_start_slot_at_epoch(fork_epoch)
+
+    # Heze blocks with full participation, up to the parent of B and then B
+    while state.slot < fork_slot - 1:
+        parent_state = state.copy()
+        signed_b = state_transition_with_full_block(
+            spec, state, fill_cur_epoch=True, fill_prev_epoch=True
+        )
+        yield from tick_and_add_block(spec, store, pre_tag(signed_b), test_steps)
+    root_b = signed_b.message.hash_tree_root()
+    check_head_against_root(spec, store, root_b)
+
+    # The votes of the committees of B are refused from the upgrade on
+    tick_to_slot(post_spec, store, fork_slot, test_steps)
+    check_head_against_root(post_spec, store, root_b)
+    for index in range(spec.get_committee_count_per_slot(state, fork_epoch - 1)):
+        vote = get_valid_attestation(spec, state, slot=state.slot, index=index)
+        assert vote.data.beacon_block_root == root_b
+        assert vote.data.target.epoch == fork_epoch - 1
+        attesters = len(vote.aggregation_bits)
+        attestation = post_spec.Attestation(
+            aggregation_bits=vote.aggregation_bits,
+            data=vote.data,
+            committee_bits=vote.committee_bits,
+            signature=post_spec.XMSSSignatures(data=[post_spec.XMSSSignature()] * attesters),
+        )
+        yield from add_attestation(post_spec, store, attestation, test_steps, valid=False)
+
+    # C is timely, on the parent of B
+    izar_state = upgrade_chain_state(spec, post_spec, parent_state, fork_epoch)
+    signed_c = post_tag(_state_transition_and_sign_block_at_slot(post_spec, izar_state))
+    assert signed_c.message.parent_root == signed_b.message.parent_root
+    yield from tick_and_add_block(post_spec, store, signed_c, test_steps)
+    root_c = signed_c.message.hash_tree_root()
+    assert store.proposer_boost_root == root_c
+    check_head_against_root(post_spec, store, root_c)
+    output_store_checks(post_spec, store, test_steps, with_viable_for_head_weights=True)
+
+    # The same layout two epochs later, on a chain that follows B
+    state = upgrade_chain_state(spec, post_spec, state, fork_epoch)
+    boundary_slot = fork_slot + 2 * spec.SLOTS_PER_EPOCH
+    while state.slot < boundary_slot - 1:
+        parent_state = state.copy()
+        signed_b = post_tag(
+            state_transition_with_attestations(
+                post_spec, state, fill_cur_epoch=True, fill_prev_epoch=True
+            )
+        )
+        yield from tick_and_add_block(post_spec, store, signed_b, test_steps)
+    root_b = signed_b.message.hash_tree_root()
+    check_head_against_root(post_spec, store, root_b)
+    votes = get_block_attestations_at_slot(post_spec, state, state.slot)
+    tick_to_slot(post_spec, store, boundary_slot, test_steps)
+    for vote in votes:
+        yield from add_attestation(post_spec, store, vote, test_steps)
+    block = build_empty_block(post_spec, parent_state, slot=boundary_slot)
+    signed_c = post_tag(state_transition_and_sign_block(post_spec, parent_state, block))
+    assert signed_c.message.parent_root == signed_b.message.parent_root
+    yield from tick_and_add_block(post_spec, store, signed_c, test_steps)
+    assert store.proposer_boost_root == signed_c.message.hash_tree_root()
+    check_head_against_root(post_spec, store, root_b)
+    output_store_checks(post_spec, store, test_steps, with_viable_for_head_weights=True)
 
     yield "steps", test_steps
