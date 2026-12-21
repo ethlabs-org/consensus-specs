@@ -209,3 +209,36 @@ def test_fork_registered_exiting_validator_keeps_key_and_duties(spec, phases, st
     assert scheduled not in post_spec.get_attesting_set(post_state, fork_epoch).core
     assert not post_spec.is_active_validator(validator, fork_epoch + 3)
     assert not post_spec.is_active_validator(post_state.validators[exited], fork_epoch)
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@spec_test
+@with_state
+@with_meta_tags(PQ_FORK_TEST_META_TAGS)
+def test_fork_exiting_consolidation_source_not_consolidated(spec, phases, state):
+    """
+    Validator 1 registers a consolidation into validator 3, and validator 2 one
+    into validator 4. Validator 1 then initiates an exit, which keeps its
+    registration. At the fork validator 1 is not consolidated and keeps its
+    balance, so exiting stake does not return to the active set through its
+    target. Validator 2 is consolidated as usual.
+    """
+    finalize_at(spec, state, FINALIZED_EPOCH + 4)
+    register_xmss_pubkeys(spec, state, [i for i in range(len(state.validators)) if i not in (1, 2)])
+    for source, target in ((1, 3), (2, 4)):
+        state.validator_pq_registrations.append(
+            spec.ValidatorPQRegistration(
+                validator_index=source,
+                pq_data=spec.Bytes80(),
+                target_index=target,
+                slot=2,
+            )
+        )
+    spec.initiate_validator_exit(state, 1)
+    assert state.validators[1].exit_epoch != spec.FAR_FUTURE_EPOCH
+
+    post_spec = phases[PQ]
+    post_state = yield from run_fork_test(post_spec, state)
+
+    assert post_state.balances[1] == state.balances[1] > 0
+    assert post_state.balances[2] < state.balances[2]

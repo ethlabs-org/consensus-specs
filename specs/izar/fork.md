@@ -139,7 +139,10 @@ def select_pq_registrations(pre: heze.BeaconState) -> None:
 
 *Note*: A consolidation via PQ registration is ignored if its source has not
 activated, so that balance that was never active cannot skip the activation
-delay. The source is then unregistered.
+delay. The source is then unregistered. It is also ignored if its source is
+slashed or has initiated an exit, since registrations are kept through both:
+moving the balance would escape the penalty, or return exiting stake to the
+active set without activation churn.
 
 ```python
 def get_consolidation_targets(
@@ -173,6 +176,9 @@ def get_consolidation_targets(
             continue
         # [New] Registrations outlive slashing, whose penalty a move would escape
         if pre.validators[registration.validator_index].slashed:
+            continue
+        # [New] Registrations outlive exits; an exiting source keeps its balance
+        if pre.validators[registration.validator_index].exit_epoch != FAR_FUTURE_EPOCH:
             continue
         consolidations.append((
             registration.validator_index,
