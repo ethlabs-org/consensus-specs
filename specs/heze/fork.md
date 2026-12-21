@@ -107,7 +107,7 @@ def upgrade_to_heze(pre: gloas.BeaconState) -> BeaconState:
         # [New in Heze:EIP8483]
         validator_pq_registrations=ValidatorPQRegistrations(),
         # [New in Heze:EIP8483]
-        validator_pq_registrations_snapshot=ValidatorPQRegistrations(),
+        replaced_validator_pq_registrations=ValidatorPQRegistrations(),
         # [New in Heze:EIP8483]
         builder_pq_registrations=BuilderPQRegistrations(),
     )

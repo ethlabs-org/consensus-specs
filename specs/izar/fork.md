@@ -9,6 +9,7 @@
 - [Helpers](#helpers)
   - [Validators](#validators)
     - [New `get_upgrade_sweep_threshold`](#new-get_upgrade_sweep_threshold)
+    - [New `get_held_validator_pq_registrations`](#new-get_held_validator_pq_registrations)
     - [New `upgrade_validators_to_izar`](#new-upgrade_validators_to_izar)
     - [New `is_legacy_validator`](#new-is_legacy_validator)
     - [New `is_valid_consolidation`](#new-is_valid_consolidation)
@@ -67,11 +68,31 @@ def get_upgrade_sweep_threshold(
     return max(sweep_threshold, validator.effective_balance)
 ```
 
+#### New `get_held_validator_pq_registrations`
+
+```python
+def get_held_validator_pq_registrations(
+    pre: heze.BeaconState,
+) -> Sequence[heze.ValidatorPQRegistration]:
+    """
+    Return the registrations that validators held at the start of the current
+    registration period, whatever was written since.
+    """
+    start_slot = heze.get_pq_registration_period_start_slot(pre)
+    held = [
+        registration
+        for registration in pre.validator_pq_registrations
+        if registration.slot < start_slot
+    ] + list(pre.replaced_validator_pq_registrations)
+    return sorted(held, key=lambda r: (r.slot, r.validator_index))
+```
+
 #### New `upgrade_validators_to_izar`
 
-*Note*: A validator registered for itself in the snapshot keeps its registered
-key even if it has initiated an exit. This ensures that an exit alone cannot
-change the public key assigned to the validator at the upgrade.
+*Note*: A validator registered for itself at the start of the current
+registration period keeps its registered key even if it has initiated an exit.
+This ensures that an exit alone cannot change the public key assigned to the
+validator at the upgrade.
 
 *Note*: A validator with BLS withdrawal credentials cannot hold a PQ
 registration and receives no execution address at the upgrade. Since withdrawal
@@ -110,8 +131,8 @@ def upgrade_validators_to_izar(pre: heze.BeaconState) -> Validators:
             )
         )
 
-    # Apply self-registrations from the snapshot
-    for registration in pre.validator_pq_registrations_snapshot:
+    # Apply self-registrations
+    for registration in get_held_validator_pq_registrations(pre):
         # Skip PQ consolidations
         if registration.validator_index != registration.target_index:
             continue
@@ -195,8 +216,9 @@ def apply_consolidation(
 #### New `process_consolidations`
 
 *Note*: Pending consolidations are considered first, in queue order, followed by
-consolidations via PQ registration in snapshot order. Consolidations consume no
-additional churn. Consolidation churn already consumed is not released.
+consolidations via PQ registration by the slot of their latest write.
+Consolidations consume no additional churn. Consolidation churn already consumed
+is not released.
 
 *Note*: A source that has initiated an exit is ineligible for consolidation via
 PQ registration. This restriction does not apply to pending consolidations.
@@ -234,7 +256,7 @@ def process_consolidations(pre: heze.BeaconState, post: BeaconState) -> None:
     # Collect PQ consolidations
     consolidations.extend(
         (registration.validator_index, registration.target_index)
-        for registration in pre.validator_pq_registrations_snapshot
+        for registration in get_held_validator_pq_registrations(pre)
         if registration.validator_index != registration.target_index
         # The source has not initiated an exit
         and pre.validators[registration.validator_index].exit_epoch == FAR_FUTURE_EPOCH
@@ -467,11 +489,11 @@ If `state.slot % SLOTS_PER_EPOCH == 0` and
 `compute_epoch_at_slot(state.slot) == IZAR_FORK_EPOCH`, an irregular state
 change is made to upgrade to Izar.
 
-*Note*: Validator PQ registrations and consolidations come from the last
-snapshot taken by Heze. Updates after the snapshot do not affect the upgrade.
-Schedule Izar after Heze has taken at least one snapshot and far enough into the
-snapshot period for branches to share the snapshot. If Izar starts at a period
-boundary, Heze takes a new snapshot immediately before the upgrade.
+*Note*: Validators get the PQ registrations that they held at the start of the
+current registration period, see `get_held_validator_pq_registrations`. Later
+updates do not affect the upgrade. Schedule Izar at a multiple of
+`EPOCHS_PER_PQ_REGISTRATION_PERIOD`, so that this start is almost a full period
+earlier, and at least two periods after Heze.
 
 *Note*: Builder PQ registrations still use the finalized checkpoint.
 
@@ -553,7 +575,7 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
         # [Modified in Izar:EIP8530]
         # Removed `validator_pq_registrations`
         # [Modified in Izar:EIP8530]
-        # Removed `validator_pq_registrations_snapshot`
+        # Removed `replaced_validator_pq_registrations`
         # [Modified in Izar:EIP8530]
         # Removed `builder_pq_registrations`
         # [New in Izar:EIP8205]

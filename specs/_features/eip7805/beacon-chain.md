@@ -202,7 +202,7 @@ class BeaconState(ProgressiveContainer):
     payload_expected_withdrawals: Withdrawals
     ptc_window: PayloadTimelinessCommitteeWindow
     validator_pq_registrations: ValidatorPQRegistrations
-    validator_pq_registrations_snapshot: ValidatorPQRegistrations
+    replaced_validator_pq_registrations: ValidatorPQRegistrations
     builder_pq_registrations: BuilderPQRegistrations
 ```
 

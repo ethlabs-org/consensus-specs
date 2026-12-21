@@ -546,7 +546,7 @@ class BeaconState(ProgressiveContainer):
     # [Modified in Izar:EIP8530]
     # Removed `validator_pq_registrations`
     # [Modified in Izar:EIP8530]
-    # Removed `validator_pq_registrations_snapshot`
+    # Removed `replaced_validator_pq_registrations`
     # [Modified in Izar:EIP8530]
     # Removed `builder_pq_registrations`
     # [New in Izar:EIP8205]
@@ -1404,7 +1404,7 @@ def process_epoch(state: BeaconState) -> None:
     process_proposer_lookahead(state)
     process_ptc_window(state)
     # [Modified in Izar:EIP8530]
-    # Removed `process_validator_pq_registrations_snapshot`
+    # Removed `process_replaced_pq_registrations_reset`
     # [New in Izar:EIP8205]
     process_preregistration_expiry(state)
 ```

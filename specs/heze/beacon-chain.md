@@ -30,7 +30,8 @@
   - [Epoch processing](#epoch-processing)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_epoch`](#modified-process_epoch)
-    - [New `process_validator_pq_registrations_snapshot`](#new-process_validator_pq_registrations_snapshot)
+    - [New `get_pq_registration_period_start_slot`](#new-get_pq_registration_period_start_slot)
+    - [New `process_replaced_pq_registrations_reset`](#new-process_replaced_pq_registrations_reset)
   - [Block processing](#block-processing)
     - [Modified `process_block`](#modified-process_block)
     - [Parent execution payload](#parent-execution-payload)
@@ -129,9 +130,9 @@ class BuilderPQRegistrations(ProgressiveList[BuilderPQRegistration]):
 
 ### Time parameters
 
-| Name                                  | Value                    |
-| ------------------------------------- | ------------------------ |
-| `EPOCHS_PER_PQ_REGISTRATION_SNAPSHOT` | `Epoch(2**11)` (= 2,048) |
+| Name                                | Value                 |
+| ----------------------------------- | --------------------- |
+| `EPOCHS_PER_PQ_REGISTRATION_PERIOD` | `Epoch(2**8)` (= 256) |
 
 ## Containers
 
@@ -291,7 +292,7 @@ class BeaconState(ProgressiveContainer):
     # [New in Heze:EIP8483]
     validator_pq_registrations: ValidatorPQRegistrations
     # [New in Heze:EIP8483]
-    validator_pq_registrations_snapshot: ValidatorPQRegistrations
+    replaced_validator_pq_registrations: ValidatorPQRegistrations
     # [New in Heze:EIP8483]
     builder_pq_registrations: BuilderPQRegistrations
 ```
@@ -371,20 +372,38 @@ def process_epoch(state: BeaconState) -> None:
     process_proposer_lookahead(state)
     process_ptc_window(state)
     # [New in Heze:EIP8483]
-    process_validator_pq_registrations_snapshot(state)
+    process_replaced_pq_registrations_reset(state)
 ```
 
-#### New `process_validator_pq_registrations_snapshot`
+#### New `get_pq_registration_period_start_slot`
 
-*Note*: The snapshot contains all validator PQ registrations and consolidations
-at the end of the last epoch of each period. Subsequent requests update only the
-live list until the next snapshot.
+*Note*: Periods start one epoch after a multiple of
+`EPOCHS_PER_PQ_REGISTRATION_PERIOD`. An upgrade at such a multiple, as is usual,
+then reads the registrations held almost a full period earlier.
 
 ```python
-def process_validator_pq_registrations_snapshot(state: BeaconState) -> None:
-    next_epoch = get_current_epoch(state) + 1
-    if next_epoch % EPOCHS_PER_PQ_REGISTRATION_SNAPSHOT == 0:
-        state.validator_pq_registrations_snapshot = state.validator_pq_registrations.copy()
+def get_pq_registration_period_start_slot(state: BeaconState) -> Slot:
+    """
+    Return the first slot of the current registration period.
+    """
+    epoch = get_current_epoch(state)
+    if epoch == GENESIS_EPOCH:
+        return GENESIS_SLOT
+    period = (epoch - 1) // EPOCHS_PER_PQ_REGISTRATION_PERIOD
+    return compute_start_slot_at_epoch(Epoch(period * EPOCHS_PER_PQ_REGISTRATION_PERIOD + 1))
+```
+
+#### New `process_replaced_pq_registrations_reset`
+
+*Note*: `replaced_validator_pq_registrations` holds the registrations that were
+written before the current period and overwritten in it, at most one for each
+validator. With `validator_pq_registrations`, it gives the registrations held at
+the start of the period.
+
+```python
+def process_replaced_pq_registrations_reset(state: BeaconState) -> None:
+    if get_current_epoch(state) % EPOCHS_PER_PQ_REGISTRATION_PERIOD == 0:
+        state.replaced_validator_pq_registrations = ValidatorPQRegistrations()
 ```
 
 ### Block processing
@@ -624,6 +643,9 @@ def process_validator_pq_registration_request(
     # Overwrite an existing registration for the validator
     for registration in state.validator_pq_registrations:
         if registration.validator_index == validator_index:
+            # Keep the registration held at the start of the period
+            if registration.slot < get_pq_registration_period_start_slot(state):
+                state.replaced_validator_pq_registrations.append(registration.copy())
             registration.pq_data = pq_data
             registration.target_index = target_index
             registration.sweep_threshold = request.sweep_threshold

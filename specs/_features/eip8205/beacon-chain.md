@@ -168,7 +168,7 @@ class BeaconState(ProgressiveContainer):
     payload_expected_withdrawals: Withdrawals
     ptc_window: PayloadTimelinessCommitteeWindow
     validator_pq_registrations: ValidatorPQRegistrations
-    validator_pq_registrations_snapshot: ValidatorPQRegistrations
+    replaced_validator_pq_registrations: ValidatorPQRegistrations
     builder_pq_registrations: BuilderPQRegistrations
     # [New in EIP8205]
     validator_preregistrations: ValidatorPreregistrations
@@ -332,7 +332,7 @@ def process_epoch(state: BeaconState) -> None:
     process_sync_committee_updates(state)
     process_proposer_lookahead(state)
     process_ptc_window(state)
-    process_validator_pq_registrations_snapshot(state)
+    process_replaced_pq_registrations_reset(state)
     # [New in EIP8205]
     process_preregistration_expiry(state)
 ```

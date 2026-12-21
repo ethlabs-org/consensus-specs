@@ -37,7 +37,7 @@ def get_process_calls(spec):
         "process_sync_committee_updates",  # altair
         "process_proposer_lookahead",  # fulu
         "process_ptc_window",  # gloas
-        "process_validator_pq_registrations_snapshot",  # heze
+        "process_replaced_pq_registrations_reset",  # heze
         "process_preregistration_expiry",  # eip8205
     ]
 
