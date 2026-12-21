@@ -1499,6 +1499,27 @@ def compute_deposit_pubkey(
     return XMSSPubkey(pubkey[8:])
 ```
 
+#### New `compute_validator_deposit_pubkey`
+
+*[New in Izar]*
+
+*Note*: A pending validator deposit that names a BLS public key is for the
+validator whose key the upgrade derives from that BLS public key alone, as
+`compute_validators` does. It creates that validator only with a valid proof of
+possession, as in Heze. A deposit pending at the upgrade then gives the same
+registry whether Heze processes it before the upgrade or Izar after it.
+
+```python
+def compute_validator_deposit_pubkey(pubkey: Bytes48) -> XMSSPubkey:
+    """
+    Return the XMSS public key that a pending validator deposit naming ``pubkey``
+    is for.
+    """
+    if is_legacy_pubkey(pubkey):
+        return compute_legacy_xmss_pubkey(pubkey)
+    return XMSSPubkey(pubkey[8:])
+```
+
 #### New `compute_vrf_leaf`
 
 *[New in Izar:EIP8530]*
@@ -1606,9 +1627,7 @@ def is_pending_validator(
     """
     for pending_deposit in pending_deposits:
         # [Modified in Izar:EIP8530]
-        deposit_pubkey = compute_deposit_pubkey(
-            pending_deposit.pubkey, pending_deposit.withdrawal_credentials
-        )
+        deposit_pubkey = compute_validator_deposit_pubkey(pending_deposit.pubkey)
         if deposit_pubkey == pubkey:
             return True
     return False
@@ -2082,8 +2101,8 @@ def process_preregistration_expiry(state: BeaconState) -> None:
 
 *[Modified in Izar:EIP8530]*
 
-*Note*: Deposits carry no signature, so a deposit for a new validator is not
-verified. The validator of a legacy deposit is exited without consuming exit
+*Note*: Deposits that name an XMSS public key carry no signature, so such a
+deposit for a new validator is not verified. The validator of a legacy deposit is exited without consuming exit
 churn, since it was never active.
 
 ```python
@@ -2092,12 +2111,21 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
     Applies ``deposit`` to the ``state`` without creating validators with BLS withdrawal credentials.
     """
     # [New in Izar:EIP8530]
-    pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
+    pubkey = compute_validator_deposit_pubkey(deposit.pubkey)
     validator_pubkeys = [validator.pubkey for validator in state.validators]
     # [Modified in Izar:EIP8530]
     if pubkey not in validator_pubkeys:
         # Do not create validators with BLS withdrawal credentials
         if deposit.withdrawal_credentials[:1] == BLS_WITHDRAWAL_PREFIX:
+            return
+        # [New] A deposit naming a BLS public key needs its proof of possession, checked
+        # as Heze checks it
+        if is_legacy_pubkey(deposit.pubkey) and not heze.is_valid_deposit_signature(
+            BLSPubkey(deposit.pubkey),
+            deposit.withdrawal_credentials,
+            deposit.amount,
+            deposit.signature,
+        ):
             return
         # [New in Izar:EIP8530]
         index = get_index_for_new_validator(state)
@@ -2190,7 +2218,7 @@ def process_pending_deposits(state: BeaconState) -> None:
         is_validator_exited = False
         is_validator_withdrawn = False
         # [New in Izar:EIP8530]
-        pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
+        pubkey = compute_validator_deposit_pubkey(deposit.pubkey)
         validator_pubkeys = [validator.pubkey for validator in state.validators]
         # [Modified in Izar:EIP8530]
         if pubkey in validator_pubkeys:

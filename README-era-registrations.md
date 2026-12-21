@@ -1,27 +1,39 @@
-# Era registrations, minimal
+# Era registrations, full
 
-Branch `pq-orbit-era-registrations-minimal` on upstream `pq-orbit` `9954c20cef5b2e7978788f819f6b6e1db1d53a33`.
+Branch `pq-orbit-era-registrations-full`, on top of `pq-orbit-era-registrations-minimal`,
+on upstream `pq-orbit` `9954c20cef5b2e7978788f819f6b6e1db1d53a33`.
 
-**Depends on #6037.** The first commit applies ethereum/consensus-specs#6037 at its head
-`b3ba0609ed19a99915c25940f875a3a4fc98396e` (not merged; registrations kept through exits in
-Heze). The second commit is the era design alone, so its diff shows only eras.
+**Depends on #6037.** The base applies ethereum/consensus-specs#6037 at its head
+`b3ba0609ed19a99915c25940f875a3a4fc98396e` (not merged): registrations are kept through exits
+and consolidation requests in Heze, and a consolidation into an exiting target is refused.
+#6025 is not included, so the diffs show only registration consistency.
 
-- **Heze:** each validator keeps up to two registrations, one per era of
-  `PQ_REGISTRATION_ERA_EPOCHS` (256 on mainnet, 4 on minimal). A request replaces the
-  validator's record of the current era, else is appended, else replaces the older of two.
-  New helper `compute_pq_registration_era`. No `BeaconState` field or container changes:
-  the era comes from each record's existing `slot`.
-- **Izar:** `compute_pq_registration_cutoff_slot` (start of the era containing the last Heze
-  epoch) and `select_pq_registrations` (each validator's latest record before the cutoff,
-  counted only if finalized, no fallback) replace `remove_unfinalized_pq_registrations`.
+## Commits
 
-**What this preserves:** a write after the cutoff on one branch no longer changes the key
-Izar reads, so the pubkey/index invariant holds on branches that both finalized the cutoff,
-**except for exits**: #6037's `remove_exited_pq_registrations` still drops an exiting
-validator's registration at Izar by each branch's own exit status, so a late exit, slashing
-or consolidation request on one branch still gives that validator its key on the other
-branch only. The full branch, `pq-orbit-era-registrations-full`, removes that.
+1. **#6037** (`d5b891144`).
+2. **Era store and cutoff** (minimal branch): Heze keeps up to two registrations per validator,
+   one per `PQ_REGISTRATION_ERA_EPOCHS` era (256 on mainnet, 4 on minimal); Izar reads each
+   validator's latest record before the start of the era containing the last Heze epoch,
+   counted only if finalized. No `BeaconState` field or container changes.
+3. **Keys regardless of exit** (this branch), which completes the pubkey/index invariant:
+   - #6037's `remove_exited_pq_registrations` keeps only its builder half; validator
+     registrations survive exits, slashings and consolidation requests.
+   - A validator with a counted self-registration gets its key and keeps its exit and
+     withdrawable epochs, so one exiting after the fork keeps its duties until then. An
+     exiting target receives no consolidation at the upgrade, and a slashed source moves no
+     balance.
+   - A BLS-named deposit pending at the upgrade is handled as Heze handles it: its key is
+     derived from the BLS key alone and it creates a validator only with a valid proof of
+     possession (checked with Heze's signing root). Otherwise later indices can shift between
+     branches.
+   - Izar's derived-key filter is dropped: it reads the validators of the upgrade state, so it
+     differs between branches. Unique keys rest on the registration contract's proof of
+     possession.
 
-The era values are config entries here so tests can vary them; they can be presets.
+**Same-slot rule:** not needed with eras. Two writes in one slot are in one era, so the second
+replaces the first; a validator's two records are always from different eras, so "latest by
+slot" is unambiguous. (The append-only variant needed a last-appended rule; with eras, list
+order is not write order, since a third era replaces the older record in place.)
 
-**Tests:** upstream's Heze and PQ suites pass on minimal (377 passed, 40 skipped). New Heze tests cover the era store (new era adds a record, same era replaces, third era replaces the oldest and frees its key, a key in an older record stays reserved, a target whose latest record is a consolidation is refused, an exit keeps both records). A real-chain test checks that a correction and a threshold change after the cutoff on one branch leave both branches with the pre-cutoff key and threshold. Four finality-filter tests that register inside the fork's era run with one-epoch eras, as tests of the degraded case.
+**What this gives:** on two branches that both finalized the start of the fork's era, every
+shared index has the same key, whatever was written, exited or slashed after it.
