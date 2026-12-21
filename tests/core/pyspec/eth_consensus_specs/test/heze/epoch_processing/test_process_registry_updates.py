@@ -12,13 +12,11 @@ from eth_consensus_specs.test.phase0.epoch_processing.test_process_registry_upda
 
 @with_heze_and_later
 @spec_state_test
-def test_process_registry_updates__ejections_remove_pq_registrations(spec, state):
+def test_process_registry_updates__ejections_keep_pq_registrations(spec, state):
     """
-    Test that ejections in one epoch remove PQ registrations in validator index
-    order, each moving the last registration into the removed slot. An ejected
-    validator's PQ consolidation is removed after an earlier ejection moved it,
-    a PQ consolidation into an ejected validator is kept, and ejecting a
-    validator without a PQ registration changes nothing.
+    Test that ejections keep PQ registrations in place, including an ejected
+    validator's PQ consolidation and PQ consolidations into ejected validators,
+    and that ejecting a validator without a PQ registration changes nothing.
     """
     for validator_index in range(6):
         set_compounding_withdrawal_credential(spec, state, validator_index)
@@ -49,7 +47,10 @@ def test_process_registry_updates__ejections_remove_pq_registrations(spec, state
     for validator_index in ejected_indices:
         assert state.validators[validator_index].exit_epoch != spec.FAR_FUTURE_EPOCH
     assert get_validator_pq_registrations(state) == [
-        (5, 5, b"\x06" * 80, 32),
-        (3, 3, b"\x04" * 80, 32),
+        (0, 0, b"\x01" * 80, 32),
+        (1, 1, b"\x02" * 80, 32),
         (2, 0, b"\x00" * 80, 0),
+        (3, 3, b"\x04" * 80, 32),
+        (4, 1, b"\x00" * 80, 0),
+        (5, 5, b"\x06" * 80, 32),
     ]

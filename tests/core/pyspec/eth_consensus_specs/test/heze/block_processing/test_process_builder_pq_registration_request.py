@@ -283,6 +283,7 @@ def test_process_builder_pq_registration_request__redeposited_builder_old_addres
 
     yield from run_builder_pq_registration_request_processing(spec, state, request, valid=False)
 
+
 @with_heze_and_later
 @spec_state_test
 def test_process_builder_pq_registration_request__overwritten_pq_data_can_be_registered(

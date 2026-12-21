@@ -74,7 +74,7 @@ def test_process_builder_exit_request__rejected_exit_keeps_pq_registration(spec,
 
 @with_heze_and_later
 @spec_state_test
-def test_process_builder_exit_request__removes_last_pq_registration(spec, state):
+def test_process_builder_exit_request__keeps_last_pq_registration(spec, state):
     advance_past_finalization(spec, state)
     spec.process_builder_pq_registration_request(
         state, prepare_builder_pq_registration_request(spec, state, 0, b"\x22" * 40)
@@ -92,4 +92,5 @@ def test_process_builder_exit_request__removes_last_pq_registration(spec, state)
     assert [registration.builder_pubkey for registration in state.builder_pq_registrations] == [
         state.builders[0].pubkey,
         state.builders[1].pubkey,
+        state.builders[2].pubkey,
     ]

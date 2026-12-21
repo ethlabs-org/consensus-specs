@@ -38,6 +38,7 @@ def test_process_withdrawal_request__full_exit_keeps_pq_consolidations_into_vali
         (1, 0, b"\x00" * 80, 0),
     ]
 
+
 @with_heze_and_later
 @spec_state_test
 def test_process_withdrawal_request__partial_withdrawal_keeps_pq_registration(spec, state):
@@ -65,6 +66,7 @@ def test_process_withdrawal_request__partial_withdrawal_keeps_pq_registration(sp
     assert len(state.pending_partial_withdrawals) == 1
     assert state.validators[0].exit_epoch == spec.FAR_FUTURE_EPOCH
     assert get_validator_pq_registrations(state) == [(0, 0, b"\x33" * 80, 32)]
+
 
 @with_heze_and_later
 @spec_state_test
@@ -94,4 +96,3 @@ def test_process_withdrawal_request__full_exit_keeps_pq_registration(spec, state
     yield from run_withdrawal_request_processing(spec, state, withdrawal_request)
 
     assert state.validator_pq_registrations == registrations
-

@@ -15,11 +15,10 @@ from eth_consensus_specs.test.phase0.block_processing.test_process_attester_slas
 
 @with_heze_and_later
 @spec_state_test
-def test_process_attester_slashing__removes_pq_registrations_in_index_order(spec, state):
+def test_process_attester_slashing__keeps_pq_registrations(spec, state):
     """
-    Test that an attester slashing removes the PQ registrations of the slashed
-    validators in validator index order, each moving the last registration into
-    the removed slot, and keeps a PQ consolidation into a slashed validator.
+    Test that an attester slashing keeps the PQ registrations of the slashed
+    validators, in place, and keeps a PQ consolidation into a slashed validator.
     """
     proposer_index = spec.get_beacon_proposer_index(state)
     a, b, c, d = [
@@ -50,6 +49,8 @@ def test_process_attester_slashing__removes_pq_registrations_in_index_order(spec
     yield from run_attester_slashing_processing(spec, state, attester_slashing)
 
     assert get_validator_pq_registrations(state) == [
-        (a, d, b"\x00" * 80, 0),
+        (b, b, b"\x02" * 80, 32),
+        (d, d, b"\x04" * 80, 32),
         (c, c, b"\x03" * 80, 32),
+        (a, d, b"\x00" * 80, 0),
     ]
