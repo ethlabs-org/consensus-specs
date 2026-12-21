@@ -56,6 +56,7 @@ def run_fork_test(post_spec, pre_state):
         "payload_expected_withdrawals",
         "ptc_window",
         "validator_pq_registrations",
+        "validator_pq_registrations_snapshot",
         "builder_pq_registrations",
     ]
     for field in stable_fields:

@@ -69,13 +69,9 @@ def get_upgrade_sweep_threshold(
 
 #### New `upgrade_validators_to_izar`
 
-*Note*: A validator's registration for itself is eligible only if its latest
-write occurred at or before the finalized slot. An update after that slot
-overwrites the earlier registration, even if it was finalized.
-
-*Note*: A validator keeps its eligible registration even if it has initiated an
-exit. This ensures that an exit alone cannot change the public key assigned to
-the validator at the upgrade.
+*Note*: A validator registered for itself in the snapshot keeps its registered
+key even if it has initiated an exit. This ensures that an exit alone cannot
+change the public key assigned to the validator at the upgrade.
 
 *Note*: A validator with BLS withdrawal credentials cannot hold a PQ
 registration and receives no execution address at the upgrade. Since withdrawal
@@ -114,12 +110,8 @@ def upgrade_validators_to_izar(pre: heze.BeaconState) -> Validators:
             )
         )
 
-    # Apply finalized self-registrations
-    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
-    for registration in pre.validator_pq_registrations:
-        # Skip non-finalized records
-        if registration.slot > finalized_slot:
-            continue
+    # Apply self-registrations from the snapshot
+    for registration in pre.validator_pq_registrations_snapshot:
         # Skip PQ consolidations
         if registration.validator_index != registration.target_index:
             continue
@@ -203,12 +195,8 @@ def apply_consolidation(
 #### New `process_consolidations`
 
 *Note*: Pending consolidations are considered first, in queue order, followed by
-consolidations via PQ registration in registration order. Consolidations consume
-no additional churn. Consolidation churn already consumed is not released.
-
-*Note*: A consolidation via PQ registration is eligible only if the source's
-latest registration was written at or before the finalized slot. An update after
-that slot overwrites the earlier registration, even if it was finalized.
+consolidations via PQ registration in snapshot order. Consolidations consume no
+additional churn. Consolidation churn already consumed is not released.
 
 *Note*: A source that has initiated an exit is ineligible for consolidation via
 PQ registration. This restriction does not apply to pending consolidations.
@@ -243,15 +231,11 @@ def process_consolidations(pre: heze.BeaconState, post: BeaconState) -> None:
         for pending_consolidation in pre.pending_consolidations
     ]
 
-    # Collect finalized PQ consolidations
-    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
+    # Collect PQ consolidations
     consolidations.extend(
         (registration.validator_index, registration.target_index)
-        for registration in pre.validator_pq_registrations
-        # Record finalized
-        if registration.slot <= finalized_slot
-        # Record is a PQ consolidation
-        and registration.validator_index != registration.target_index
+        for registration in pre.validator_pq_registrations_snapshot
+        if registration.validator_index != registration.target_index
         # The source has not initiated an exit
         and pre.validators[registration.validator_index].exit_epoch == FAR_FUTURE_EPOCH
     )
@@ -483,14 +467,13 @@ If `state.slot % SLOTS_PER_EPOCH == 0` and
 `compute_epoch_at_slot(state.slot) == IZAR_FORK_EPOCH`, an irregular state
 change is made to upgrade to Izar.
 
-*Note*: A PQ registration counts only once finalized. Two branches with the same
-finalized checkpoint cannot assign different registered public keys to the same
-validator or builder. One branch may assign a derived public key while the other
-assigns the registered public key.
+*Note*: Validator PQ registrations and consolidations come from the last
+snapshot taken by Heze. Updates after the snapshot do not affect the upgrade.
+Schedule Izar after Heze has taken at least one snapshot and far enough into the
+snapshot period for branches to share the snapshot. If Izar starts at a period
+boundary, Heze takes a new snapshot immediately before the upgrade.
 
-*Note*: A registration last updated after the finalized slot is ignored, even if
-an earlier version was finalized. The last update must therefore occur by the
-first slot of epoch `IZAR_FORK_EPOCH - 2`, or earlier if finality lags.
+*Note*: Builder PQ registrations still use the finalized checkpoint.
 
 *Note*: `latest_execution_payload_bid` keeps its `execution_requests_root`,
 which may commit to the Heze `ExecutionRequests` type, whose root differs from
@@ -569,6 +552,8 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
         ptc_window=PayloadTimelinessCommitteeWindow(),
         # [Modified in Izar:EIP8530]
         # Removed `validator_pq_registrations`
+        # [Modified in Izar:EIP8530]
+        # Removed `validator_pq_registrations_snapshot`
         # [Modified in Izar:EIP8530]
         # Removed `builder_pq_registrations`
         # [New in Izar:EIP8205]

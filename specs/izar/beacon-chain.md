@@ -497,7 +497,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=51, gaps=(8, 9, 10, 22, 23, 28, 46, 47, 48))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -545,6 +545,8 @@ class BeaconState(ProgressiveContainer):
     ptc_window: PayloadTimelinessCommitteeWindow
     # [Modified in Izar:EIP8530]
     # Removed `validator_pq_registrations`
+    # [Modified in Izar:EIP8530]
+    # Removed `validator_pq_registrations_snapshot`
     # [Modified in Izar:EIP8530]
     # Removed `builder_pq_registrations`
     # [New in Izar:EIP8205]
@@ -1401,6 +1403,8 @@ def process_epoch(state: BeaconState) -> None:
     # Removed `process_sync_committee_updates`
     process_proposer_lookahead(state)
     process_ptc_window(state)
+    # [Modified in Izar:EIP8530]
+    # Removed `process_validator_pq_registrations_snapshot`
     # [New in Izar:EIP8205]
     process_preregistration_expiry(state)
 ```

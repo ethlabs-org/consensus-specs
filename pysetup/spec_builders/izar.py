@@ -169,6 +169,7 @@ from eth_consensus_specs.utils import xmss
             "process_sync_committee_contributions",
             "process_sync_committee_updates",
             "process_validator_pq_registration_request",
+            "process_validator_pq_registrations_snapshot",
             "process_voluntary_exit",
             "queue_excess_active_balance",
             "switch_to_compounding_validator",

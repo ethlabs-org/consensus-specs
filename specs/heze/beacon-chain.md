@@ -14,6 +14,8 @@
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
   - [Execution](#execution)
+- [Configuration](#configuration)
+  - [Time parameters](#time-parameters)
 - [Containers](#containers)
   - [New containers](#new-containers)
     - [`ValidatorPQRegistrationRequest`](#validatorpqregistrationrequest)
@@ -28,6 +30,7 @@
   - [Epoch processing](#epoch-processing)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_epoch`](#modified-process_epoch)
+    - [New `process_validator_pq_registrations_snapshot`](#new-process_validator_pq_registrations_snapshot)
   - [Block processing](#block-processing)
     - [Modified `process_block`](#modified-process_block)
     - [Parent execution payload](#parent-execution-payload)
@@ -122,6 +125,14 @@ class BuilderPQRegistrations(ProgressiveList[BuilderPQRegistration]):
 | `MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD` | `Uint64(2**10)` (= 1,024) |
 | `MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD`   | `Uint64(2**10)` (= 1,024) |
 
+## Configuration
+
+### Time parameters
+
+| Name                                  | Value                    |
+| ------------------------------------- | ------------------------ |
+| `EPOCHS_PER_PQ_REGISTRATION_SNAPSHOT` | `Epoch(2**11)` (= 2,048) |
+
 ## Containers
 
 ### New containers
@@ -148,9 +159,7 @@ class ValidatorPQRegistrationRequest(Container):
 *Note*: A registration whose `target_index` differs from its `validator_index`
 is a consolidation into that target, and its `pq_data` is zero.
 
-*Note*: `slot` is the slot of the latest write to the registration, so a later
-fork that uses the registered material can count only registrations written at
-or before a finalized slot.
+*Note*: `slot` is the slot of the latest write to the registration.
 
 ```python
 class ValidatorPQRegistration(Container):
@@ -227,7 +236,7 @@ fields are temporary and will be removed after that migration.
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=48, gaps=(8, 9, 10, 28))
+    ACTIVE_FIELDS = active_fields(width=49, gaps=(8, 9, 10, 28))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -281,6 +290,8 @@ class BeaconState(ProgressiveContainer):
     ptc_window: PayloadTimelinessCommitteeWindow
     # [New in Heze:EIP8483]
     validator_pq_registrations: ValidatorPQRegistrations
+    # [New in Heze:EIP8483]
+    validator_pq_registrations_snapshot: ValidatorPQRegistrations
     # [New in Heze:EIP8483]
     builder_pq_registrations: BuilderPQRegistrations
 ```
@@ -359,6 +370,21 @@ def process_epoch(state: BeaconState) -> None:
     process_sync_committee_updates(state)
     process_proposer_lookahead(state)
     process_ptc_window(state)
+    # [New in Heze:EIP8483]
+    process_validator_pq_registrations_snapshot(state)
+```
+
+#### New `process_validator_pq_registrations_snapshot`
+
+*Note*: The snapshot contains all validator PQ registrations and consolidations
+at the end of the last epoch of each period. Subsequent requests update only the
+live list until the next snapshot.
+
+```python
+def process_validator_pq_registrations_snapshot(state: BeaconState) -> None:
+    next_epoch = get_current_epoch(state) + 1
+    if next_epoch % EPOCHS_PER_PQ_REGISTRATION_SNAPSHOT == 0:
+        state.validator_pq_registrations_snapshot = state.validator_pq_registrations.copy()
 ```
 
 ### Block processing
