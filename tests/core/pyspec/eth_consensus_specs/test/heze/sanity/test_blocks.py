@@ -18,26 +18,18 @@ from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_re
 @spec_state_test
 def test_voluntary_exit_after_parent_payload_pq_registration(spec, state):
     """
-    Test that a voluntary exit removes a PQ registration made by the parent
-    payload's requests in the same block, because the parent's execution
-    requests are processed before the block's operations. A later request in
-    the payload from another validator for the same PQ data is therefore
-    ignored.
+    Test that the parent payload's PQ registration is processed before
+    the validator's voluntary exit in the same block and survives the exit.
     """
-    active_indices = spec.get_active_validator_indices(state, spec.get_current_epoch(state))
-    registered_index, competing_index = active_indices[:2]
-    validator_index = active_indices[-1]
+    validator_index = spec.get_active_validator_indices(state, spec.get_current_epoch(state))[-1]
 
     # Move state forward SHARD_COMMITTEE_PERIOD epochs so the validator can exit
     state.slot += spec.Uint64(spec.config.SHARD_COMMITTEE_PERIOD) * spec.SLOTS_PER_EPOCH
 
-    for index in (registered_index, competing_index, validator_index):
-        set_compounding_withdrawal_credential(spec, state, index)
+    set_compounding_withdrawal_credential(spec, state, validator_index)
     requests = spec.ExecutionRequests(
         validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
-            prepare_validator_pq_registration_request(spec, state, registered_index, b"\x22" * 80),
-            prepare_validator_pq_registration_request(spec, state, validator_index, b"\x33" * 80),
-            prepare_validator_pq_registration_request(spec, state, competing_index, b"\x33" * 80),
+            prepare_validator_pq_registration_request(spec, state, validator_index, b"\x33" * 80)
         ),
     )
     set_parent_block_full(spec, state)
@@ -55,9 +47,14 @@ def test_voluntary_exit_after_parent_payload_pq_registration(spec, state):
     yield "post", state
 
     assert state.validators[validator_index].exit_epoch != spec.FAR_FUTURE_EPOCH
-    assert get_validator_pq_registrations(state) == [
-        (registered_index, registered_index, b"\x22" * 80, 32)
-    ]
+    expected_registration = spec.ValidatorPQRegistration(
+        validator_index=validator_index,
+        pq_data=b"\x33" * 80,
+        target_index=validator_index,
+        sweep_threshold=32,
+        slot=block.slot,
+    )
+    assert list(state.validator_pq_registrations) == [expected_registration]
 
 
 @with_heze_and_later
@@ -140,11 +137,10 @@ def test_bls_to_execution_change_and_parent_payload_pq_registration(spec, state)
 
 @with_heze_and_later
 @spec_state_test
-def test_proposer_slashing_and_voluntary_exits_remove_pq_registrations(spec, state):
+def test_proposer_slashing_and_voluntary_exits_keep_pq_registrations(spec, state):
     """
-    Test that a proposer slashing and voluntary exits in one block each move the
-    last PQ registration into the removed slot, including an entry moved by an
-    earlier removal.
+    Test that a proposer slashing and voluntary exits in the same block
+    preserve all validator PQ registrations.
     """
     # Move state forward SHARD_COMMITTEE_PERIOD epochs so the validators can exit
     state.slot += spec.Uint64(spec.config.SHARD_COMMITTEE_PERIOD) * spec.SLOTS_PER_EPOCH
@@ -164,6 +160,9 @@ def test_proposer_slashing_and_voluntary_exits_remove_pq_registrations(spec, sta
             ),
         )
 
+    expected_registrations = state.validator_pq_registrations.copy()
+    assert [registration.validator_index for registration in expected_registrations] == indices
+
     block = build_empty_block_for_next_slot(spec, state)
     block.body.proposer_slashings = spec.ProposerSlashings.of(
         get_valid_proposer_slashing(
@@ -182,7 +181,4 @@ def test_proposer_slashing_and_voluntary_exits_remove_pq_registrations(spec, sta
     assert state.validators[indices[1]].slashed
     for validator_index in (indices[0], indices[4]):
         assert state.validators[validator_index].exit_epoch != spec.FAR_FUTURE_EPOCH
-    assert [registration.validator_index for registration in state.validator_pq_registrations] == [
-        indices[3],
-        indices[2],
-    ]
+    assert state.validator_pq_registrations == expected_registrations
