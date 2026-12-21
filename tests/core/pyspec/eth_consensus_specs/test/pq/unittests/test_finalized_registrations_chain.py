@@ -20,12 +20,13 @@ from eth_consensus_specs.test.context import (
 from eth_consensus_specs.test.helpers.attestations import state_transition_with_full_block
 from eth_consensus_specs.test.helpers.block import build_empty_block_for_next_slot
 from eth_consensus_specs.test.helpers.constants import HEZE, MINIMAL, PQ
-from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_pubkeys
+from eth_consensus_specs.test.helpers.keys import get_vrf_root, privkeys, xmss_pubkeys
 from eth_consensus_specs.test.helpers.pq.registrations import (
     get_registration_pq_data,
     register_xmss_pubkeys,
 )
 from eth_consensus_specs.test.helpers.pq.upgrade import upgrade_to_pq
+from eth_consensus_specs.test.helpers.signatures import sign
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
 from eth_consensus_specs.test.helpers.withdrawals import set_parent_block_full
 
@@ -50,25 +51,26 @@ def prepare(spec, state, late):
         )
 
 
-def request(spec, state, index, pq_data):
+def request(spec, state, index, pq_data, sweep_threshold=0):
     return spec.ValidatorPQRegistrationRequest(
         source_address=ADDRESS,
         validator_pubkey=state.validators[index].pubkey,
         pq_data=pq_data,
+        sweep_threshold=sweep_threshold,
     )
 
 
 def next_block(spec, state, regs=(), attest=True):
     """
-    Apply a block at the next slot. ``regs`` is a list of (index, pq_data)
-    sent as the parent payload's requests, so they are processed in this
+    Apply a block at the next slot. ``regs`` is a list of (index, pq_data) or
+    (index, pq_data, sweep_threshold) sent as the parent payload's requests, so they are processed in this
     block, at its slot.
     """
     block = None
     if regs:
         requests = spec.ExecutionRequests(
             validator_pq_registrations=spec.ValidatorPQRegistrationRequests(
-                data=[request(spec, state, i, d) for i, d in regs]
+                data=[request(spec, state, *reg) for reg in regs]
             )
         )
         set_parent_block_full(spec, state)
@@ -94,10 +96,10 @@ def run_chain(spec, state, until_slot, regs_at=None, attest=True, blocks=None):
         signed = next_block(spec, state, regs_at.get(slot, ()), attest=attest)
         if blocks is not None:
             blocks.append(signed.copy())
-        for i, _ in regs_at.get(slot, ()):
+        for i, *_ in regs_at.get(slot, ()):
             stamps = [r.slot for r in state.validator_pq_registrations if r.validator_index == i]
             # Every request here is valid, so it is stamped with this block's slot
-            assert stamps == [slot], (i, slot, stamps)
+            assert max(stamps) == slot, (i, slot, stamps)
 
 
 def upgrade(spec, post_spec, state):
@@ -131,6 +133,55 @@ def usable(post_spec, pre, post, i):
 @with_config_overrides({"HEZE_FORK_EPOCH": 0})
 @with_state
 @never_bls
+def test_writes_after_the_cutoff_do_not_change_keys(spec, phases, state):
+    """
+    The headline guarantee on a real chain. With four-epoch eras on minimal, the
+    cutoff is the start of the era of epoch F - 1, epoch 4 (slot 32). 1 registers its key and 2 registers with a sweep
+    threshold of 64 ETH at slot 20. The branches share the chain to slot 36 and
+    both finalize epoch 4, past the cutoff. On A only, 1 sends a correction and
+    2 a threshold change, after the cutoff. Both upgraded states give 1 its
+    pre-cutoff key and 2 the same threshold, and the proposer signature check
+    that gossip runs accepts 1's pre-cutoff key on both.
+    """
+    post_spec = phases[PQ]
+    count = len(state.validators)
+    prepare(spec, state, [1, 2])
+    run_chain(spec, state, 36, {20: [(1, key_data(1)), (2, key_data(2), 64)]})
+    a = state.copy()
+    b = state.copy()
+    run_chain(spec, a, 47, {38: [(1, key_data(count + 1)), (2, key_data(2), 128)]})
+    run_chain(spec, b, 47)
+    assert len([r for r in a.validator_pq_registrations if r.validator_index == 1]) == 2
+
+    post_a, fin_a, _ = upgrade(spec, post_spec, a)
+    post_b, fin_b, _ = upgrade(spec, post_spec, b)
+    cutoff_epoch = 4
+    assert fin_a == fin_b == 4 >= cutoff_epoch
+    for post in (post_a, post_b):
+        assert_keyed(post, 1, 1)
+        assert post.validators[1].exit_epoch == spec.FAR_FUTURE_EPOCH
+        assert_keyed(post, 2, 2)
+        assert post.validators[2].max_effective_balance == 64 * spec.EFFECTIVE_BALANCE_INCREMENT
+
+    # The check of a block's proposer signature, as gossip runs it, on each branch
+    slot = post_spec.compute_start_slot_at_epoch(F)
+    for post in (post_a, post_b):
+        header = post_spec.BeaconBlockHeader(slot=slot, proposer_index=1, body_root=b"\x01" * 32)
+        domain = post_spec.get_domain(post, post_spec.DOMAIN_BEACON_PROPOSER, F)
+        signing_root = post_spec.compute_signing_root(header, domain)
+        signature = sign(post_spec, privkeys[1], signing_root)
+        assert post_spec.xmss_verify(post.validators[1].pubkey, signing_root, signature)
+    assert post_a.validators == post_b.validators
+
+
+@with_phases(phases=[HEZE], other_phases=[PQ])
+@with_presets([MINIMAL], reason="slot arithmetic assumes the minimal preset")
+@spec_test
+# Degraded case, the finality filter alone: one-epoch eras put the cutoff after
+# the finalized slot
+@with_config_overrides({"HEZE_FORK_EPOCH": 0, "PQ_REGISTRATION_ERA_EPOCHS": 1})
+@with_state
+@never_bls
 def test_registration_boundary_on_a_real_chain(spec, phases, state):
     """
     One chain to F. Registrations in blocks at slots 31 and 32 count (32 is the
@@ -156,7 +207,9 @@ def test_registration_boundary_on_a_real_chain(spec, phases, state):
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @with_presets([MINIMAL], reason="slot arithmetic assumes the minimal preset")
 @spec_test
-@with_config_overrides({"HEZE_FORK_EPOCH": 0})
+# Degraded case, the finality filter alone: one-epoch eras put the cutoff after
+# the finalized slot
+@with_config_overrides({"HEZE_FORK_EPOCH": 0, "PQ_REGISTRATION_ERA_EPOCHS": 1})
 @with_state
 @never_bls
 def test_orphaned_and_competing_registrations(spec, phases, state):
@@ -202,7 +255,9 @@ def test_orphaned_and_competing_registrations(spec, phases, state):
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @with_presets([MINIMAL], reason="slot arithmetic assumes the minimal preset")
 @spec_test
-@with_config_overrides({"HEZE_FORK_EPOCH": 0})
+# Degraded case, the finality filter alone: one-epoch eras put the cutoff after
+# the finalized slot
+@with_config_overrides({"HEZE_FORK_EPOCH": 0, "PQ_REGISTRATION_ERA_EPOCHS": 1})
 @with_state
 @never_bls
 def test_branches_differ_in_finalized_depth(spec, phases, state):
@@ -242,7 +297,9 @@ def test_branches_differ_in_finalized_depth(spec, phases, state):
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @with_presets([MINIMAL], reason="slot arithmetic assumes the minimal preset")
 @spec_test
-@with_config_overrides({"HEZE_FORK_EPOCH": 0})
+# Degraded case, the finality filter alone: one-epoch eras put the cutoff after
+# the finalized slot
+@with_config_overrides({"HEZE_FORK_EPOCH": 0, "PQ_REGISTRATION_ERA_EPOCHS": 1})
 @with_state
 @never_bls
 def test_checkpoint_synced_nodes_agree(spec, phases, state):

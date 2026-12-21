@@ -1,8 +1,8 @@
 from eth_consensus_specs.test.context import spec_state_test, with_all_phases_from_except
-from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.builder_deposit_requests import (
     prepare_process_builder_deposit_request,
 )
+from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.keys import builder_pubkeys
 
 

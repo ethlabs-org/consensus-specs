@@ -1,10 +1,10 @@
 from eth_consensus_specs.test.context import spec_state_test, with_all_phases_from_except
-from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.gloas.block_processing.test_process_builder_exit_request import (
     advance_past_finalization,
     prepare_builder_exit_request,
     run_builder_exit_request_processing,
 )
+from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.heze.block_processing.test_process_builder_pq_registration_request import (
     prepare_builder_pq_registration_request,
 )

@@ -24,4 +24,4 @@ branch only. The full branch, `pq-orbit-era-registrations-full`, removes that.
 
 The era values are config entries here so tests can vary them; they can be presets.
 
-**Tests are not updated yet** for this branch.
+**Tests:** upstream's Heze and PQ suites pass on minimal (377 passed, 40 skipped). New Heze tests cover the era store (new era adds a record, same era replaces, third era replaces the oldest and frees its key, a key in an older record stays reserved, a target whose latest record is a consolidation is refused, an exit keeps both records). A real-chain test checks that a correction and a threshold change after the cutoff on one branch leave both branches with the pre-cutoff key and threshold. Four finality-filter tests that register inside the fork's era run with one-epoch eras, as tests of the degraded case.

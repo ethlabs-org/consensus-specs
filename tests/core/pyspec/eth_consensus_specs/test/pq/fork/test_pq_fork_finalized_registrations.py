@@ -1,5 +1,6 @@
 from eth_consensus_specs.test.context import (
     spec_test,
+    with_config_overrides,
     with_phases,
     with_state,
 )
@@ -51,6 +52,8 @@ def register(spec, state, index, slot, key_index=None):
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @spec_test
+# The finality filter alone: one-epoch eras put the cutoff after the finalized slot
+@with_config_overrides({"PQ_REGISTRATION_ERA_EPOCHS": 1})
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_drops_unfinalized_registrations(spec, phases, state):
@@ -78,6 +81,8 @@ def test_fork_drops_unfinalized_registrations(spec, phases, state):
 
 @with_phases(phases=[HEZE], other_phases=[PQ])
 @spec_test
+# The finality filter alone: one-epoch eras put the cutoff after the finalized slot
+@with_config_overrides({"PQ_REGISTRATION_ERA_EPOCHS": 1})
 @with_state
 @with_meta_tags(PQ_FORK_TEST_META_TAGS)
 def test_fork_branches_agreeing_on_finality_share_keys(spec, phases, state):

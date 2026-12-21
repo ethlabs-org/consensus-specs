@@ -1,8 +1,8 @@
 from eth_consensus_specs.test.context import spec_state_test, with_all_phases_from_except
-from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.electra.block_processing.test_process_withdrawal_request import (
     run_withdrawal_request_processing,
 )
+from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.withdrawals import set_compounding_withdrawal_credential
 from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_registration_request import (
     get_validator_pq_registrations,
