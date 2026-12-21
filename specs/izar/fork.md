@@ -8,7 +8,8 @@
 - [Configs](#configs)
 - [Helpers](#helpers)
   - [New `remove_exited_pq_registrations`](#new-remove_exited_pq_registrations)
-  - [New `remove_unfinalized_pq_registrations`](#new-remove_unfinalized_pq_registrations)
+  - [New `compute_pq_registration_cutoff_slot`](#new-compute_pq_registration_cutoff_slot)
+  - [New `select_pq_registrations`](#new-select_pq_registrations)
   - [New `get_consolidation_targets`](#new-get_consolidation_targets)
   - [New `apply_upgrade_consolidation`](#new-apply_upgrade_consolidation)
   - [New `process_validator_pq_registrations`](#new-process_validator_pq_registrations)
@@ -77,30 +78,56 @@ def remove_exited_pq_registrations(pre: heze.BeaconState) -> None:
     )
 ```
 
-### New `remove_unfinalized_pq_registrations`
+### New `compute_pq_registration_cutoff_slot`
 
 *[New in Izar:EIP8530]*
 
-*Note*: A registration counts only once finalized, as a pending deposit is
-processed only once finalized. Branches that agree on finality then give each
-validator or builder the same key, or the derived key on one of them, never two
-keys anyone can sign with. A registration last written after the finalized slot
-is dropped, even if an earlier version of it was finalized. So a registration
-must be written by the first slot of epoch `IZAR_FORK_EPOCH - 2`, or earlier if
-finality lags.
+```python
+def compute_pq_registration_cutoff_slot(pre: heze.BeaconState) -> Slot:
+    """
+    Return the first slot of the registration era of the last epoch before the
+    upgrade. Registrations written from this slot on are not used.
+    """
+    epoch = heze.get_current_epoch(pre)
+    last_epoch = Epoch(epoch - 1) if epoch > GENESIS_EPOCH else GENESIS_EPOCH
+    era_start = Epoch(last_epoch // PQ_REGISTRATION_ERA_EPOCHS * PQ_REGISTRATION_ERA_EPOCHS)
+    # The registrations of the genesis state are in every history
+    return max(compute_start_slot_at_epoch(era_start), Slot(GENESIS_SLOT + 1))
+```
+
+### New `select_pq_registrations`
+
+*[New in Izar:EIP8530]*
+
+*Note*: Each validator is left with the registration it held at the cutoff slot,
+and only if that registration is finalized, as a pending deposit is processed
+only once finalized. A registration written from the cutoff slot on cannot
+replace it, since Heze keeps the registrations of two eras. There is no fallback
+to an older registration when the one held at the cutoff slot is not finalized,
+so that branches that agree on finality never give a validator two keys anyone
+can sign with. Branches that have both finalized the cutoff slot select the same
+validator registrations.
 
 ```python
-def remove_unfinalized_pq_registrations(pre: heze.BeaconState) -> None:
+def select_pq_registrations(pre: heze.BeaconState) -> None:
     """
-    Remove every validator and builder registration last written after the
-    finalized slot of ``pre``.
+    Keep for each validator its latest registration written before the cutoff
+    slot, if it was written at or before the finalized slot of ``pre``. Remove
+    every builder registration last written after the finalized slot.
     """
+    cutoff_slot = compute_pq_registration_cutoff_slot(pre)
     finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
+
+    latest: dict[ValidatorIndex, heze.ValidatorPQRegistration] = {}
+    for registration in pre.validator_pq_registrations:
+        if registration.slot >= cutoff_slot:
+            continue
+        held = latest.get(registration.validator_index)
+        if held is None or registration.slot > held.slot:
+            latest[registration.validator_index] = registration
     pre.validator_pq_registrations = heze.ValidatorPQRegistrations(
         data=[
-            registration
-            for registration in pre.validator_pq_registrations
-            if registration.slot <= finalized_slot
+            registration for registration in latest.values() if registration.slot <= finalized_slot
         ]
     )
     pre.builder_pq_registrations = heze.BuilderPQRegistrations(
@@ -328,7 +355,7 @@ epoch, so `process_slashings` still applies its penalty.
 registration, so it is exited. It gets no execution address, and its credentials
 can no longer be changed, so its balance is locked. To avoid this, it must
 change its credentials before the upgrade, early enough to then register, see
-`remove_unfinalized_pq_registrations`.
+`select_pq_registrations`.
 
 ```python
 def compute_validators(
@@ -598,7 +625,7 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
     # [New in Izar:EIP8530]
     remove_exited_pq_registrations(pre)
     # [New in Izar:EIP8530]
-    remove_unfinalized_pq_registrations(pre)
+    select_pq_registrations(pre)
     # [New in Izar:EIP8148:EIP8530:EIP8561]
     sweep_thresholds = process_validator_pq_registrations(pre)
     # [New in Izar:EIP8148:EIP8530]

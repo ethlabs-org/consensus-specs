@@ -1121,3 +1121,146 @@ def test_process_validator_pq_registration_request__consolidation_into_builder_p
     )
 
     yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+
+
+def next_era(spec, state):
+    state.slot += spec.SLOTS_PER_EPOCH * spec.config.PQ_REGISTRATION_ERA_EPOCHS
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__new_era_adds_record(spec, state):
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 80)
+    )
+    next_era(spec, state)
+    request = prepare_validator_pq_registration_request(spec, state, 0, b"\x33" * 80)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+    assert [registration.pq_data for registration in state.validator_pq_registrations] == [
+        b"\x22" * 80,
+        b"\x33" * 80,
+    ]
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__same_era_replaces_its_record(spec, state):
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 80)
+    )
+    next_era(spec, state)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x33" * 80)
+    )
+    state.slot += 1
+    request = prepare_validator_pq_registration_request(spec, state, 0, b"\x44" * 80)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+    # The record of the earlier era is untouched
+    assert [registration.pq_data for registration in state.validator_pq_registrations] == [
+        b"\x22" * 80,
+        b"\x44" * 80,
+    ]
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__third_era_replaces_oldest(spec, state):
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    set_compounding_withdrawal_address(spec, state, 1, b"\x55" * 20)
+    for pq_data in (b"\x22" * 80, b"\x33" * 80):
+        spec.process_validator_pq_registration_request(
+            state, prepare_validator_pq_registration_request(spec, state, 0, pq_data)
+        )
+        next_era(spec, state)
+    request = prepare_validator_pq_registration_request(spec, state, 0, b"\x44" * 80)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+    assert sorted(
+        (int(registration.slot), bytes(registration.pq_data))
+        for registration in state.validator_pq_registrations
+    ) == sorted(
+        [
+            (
+                int(state.slot) - spec.SLOTS_PER_EPOCH * spec.config.PQ_REGISTRATION_ERA_EPOCHS,
+                b"\x33" * 80,
+            ),
+            (int(state.slot), b"\x44" * 80),
+        ]
+    )
+    # The evicted key is free again
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 80)
+    )
+    assert len(state.validator_pq_registrations) == 3
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__key_in_older_record_reserved(spec, state):
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    set_compounding_withdrawal_address(spec, state, 1, b"\x55" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 80)
+    )
+    next_era(spec, state)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x33" * 80)
+    )
+    request = prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 80)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__target_latest_record_is_consolidation(
+    spec, state
+):
+    # The target registered for itself in an earlier era, then a consolidation
+    for validator_index in (0, 1, 2):
+        set_compounding_withdrawal_address(spec, state, validator_index, b"\x11" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 2, b"\x33" * 80)
+    )
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 1, b"\x22" * 80)
+    )
+    next_era(spec, state)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_consolidation_request(spec, state, 1, 2)
+    )
+    request = prepare_validator_pq_consolidation_request(spec, state, 0, 1)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_validator_pq_registration_request__exit_keeps_every_record(spec, state):
+    # An exit keeps the records of both eras
+    set_compounding_withdrawal_address(spec, state, 0, b"\x11" * 20)
+    set_compounding_withdrawal_address(spec, state, 1, b"\x11" * 20)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x22" * 80)
+    )
+    next_era(spec, state)
+    spec.process_validator_pq_registration_request(
+        state, prepare_validator_pq_registration_request(spec, state, 0, b"\x33" * 80)
+    )
+    request = prepare_validator_pq_registration_request(spec, state, 1, b"\x44" * 80)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+    spec.initiate_validator_exit(state, 0)
+
+    assert [registration.validator_index for registration in state.validator_pq_registrations] == [
+        0,
+        0,
+        1,
+    ]
