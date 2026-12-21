@@ -10,7 +10,9 @@ the start of epoch 8 (slot 64), the start of the era of epoch 9.
 
 from eth_consensus_specs.heze import minimal as heze
 from eth_consensus_specs.izar import minimal as izar
+from eth_consensus_specs.test.helpers.deposits import prepare_pending_deposit
 from eth_consensus_specs.test.helpers.genesis import create_genesis_state
+from eth_consensus_specs.utils import bls
 
 F = 10
 CUTOFF_EPOCH = 8
@@ -184,9 +186,6 @@ def pending_bls_deposit_registries(signed):
     upgrade on one branch and by Izar after it on the other. Return the keys of
     the validators it creates on each.
     """
-    from eth_consensus_specs.test.helpers.deposits import prepare_pending_deposit
-    from eth_consensus_specs.utils import bls
-
     state = registered_chain()
     previous = bls.bls_active
     bls.bls_active = True
