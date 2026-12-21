@@ -11,10 +11,6 @@
   - [New `VRFProof`](#new-vrfproof)
   - [New `XMSSPubkey`](#new-xmsspubkey)
   - [New `XMSSSignature`](#new-xmsssignature)
-  - [New `ValidatorPreregistrationRequests`](#new-validatorpreregistrationrequests)
-  - [New `BuilderPreregistrationRequests`](#new-builderpreregistrationrequests)
-  - [New `ValidatorPreregistrations`](#new-validatorpreregistrations)
-  - [New `BuilderPreregistrations`](#new-builderpreregistrations)
   - [New `VoluntaryExitRequests`](#new-voluntaryexitrequests)
   - [New `SweepThresholdRequests`](#new-sweepthresholdrequests)
 - [Constants](#constants)
@@ -53,10 +49,6 @@
     - [`Validator`](#validator)
     - [`WithdrawalRequest`](#withdrawalrequest)
   - [New containers](#new-containers)
-    - [`ValidatorPreregistrationRequest`](#validatorpreregistrationrequest)
-    - [`ValidatorPreregistration`](#validatorpreregistration)
-    - [`BuilderPreregistrationRequest`](#builderpreregistrationrequest)
-    - [`BuilderPreregistration`](#builderpreregistration)
     - [`VoluntaryExitRequest`](#voluntaryexitrequest)
     - [`SetSweepThresholdRequest`](#setsweepthresholdrequest)
 - [Helpers](#helpers)
@@ -73,6 +65,8 @@
     - [New `compute_legacy_xmss_pubkey`](#new-compute_legacy_xmss_pubkey)
     - [New `compute_legacy_vrf_root`](#new-compute_legacy_vrf_root)
     - [New `compute_deposit_pubkey`](#new-compute_deposit_pubkey)
+    - [New `compute_refund_pubkey`](#new-compute_refund_pubkey)
+    - [New `get_deposit_pubkey`](#new-get_deposit_pubkey)
     - [New `compute_vrf_leaf`](#new-compute_vrf_leaf)
     - [New `compute_deposit_vrf_root`](#new-compute_deposit_vrf_root)
     - [New `compute_pre_fork_execution_requests_root`](#new-compute_pre_fork_execution_requests_root)
@@ -86,19 +80,14 @@
   - [Beacon state accessors](#beacon-state-accessors)
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
     - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
-    - [New `get_validator_preregistration`](#new-get_validator_preregistration)
-    - [New `get_builder_preregistration`](#new-get_builder_preregistration)
   - [Beacon state mutators](#beacon-state-mutators)
     - [Modified `initiate_validator_exit`](#modified-initiate_validator_exit)
     - [Modified `initiate_validator_consolidation`](#modified-initiate_validator_consolidation)
     - [Modified `initiate_builder_exit`](#modified-initiate_builder_exit)
-    - [New `remove_validator_preregistration`](#new-remove_validator_preregistration)
-    - [New `remove_builder_preregistration`](#new-remove_builder_preregistration)
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
   - [Modified `verify_block_signature`](#modified-verify_block_signature)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
-    - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
     - [Modified `process_effective_balance_updates`](#modified-process_effective_balance_updates)
@@ -132,10 +121,6 @@
         - [Modified `process_withdrawal_request`](#modified-process_withdrawal_request)
       - [Execution-layer consolidation requests](#execution-layer-consolidation-requests)
         - [Modified `process_consolidation_request`](#modified-process_consolidation_request)
-      - [Validator preregistration requests](#validator-preregistration-requests)
-        - [New `process_validator_preregistration_request`](#new-process_validator_preregistration_request)
-      - [Builder preregistration requests](#builder-preregistration-requests)
-        - [New `process_builder_preregistration_request`](#new-process_builder_preregistration_request)
       - [Voluntary exit requests](#voluntary-exit-requests)
         - [New `process_voluntary_exit_request`](#new-process_voluntary_exit_request)
       - [Set sweep threshold requests](#set-sweep-threshold-requests)
@@ -248,60 +233,6 @@ class XMSSSignature(ByteVector):
     LENGTH = XMSS_SIGNATURE_SIZE
 ```
 
-### New `ValidatorPreregistrationRequests`
-
-*[New in Izar:EIP8205]*
-
-```python
-class ValidatorPreregistrationRequests(ProgressiveList[ValidatorPreregistrationRequest]):
-    """
-    The validator preregistration requests pertaining to a single execution
-    payload.
-    """
-
-    LIMIT = MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD
-```
-
-### New `BuilderPreregistrationRequests`
-
-*[New in Izar:EIP8205]*
-
-```python
-class BuilderPreregistrationRequests(ProgressiveList[BuilderPreregistrationRequest]):
-    """
-    The builder preregistration requests pertaining to a single execution
-    payload.
-    """
-
-    LIMIT = MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD
-```
-
-### New `ValidatorPreregistrations`
-
-*[New in Izar:EIP8205]*
-
-```python
-class ValidatorPreregistrations(ProgressiveList[ValidatorPreregistration]):
-    """
-    The validator preregistrations stored in the beacon state.
-    """
-
-    LIMIT = None
-```
-
-### New `BuilderPreregistrations`
-
-*[New in Izar:EIP8205]*
-
-```python
-class BuilderPreregistrations(ProgressiveList[BuilderPreregistration]):
-    """
-    The builder preregistrations stored in the beacon state.
-    """
-
-    LIMIT = None
-```
-
 ### New `VoluntaryExitRequests`
 
 *[New in Izar:EIP8531]*
@@ -381,13 +312,6 @@ still sum to `WEIGHT_DENOMINATOR`.
 
 ### Execution-layer triggered requests
 
-*[New in Izar:EIP8205]*
-
-| Name                                     | Value            |
-| ---------------------------------------- | ---------------- |
-| `VALIDATOR_PREREGISTRATION_REQUEST_TYPE` | `Bytes1("0x07")` |
-| `BUILDER_PREREGISTRATION_REQUEST_TYPE`   | `Bytes1("0x08")` |
-
 *[New in Izar:EIP8531]*
 
 | Name                          | Value            |
@@ -427,15 +351,6 @@ still sum to `WEIGHT_DENOMINATOR`.
 | `MAX_EFFECTIVE_BALANCE_IZAR` | `Gwei(2**13 * 10**9)` (= 8,192,000,000,000) |
 
 ### Execution
-
-*[New in Izar:EIP8205]*
-
-| Name                                                 | Value                       |
-| ---------------------------------------------------- | --------------------------- |
-| `MAX_VALIDATOR_PREREGISTRATION_REQUESTS_PER_PAYLOAD` | `Uint64(2**6)` (= 64)       |
-| `MAX_BUILDER_PREREGISTRATION_REQUESTS_PER_PAYLOAD`   | `Uint64(2**2)` (= 4)        |
-| `PREREGISTRATIONS_LIMIT`                             | `Uint64(2**19)` (= 524,288) |
-| `PREREGISTRATION_EXPIRY_EPOCHS`                      | `Epoch(2**13)` (= 8,192)    |
 
 *[New in Izar:EIP8531]*
 
@@ -555,7 +470,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=46, gaps=(8, 9, 10, 22, 23, 28))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -605,10 +520,6 @@ class BeaconState(ProgressiveContainer):
     # Removed `validator_pq_registrations`
     # [Modified in Izar:EIP8530]
     # Removed `builder_pq_registrations`
-    # [New in Izar:EIP8205]
-    validator_preregistrations: ValidatorPreregistrations
-    # [New in Izar:EIP8205]
-    builder_preregistrations: BuilderPreregistrations
 ```
 
 <details>
@@ -617,7 +528,7 @@ class BeaconState(ProgressiveContainer):
 ```diff
  class BeaconState(ProgressiveContainer):
 -    ACTIVE_FIELDS = active_fields(width=48, gaps=(8, 9, 10, 28))
-+    ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
++    ACTIVE_FIELDS = active_fields(width=46, gaps=(8, 9, 10, 22, 23, 28))
 
      genesis_time: Uint64
      genesis_validators_root: Root
@@ -663,8 +574,6 @@ class BeaconState(ProgressiveContainer):
      ptc_window: PayloadTimelinessCommitteeWindow
 -    validator_pq_registrations: ValidatorPQRegistrations
 -    builder_pq_registrations: BuilderPQRegistrations
-+    validator_preregistrations: ValidatorPreregistrations
-+    builder_preregistrations: BuilderPreregistrations
 ```
 
 </details>
@@ -821,7 +730,7 @@ longer produces them.
 
 ```python
 class ExecutionRequests(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=11)
+    ACTIVE_FIELDS = active_fields(width=11, gaps=(7, 8))
 
     deposits: DepositRequests
     withdrawals: WithdrawalRequests
@@ -830,10 +739,6 @@ class ExecutionRequests(ProgressiveContainer):
     builder_exits: BuilderExitRequests
     validator_pq_registrations: ValidatorPQRegistrationRequests
     builder_pq_registrations: BuilderPQRegistrationRequests
-    # [New in Izar:EIP8205]
-    validator_preregistrations: ValidatorPreregistrationRequests
-    # [New in Izar:EIP8205]
-    builder_preregistrations: BuilderPreregistrationRequests
     # [New in Izar:EIP8531]
     voluntary_exits: VoluntaryExitRequests
     # [New in Izar:EIP8148]
@@ -846,7 +751,7 @@ class ExecutionRequests(ProgressiveContainer):
 ```diff
  class ExecutionRequests(ProgressiveContainer):
 -    ACTIVE_FIELDS = active_fields(width=7)
-+    ACTIVE_FIELDS = active_fields(width=11)
++    ACTIVE_FIELDS = active_fields(width=11, gaps=(7, 8))
 
      deposits: DepositRequests
      withdrawals: WithdrawalRequests
@@ -855,8 +760,6 @@ class ExecutionRequests(ProgressiveContainer):
      builder_exits: BuilderExitRequests
      validator_pq_registrations: ValidatorPQRegistrationRequests
      builder_pq_registrations: BuilderPQRegistrationRequests
-+    validator_preregistrations: ValidatorPreregistrationRequests
-+    builder_preregistrations: BuilderPreregistrationRequests
 +    voluntary_exits: VoluntaryExitRequests
 +    sweep_thresholds: SweepThresholdRequests
 ```
@@ -1148,50 +1051,6 @@ class WithdrawalRequest(Container):
 </details>
 
 ### New containers
-
-#### `ValidatorPreregistrationRequest`
-
-*[New in Izar:EIP8205]*
-
-```python
-class ValidatorPreregistrationRequest(Container):
-    pubkey: XMSSPubkey
-    withdrawal_credentials: Bytes32
-    vrf_root: VRFRoot
-```
-
-#### `ValidatorPreregistration`
-
-*[New in Izar:EIP8205]*
-
-```python
-class ValidatorPreregistration(Container):
-    pubkey: XMSSPubkey
-    withdrawal_credentials: Bytes32
-    vrf_root: VRFRoot
-    expiry_epoch: Epoch
-```
-
-#### `BuilderPreregistrationRequest`
-
-*[New in Izar:EIP8205]*
-
-```python
-class BuilderPreregistrationRequest(Container):
-    pubkey: XMSSPubkey
-    withdrawal_credentials: Bytes32
-```
-
-#### `BuilderPreregistration`
-
-*[New in Izar:EIP8205]*
-
-```python
-class BuilderPreregistration(Container):
-    pubkey: XMSSPubkey
-    withdrawal_credentials: Bytes32
-    expiry_epoch: Epoch
-```
 
 #### `VoluntaryExitRequest`
 
@@ -1497,9 +1356,50 @@ def compute_deposit_pubkey(
     ``withdrawal_credentials`` is for.
     """
     if is_legacy_pubkey(pubkey):
-        digest = keccak256(pubkey + withdrawal_credentials + LEGACY_DEPOSIT_PUBKEY_DOMAIN)
-        return XMSSPubkey(digest + Bytes8())
+        return compute_refund_pubkey(pubkey, withdrawal_credentials)
     return XMSSPubkey(pubkey[8:])
+```
+
+#### New `compute_refund_pubkey`
+
+*[New in Izar:EIP8530]*
+
+```python
+def compute_refund_pubkey(pubkey: Bytes48, withdrawal_credentials: Bytes32) -> XMSSPubkey:
+    """
+    Return the public key, which nobody can sign with, of the exited validator
+    or builder that refunds a deposit to its own withdrawal credentials.
+    """
+    digest = keccak256(pubkey + withdrawal_credentials + LEGACY_DEPOSIT_PUBKEY_DOMAIN)
+    return XMSSPubkey(digest + Bytes8())
+```
+
+#### New `get_deposit_pubkey`
+
+*[New in Izar:EIP8530]*
+
+*Note*: A deposit tops up only a holder of its key with the same execution
+address, so nobody can capture a deposit by depositing first under its key. A
+top-up with BLS withdrawal credentials names no address and is credited.
+
+```python
+def get_deposit_pubkey(
+    registry: Sequence[Validator | Builder],
+    pubkey: Bytes48,
+    withdrawal_credentials: Bytes32,
+) -> XMSSPubkey:
+    """
+    Return the XMSS public key, among those of ``registry`` or new, that a
+    deposit is credited to.
+    """
+    deposit_pubkey = compute_deposit_pubkey(pubkey, withdrawal_credentials)
+    if withdrawal_credentials[:1] == BLS_WITHDRAWAL_PREFIX:
+        return deposit_pubkey
+    address = ExecutionAddress(withdrawal_credentials[12:])
+    for holder in registry:
+        if holder.pubkey == deposit_pubkey and holder.execution_address != address:
+            return compute_refund_pubkey(pubkey, withdrawal_credentials)
+    return deposit_pubkey
 ```
 
 #### New `compute_vrf_leaf`
@@ -1890,42 +1790,6 @@ def get_flag_index_deltas(
 
 </details>
 
-#### New `get_validator_preregistration`
-
-*[New in Izar:EIP8205]*
-
-```python
-def get_validator_preregistration(
-    state: BeaconState,
-    pubkey: XMSSPubkey,
-) -> ValidatorPreregistration | None:
-    """
-    Return the validator preregistration of ``pubkey``, if any.
-    """
-    for preregistration in state.validator_preregistrations:
-        if preregistration.pubkey == pubkey:
-            return preregistration
-    return None
-```
-
-#### New `get_builder_preregistration`
-
-*[New in Izar:EIP8205]*
-
-```python
-def get_builder_preregistration(
-    state: BeaconState,
-    pubkey: XMSSPubkey,
-) -> BuilderPreregistration | None:
-    """
-    Return the builder preregistration of ``pubkey``, if any.
-    """
-    for preregistration in state.builder_preregistrations:
-        if preregistration.pubkey == pubkey:
-            return preregistration
-    return None
-```
-
 ### Beacon state mutators
 
 #### Modified `initiate_validator_exit`
@@ -2059,42 +1923,6 @@ def initiate_builder_exit(state: BeaconState, builder_index: BuilderIndex) -> No
 
 </details>
 
-#### New `remove_validator_preregistration`
-
-*[New in Izar:EIP8205]*
-
-```python
-def remove_validator_preregistration(state: BeaconState, pubkey: XMSSPubkey) -> None:
-    """
-    Remove the validator preregistration of ``pubkey``.
-    """
-    state.validator_preregistrations = ValidatorPreregistrations(
-        data=[
-            preregistration
-            for preregistration in state.validator_preregistrations
-            if preregistration.pubkey != pubkey
-        ]
-    )
-```
-
-#### New `remove_builder_preregistration`
-
-*[New in Izar:EIP8205]*
-
-```python
-def remove_builder_preregistration(state: BeaconState, pubkey: XMSSPubkey) -> None:
-    """
-    Remove the builder preregistration of ``pubkey``.
-    """
-    state.builder_preregistrations = BuilderPreregistrations(
-        data=[
-            preregistration
-            for preregistration in state.builder_preregistrations
-            if preregistration.pubkey != pubkey
-        ]
-    )
-```
-
 ## Beacon chain state transition function
 
 ### Modified `verify_block_signature`
@@ -2152,7 +1980,6 @@ def process_epoch(state: BeaconState) -> None:
     process_proposer_lookahead(state)
     process_ptc_window(state)
     # [New in Izar:EIP8205]
-    process_preregistration_expiry(state)
 ```
 
 <details>
@@ -2176,41 +2003,9 @@ def process_epoch(state: BeaconState) -> None:
 -    process_sync_committee_updates(state)
      process_proposer_lookahead(state)
      process_ptc_window(state)
-+    process_preregistration_expiry(state)
 ```
 
 </details>
-
-#### New `process_preregistration_expiry`
-
-*[New in Izar:EIP8205]*
-
-*Note*: Expiry is evaluated against the epoch of the latest payload, since its
-execution requests are not applied until the next block. This keeps a
-preregistration until every payload before its `expiry_epoch` has had its
-requests checked against it, even across empty epochs.
-
-```python
-def process_preregistration_expiry(state: BeaconState) -> None:
-    """
-    Remove the validator and builder preregistrations that have expired.
-    """
-    latest_payload_epoch = compute_epoch_at_slot(state.latest_execution_payload_bid.slot)
-    state.validator_preregistrations = ValidatorPreregistrations(
-        data=[
-            preregistration
-            for preregistration in state.validator_preregistrations
-            if latest_payload_epoch < preregistration.expiry_epoch
-        ]
-    )
-    state.builder_preregistrations = BuilderPreregistrations(
-        data=[
-            preregistration
-            for preregistration in state.builder_preregistrations
-            if latest_payload_epoch < preregistration.expiry_epoch
-        ]
-    )
-```
 
 #### Modified `apply_pending_deposit`
 
@@ -2226,7 +2021,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
     Applies ``deposit`` to the ``state`` without creating validators with BLS withdrawal credentials.
     """
     # [New in Izar:EIP8530]
-    pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
+    pubkey = get_deposit_pubkey(state.validators, deposit.pubkey, deposit.withdrawal_credentials)
     validator_pubkeys = [validator.pubkey for validator in state.validators]
     # [Modified in Izar:EIP8530]
     if pubkey not in validator_pubkeys:
@@ -2245,7 +2040,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
             deposit.amount,
         )
         # [New in Izar:EIP8530]
-        if is_legacy_pubkey(deposit.pubkey):
+        if pubkey != XMSSPubkey(deposit.pubkey[8:]):
             epoch = get_current_epoch(state)
             validator = state.validators[index]
             validator.exit_epoch = epoch
@@ -2264,7 +2059,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
      """
      Applies ``deposit`` to the ``state`` without creating validators with BLS withdrawal credentials.
      """
-+    pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
++    pubkey = get_deposit_pubkey(state.validators, deposit.pubkey, deposit.withdrawal_credentials)
      validator_pubkeys = [validator.pubkey for validator in state.validators]
 -    if deposit.pubkey not in validator_pubkeys:
 +    if pubkey not in validator_pubkeys:
@@ -2284,7 +2079,7 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
 +            deposit.withdrawal_credentials,
 +            deposit.amount,
 +        )
-+        if is_legacy_pubkey(deposit.pubkey):
++        if pubkey != XMSSPubkey(deposit.pubkey[8:]):
 +            epoch = get_current_epoch(state)
 +            validator = state.validators[index]
 +            validator.exit_epoch = epoch
@@ -2324,7 +2119,9 @@ def process_pending_deposits(state: BeaconState) -> None:
         is_validator_exited = False
         is_validator_withdrawn = False
         # [New in Izar:EIP8530]
-        pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
+        pubkey = get_deposit_pubkey(
+            state.validators, deposit.pubkey, deposit.withdrawal_credentials
+        )
         validator_pubkeys = [validator.pubkey for validator in state.validators]
         # [Modified in Izar:EIP8530]
         if pubkey in validator_pubkeys:
@@ -2383,7 +2180,9 @@ def process_pending_deposits(state: BeaconState) -> None:
 
          is_validator_exited = False
          is_validator_withdrawn = False
-+        pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
++        pubkey = get_deposit_pubkey(
++            state.validators, deposit.pubkey, deposit.withdrawal_credentials
++        )
          validator_pubkeys = [validator.pubkey for validator in state.validators]
 -        if deposit.pubkey in validator_pubkeys:
 -            validator = state.validators[ValidatorIndex(validator_pubkeys.index(deposit.pubkey))]
@@ -2780,10 +2579,6 @@ def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequen
         (BUILDER_EXIT_REQUEST_TYPE, execution_requests.builder_exits),
         (VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.validator_pq_registrations),
         (BUILDER_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.builder_pq_registrations),
-        # [New in Izar:EIP8205]
-        (VALIDATOR_PREREGISTRATION_REQUEST_TYPE, execution_requests.validator_preregistrations),
-        # [New in Izar:EIP8205]
-        (BUILDER_PREREGISTRATION_REQUEST_TYPE, execution_requests.builder_preregistrations),
         # [New in Izar:EIP8531]
         (VOLUNTARY_EXIT_REQUEST_TYPE, execution_requests.voluntary_exits),
         # [New in Izar:EIP8148]
@@ -2810,8 +2605,6 @@ def get_execution_requests_list(execution_requests: ExecutionRequests) -> Sequen
          (BUILDER_EXIT_REQUEST_TYPE, execution_requests.builder_exits),
          (VALIDATOR_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.validator_pq_registrations),
          (BUILDER_PQ_REGISTRATION_REQUEST_TYPE, execution_requests.builder_pq_registrations),
-+        (VALIDATOR_PREREGISTRATION_REQUEST_TYPE, execution_requests.validator_preregistrations),
-+        (BUILDER_PREREGISTRATION_REQUEST_TYPE, execution_requests.builder_preregistrations),
 +        (VOLUNTARY_EXIT_REQUEST_TYPE, execution_requests.voluntary_exits),
 +        (SWEEP_THRESHOLD_REQUEST_TYPE, execution_requests.sweep_thresholds),
      ]
@@ -3306,17 +3099,6 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
     # [New in Izar:EIP8530]
     if is_legacy_pubkey(deposit_request.pubkey):
         return
-    # [New in Izar:EIP8530]
-    pubkey = compute_deposit_pubkey(deposit_request.pubkey, deposit_request.withdrawal_credentials)
-    # [New in Izar:EIP8205]
-    preregistration = get_validator_preregistration(state, pubkey)
-    if preregistration is not None:
-        if deposit_request.withdrawal_credentials != preregistration.withdrawal_credentials:
-            return
-        if VRFRoot(deposit_request.signature[:40]) != preregistration.vrf_root:
-            return
-        remove_validator_preregistration(state, pubkey)
-
     state.pending_deposits.append(
         PendingDeposit(
             pubkey=deposit_request.pubkey,
@@ -3335,15 +3117,6 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
  def process_deposit_request(state: BeaconState, deposit_request: DepositRequest) -> None:
 +    if is_legacy_pubkey(deposit_request.pubkey):
 +        return
-+    pubkey = compute_deposit_pubkey(deposit_request.pubkey, deposit_request.withdrawal_credentials)
-+    preregistration = get_validator_preregistration(state, pubkey)
-+    if preregistration is not None:
-+        if deposit_request.withdrawal_credentials != preregistration.withdrawal_credentials:
-+            return
-+        if VRFRoot(deposit_request.signature[:40]) != preregistration.vrf_root:
-+            return
-+        remove_validator_preregistration(state, pubkey)
-+
      state.pending_deposits.append(
          PendingDeposit(
              pubkey=deposit_request.pubkey,
@@ -3573,13 +3346,7 @@ def process_builder_deposit_request(state: BeaconState, request: BuilderDepositR
         return
 
     # [New in Izar:EIP8530]
-    pubkey = compute_deposit_pubkey(request.pubkey, request.withdrawal_credentials)
-    # [New in Izar:EIP8205]
-    preregistration = get_builder_preregistration(state, pubkey)
-    if preregistration is not None:
-        if request.withdrawal_credentials != preregistration.withdrawal_credentials:
-            return
-        remove_builder_preregistration(state, pubkey)
+    pubkey = get_deposit_pubkey(state.builders, request.pubkey, request.withdrawal_credentials)
 
     builder_pubkeys = [builder.pubkey for builder in state.builders]
     # [Modified in Izar:EIP8530]
@@ -3596,18 +3363,12 @@ def process_builder_deposit_request(state: BeaconState, request: BuilderDepositR
             state.slot,
         )
         # [New in Izar:EIP8530]
-        if is_legacy_pubkey(request.pubkey):
+        if pubkey != XMSSPubkey(request.pubkey[8:]):
             initiate_builder_exit(state, builder_index)
     else:
         # [Modified in Izar:EIP8530]
         builder_index = BuilderIndex(builder_pubkeys.index(pubkey))
         builder = state.builders[builder_index]
-
-        # [New in Izar:EIP8530]
-        # A legacy deposit tops up only a builder with its own address
-        address = ExecutionAddress(request.withdrawal_credentials[12:])
-        if is_legacy_pubkey(request.pubkey) and builder.execution_address != address:
-            return
 
         # If exited and swept, reset the withdrawable epoch
         if builder.withdrawable_epoch != FAR_FUTURE_EPOCH and builder.balance == 0:
@@ -3626,12 +3387,7 @@ def process_builder_deposit_request(state: BeaconState, request: BuilderDepositR
      if not is_builder_withdrawal_credential(request.withdrawal_credentials):
          return
 
-+    pubkey = compute_deposit_pubkey(request.pubkey, request.withdrawal_credentials)
-+    preregistration = get_builder_preregistration(state, pubkey)
-+    if preregistration is not None:
-+        if request.withdrawal_credentials != preregistration.withdrawal_credentials:
-+            return
-+        remove_builder_preregistration(state, pubkey)
++    pubkey = get_deposit_pubkey(state.builders, request.pubkey, request.withdrawal_credentials)
 +
      builder_pubkeys = [builder.pubkey for builder in state.builders]
 -    if request.pubkey not in builder_pubkeys:
@@ -3654,16 +3410,12 @@ def process_builder_deposit_request(state: BeaconState, request: BuilderDepositR
 +            request.amount,
 +            state.slot,
 +        )
-+        if is_legacy_pubkey(request.pubkey):
++        if pubkey != XMSSPubkey(request.pubkey[8:]):
 +            initiate_builder_exit(state, builder_index)
      else:
 -        builder_index = BuilderIndex(builder_pubkeys.index(request.pubkey))
 +        builder_index = BuilderIndex(builder_pubkeys.index(pubkey))
          builder = state.builders[builder_index]
-+
-+        address = ExecutionAddress(request.withdrawal_credentials[12:])
-+        if is_legacy_pubkey(request.pubkey) and builder.execution_address != address:
-+            return
 
          if builder.withdrawable_epoch != FAR_FUTURE_EPOCH and builder.balance == 0:
              epoch = get_current_epoch(state)
@@ -4034,72 +3786,6 @@ def process_consolidation_request(
 
 </details>
 
-##### Validator preregistration requests
-
-###### New `process_validator_preregistration_request`
-
-*[New in Izar:EIP8205]*
-
-```python
-def process_validator_preregistration_request(
-    state: BeaconState,
-    request: ValidatorPreregistrationRequest,
-) -> None:
-    """
-    Preregister ``request.pubkey`` with its withdrawal credentials and VRF
-    root, unless the preregistrations are full or the key is already
-    preregistered, a validator, or in a pending deposit.
-    """
-    if len(state.validator_preregistrations) >= PREREGISTRATIONS_LIMIT:
-        return
-    if get_validator_preregistration(state, request.pubkey) is not None:
-        return
-    if request.pubkey in [validator.pubkey for validator in state.validators]:
-        return
-    if is_pending_validator(state.pending_deposits, request.pubkey):
-        return
-
-    state.validator_preregistrations.append(
-        ValidatorPreregistration(
-            pubkey=request.pubkey,
-            withdrawal_credentials=request.withdrawal_credentials,
-            vrf_root=request.vrf_root,
-            expiry_epoch=get_current_epoch(state) + PREREGISTRATION_EXPIRY_EPOCHS,
-        )
-    )
-```
-
-##### Builder preregistration requests
-
-###### New `process_builder_preregistration_request`
-
-*[New in Izar:EIP8205]*
-
-```python
-def process_builder_preregistration_request(
-    state: BeaconState,
-    request: BuilderPreregistrationRequest,
-) -> None:
-    """
-    Preregister ``request.pubkey`` with its withdrawal credentials, unless the
-    preregistrations are full or the key is already preregistered or a builder.
-    """
-    if len(state.builder_preregistrations) >= PREREGISTRATIONS_LIMIT:
-        return
-    if get_builder_preregistration(state, request.pubkey) is not None:
-        return
-    if request.pubkey in [builder.pubkey for builder in state.builders]:
-        return
-
-    state.builder_preregistrations.append(
-        BuilderPreregistration(
-            pubkey=request.pubkey,
-            withdrawal_credentials=request.withdrawal_credentials,
-            expiry_epoch=get_current_epoch(state) + PREREGISTRATION_EXPIRY_EPOCHS,
-        )
-    )
-```
-
 ##### Voluntary exit requests
 
 ###### New `process_voluntary_exit_request`
@@ -4223,10 +3909,6 @@ def apply_parent_execution_payload(
     # Removed `process_validator_pq_registration_request`
     # [Modified in Izar:EIP8530]
     # Removed `process_builder_pq_registration_request`
-    # [New in Izar:EIP8205]
-    for_ops(requests.validator_preregistrations, process_validator_preregistration_request)
-    # [New in Izar:EIP8205]
-    for_ops(requests.builder_preregistrations, process_builder_preregistration_request)
     # [New in Izar:EIP8531]
     for_ops(requests.voluntary_exits, process_voluntary_exit_request)
     # [New in Izar:EIP8148]
@@ -4275,8 +3957,6 @@ def apply_parent_execution_payload(
      for_ops(requests.builder_exits, process_builder_exit_request)
 -    for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
 -    for_ops(requests.builder_pq_registrations, process_builder_pq_registration_request)
-+    for_ops(requests.validator_preregistrations, process_validator_preregistration_request)
-+    for_ops(requests.builder_preregistrations, process_builder_preregistration_request)
 +    for_ops(requests.voluntary_exits, process_voluntary_exit_request)
 +    for_ops(requests.sweep_thresholds, process_set_sweep_threshold_request)
 
@@ -4308,9 +3988,6 @@ def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> 
     # [Modified in Izar:EIP8530]
     if compute_epoch_at_slot(parent_bid.slot) < IZAR_FORK_EPOCH:
         # Parent was FULL before the fork -- its bid commits to the Heze type
-        # [New in Izar:EIP8205]
-        assert len(requests.validator_preregistrations) == 0
-        assert len(requests.builder_preregistrations) == 0
         # [New in Izar:EIP8531]
         assert len(requests.voluntary_exits) == 0
         # [New in Izar:EIP8148]
@@ -4351,8 +4028,6 @@ def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> 
 -            )
 -        )
 +    if compute_epoch_at_slot(parent_bid.slot) < IZAR_FORK_EPOCH:
-+        assert len(requests.validator_preregistrations) == 0
-+        assert len(requests.builder_preregistrations) == 0
 +        assert len(requests.voluntary_exits) == 0
 +        assert len(requests.sweep_thresholds) == 0
 +        requests_root = compute_pre_fork_execution_requests_root(requests)

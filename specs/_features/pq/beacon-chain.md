@@ -281,7 +281,7 @@ class AttesterSlashings(ProgressiveList[AttesterSlashing]):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 22, 23, 28, 46, 47, 48, 49))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -323,8 +323,6 @@ class BeaconState(ProgressiveContainer):
     latest_execution_payload_bid: ExecutionPayloadBid
     payload_expected_withdrawals: Withdrawals
     ptc_window: PayloadTimelinessCommitteeWindow
-    validator_preregistrations: ValidatorPreregistrations
-    builder_preregistrations: BuilderPreregistrations
     # [New in PQ:EIP8558]
     attesting_sets: AttestingSets
     # [New in PQ:EIP8558]
@@ -336,8 +334,8 @@ class BeaconState(ProgressiveContainer):
 
 ```diff
  class BeaconState(ProgressiveContainer):
--    ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
-+    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+-    ACTIVE_FIELDS = active_fields(width=46, gaps=(8, 9, 10, 22, 23, 28))
++    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 22, 23, 28, 46, 47, 48, 49))
 
      genesis_time: Uint64
      genesis_validators_root: Root
@@ -379,8 +377,6 @@ class BeaconState(ProgressiveContainer):
      latest_execution_payload_bid: ExecutionPayloadBid
      payload_expected_withdrawals: Withdrawals
      ptc_window: PayloadTimelinessCommitteeWindow
-     validator_preregistrations: ValidatorPreregistrations
-     builder_preregistrations: BuilderPreregistrations
 +    attesting_sets: AttestingSets
 +    core_entry_balance: Gwei
 ```
@@ -1005,7 +1001,6 @@ def process_epoch(state: BeaconState) -> None:
     # [New in PQ:EIP8558]
     process_attesting_set_update(state)
     process_ptc_window(state)
-    process_preregistration_expiry(state)
 ```
 
 <details>
@@ -1029,7 +1024,6 @@ def process_epoch(state: BeaconState) -> None:
      process_proposer_lookahead(state)
 +    process_attesting_set_update(state)
      process_ptc_window(state)
-     process_preregistration_expiry(state)
 ```
 
 </details>

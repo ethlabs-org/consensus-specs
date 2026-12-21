@@ -355,7 +355,9 @@ def prepare_pending_deposit(
         privkey = privkeys[validator_index]
 
     if withdrawal_credentials is None:
-        if is_post_heze(spec):
+        if is_post_heze(spec) and validator_index < 64:
+            withdrawal_credentials = b"\x00" * 32  # a top-up names no address
+        elif is_post_heze(spec):
             withdrawal_credentials = make_withdrawal_credentials(
                 spec, spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX, b"\x05"
             )

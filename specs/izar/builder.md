@@ -6,7 +6,6 @@
 
 - [Introduction](#introduction)
 - [Becoming a builder](#becoming-a-builder)
-  - [Preregister](#preregister)
   - [Submit deposit](#submit-deposit)
   - [Exiting](#exiting)
 - [Builder activities](#builder-activities)
@@ -33,27 +32,6 @@ preregisters and then joins with a deposit instead, see
 [Becoming a builder](#becoming-a-builder).
 
 ## Becoming a builder
-
-### Preregister
-
-*[New in Izar:EIP8205]*
-
-A builder deposit carries no signature, so anyone who sees the first deposit for
-a new XMSS public key before it is included could get in first with a builder
-deposit of their own withdrawal credentials. To prevent this, a builder first
-preregisters, binding its XMSS public key to its withdrawal credentials. It
-signs the binding at a new leaf and submits it with the signature to the system
-contract, which verifies the signature and emits a
-`BuilderPreregistrationRequest` without it.
-
-The builder waits until its binding is in `state.builder_preregistrations`, then
-submits its deposit before the binding's `expiry_epoch`. If the binding is not
-stored, a builder with the key may already exist, so the builder generates a new
-key and preregisters that one instead.
-
-To renew an expired binding, the builder resubmits the same request after the
-binding's `expiry_epoch`. To change its binding, it generates a new key, since
-anyone can resubmit the old binding once it expires.
 
 ### Submit deposit
 

@@ -189,8 +189,6 @@ def run_fork_test(post_spec, pre_state):
         assert post_spec.is_active_validator(validator, proposer_epoch)
     assert not hasattr(post_state, "current_sync_committee")
     assert not hasattr(post_state, "next_sync_committee")
-    # The preregistrations start empty
-    assert len(post_state.validator_preregistrations) == 0
 
     # Registered validators that are active form the core up to the cap, by
     # effective balance, largest first, ties by the epoch's tie-break (see

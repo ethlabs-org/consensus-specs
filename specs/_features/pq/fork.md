@@ -147,8 +147,6 @@ def upgrade_to_pq(pre: izar.BeaconState) -> BeaconState:
         latest_execution_payload_bid=pre.latest_execution_payload_bid,
         payload_expected_withdrawals=pre.payload_expected_withdrawals,
         ptc_window=pre.ptc_window,
-        validator_preregistrations=pre.validator_preregistrations,
-        builder_preregistrations=pre.builder_preregistrations,
         # [New in PQ:EIP8558]
         attesting_sets=AttestingSets(),
         # [New in PQ:EIP8558]
