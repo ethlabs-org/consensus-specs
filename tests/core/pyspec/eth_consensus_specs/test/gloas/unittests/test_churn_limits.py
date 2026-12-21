@@ -75,7 +75,7 @@ def test_compute_weak_subjectivity_period_weighted_delta(spec, state):
     consolidation_churn = spec.get_consolidation_churn_limit(state)
 
     if is_post_pq(spec):
-        t = spec.get_total_core_balance(state)
+        t = spec.get_total_active_balance(state)
         expected_delta = (
             2 * exit_churn // 3
             + activation_churn // 3

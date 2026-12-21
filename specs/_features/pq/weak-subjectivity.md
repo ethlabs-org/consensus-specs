@@ -34,7 +34,7 @@ def compute_weak_subjectivity_period(state: BeaconState) -> Epoch:
         - core entry churn (weighted 1/3)
     """
     # [Modified in PQ:EIP8558]
-    t = get_total_core_balance(state)
+    t = get_total_active_balance(state)
     delta = (
         2 * get_exit_churn_limit(state) // 3
         + get_activation_churn_limit(state) // 3
@@ -59,8 +59,7 @@ def compute_weak_subjectivity_period(state: BeaconState) -> Epoch:
          - consolidation churn (weighted 1)
 +        - core entry churn (weighted 1/3)
      """
--    t = get_total_active_balance(state)
-+    t = get_total_core_balance(state)
+     t = get_total_active_balance(state)
      delta = (
          2 * get_exit_churn_limit(state) // 3
          + get_activation_churn_limit(state) // 3

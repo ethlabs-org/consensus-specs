@@ -318,15 +318,13 @@ def get_node_support_between_slots(
 
     # Keep validators that were active at the balance_source epoch to be consistent
     # with get_total_active_balance() computation, also filter out slashed validators
+    active_indices = set(
+        get_active_validator_indices(balance_source, get_current_epoch(balance_source))
+    )
     unslashed_and_active_indices = [
         index
-        for index in participants
-        if (
-            not balance_source.validators[index].slashed
-            and is_active_validator(
-                balance_source.validators[index], get_current_epoch(balance_source)
-            )
-        )
+        for index in participants.intersection(active_indices)
+        if not balance_source.validators[index].slashed
     ]
 
     return Gwei(
@@ -381,11 +379,9 @@ def compute_committee_weight_between_slots(
         participants.update(get_slot_committee(store, Slot(slot)))
 
     # Sort out validators not active in the view of a balance source
-    active_participants: set[ValidatorIndex] = set()
-    current_epoch = get_current_epoch(balance_source)
-    for index in participants:
-        if is_active_validator(balance_source.validators[index], current_epoch):
-            active_participants.add(index)
+    active_participants = participants.intersection(
+        get_active_validator_indices(balance_source, get_current_epoch(balance_source))
+    )
 
     # Return total balance of the participants
     return get_total_balance(balance_source, active_participants)
@@ -421,11 +417,10 @@ def get_equivocation_score(
 
     # Keep equivocating validators that were active at the balance_source epoch to be consistent
     # with get_total_active_balance() computation
-    active_equivocating_indices = [
-        index
-        for index in committee_indices.intersection(store.equivocating_indices)
-        if is_active_validator(balance_source.validators[index], get_current_epoch(balance_source))
-    ]
+    active_equivocating_indices = committee_indices.intersection(
+        store.equivocating_indices,
+        get_active_validator_indices(balance_source, get_current_epoch(balance_source)),
+    )
 
     return Gwei(
         sum(

@@ -37,7 +37,9 @@ def test_counts_core_of_epoch_only(spec, state):
     the next epoch's entrant.
     """
     set_attesting_sets(spec, state)
-    assert spec.get_fork_choice_indices(state) == set(CORE_J)
+    assert set(spec.get_active_validator_indices(state, spec.get_current_epoch(state))) == set(
+        CORE_J
+    )
     yield "post", None
 
 

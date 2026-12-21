@@ -89,7 +89,7 @@ def is_fork_choice_voter(spec, state, index):
     core of the epoch of ``state``.
     """
     if is_post_pq(spec):
-        return index in spec.get_fork_choice_indices(state)
+        return index in set(spec.get_active_validator_indices(state, spec.get_current_epoch(state)))
     return spec.is_active_validator(
         get_validators(spec, state)[index], spec.get_current_epoch(state)
     )

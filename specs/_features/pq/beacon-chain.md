@@ -32,11 +32,11 @@
     - [Modified `get_indexed_attestation`](#modified-get_indexed_attestation)
     - [New `get_attesting_set`](#new-get_attesting_set)
     - [Modified `get_active_validator_indices`](#modified-get_active_validator_indices)
+    - [New `get_attester_indices`](#new-get_attester_indices)
+    - [Modified `get_beacon_committee`](#modified-get_beacon_committee)
     - [Modified `get_eligible_validator_indices`](#modified-get_eligible_validator_indices)
     - [New `get_attesting_candidates`](#new-get_attesting_candidates)
     - [New `get_total_active_stake`](#new-get_total_active_stake)
-    - [New `get_total_core_balance`](#new-get_total_core_balance)
-    - [New `get_core_target_balance`](#new-get_core_target_balance)
     - [Modified `get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices)
     - [New `get_core_entry_churn_limit`](#new-get_core_entry_churn_limit)
     - [New `get_core_rank`](#new-get_core_rank)
@@ -52,8 +52,8 @@
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
   - [Epoch processing](#epoch-processing)
     - [Modified `process_epoch`](#modified-process_epoch)
-    - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
-    - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
+    - [New `get_orbit_deltas`](#new-get_orbit_deltas)
+    - [Modified `process_rewards_and_penalties`](#modified-process_rewards_and_penalties)
     - [New `process_attesting_set_update`](#new-process_attesting_set_update)
   - [Block processing](#block-processing)
     - [Operations](#operations)
@@ -559,16 +559,17 @@ def get_attesting_set(state: BeaconState, epoch: Epoch) -> AttestingSet:
 
 *[Modified in PQ:EIP8558]*
 
-*Note*: `get_total_active_stake` gives the stake of all active validators.
+*Note*: Only the core counts toward justification, fork choice, churn and the
+inactivity leak. `get_attester_indices` adds the orbit, and
+`get_total_active_stake` gives the stake of all active validators.
 
 ```python
 def get_active_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
     """
-    Return the attesting set (core and orbit) of ``epoch``.
+    Return the core of ``epoch``.
     """
     # [Modified in PQ:EIP8558]
-    attesting_set = get_attesting_set(state, epoch)
-    return sorted(list(attesting_set.core) + list(attesting_set.orbit))
+    return sorted(get_attesting_set(state, epoch).core)
 ```
 
 <details>
@@ -578,15 +579,72 @@ def get_active_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[V
  def get_active_validator_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
      """
 -    Return the sequence of active validator indices at ``epoch``.
-+    Return the attesting set (core and orbit) of ``epoch``.
++    Return the core of ``epoch``.
      """
 -    return [
 -        ValidatorIndex(index)
 -        for index, validator in enumerate(state.validators)
 -        if is_active_validator(validator, epoch)
 -    ]
-+    attesting_set = get_attesting_set(state, epoch)
-+    return sorted(list(attesting_set.core) + list(attesting_set.orbit))
++    return sorted(get_attesting_set(state, epoch).core)
+```
+
+</details>
+
+#### New `get_attester_indices`
+
+*[New in PQ:EIP8558]*
+
+```python
+def get_attester_indices(state: BeaconState, epoch: Epoch) -> Sequence[ValidatorIndex]:
+    """
+    Return the attesting set (core and orbit) of ``epoch``.
+    """
+    attesting_set = get_attesting_set(state, epoch)
+    return sorted(list(attesting_set.core) + list(attesting_set.orbit))
+```
+
+#### Modified `get_beacon_committee`
+
+*[Modified in PQ:EIP8558]*
+
+```python
+def get_beacon_committee(
+    state: BeaconState, slot: Slot, index: CommitteeIndex
+) -> Sequence[ValidatorIndex]:
+    """
+    Return the beacon committee at ``slot`` for ``index``.
+    """
+    epoch = compute_epoch_at_slot(slot)
+    committees_per_slot = get_committee_count_per_slot(state, epoch)
+    return compute_committee(
+        # [Modified in PQ:EIP8558]
+        indices=get_attester_indices(state, epoch),
+        seed=get_seed(state, epoch, DOMAIN_BEACON_ATTESTER),
+        index=Uint64(slot % SLOTS_PER_EPOCH) * committees_per_slot + index,
+        count=committees_per_slot * Uint64(SLOTS_PER_EPOCH),
+    )
+```
+
+<details>
+<summary>Diff from Phase0</summary>
+
+```diff
+ def get_beacon_committee(
+     state: BeaconState, slot: Slot, index: CommitteeIndex
+ ) -> Sequence[ValidatorIndex]:
+     """
+     Return the beacon committee at ``slot`` for ``index``.
+     """
+     epoch = compute_epoch_at_slot(slot)
+     committees_per_slot = get_committee_count_per_slot(state, epoch)
+     return compute_committee(
+-        indices=get_active_validator_indices(state, epoch),
++        indices=get_attester_indices(state, epoch),
+         seed=get_seed(state, epoch, DOMAIN_BEACON_ATTESTER),
+         index=Uint64(slot % SLOTS_PER_EPOCH) * committees_per_slot + index,
+         count=committees_per_slot * Uint64(SLOTS_PER_EPOCH),
+     )
 ```
 
 </details>
@@ -662,33 +720,6 @@ def get_total_active_stake(state: BeaconState) -> Gwei:
             if is_active_validator(validator, epoch)
         },
     )
-```
-
-#### New `get_total_core_balance`
-
-*[New in PQ:EIP8558]*
-
-```python
-def get_total_core_balance(state: BeaconState) -> Gwei:
-    """
-    Return the combined effective balance of the core of the current epoch.
-    """
-    return get_total_balance(state, set(get_attesting_set(state, get_current_epoch(state)).core))
-```
-
-#### New `get_core_target_balance`
-
-*[New in PQ:EIP8558]*
-
-```python
-def get_core_target_balance(state: BeaconState, epoch: Epoch) -> Gwei:
-    """
-    Return the combined effective balance of the core of ``epoch`` that voted
-    for the target.
-    """
-    participants = get_unslashed_participating_indices(state, TIMELY_TARGET_FLAG_INDEX, epoch)
-    core_participants = participants.intersection(get_attesting_set(state, epoch).core)
-    return get_total_balance(state, core_participants)
 ```
 
 #### Modified `get_beacon_proposer_indices`
@@ -1034,151 +1065,85 @@ def process_epoch(state: BeaconState) -> None:
 
 </details>
 
-#### Modified `process_justification_and_finalization`
+#### New `get_orbit_deltas`
+
+*[New in PQ:EIP8558]*
+
+*Note*: The orbit is paid for its flags at the participation rate of the core,
+multiplied by `orbit_candidate_count` over the orbit size. The multiplier comes
+after the division, since the product could overflow.
+
+```python
+def get_orbit_deltas(state: BeaconState) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
+    """
+    Return the flag rewards and penalties of the unslashed validators of the
+    previous epoch's orbit.
+    """
+    rewards = [Gwei(0)] * len(state.validators)
+    penalties = [Gwei(0)] * len(state.validators)
+    epoch = get_previous_epoch(state)
+    attesting_set = get_attesting_set(state, epoch)
+    active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
+    for flag_index, weight in enumerate(PARTICIPATION_FLAG_WEIGHTS_IZAR):
+        participants = get_unslashed_participating_indices(state, flag_index, epoch)
+        increments = get_total_balance(state, participants) // EFFECTIVE_BALANCE_INCREMENT
+        for index in attesting_set.orbit:
+            base_reward = get_base_reward(state, index)
+            if state.validators[index].slashed:
+                continue
+            if has_flag(state.previous_epoch_participation[index], flag_index):
+                if not is_in_inactivity_leak(state):
+                    reward_numerator = base_reward * weight * increments
+                    rewards[index] += reward_numerator // (active_increments * WEIGHT_DENOMINATOR)
+            elif flag_index != TIMELY_HEAD_FLAG_INDEX:
+                penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
+    count = attesting_set.orbit_candidate_count
+    for index in attesting_set.orbit:
+        rewards[index] = Gwei(rewards[index] * count // len(attesting_set.orbit))
+        penalties[index] = Gwei(penalties[index] * count // len(attesting_set.orbit))
+    return rewards, penalties
+```
+
+#### Modified `process_rewards_and_penalties`
 
 *[Modified in PQ:EIP8558]*
 
-*Note*: Only target votes of the core count, against the stake of the current
-epoch's core. The first two epochs are still skipped, since the initial
-checkpoints have a `0x00` stub for `root`.
-
 ```python
-def process_justification_and_finalization(state: BeaconState) -> None:
-    if get_current_epoch(state) <= GENESIS_EPOCH + 1:
+def process_rewards_and_penalties(state: BeaconState) -> None:
+    # No rewards are applied at the end of `GENESIS_EPOCH` because rewards are for work done in the previous epoch
+    if get_current_epoch(state) == GENESIS_EPOCH:
         return
-    weigh_justification_and_finalization(
-        state,
-        get_total_core_balance(state),
-        get_core_target_balance(state, get_previous_epoch(state)),
-        get_core_target_balance(state, get_current_epoch(state)),
-    )
+
+    flag_deltas = [
+        get_flag_index_deltas(state, flag_index)
+        for flag_index in range(len(PARTICIPATION_FLAG_WEIGHTS))
+    ]
+    # [Modified in PQ:EIP8558]
+    deltas = flag_deltas + [get_inactivity_penalty_deltas(state), get_orbit_deltas(state)]
+    for rewards, penalties in deltas:
+        for index in range(len(state.validators)):
+            increase_balance(state, ValidatorIndex(index), rewards[index])
+            decrease_balance(state, ValidatorIndex(index), penalties[index])
 ```
 
 <details>
 <summary>Diff from Altair</summary>
 
 ```diff
- def process_justification_and_finalization(state: BeaconState) -> None:
-     if get_current_epoch(state) <= GENESIS_EPOCH + 1:
+ def process_rewards_and_penalties(state: BeaconState) -> None:
+     if get_current_epoch(state) == GENESIS_EPOCH:
          return
--    previous_indices = get_unslashed_participating_indices(
--        state, TIMELY_TARGET_FLAG_INDEX, get_previous_epoch(state)
-+    weigh_justification_and_finalization(
-+        state,
-+        get_total_core_balance(state),
-+        get_core_target_balance(state, get_previous_epoch(state)),
-+        get_core_target_balance(state, get_current_epoch(state)),
-     )
--    current_indices = get_unslashed_participating_indices(
--        state, TIMELY_TARGET_FLAG_INDEX, get_current_epoch(state)
--    )
--    total_active_balance = get_total_active_balance(state)
--    previous_target_balance = get_total_balance(state, previous_indices)
--    current_target_balance = get_total_balance(state, current_indices)
--    weigh_justification_and_finalization(
--        state, total_active_balance, previous_target_balance, current_target_balance
--    )
-```
 
-</details>
-
-#### Modified `get_flag_index_deltas`
-
-*[Modified in PQ:EIP8558]*
-
-*Note*: Participation in the previous epoch is weighed against the stake of the
-previous epoch's attesting set. The rewards and penalties of an orbit validator
-are multiplied by `orbit_candidate_count` over the orbit size; inactivity
-penalties are not.
-
-```python
-def get_flag_index_deltas(
-    state: BeaconState,
-    flag_index: int,
-) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
-    """
-    Return the deltas for a given ``flag_index`` by scanning through the
-    participation flags.
-    """
-    rewards = [Gwei(0)] * len(state.validators)
-    penalties = [Gwei(0)] * len(state.validators)
-    previous_epoch = get_previous_epoch(state)
-    unslashed_participating_indices = get_unslashed_participating_indices(
-        state, flag_index, previous_epoch
-    )
-    weight = PARTICIPATION_FLAG_WEIGHTS_IZAR[flag_index]
-    unslashed_participating_balance = get_total_balance(state, unslashed_participating_indices)
-    unslashed_participating_increments = (
-        unslashed_participating_balance // EFFECTIVE_BALANCE_INCREMENT
-    )
-    # [Modified in PQ:EIP8558]
-    previous_attesting_balance = get_total_balance(
-        state, set(get_active_validator_indices(state, previous_epoch))
-    )
-    active_increments = previous_attesting_balance // EFFECTIVE_BALANCE_INCREMENT
-    for index in get_eligible_validator_indices(state):
-        base_reward = get_base_reward(state, index)
-        if index in unslashed_participating_indices:
-            if not is_in_inactivity_leak(state):
-                reward_numerator = base_reward * weight * unslashed_participating_increments
-                rewards[index] += reward_numerator // (active_increments * WEIGHT_DENOMINATOR)
-        elif flag_index != TIMELY_HEAD_FLAG_INDEX:
-            penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
-    # [New in PQ:EIP8558]
-    attesting_set = get_attesting_set(state, previous_epoch)
-    orbit = attesting_set.orbit
-    count = attesting_set.orbit_candidate_count
-    for index in orbit:
-        rewards[index] = Gwei(rewards[index] * count // len(orbit))
-        penalties[index] = Gwei(penalties[index] * count // len(orbit))
-    return rewards, penalties
-```
-
-<details>
-<summary>Diff from Izar</summary>
-
-```diff
- def get_flag_index_deltas(
--    state: BeaconState, flag_index: int
-+    state: BeaconState,
-+    flag_index: int,
- ) -> tuple[Sequence[Gwei], Sequence[Gwei]]:
-     """
--    Return the deltas for a given ``flag_index`` by scanning through the participation flags.
-+    Return the deltas for a given ``flag_index`` by scanning through the
-+    participation flags.
-     """
-     rewards = [Gwei(0)] * len(state.validators)
-     penalties = [Gwei(0)] * len(state.validators)
-     previous_epoch = get_previous_epoch(state)
-     unslashed_participating_indices = get_unslashed_participating_indices(
-         state, flag_index, previous_epoch
-     )
-     weight = PARTICIPATION_FLAG_WEIGHTS_IZAR[flag_index]
-     unslashed_participating_balance = get_total_balance(state, unslashed_participating_indices)
-     unslashed_participating_increments = (
-         unslashed_participating_balance // EFFECTIVE_BALANCE_INCREMENT
-     )
--    active_increments = get_total_active_balance(state) // EFFECTIVE_BALANCE_INCREMENT
-+    previous_attesting_balance = get_total_balance(
-+        state, set(get_active_validator_indices(state, previous_epoch))
-+    )
-+    active_increments = previous_attesting_balance // EFFECTIVE_BALANCE_INCREMENT
-     for index in get_eligible_validator_indices(state):
-         base_reward = get_base_reward(state, index)
-         if index in unslashed_participating_indices:
-             if not is_in_inactivity_leak(state):
-                 reward_numerator = base_reward * weight * unslashed_participating_increments
-                 rewards[index] += reward_numerator // (active_increments * WEIGHT_DENOMINATOR)
-         elif flag_index != TIMELY_HEAD_FLAG_INDEX:
-             penalties[index] += base_reward * weight // WEIGHT_DENOMINATOR
-+    attesting_set = get_attesting_set(state, previous_epoch)
-+    orbit = attesting_set.orbit
-+    count = attesting_set.orbit_candidate_count
-+    for index in orbit:
-+        rewards[index] = Gwei(rewards[index] * count // len(orbit))
-+        penalties[index] = Gwei(penalties[index] * count // len(orbit))
-     return rewards, penalties
+     flag_deltas = [
+         get_flag_index_deltas(state, flag_index)
+         for flag_index in range(len(PARTICIPATION_FLAG_WEIGHTS))
+     ]
+-    deltas = flag_deltas + [get_inactivity_penalty_deltas(state)]
++    deltas = flag_deltas + [get_inactivity_penalty_deltas(state), get_orbit_deltas(state)]
+     for rewards, penalties in deltas:
+         for index in range(len(state.validators)):
+             increase_balance(state, ValidatorIndex(index), rewards[index])
+             decrease_balance(state, ValidatorIndex(index), penalties[index])
 ```
 
 </details>

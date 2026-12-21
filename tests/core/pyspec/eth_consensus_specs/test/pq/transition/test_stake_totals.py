@@ -10,7 +10,7 @@ the totals differ. PQ reads four totals:
   them, and the builder quorum, ``get_builder_payment_quorum_threshold``;
 - the previous epoch's attesting set: the flag rewards,
   ``get_flag_index_deltas``;
-- the current epoch's core, ``get_total_core_balance``: justification,
+- the current epoch's core, ``get_total_active_balance``: justification,
   ``process_justification_and_finalization``.
 
 A client that keeps one cached total diverges from the spec only on a chain
@@ -140,7 +140,7 @@ def test_transition_stake_totals(state, fork_epoch, spec, post_spec, pre_tag, po
     epoch = post_spec.get_current_epoch(state)
     assert epoch == fork_epoch + 1
     core = set(post_spec.get_attesting_set(state, epoch).core)
-    core_total_target = post_spec.get_total_core_balance(state)
+    core_total_target = post_spec.get_total_active_balance(state)
     participants = set()
     attested = 0
     for slot in range(state.slot, state.slot + post_spec.SLOTS_PER_EPOCH - 1):
@@ -165,7 +165,7 @@ def test_transition_stake_totals(state, fork_epoch, spec, post_spec, pre_tag, po
     outside = set(post_spec.get_attesting_candidates(state, epoch)) - attesting
     assert len(orbit) > 0
     assert len(outside) > 0
-    total_core = post_spec.get_total_core_balance(state)
+    total_core = post_spec.get_total_active_balance(state)
     total_attesting = post_spec.get_total_active_balance(state)
     total_previous = post_spec.get_total_balance(state, previous_attesting)
     total_all = post_spec.get_total_active_stake(state)

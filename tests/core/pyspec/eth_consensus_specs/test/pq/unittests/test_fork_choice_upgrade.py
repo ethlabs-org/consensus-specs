@@ -70,7 +70,9 @@ def test_fork_choice_weighs_lazily_upgraded_justified_state(spec, phases, state)
     assert store.checkpoint_states[cached_key] == upgraded
     assert post_spec.get_checkpoint_state(store, store.justified_checkpoint) is upgraded
 
-    core = list(post_spec.get_fork_choice_indices(upgraded))
+    core = list(
+        set(post_spec.get_active_validator_indices(upgraded, post_spec.get_current_epoch(upgraded)))
+    )
     assert len(core) == CAP
     core_total = sum(int(upgraded.validators[index].effective_balance) for index in core)
     expected_boost = (
@@ -317,7 +319,13 @@ def test_payload_attestation_message_gossip_across_the_upgrade(spec, phases, sta
     upgraded_heze = heze_state.copy()
     spec.process_slots(upgraded_heze, fork_slot)
     upgraded_heze = upgrade_to_pq(post_spec, upgraded_heze)
-    core = list(post_spec.get_fork_choice_indices(upgraded_heze))
+    core = list(
+        set(
+            post_spec.get_active_validator_indices(
+                upgraded_heze, post_spec.get_current_epoch(upgraded_heze)
+            )
+        )
+    )
     for index in core[:3]:
         store.latest_messages[index] = post_spec.LatestMessage(
             slot=post_spec.Slot(fork_slot - 1), root=heze_root, payload_present=False
