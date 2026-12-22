@@ -79,10 +79,11 @@ exit. This ensures that an exit alone cannot change the public key assigned to
 the validator at the upgrade.
 
 *Note*: The upgrade keeps the Heze `Validator` type, and each record's `pubkey`
-and `withdrawal_credentials`, so that proofs against them stay valid. It changes
-only the exit and withdrawable epochs of exited validators and the effective
-balances that the upgrade's consolidations and new thresholds change. The keys
-and maximum effective balances that Izar adds go to `validator_pq_keys` and
+and `withdrawal_credentials`, so that every field keeps its generalized index
+and existing proof verifiers still apply. It changes only the exit and
+withdrawable epochs of exited validators and the effective balances that the
+upgrade's consolidations and new thresholds change. The keys and maximum
+effective balances that Izar adds go to `validator_pq_keys` and
 `max_effective_balances`.
 
 *Note*: A validator with BLS withdrawal credentials cannot hold a PQ
@@ -316,10 +317,10 @@ its entire balance was consolidated at the upgrade.
 
 *Note*: A pending deposit for a validator that does not exist yet keeps its BLS
 public key. The validator it creates after the upgrade is exited at once, so the
-deposit is refunded to the execution address of its `0x01` or `0x02` withdrawal
-credentials. A deposit with BLS withdrawal credentials creates no validator and
-is not refunded. A deposit with any other prefix, as in Heze, creates a
-validator whose balance cannot be withdrawn.
+deposit is refunded to the nonzero execution address of its `0x01` or `0x02`
+withdrawal credentials, if it has one. A deposit with BLS withdrawal credentials
+creates no validator and is not refunded. A deposit with any other prefix, as in
+Heze, creates a validator whose balance cannot be withdrawn.
 
 *Note*: A pending deposit naming an XMSS public key is invalid before the
 upgrade and is removed, as it could otherwise create the validator through which

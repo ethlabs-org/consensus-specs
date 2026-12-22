@@ -257,6 +257,8 @@ def test_top_up_finds_the_validator_by_its_xmss_key(specs):
     post = izar.upgrade_to_izar(heze_chain(heze, izar))
     count = len(post.validators)
     key = post.validator_pq_keys[REGISTERED]
+    keys_root = post.validator_pq_keys.hash_tree_root()
+    maxima_root = post.max_effective_balances.hash_tree_root()
     balance = post.balances[REGISTERED]
     credentials = post.validators[REGISTERED].withdrawal_credentials
 
@@ -276,7 +278,8 @@ def test_top_up_finds_the_validator_by_its_xmss_key(specs):
 
     assert len(post.validators) == count
     assert post.balances[REGISTERED] == balance + GWEI_PER_ETH
-    assert post.validator_pq_keys[REGISTERED] == key
+    assert post.validator_pq_keys.hash_tree_root() == keys_root
+    assert post.max_effective_balances.hash_tree_root() == maxima_root
     assert len(post.pending_deposits) == 0
 
 
@@ -284,14 +287,15 @@ def test_threshold_request_updates_only_the_list(specs):
     """
     A sweep threshold request from the validator's execution address changes
     its entry in ``max_effective_balances`` and leaves the record as it is. A
-    request from another address, or naming the BLS key, changes nothing.
+    request from another address changes nothing.
     """
     heze, izar = specs
     post = izar.upgrade_to_izar(heze_chain(heze, izar))
     record_root = post.validators[REGISTERED].hash_tree_root()
     pubkey = post.validator_pq_keys[REGISTERED].pubkey
+    before = post.max_effective_balances[REGISTERED]
 
-    for source, threshold in ((address(ETH1), 64), (address(REGISTERED), 100)):
+    def request(source, threshold):
         izar.process_set_sweep_threshold_request(
             post,
             izar.SetSweepThresholdRequest(
@@ -301,6 +305,10 @@ def test_threshold_request_updates_only_the_list(specs):
             ),
         )
 
+    request(address(ETH1), 64)
+    assert post.max_effective_balances[REGISTERED] == before
+
+    request(address(REGISTERED), 100)
     assert post.max_effective_balances[REGISTERED] == 100 * GWEI_PER_ETH
     assert post.validators[REGISTERED].hash_tree_root() == record_root
 
@@ -392,6 +400,27 @@ def test_signatures_are_checked_against_the_key_list(specs):
         ],
     )
 
+    headers = []
+    for leaf, body_root in ((3, b"\x01" * 32), (4, b"\x02" * 32)):
+        header = izar.BeaconBlockHeader(slot=post.slot, proposer_index=SIGNER, body_root=body_root)
+        header_root = izar.compute_signing_root(
+            header, izar.get_domain(post, izar.DOMAIN_BEACON_PROPOSER)
+        )
+        headers.append(
+            izar.SignedBeaconBlockHeader(
+                message=header, signature=izar.xmss_sign(SIGNER_SEED, leaf, header_root)
+            )
+        )
+    slashing = izar.ProposerSlashing(signed_header_1=headers[0], signed_header_2=headers[1])
+    swapped = post.copy()
+    swapped.validator_pq_keys[SIGNER] = swapped.validator_pq_keys[OTHER_SIGNER]
+
+    slashed = post.copy()
+    izar.process_proposer_slashing(slashed, slashing)
+    assert slashed.validators[SIGNER].slashed
+    with pytest.raises(AssertionError):
+        izar.process_proposer_slashing(swapped, slashing)
+
     assert izar.verify_block_signature(post, signed_block)
     assert izar.is_valid_indexed_attestation(post, attestation)
 
@@ -418,9 +447,11 @@ def test_vrf_proof_is_checked_against_the_key_list(specs):
         else:
             root = izar.shake256(root + proof[height + 1])
 
-    assert not izar.is_valid_vrf_proof(post, REGISTERED, slot, proof)
+    assert not izar.is_valid_vrf_proof(post, ETH1, slot, proof)
     post.validator_pq_keys[REGISTERED].vrf_root = root
-    assert izar.is_valid_vrf_proof(post, REGISTERED, slot, proof)
+    assert not izar.is_valid_vrf_proof(post, ETH1, slot, proof)
+    post.validator_pq_keys[ETH1].vrf_root = root
+    assert izar.is_valid_vrf_proof(post, ETH1, slot, proof)
 
 
 def test_lists_keep_the_registry_length_across_epochs(specs):
@@ -431,6 +462,7 @@ def test_lists_keep_the_registry_length_across_epochs(specs):
     heze, izar = specs
     post = izar.upgrade_to_izar(heze_chain(heze, izar))
     assert_lists_match_registry(post)
+    count = len(post.validators)
     credentials = izar.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x44" * 20
     for index in range(3):
         izar.apply_pending_deposit(
@@ -439,6 +471,7 @@ def test_lists_keep_the_registry_length_across_epochs(specs):
                 izar, bytes([index + 1]) * 40, b"\x00" * 40, credentials, 32 * GWEI_PER_ETH
             ),
         )
+        assert len(post.validators) == count + index + 1
         assert_lists_match_registry(post)
 
     izar.process_slots(post, post.slot + 2 * izar.SLOTS_PER_EPOCH)
@@ -451,10 +484,8 @@ def test_requests_naming_the_derived_key_find_unregistered_validators(specs):
     An unregistered validator's entry in ``validator_pq_keys`` holds the XMSS
     key derived from its BLS key, and requests naming that key find it. As the
     upgrade exits it, a top-up waits until it is withdrawable and is then
-    credited, while exit, partial withdrawal, consolidation and threshold
-    requests are ignored as for any exiting validator. If it were active, as
-    in a design that froze it instead, the same lookup would let a request
-    from its execution address exit it.
+    credited. If it were active, as in a design that froze it instead, the
+    same lookup would let a request from its execution address exit it.
     """
     heze, izar = specs
     pre = heze_chain(heze, izar)
