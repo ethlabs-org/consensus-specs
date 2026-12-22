@@ -2312,10 +2312,6 @@ def get_total_core_balance(state: BeaconState) -> Gwei:
 
 *[New in Izar:EIP8558]*
 
-*Note*: The sum has no floor, unlike `get_total_balance`, so that no votes weigh
-nothing. Otherwise an empty core would justify every epoch, since its stake and
-its votes would both floor to `EFFECTIVE_BALANCE_INCREMENT`.
-
 ```python
 def get_core_target_balance(state: BeaconState, epoch: Epoch) -> Gwei:
     """
@@ -2324,7 +2320,7 @@ def get_core_target_balance(state: BeaconState, epoch: Epoch) -> Gwei:
     """
     participants = get_unslashed_participating_indices(state, TIMELY_TARGET_FLAG_INDEX, epoch)
     core_participants = participants.intersection(get_attesting_set(state, epoch).core)
-    return Gwei(sum(state.validators[index].effective_balance for index in core_participants))
+    return get_total_balance(state, core_participants)
 ```
 
 #### New `get_core_entry_churn_limit`
