@@ -84,6 +84,7 @@
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
     - [Modified `is_fully_withdrawable_validator`](#modified-is_fully_withdrawable_validator)
     - [Modified `is_partially_withdrawable_validator`](#modified-is_partially_withdrawable_validator)
+    - [New `is_frozen_validator`](#new-is_frozen_validator)
     - [New `is_legacy_pubkey`](#new-is_legacy_pubkey)
     - [New `is_valid_vrf_proof`](#new-is_valid_vrf_proof)
   - [Beacon state accessors](#beacon-state-accessors)
@@ -1773,6 +1774,27 @@ def is_partially_withdrawable_validator(
 ```
 
 </details>
+
+#### New `is_frozen_validator`
+
+*[New in Izar:ultra-fast]*
+
+*Note*: The upgrade freezes a legacy validator that has not initiated an exit by
+setting its exit epoch to the upgrade epoch and leaving its withdrawable epoch
+at `FAR_FUTURE_EPOCH`. No other path sets a finite exit epoch without a finite
+withdrawable epoch, so this marks the validators that a later fork can bring
+back or pay out.
+
+```python
+def is_frozen_validator(validator: Validator) -> bool:
+    """
+    Check if ``validator`` was frozen by the upgrade.
+    """
+    return (
+        validator.exit_epoch != FAR_FUTURE_EPOCH
+        and validator.withdrawable_epoch == FAR_FUTURE_EPOCH
+    )
+```
 
 #### New `is_legacy_pubkey`
 

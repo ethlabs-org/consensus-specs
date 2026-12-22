@@ -266,9 +266,12 @@ def process_consolidations(pre: heze.BeaconState, post: BeaconState) -> None:
 
 #### New `initiate_legacy_validator_exits`
 
-*Note*: A non-slashed legacy validator that has not initiated an exit exits at
-the upgrade epoch and becomes withdrawable
-`UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` epochs later.
+*Note*: A non-slashed legacy validator that has not initiated an exit is frozen:
+it exits at the upgrade epoch and its withdrawable epoch stays
+`FAR_FUTURE_EPOCH`, see `is_frozen_validator`. It has no duties, rewards or
+penalties, is never swept, and keeps its balance for a later fork to bring back
+or pay out. This includes the source of a consolidation via PQ registration,
+which keeps any balance its target could not take.
 
 *Note*: If a non-slashed legacy validator has already initiated an exit, the
 upgrade brings any later exit forward to the upgrade epoch without releasing
@@ -297,9 +300,10 @@ def initiate_legacy_validator_exits(pre: heze.BeaconState, post: BeaconState) ->
             continue
 
         if pre_validator.exit_epoch == FAR_FUTURE_EPOCH:
-            # Initiate validator exit at the current epoch
+            # [Modified in Izar:ultra-fast]
+            # Freeze the validator at the current epoch
             post_validator.exit_epoch = current_epoch
-            post_validator.withdrawable_epoch = withdrawable_epoch
+            post_validator.withdrawable_epoch = FAR_FUTURE_EPOCH
         else:
             # Update exit and withdrawable epochs
             # if a validator already initiated an exit
