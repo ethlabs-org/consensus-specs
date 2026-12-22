@@ -1958,6 +1958,27 @@ def is_partially_withdrawable_validator(validator: Validator, balance: Gwei) -> 
 
 </details>
 
+#### New `is_frozen_validator`
+
+*[New in Izar:ultra-fast]*
+
+*Note*: The upgrade freezes a validator without a PQ registration by setting its
+exit epoch to the upgrade epoch and leaving its withdrawable epoch at
+`FAR_FUTURE_EPOCH`. No other path sets a finite exit epoch without a finite
+withdrawable epoch, so this marks the validators that a later fork can bring
+back.
+
+```python
+def is_frozen_validator(validator: Validator) -> bool:
+    """
+    Check if ``validator`` was frozen by the upgrade.
+    """
+    return (
+        validator.exit_epoch != FAR_FUTURE_EPOCH
+        and validator.withdrawable_epoch == FAR_FUTURE_EPOCH
+    )
+```
+
 #### New `is_legacy_pubkey`
 
 *[New in Izar:EIP8530]*
@@ -3052,6 +3073,11 @@ def process_pending_deposits(state: BeaconState) -> None:
             validator = state.validators[ValidatorIndex(validator_pubkeys.index(pubkey))]
             is_validator_exited = validator.exit_epoch < FAR_FUTURE_EPOCH
             is_validator_withdrawn = validator.withdrawable_epoch < next_epoch
+            # [New in Izar:ultra-fast]
+            # A frozen validator is never withdrawable, so its deposits are
+            # credited without churn rather than postponed for ever
+            if is_frozen_validator(validator):
+                is_validator_withdrawn = True
 
         if is_validator_withdrawn:
             # Deposited balance will never become active. Increase balance but do not consume churn
@@ -4486,10 +4512,6 @@ def process_builder_exit_request(state: BeaconState, request: BuilderExitRequest
 
 ```python
 def process_withdrawal_request(state: BeaconState, withdrawal_request: WithdrawalRequest) -> None:
-    # [New in Izar:EIP8530]
-    if is_legacy_pubkey(withdrawal_request.validator_pubkey):
-        return
-
     amount = withdrawal_request.amount
     is_full_exit_request = amount == FULL_EXIT_REQUEST_AMOUNT
 
@@ -4503,7 +4525,12 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
     validator_pubkeys = [validator.pubkey for validator in state.validators]
     # Verify pubkey exists
     # [Modified in Izar:EIP8530]
-    request_pubkey = XMSSPubkey(withdrawal_request.validator_pubkey[8:])
+    # [Modified in Izar:ultra-fast]
+    # A request naming a BLS public key names the validator frozen with the key derived from it
+    if is_legacy_pubkey(withdrawal_request.validator_pubkey):
+        request_pubkey = compute_legacy_xmss_pubkey(withdrawal_request.validator_pubkey)
+    else:
+        request_pubkey = XMSSPubkey(withdrawal_request.validator_pubkey[8:])
     if request_pubkey not in validator_pubkeys:
         return
     index = ValidatorIndex(validator_pubkeys.index(request_pubkey))
@@ -4512,6 +4539,17 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
     # Verify the execution address
     # [Modified in Izar]
     if validator.execution_address != withdrawal_request.source_address:
+        return
+    # [New in Izar:ultra-fast]
+    # A validator frozen by the upgrade can only be withdrawn in full, outside the churn
+    if is_frozen_validator(validator):
+        if is_full_exit_request:
+            validator.withdrawable_epoch = Epoch(
+                get_current_epoch(state) + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+            )
+        return
+    # [New in Izar:EIP8530]
+    if is_legacy_pubkey(withdrawal_request.validator_pubkey):
         return
     # Verify the validator is active
     if not is_active_validator(validator, get_current_epoch(state)):
