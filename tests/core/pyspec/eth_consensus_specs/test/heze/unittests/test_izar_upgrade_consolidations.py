@@ -4,8 +4,12 @@ The consolidation drain and legacy exits of the Izar upgrade.
 Each test builds a Heze state, upgrades it with the Izar spec's
 ``upgrade_to_izar``, and checks the result against ``specs/izar/fork.md``. The
 expected values are worked out by hand from the spec text, not read from spec
-helpers. Every prestate is written directly into the state, so each docstring
-says whether a run of Heze could reach it.
+helpers.
+
+Every prestate is constructed: it is written directly into a state at the
+upgrade epoch F = 2. No source there has served the SHARD_COMMITTEE_PERIOD, 64
+epochs on minimal, that a consolidation or exit request needs. Each docstring
+says whether a later run can reach the same pattern.
 """
 
 from eth_consensus_specs.izar import minimal as izar
@@ -123,18 +127,19 @@ def assert_legacy_exit(post, index, exit_epoch, withdrawable_epoch):
 @spec_state_test
 def test_pending_consolidation_zero_threshold_falls_back_to_compounding_cap(spec, state):
     """
-    A→B with B compounding at 2,047 ETH and a registered threshold of 0. The
-    threshold is out of range, so it falls back to B's Heze cap, 2,048 ETH,
-    which leaves 1 ETH of room: A moves 1 ETH and keeps 31 ETH.
+    A→B with B compounding at a balance of 2,047 ETH, an effective balance of
+    2,046 ETH and a registered threshold of 0. The threshold is out of range,
+    so it falls back to B's Heze cap, 2,048 ETH, which leaves 1 ETH of room
+    below B's balance: A moves 1 ETH and keeps 31 ETH.
 
-    Constructed prestate that a run can reach: A's consolidation request sets
-    its exit, and B registered with threshold 0 before it.
+    Constructed prestate. A later run can reach the pattern: B registers with
+    threshold 0, then A's consolidation request sets A's exit.
     """
     eth = spec.EFFECTIVE_BALANCE_INCREMENT
     a, b = 0, 1
     prepare(spec, state, legacy={a})
     set_credentials(spec, state, b, spec.COMPOUNDING_WITHDRAWAL_PREFIX)
-    set_balance(spec, state, b, 2047)
+    set_balance(spec, state, b, 2047, effective_eth=2046)
     queue_exit(spec, state, a, F + 5)
     queue_consolidation(spec, state, a, b)
 
@@ -159,7 +164,7 @@ def test_pending_consolidation_zero_threshold_falls_back_to_activation_cap(spec,
     The threshold falls back to B's Heze cap, 32 ETH: A moves 2 ETH and keeps
     30 ETH.
 
-    Constructed prestate that a run cannot reach: a consolidation request
+    Constructed prestate. No run reaches the pattern: a consolidation request
     needs a compounding target, so B is never a pending target on 0x01
     credentials.
     """
@@ -188,7 +193,7 @@ def test_pending_consolidation_registered_threshold_takes_whole_source(spec, sta
     of 4,096 ETH, which is in range. B has room for all of A's 32 ETH, so A
     is left with nothing.
 
-    Constructed prestate that a run can reach.
+    Constructed prestate. A later run can reach the pattern.
     """
     eth = spec.EFFECTIVE_BALANCE_INCREMENT
     a, b = 0, 1
@@ -216,9 +221,10 @@ def test_pending_consolidation_zero_address_source_remnant_is_locked(spec, state
     A→B with A on BLS credentials, so A has the zero address after the
     upgrade. B has 1 ETH of room, so A keeps 31 ETH, which no sweep can pay
     out: A is never fully or partially withdrawable, even at its withdrawable
-    epoch.
+    epoch. The partial sweep's address check is also tested on its own, with a
+    balance one increment above A's cap.
 
-    Constructed prestate that a run cannot reach: a consolidation request
+    Constructed prestate. No run reaches the pattern: a consolidation request
     needs execution credentials on its source.
     """
     eth = spec.EFFECTIVE_BALANCE_INCREMENT
@@ -243,6 +249,14 @@ def test_pending_consolidation_zero_address_source_remnant_is_locked(spec, state
     paid = source.copy()
     paid.execution_address = address(a)
     assert izar.is_fully_withdrawable_validator(paid, post.balances[a], F + DELAY)
+    # At its cap with one increment of excess, only the address decides
+    assert source.max_effective_balance == 32 * eth
+    capped = source.copy()
+    capped.effective_balance = capped.max_effective_balance
+    excess = capped.max_effective_balance + eth
+    assert not izar.is_partially_withdrawable_validator(capped, excess)
+    capped.execution_address = address(a)
+    assert izar.is_partially_withdrawable_validator(capped, excess)
     assert_queue_drained(pre, post)
 
 
@@ -257,8 +271,8 @@ def test_pending_consolidation_into_legacy_target_is_skipped(spec, state):
     A→B where B never registered. B is a legacy validator, so nothing moves:
     A and B keep their balances and both exit at F.
 
-    Constructed prestate that a run can reach: a consolidation request does
-    not check registrations.
+    Constructed prestate. A later run can reach the pattern: a consolidation
+    request does not check registrations.
     """
     eth = spec.EFFECTIVE_BALANCE_INCREMENT
     a, b = 0, 1
@@ -284,10 +298,13 @@ def test_pending_consolidation_into_legacy_target_is_skipped(spec, state):
 def test_pending_consolidation_into_target_without_valid_self_registration(spec, state):
     """
     A→B and A→D, where B's self-registration was written after the finalized
-    slot and D's registration is a consolidation into another validator. Both
-    targets are legacy validators, so nothing moves.
+    slot and D's registration is a consolidation into C. Both targets are
+    legacy validators, so nothing moves into them. D's registration also makes
+    the upgrade try D→C, which moves nothing because C is at its 32 ETH cap.
 
-    Constructed prestate that a run can reach.
+    Constructed prestate. No run reaches it as written: A is the source of two
+    pending consolidations, and once A's first request sets its exit, the
+    second is refused. Each target alone is a pattern a later run can reach.
     """
     eth = spec.EFFECTIVE_BALANCE_INCREMENT
     a, b, c, d = 0, 1, 2, 3
@@ -306,7 +323,7 @@ def test_pending_consolidation_into_target_without_valid_self_registration(spec,
     assert izar.is_legacy_validator(pre, post, d)
     assert post.balances[a] == 32 * eth
     assert post.balances[b] == 32 * eth
-    # D's own registration still moves D's balance into C, which has no room
+    # D→C is tried and moves nothing, since C is at its cap
     assert post.balances[c] == 32 * eth
     assert post.balances[d] == 32 * eth
     assert_legacy_exit(post, a, F, F + DELAY)
@@ -325,7 +342,7 @@ def test_target_exit_check_alone(spec, state):
     A→B where B differs only in whether it has initiated an exit. Without an
     exit A moves all 32 ETH into B; with one nothing moves.
 
-    Constructed prestates that a run can reach.
+    Constructed prestates. A later run can reach both patterns.
     """
     eth = spec.EFFECTIVE_BALANCE_INCREMENT
     a, b = 0, 1
@@ -361,8 +378,8 @@ def test_chain_moves_one_hop(spec, state):
     skipped because B is exiting, and B→C moves only B's own 32 ETH into C, not
     A's. The drain is one hop.
 
-    Constructed prestate that a run can reach: in Heze an exit keeps the
-    registration, so B can register, then request B→C.
+    Constructed prestate. A later run can reach the pattern: in Heze an exit
+    keeps the registration, so B can register, then request B→C.
     """
     eth = spec.EFFECTIVE_BALANCE_INCREMENT
     a, b, c = 0, 1, 2
@@ -396,7 +413,7 @@ def test_chain_moves_only_eligible_balance(spec, state):
     ETH; B keeps the 5 ETH and its partial withdrawal, since it is
     registered. A keeps its 32 ETH.
 
-    Constructed prestate that a run cannot reach: a consolidation request is
+    Constructed prestate. No run reaches the pattern: a consolidation request is
     refused while its source has a pending partial withdrawal, and a partial
     withdrawal request is refused once the source is exiting.
     """
@@ -422,6 +439,10 @@ def test_chain_moves_only_eligible_balance(spec, state):
     assert post.balances[b] == 5 * eth
     assert post.balances[c] == 59 * eth
     assert list(post.pending_partial_withdrawals) == [withdrawal]
+    # Each source keeps its own address, which the sweep pays its remnant to
+    assert post.validators[a].execution_address == address(a)
+    assert post.validators[b].execution_address == address(b)
+    assert post.validators[c].execution_address == address(c)
     assert_legacy_exit(post, a, F, F + DELAY)
     assert_queue_drained(pre, post)
 
@@ -444,9 +465,15 @@ def test_legacy_exit_and_withdrawable_epochs(spec, state):
     - slashed: both epochs kept;
     - BLS credentials: exit F, withdrawable F + DELAY, and the zero address.
 
-    Constructed prestates. The two withdrawable at F and F - 1 have exit 0,
-    less than MIN_VALIDATOR_WITHDRAWABILITY_DELAY before; the others a run can
-    reach.
+    Constructed prestates. A later run can reach the patterns of the
+    unexited, queued, deeply queued and BLS validators. The two withdrawable
+    at F and at F - 1 have exit 0, closer than MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    to their withdrawable epochs, so no run reaches those pairs; a run with F
+    of at least that delay reaches the same boundary. No run reaches the
+    slashed pair: slashing at epoch e gives a withdrawable epoch of
+    max(exit + MIN_VALIDATOR_WITHDRAWABILITY_DELAY, e + EPOCHS_PER_SLASHINGS_VECTOR),
+    not F + 30,000 with exit F + 3. The test needs only that a slashed
+    validator keeps both epochs.
     """
     unexited, queued, deep, at_f, before_f, slashed, bls = range(7)
     prepare(spec, state, legacy=set(range(7)))
