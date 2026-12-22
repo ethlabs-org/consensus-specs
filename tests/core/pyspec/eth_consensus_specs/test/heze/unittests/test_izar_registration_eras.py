@@ -276,3 +276,33 @@ def test_exiting_consolidation_source_keeps_its_balance():
     assert post.balances[10] == pre.balances[10]
     assert post.balances[V + 1] == 0
     assert post.balances[11] == pre.balances[11] + pre.balances[V + 1]
+
+
+def test_slashed_orbit_validator_flag_penalty_not_multiplied():
+    """
+    A slashed validator pays the flag penalty every epoch, in the orbit or not.
+    Drawing it into the orbit does not multiply that penalty, while an unslashed
+    orbit validator's penalty is multiplied by the orbit's scale.
+    """
+    post = upgrade(registered_chain(), CUTOFF_EPOCH)
+    previous_epoch = izar.get_previous_epoch(post)
+    drawn, undrawn, unslashed = 20, 21, 22
+    for index in (drawn, undrawn):
+        post.validators[index].slashed = True
+    post.attesting_sets[previous_epoch % izar.ATTESTING_SET_EPOCHS] = izar.AttestingSet(
+        epoch=previous_epoch,
+        core=izar.AttestingSetIndices(data=list(range(16))),
+        orbit=izar.AttestingSetIndices(data=[drawn, unslashed]),
+        orbit_candidate_count=izar.Uint64(20),
+    )
+    unscaled = (
+        izar.get_base_reward(post, undrawn)
+        * izar.PARTICIPATION_FLAG_WEIGHTS_IZAR[izar.TIMELY_TARGET_FLAG_INDEX]
+        // izar.WEIGHT_DENOMINATOR
+    )
+
+    _, penalties = izar.get_flag_index_deltas(post, izar.TIMELY_TARGET_FLAG_INDEX)
+
+    assert penalties[undrawn] == unscaled > 0
+    assert penalties[drawn] == penalties[undrawn]
+    assert penalties[unslashed] == unscaled * 20 // 2
