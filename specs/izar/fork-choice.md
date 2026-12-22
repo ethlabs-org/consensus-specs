@@ -12,6 +12,7 @@
 - [Helpers](#helpers)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [Modified `get_checkpoint_state`](#modified-get_checkpoint_state)
+  - [Modified `get_shuffling_dependent_root`](#modified-get_shuffling_dependent_root)
   - [Modified `validate_on_attestation`](#modified-validate_on_attestation)
   - [New `has_payload_vote_margin`](#new-has_payload_vote_margin)
   - [Modified `should_extend_payload`](#modified-should_extend_payload)
@@ -40,7 +41,7 @@ timeliness committee reach fork choice only from the wire.
 Fork choice and fast confirmation count the votes of the core only. Pre-upgrade
 blocks and checkpoints keep their pre-upgrade states; for a checkpoint from
 before the upgrade, `get_checkpoint_state` advances its block state to the
-upgrade epoch and caches it there.
+upgrade epoch and upgrades it with the finality of the store.
 
 ## Handlers
 
@@ -411,15 +412,23 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
 *[Modified in Izar:EIP8558]*
 
 *Note*: If `checkpoint` is from before the upgrade, its state is obtained by
-advancing `checkpoint.root` to `IZAR_FORK_EPOCH` (crossing the upgrade inside
-`process_slots`) and cached under `(IZAR_FORK_EPOCH, checkpoint.root)`.
+advancing `checkpoint.root` to `IZAR_FORK_EPOCH` and upgrading it there. The
+upgrade counts the registrations finalized in the state it upgrades, and the
+state of a justified block does not know the finality that its descendants
+reached. The upgrade therefore uses the finalized checkpoint of `store`, so that
+fork choice counts the validators that the chain registers. A client can cache
+the result by `checkpoint.root` and `store.finalized_checkpoint`, but not with
+the checkpoint states of attestation targets.
 
 ```python
 def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
     # [New in Izar:EIP8558]
     if checkpoint.epoch < IZAR_FORK_EPOCH:
-        checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=checkpoint.root)
-        store_target_checkpoint_state(store, checkpoint)
+        state = store.block_states[checkpoint.root].copy()
+        assert isinstance(state, heze.BeaconState)
+        heze.process_slots(state, compute_start_slot_at_epoch(IZAR_FORK_EPOCH))
+        state.finalized_checkpoint = store.finalized_checkpoint
+        return upgrade_to_izar(state)
     return store.checkpoint_states[checkpoint]
 ```
 
@@ -429,9 +438,49 @@ def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
 ```diff
  def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
 +    if checkpoint.epoch < IZAR_FORK_EPOCH:
-+        checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=checkpoint.root)
-+        store_target_checkpoint_state(store, checkpoint)
++        state = store.block_states[checkpoint.root].copy()
++        assert isinstance(state, heze.BeaconState)
++        heze.process_slots(state, compute_start_slot_at_epoch(IZAR_FORK_EPOCH))
++        state.finalized_checkpoint = store.finalized_checkpoint
++        return upgrade_to_izar(state)
      return store.checkpoint_states[checkpoint]
+```
+
+</details>
+
+### Modified `get_shuffling_dependent_root`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: The upgrade draws the proposers and attesting sets of the upgrade epoch
+from the state after the last block before it, so they depend on that block.
+
+```python
+def get_shuffling_dependent_root(store: Store, root: Root, epoch: Epoch) -> Root:
+    node = ForkChoiceNode(
+        root=root,
+        payload_status=PAYLOAD_STATUS_PENDING,
+    )
+    dependent_slot = compute_shuffling_dependent_slot(epoch)
+    # [New in Izar:EIP8558]
+    if epoch == IZAR_FORK_EPOCH:
+        dependent_slot = saturating_sub(compute_start_slot_at_epoch(epoch), 1)
+    return get_ancestor(store, node, dependent_slot).root
+```
+
+<details>
+<summary>Diff from Gloas</summary>
+
+```diff
+ def get_shuffling_dependent_root(store: Store, root: Root, epoch: Epoch) -> Root:
+     node = ForkChoiceNode(
+         root=root,
+         payload_status=PAYLOAD_STATUS_PENDING,
+     )
+     dependent_slot = compute_shuffling_dependent_slot(epoch)
++    if epoch == IZAR_FORK_EPOCH:
++        dependent_slot = saturating_sub(compute_start_slot_at_epoch(epoch), 1)
+     return get_ancestor(store, node, dependent_slot).root
 ```
 
 </details>
@@ -725,6 +774,9 @@ def is_head_weak(store: Store, head_root: Root) -> bool:
     head_node = ForkChoiceNode(root=head_root, payload_status=PAYLOAD_STATUS_PENDING)
     head_weight = get_attestation_score(store, head_node, justified_state)
     # [New in Izar:EIP8558]
+    # The committees of a slot before the upgrade are not counted
+    if epoch < IZAR_FORK_EPOCH:
+        return head_weight < reorg_threshold
     voters = get_fork_choice_indices(justified_state)
     for index in range(get_committee_count_per_slot(head_state, epoch)):
         committee = get_beacon_committee(head_state, head_block.slot, CommitteeIndex(index))
@@ -753,6 +805,8 @@ def is_head_weak(store: Store, head_root: Root) -> bool:
      epoch = compute_epoch_at_slot(head_block.slot)
      head_node = ForkChoiceNode(root=head_root, payload_status=PAYLOAD_STATUS_PENDING)
      head_weight = get_attestation_score(store, head_node, justified_state)
++    if epoch < IZAR_FORK_EPOCH:
++        return head_weight < reorg_threshold
 +    voters = get_fork_choice_indices(justified_state)
      for index in range(get_committee_count_per_slot(head_state, epoch)):
          committee = get_beacon_committee(head_state, head_block.slot, CommitteeIndex(index))
@@ -787,6 +841,15 @@ def get_slot_committee(store: Store, slot: Slot) -> set[ValidatorIndex]:
     epoch = compute_epoch_at_slot(slot)
     ancestor = get_ancestor(store, get_head(store), slot)
     shuffling_source = store.block_states[ancestor.root]
+    if epoch < IZAR_FORK_EPOCH:
+        # The committees of a slot before the upgrade are those of Heze
+        assert isinstance(shuffling_source, heze.BeaconState)
+        pre_participants: set[ValidatorIndex] = set()
+        for i in range(heze.get_committee_count_per_slot(shuffling_source, epoch)):
+            pre_participants.update(
+                heze.get_beacon_committee(shuffling_source, slot, CommitteeIndex(i))
+            )
+        return pre_participants
     if get_current_epoch(shuffling_source) < epoch:
         shuffling_source = shuffling_source.copy()
         process_slots(shuffling_source, compute_start_slot_at_epoch(epoch))
@@ -811,6 +874,14 @@ def get_slot_committee(store: Store, slot: Slot) -> set[ValidatorIndex]:
 +    epoch = compute_epoch_at_slot(slot)
 +    ancestor = get_ancestor(store, get_head(store), slot)
 +    shuffling_source = store.block_states[ancestor.root]
++    if epoch < IZAR_FORK_EPOCH:
++        assert isinstance(shuffling_source, heze.BeaconState)
++        pre_participants: set[ValidatorIndex] = set()
++        for i in range(heze.get_committee_count_per_slot(shuffling_source, epoch)):
++            pre_participants.update(
++                heze.get_beacon_committee(shuffling_source, slot, CommitteeIndex(i))
++            )
++        return pre_participants
 +    if get_current_epoch(shuffling_source) < epoch:
 +        shuffling_source = shuffling_source.copy()
 +        process_slots(shuffling_source, compute_start_slot_at_epoch(epoch))

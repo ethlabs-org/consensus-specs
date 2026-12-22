@@ -259,7 +259,7 @@ def compute_subscribed_subnets(node_id: NodeID, epoch: Epoch) -> Sequence[Subnet
 *Note*: While the head block is from before the upgrade, its state holds BLS
 public keys and the fork version before the upgrade, so gossip is validated
 against that state processed across the upgrade to `IZAR_FORK_EPOCH`.
-`get_checkpoint_state` computes it once and caches it at
+`store_target_checkpoint_state` computes it once and caches it at
 `(IZAR_FORK_EPOCH, head_root)`, until the first Izar block becomes head.
 
 ```python
@@ -271,9 +271,9 @@ def get_head_state(store: Store) -> BeaconState:
     head_root = get_head(store).root
     state = store.block_states[head_root]
     if get_current_epoch(state) < IZAR_FORK_EPOCH:
-        return get_checkpoint_state(
-            store, Checkpoint(epoch=get_current_epoch(state), root=head_root)
-        )
+        checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=head_root)
+        store_target_checkpoint_state(store, checkpoint)
+        return store.checkpoint_states[checkpoint]
     return state
 ```
 
