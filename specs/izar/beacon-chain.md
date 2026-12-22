@@ -1601,7 +1601,11 @@ def compute_balance_weighted_selection(
 
 #### Modified `compute_ptc`
 
-*[Modified in Izar]*
+*[Modified in Izar:EIP8558]*
+
+*Note*: The attesting set can hold fewer than `SLOTS_PER_EPOCH` validators when
+few validators have registered by the upgrade, unlike the active validators
+before it.
 
 ```python
 def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
@@ -1616,6 +1620,11 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
     for i in range(committees_per_slot):
         committee = get_beacon_committee(state, slot, CommitteeIndex(i))
         indices.extend(committee)
+    # [New in Izar:EIP8558]
+    # An attesting set smaller than `SLOTS_PER_EPOCH` leaves slots without a
+    # committee member, whose committee is drawn from the whole attesting set
+    if len(indices) == 0:
+        indices.extend(get_active_validator_indices(state, epoch))
     return PayloadTimelinessCommittee(
         data=compute_balance_weighted_selection(
             state,
@@ -1643,6 +1652,8 @@ def compute_ptc(state: BeaconState, slot: Slot) -> PayloadTimelinessCommittee:
      for i in range(committees_per_slot):
          committee = get_beacon_committee(state, slot, CommitteeIndex(i))
          indices.extend(committee)
++    if len(indices) == 0:
++        indices.extend(get_active_validator_indices(state, epoch))
      return PayloadTimelinessCommittee(
          data=compute_balance_weighted_selection(
 -            state, indices, seed, size=PTC_SIZE, shuffle_indices=False

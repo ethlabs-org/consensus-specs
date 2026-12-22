@@ -414,6 +414,15 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
 advancing `checkpoint.root` to `IZAR_FORK_EPOCH` (crossing the upgrade inside
 `process_slots`) and cached under `(IZAR_FORK_EPOCH, checkpoint.root)`.
 
+*Note*: That state has not seen the blocks after `checkpoint.root`, so its core
+is the core of the chain only as far as the upgrade reads nothing from those
+blocks. `upgrade_to_izar` therefore selects registrations and breaks ties in the
+first core with data from before the registration cutoff, see
+`initialize_attesting_sets`. Effective balances, exits and slashings can still
+differ. Until a checkpoint from the upgrade epoch or later is justified, fork
+choice counts no vote of a validator that is in the chain's core but not in this
+state's.
+
 ```python
 def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
     # [New in Izar:EIP8558]

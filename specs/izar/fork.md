@@ -28,6 +28,7 @@
     - [New `process_builder_payments`](#new-process_builder_payments)
   - [Attesting sets](#attesting-sets)
     - [New `initialize_attesting_sets`](#new-initialize_attesting_sets)
+    - [New `process_legacy_slashings`](#new-process_legacy_slashings)
 - [Fork to Izar](#fork-to-izar)
   - [Fork trigger](#fork-trigger)
   - [Upgrading the state](#upgrading-the-state)
@@ -46,6 +47,14 @@ Warning: this configuration is not definitive.
 | ------------------- | ------------------------------------- |
 | `IZAR_FORK_VERSION` | `Version("0x09000000")`               |
 | `IZAR_FORK_EPOCH`   | `Epoch(18446744073709551615)` **TBD** |
+
+*Note*: `IZAR_FORK_EPOCH` must be a multiple of `PQ_REGISTRATION_ERA_EPOCHS`, so
+that the registration cutoff is a whole era before the upgrade, see
+`compute_pq_registration_cutoff_slot`. Before the first justification after the
+upgrade, fork choice reads the core from the state of the justified checkpoint,
+processed to the upgrade, see `get_checkpoint_state`. The finalized checkpoint
+of that state is at least one epoch older than the chain's, and it selects the
+same registrations as the chain only if it has finalized the cutoff slot too.
 
 ## Helpers
 
@@ -554,17 +563,23 @@ def process_builder_payments(pre: heze.BeaconState, post: BeaconState) -> None:
 
 *Note*: The core of the current epoch is its largest non-exiting candidates,
 with no entry budget, and the next epoch keeps that core. Attesting sets have
-`MIN_SEED_LOOKAHEAD` epochs of lookahead, so both epochs are computed here. Each
-needs at least `SLOTS_PER_EPOCH` active, unslashed candidates, so that each
-slot's committees can draw a PTC.
+`MIN_SEED_LOOKAHEAD` epochs of lookahead, so both epochs are computed here. At
+least one active, unslashed candidate is needed, to propose.
+
+*Note*: Ties in effective balance are broken with the seed of `rank_epoch`, not
+of the current epoch. Before the first justification after the upgrade, fork
+choice reads the core from the state of an earlier block, processed to the
+upgrade through empty slots, see `get_checkpoint_state`. That state lacks the
+RANDAO reveals of the blocks after it, so a seed that depends on them gives it
+other validators in the tied seats than the chain has.
 
 ```python
-def initialize_attesting_sets(state: BeaconState) -> None:
+def initialize_attesting_sets(state: BeaconState, rank_epoch: Epoch) -> None:
     """
     Set an empty attesting set for the epoch before the current one, if any,
-    and compute the attesting sets of the current epoch and the next. Used to
-    initialize the ``attesting_sets`` field in the beacon state at genesis and
-    after forks.
+    and compute the attesting sets of the current epoch and the next, with the
+    core ranked by the seed of ``rank_epoch``. Used to initialize the
+    ``attesting_sets`` field in the beacon state at genesis and after forks.
     """
     epoch = get_current_epoch(state)
     if epoch > GENESIS_EPOCH:
@@ -580,7 +595,7 @@ def initialize_attesting_sets(state: BeaconState) -> None:
         for index in get_attesting_candidates(state, epoch)
         if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
     }
-    ranked = sorted(eligible, key=lambda index: get_core_rank(state, epoch, index))
+    ranked = sorted(eligible, key=lambda index: get_core_rank(state, rank_epoch, index))
     upgrade_core = ranked[:CORE_SIZE]
     core_indices = set(upgrade_core)
     for next_epoch in (epoch, Epoch(epoch + 1)):
@@ -596,6 +611,27 @@ def initialize_attesting_sets(state: BeaconState) -> None:
                 data=compute_orbit_indices(state, next_epoch, orbit_candidates)
             ),
             orbit_candidate_count=Uint64(len(orbit_candidates)),
+        )
+```
+
+#### New `process_legacy_slashings`
+
+*[New in Izar:EIP8558]*
+
+*Note*: `process_slashings` weighs the slashed balances of the last
+`EPOCHS_PER_SLASHINGS_VECTOR` epochs against the stake of the attesting set,
+which is smaller than the stake they were recorded against. They are rescaled so
+that a validator slashed before the upgrade pays the share it would have paid
+without it.
+
+```python
+def process_legacy_slashings(pre: heze.BeaconState, post: BeaconState) -> None:
+    pre_increments = heze.get_total_active_balance(pre) // EFFECTIVE_BALANCE_INCREMENT
+    post_increments = get_total_active_balance(post) // EFFECTIVE_BALANCE_INCREMENT
+    for index, slashed_balance in enumerate(pre.slashings):
+        slashed_increments = slashed_balance // EFFECTIVE_BALANCE_INCREMENT
+        post.slashings[index] = Gwei(
+            slashed_increments * post_increments // pre_increments * EFFECTIVE_BALANCE_INCREMENT
         )
 ```
 
@@ -724,8 +760,14 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
     process_builder_payments(pre, post)
 
     # [New in Izar:EIP8558]
-    # Initialize attesting sets
-    initialize_attesting_sets(post)
+    # Initialize attesting sets, breaking ties with the seed that reads the
+    # RANDAO mix of the epoch before the registration cutoff
+    cutoff_epoch = compute_epoch_at_slot(compute_pq_registration_cutoff_slot(pre))
+    initialize_attesting_sets(post, Epoch(cutoff_epoch + MIN_SEED_LOOKAHEAD))
+
+    # [New in Izar:EIP8558]
+    # Rescale the slashed balances to the attesting set
+    process_legacy_slashings(pre, post)
 
     # Update proposer lookahead
     lookahead: list[ValidatorIndex] = []
