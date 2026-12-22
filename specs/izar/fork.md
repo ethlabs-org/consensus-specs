@@ -409,9 +409,11 @@ def process_legacy_partial_withdrawals(pre: heze.BeaconState, post: BeaconState)
 
 #### New `get_eligible_builder_pq_registrations`
 
-*Note*: The upgrade uses the latest builder PQ registration even if it is
-unfinalized. Two branches with the same finalized checkpoint can therefore
-assign different registered public keys to the same builder.
+*Note*: Builders are read by era, as validators are: each builder public key
+gets its latest registration written before the cutoff slot, counted only if it
+is finalized. Two branches that have both finalized the cutoff slot assign every
+builder the same key. A builder whose selected registration is not finalized
+gets a derived key and is exited, as an unregistered builder is.
 
 *Note*: A builder that has not initiated an exit can inherit a PQ registration
 for its BLS public key, even if the registration predates the creation of the
@@ -422,16 +424,30 @@ def get_eligible_builder_pq_registrations(
     pre: heze.BeaconState,
 ) -> Sequence[heze.BuilderPQRegistration]:
     """
-    Return registrations for builders that have not initiated an exit.
+    Return, for each builder that has not initiated an exit, its latest
+    registration written before the cutoff slot, if it was written at or before
+    the finalized slot of ``pre``.
     """
     not_exiting_builder_pubkeys = {
         builder.pubkey for builder in pre.builders if builder.withdrawable_epoch == FAR_FUTURE_EPOCH
     }
+    cutoff_slot = compute_pq_registration_cutoff_slot(pre)
+    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
+    latest: dict[BLSPubkey, heze.BuilderPQRegistration] = {}
+    for registration in pre.builder_pq_registrations:
+        # Builder has not initiated an exit
+        if registration.builder_pubkey not in not_exiting_builder_pubkeys:
+            continue
+        if registration.slot >= cutoff_slot:
+            continue
+        held = latest.get(registration.builder_pubkey)
+        if held is None or registration.slot > held.slot:
+            latest[registration.builder_pubkey] = registration
     return [
         registration
         for registration in pre.builder_pq_registrations
-        # Builder has not initiated an exit
-        if registration.builder_pubkey in not_exiting_builder_pubkeys
+        if registration == latest.get(registration.builder_pubkey)
+        and registration.slot <= finalized_slot
     ]
 ```
 

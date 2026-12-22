@@ -253,3 +253,47 @@ def test_process_builder_pq_registration_request__pq_data_already_registered_kee
         (state.builders[0].pubkey, b"\x22" * 40),
         (state.builders[1].pubkey, b"\x33" * 40),
     ]
+
+
+def next_era(spec, state):
+    state.slot += spec.SLOTS_PER_EPOCH * spec.config.PQ_REGISTRATION_ERA_EPOCHS
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_builder_pq_registration_request__new_era_adds_record(spec, state):
+    spec.process_builder_pq_registration_request(
+        state, prepare_builder_pq_registration_request(spec, state, 0, b"\x22" * 40)
+    )
+    next_era(spec, state)
+    request = prepare_builder_pq_registration_request(spec, state, 0, b"\x33" * 40)
+
+    yield from run_builder_pq_registration_request_processing(spec, state, request)
+
+    assert [registration.pq_data for registration in state.builder_pq_registrations] == [
+        b"\x22" * 40,
+        b"\x33" * 40,
+    ]
+
+
+@with_heze_and_later
+@spec_state_test
+def test_process_builder_pq_registration_request__third_era_replaces_oldest(spec, state):
+    for pq_data in (b"\x22" * 40, b"\x33" * 40):
+        spec.process_builder_pq_registration_request(
+            state, prepare_builder_pq_registration_request(spec, state, 0, pq_data)
+        )
+        next_era(spec, state)
+    request = prepare_builder_pq_registration_request(spec, state, 0, b"\x44" * 40)
+
+    yield from run_builder_pq_registration_request_processing(spec, state, request)
+
+    # The record of the first era is replaced in place, and its key is free again
+    assert [registration.pq_data for registration in state.builder_pq_registrations] == [
+        b"\x44" * 40,
+        b"\x33" * 40,
+    ]
+    spec.process_builder_pq_registration_request(
+        state, prepare_builder_pq_registration_request(spec, state, 1, b"\x22" * 40)
+    )
+    assert len(state.builder_pq_registrations) == 3

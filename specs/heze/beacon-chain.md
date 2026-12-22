@@ -103,7 +103,8 @@ class BuilderPQRegistrationRequests(ProgressiveList[BuilderPQRegistrationRequest
 ```python
 class BuilderPQRegistrations(ProgressiveList[BuilderPQRegistration]):
     """
-    The registered builder PQ material, at most one entry per builder.
+    The registered builder PQ material, at most
+    ``MAX_PQ_REGISTRATIONS_PER_VALIDATOR`` entries per builder public key.
     """
 
     LIMIT = None
@@ -195,8 +196,10 @@ class BuilderPQRegistrationRequest(Container):
 indices are reusable. Initiating an exit does not remove a builder's PQ
 registration. If a builder later registers with the same BLS public key, it
 inherits the existing PQ registration, even if its execution address has
-changed. The new execution address can overwrite the registration. As for
-validators, `slot` is the slot of the latest write to the registration.
+changed. The new execution address can replace the registration. As for
+validators, `slot` is the slot of the latest write to the registration, and a
+builder public key holds at most one registration per registration era, for the
+two latest eras in which it registered.
 
 ```python
 class BuilderPQRegistration(Container):
@@ -690,18 +693,28 @@ def process_builder_pq_registration_request(
         if registration.pq_data == request.pq_data:
             return
 
-    # Overwrite an existing registration for this builder
-    for registration in state.builder_pq_registrations:
-        if registration.builder_pubkey == request.builder_pubkey:
-            registration.pq_data = request.pq_data
-            registration.slot = state.slot
+    new_registration = BuilderPQRegistration(
+        builder_pubkey=request.builder_pubkey,
+        pq_data=request.pq_data,
+        slot=state.slot,
+    )
+    registrations = [
+        (i, registration)
+        for i, registration in enumerate(state.builder_pq_registrations)
+        if registration.builder_pubkey == request.builder_pubkey
+    ]
+
+    # Replace the registration of this builder in the current era
+    era = compute_pq_registration_era(state.slot)
+    for i, registration in registrations:
+        if compute_pq_registration_era(registration.slot) == era:
+            state.builder_pq_registrations[i] = new_registration
             return
 
-    state.builder_pq_registrations.append(
-        BuilderPQRegistration(
-            builder_pubkey=request.builder_pubkey,
-            pq_data=request.pq_data,
-            slot=state.slot,
-        )
-    )
+    # Otherwise add it, in place of the older one if the builder holds two
+    if len(registrations) < MAX_PQ_REGISTRATIONS_PER_VALIDATOR:
+        state.builder_pq_registrations.append(new_registration)
+    else:
+        oldest = min(registrations, key=lambda item: item[1].slot)[0]
+        state.builder_pq_registrations[oldest] = new_registration
 ```
