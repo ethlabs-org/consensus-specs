@@ -111,8 +111,9 @@ def test_builder_exit_after_the_cutoff_on_one_branch():
     """
     Both branches finalized the cutoff epoch with the same registrations. On
     branch A only, builder ``REGISTERED`` initiates an exit after the cutoff. It
-    gets the derived key on A, which nobody can sign with, and its registered
-    key on B. Builders keep the same key only if neither branch exits them.
+    gets the derived key on A, which nobody can sign with, and on B the
+    registration selected for it there, so its keys differ. Had neither branch
+    exited it, both would assign it the same key.
     """
     a = chain()
     b = a.copy()
