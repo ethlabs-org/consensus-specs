@@ -14,6 +14,7 @@ from eth_consensus_specs.test.heze.unittests.test_izar_validator_lists import (
     REGISTERED,
     specs,  # noqa: F401
     UNREGISTERED,
+    xmss_deposit,
 )
 
 EXITING, SLASHED, SOURCE = 10, 11, 12
@@ -141,3 +142,33 @@ def test_frozen_owner_full_exit(specs):  # noqa: F811
     assert post.earliest_exit_epoch == earliest_exit
     assert UNREGISTERED not in sweep_paid(izar, post, withdrawable - 1)
     assert UNREGISTERED in sweep_paid(izar, post, withdrawable)
+
+
+def test_queued_top_ups_for_frozen_validators_are_credited(specs):  # noqa: F811
+    """
+    Top-ups queued for frozen validators are credited at once without churn,
+    instead of rotating to the back of the queue, so a deposit for a registered
+    validator behind them is credited in the same epoch.
+    """
+    heze, izar = specs
+    frozen = list(range(20, 40))
+    pre = heze_chain(heze, izar, unregistered=tuple(frozen))
+    post = izar.upgrade_to_izar(pre.copy())
+    deposits = []
+    for index in frozen + [REGISTERED]:
+        key = post.validator_pq_keys[index]
+        credentials = post.validators[index].withdrawal_credentials
+        deposits.append(xmss_deposit(izar, key.pubkey, key.vrf_root, credentials, GWEI_PER_ETH))
+    post.pending_deposits = izar.PendingDeposits(data=deposits)
+    before = [int(b) for b in post.balances]
+    epochs = 0
+    while int(post.balances[REGISTERED]) == before[REGISTERED]:
+        izar.process_pending_deposits(post)
+        epochs += 1
+        assert epochs < 10
+    per_epoch = int(izar.MAX_PENDING_DEPOSITS_PER_EPOCH)
+    assert epochs == (len(deposits) + per_epoch - 1) // per_epoch
+    for index in frozen:
+        assert int(post.balances[index]) == before[index] + GWEI_PER_ETH
+        assert izar.is_frozen_validator(post.validators[index])
+    assert len(post.pending_deposits) == 0

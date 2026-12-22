@@ -2631,6 +2631,10 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
 
 *[Modified in Izar:EIP8530]*
 
+*Note*: A deposit for a frozen validator, see `is_frozen_validator`, is credited
+without consuming churn, as for a withdrawn validator, so that it neither counts
+toward any quorum nor circles the queue ahead of other deposits.
+
 ```python
 def process_pending_deposits(state: BeaconState) -> None:
     next_epoch = get_current_epoch(state) + 1
@@ -2663,6 +2667,11 @@ def process_pending_deposits(state: BeaconState) -> None:
             validator = state.validators[ValidatorIndex(validator_pubkeys.index(pubkey))]
             is_validator_exited = validator.exit_epoch < FAR_FUTURE_EPOCH
             is_validator_withdrawn = validator.withdrawable_epoch < next_epoch
+            # [New in Izar:ultra-fast]
+            # A frozen validator is never withdrawable, so its deposits are
+            # credited without churn rather than postponed for ever
+            if is_frozen_validator(validator):
+                is_validator_withdrawn = True
 
         if is_validator_withdrawn:
             # Deposited balance will never become active. Increase balance but do not consume churn

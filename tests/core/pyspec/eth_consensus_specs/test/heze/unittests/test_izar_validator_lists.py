@@ -483,9 +483,8 @@ def test_requests_naming_the_derived_key_find_unregistered_validators(specs):
     """
     An unregistered validator's entry in ``validator_pq_keys`` holds the XMSS
     key derived from its BLS key, and requests naming that key find it. As the
-    upgrade exits it, a top-up waits until it is withdrawable and is then
-    credited. If it were active, as in a design that froze it instead, the
-    same lookup would let a request from its execution address exit it.
+    upgrade freezes it, a top-up is credited to it at once. The same lookup lets
+    a request from its execution address exit it.
     """
     heze, izar = specs
     pre = heze_chain(heze, izar)
@@ -494,21 +493,17 @@ def test_requests_naming_the_derived_key_find_unregistered_validators(specs):
     assert post.validator_pq_keys[UNREGISTERED].pubkey == derived
     count = len(post.validators)
 
-    # A top-up naming the derived key is postponed, not a new validator
+    # A top-up naming the derived key tops up the frozen validator at once,
+    # not a new validator
     credentials = post.validators[UNREGISTERED].withdrawal_credentials
     post.pending_deposits.append(
         xmss_deposit(izar, derived, b"\x00" * 40, credentials, GWEI_PER_ETH)
     )
-    izar.process_pending_deposits(post)
-    assert len(post.validators) == count
-    assert len(post.pending_deposits) == 1
-
-    # Once withdrawable, the same deposit tops it up
     balance = post.balances[UNREGISTERED]
-    post.validators[UNREGISTERED].withdrawable_epoch = F
     izar.process_pending_deposits(post)
     assert post.balances[UNREGISTERED] == balance + GWEI_PER_ETH
     assert len(post.validators) == count
+    assert len(post.pending_deposits) == 0
 
     # With the exit undone, a full-exit request naming the derived key exits it
     jump_to_epoch(izar, post, F + izar.config.SHARD_COMMITTEE_PERIOD)
