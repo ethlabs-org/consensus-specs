@@ -7,7 +7,9 @@ vectors.
 """
 
 from eth_consensus_specs.test.heze.unittests.test_izar_validator_lists import (
+    address,
     F,
+    GWEI_PER_ETH,
     heze_chain,
     REGISTERED,
     specs,  # noqa: F401
@@ -95,3 +97,47 @@ def test_consolidation_source_without_counted_target_stays_frozen(specs):  # noq
             assert int(post.balances[target]) >= 2 * balance
         else:
             assert int(post.balances[SOURCE]) == balance
+
+
+def full_exit(izar, state, index, pubkey, source=None, amount=None):
+    izar.process_withdrawal_request(
+        state,
+        izar.WithdrawalRequest(
+            source_address=source or address(index),
+            validator_pubkey=pubkey,
+            amount=izar.FULL_EXIT_REQUEST_AMOUNT if amount is None else amount,
+        ),
+    )
+
+
+def test_frozen_owner_full_exit(specs):  # noqa: F811
+    """
+    The owner of a frozen validator can withdraw it in full at once, by naming
+    its derived key from its execution address. It becomes withdrawable after
+    MIN_VALIDATOR_WITHDRAWABILITY_DELAY epochs, outside the exit churn, and the
+    sweep then pays it. A partial request, a request from another address and
+    a request naming the BLS key do nothing.
+    """
+    heze, izar = specs
+    pre = heze_chain(heze, izar)
+    post = izar.upgrade_to_izar(pre.copy())
+    derived = izar.compute_legacy_xmss_pubkey(pre.validators[UNREGISTERED].pubkey)
+    named = izar.XMSS_DEPOSIT_PREFIX + derived
+    before = post.validators[UNREGISTERED].copy()
+    exit_balance = post.exit_balance_to_consume
+    earliest_exit = post.earliest_exit_epoch
+
+    full_exit(izar, post, UNREGISTERED, named, amount=GWEI_PER_ETH)
+    full_exit(izar, post, UNREGISTERED, named, source=address(REGISTERED))
+    full_exit(izar, post, UNREGISTERED, pre.validators[UNREGISTERED].pubkey)
+    assert post.validators[UNREGISTERED] == before
+
+    full_exit(izar, post, UNREGISTERED, named)
+    withdrawable = F + izar.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+    assert post.validators[UNREGISTERED].withdrawable_epoch == withdrawable
+    assert post.validators[UNREGISTERED].exit_epoch == F
+    assert not izar.is_frozen_validator(post.validators[UNREGISTERED])
+    assert post.exit_balance_to_consume == exit_balance
+    assert post.earliest_exit_epoch == earliest_exit
+    assert UNREGISTERED not in sweep_paid(izar, post, withdrawable - 1)
+    assert UNREGISTERED in sweep_paid(izar, post, withdrawable)

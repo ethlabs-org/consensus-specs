@@ -3996,6 +3996,12 @@ def process_builder_exit_request(state: BeaconState, request: BuilderExitRequest
 
 *[Modified in Izar:EIP8530]*
 
+*Note*: A frozen validator, see `is_frozen_validator`, is named by the XMSS
+public key derived from its BLS public key. A full-exit request from its
+execution address makes it withdrawable after
+`MIN_VALIDATOR_WITHDRAWABILITY_DELAY` epochs without consuming exit churn, since
+its stake counts toward no quorum. Any other request for it is ignored.
+
 ```python
 def process_withdrawal_request(state: BeaconState, withdrawal_request: WithdrawalRequest) -> None:
     # [New in Izar:EIP8530]
@@ -4025,6 +4031,14 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
     # Verify the execution address
     # [Modified in Izar]
     if get_execution_address(validator) != withdrawal_request.source_address:
+        return
+    # [New in Izar:ultra-fast]
+    # A frozen validator can only be withdrawn in full, outside the exit churn
+    if is_frozen_validator(validator):
+        if is_full_exit_request:
+            validator.withdrawable_epoch = Epoch(
+                get_current_epoch(state) + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
+            )
         return
     # Verify the validator is active
     if not is_active_validator(validator, get_current_epoch(state)):
