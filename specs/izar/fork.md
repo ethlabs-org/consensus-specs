@@ -265,27 +265,27 @@ def process_consolidations(pre: heze.BeaconState, post: BeaconState) -> None:
 
 #### New `initiate_legacy_validator_exits`
 
-*Note*: A slashed validator without a PQ registration keeps its withdrawable
-epoch, so `process_slashings` still applies its penalty.
+*Note*: Nobody can sign for a legacy validator, so its duties end at the
+upgrade, even if its exit was queued for a later epoch. A slashed validator
+keeps its withdrawable epoch, so `process_slashings` still applies its penalty,
+and so does a validator that is already withdrawable.
 
 ```python
 def initiate_legacy_validator_exits(pre: heze.BeaconState, post: BeaconState) -> None:
     current_epoch = get_current_epoch(post)
     for index, validator in enumerate(post.validators):
-        validator_index = ValidatorIndex(index)
-        if is_legacy_validator(pre, post, validator_index):
-            if post.validators[validator_index].slashed:
-                continue
-            if pre.validators[validator_index].exit_epoch == FAR_FUTURE_EPOCH:
-                validator.exit_epoch = min(validator.exit_epoch, current_epoch)
-                validator.withdrawable_epoch = Epoch(
-                    current_epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
-                )
-            elif pre.validators[validator_index].withdrawable_epoch >= current_epoch:
-                validator.withdrawable_epoch = max(
-                    validator.withdrawable_epoch,
-                    Epoch(current_epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY),
-                )
+        if not is_legacy_validator(pre, post, ValidatorIndex(index)):
+            continue
+        # Nobody can sign for this validator, so its duties end now,
+        # even if its exit was queued for later
+        validator.exit_epoch = min(validator.exit_epoch, current_epoch)
+        # Keep the date of slashed validators, so that `process_slashings`
+        # still applies, and of those that are already withdrawable
+        if validator.slashed or validator.withdrawable_epoch <= current_epoch:
+            continue
+        validator.withdrawable_epoch = Epoch(
+            current_epoch + UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+        )
 ```
 
 #### New `process_legacy_deposits`
