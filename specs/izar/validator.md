@@ -219,7 +219,9 @@ A deposit that creates a validator sets its withdrawal credentials. With the
 `0x01` or `0x02` prefix, their last 20 bytes are its execution address. Bytes 1
 and 2 can set its sweep threshold in ETH, little-endian, which is otherwise
 `MAX_EFFECTIVE_BALANCE_IZAR`, and are cleared in the stored credentials. A
-deposit with the `0x00` prefix creates no validator.
+deposit with the `0x00` prefix creates no validator. As in Heze, a validator
+created with any prefix other than `0x01` or `0x02` has no execution address, so
+its balance cannot be withdrawn.
 
 *Note*: A deposit whose `pubkey` does not start with 8 zero bytes names a BLS
 public key. It is ignored, and its amount is not credited.

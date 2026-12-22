@@ -291,8 +291,8 @@ def on_payload_attestation_message(
 *[Modified in Izar:EIP8558]*
 
 *Note*: The signatures are verified against the justified checkpoint state,
-since the block state of a justified checkpoint from before the upgrade holds
-BLS public keys.
+since the block state of a justified checkpoint from before the upgrade has no
+`validator_pq_keys`.
 
 ```python
 def on_attester_slashing(store: Store, attester_slashing: AttesterSlashing) -> None:
