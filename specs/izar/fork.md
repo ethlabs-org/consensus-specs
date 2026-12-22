@@ -7,6 +7,9 @@
 - [Introduction](#introduction)
 - [Configs](#configs)
 - [Helpers](#helpers)
+  - [Registrations](#registrations)
+    - [New `compute_pq_registration_cutoff_slot`](#new-compute_pq_registration_cutoff_slot)
+    - [New `get_selected_validator_pq_registrations`](#new-get_selected_validator_pq_registrations)
   - [Validators](#validators)
     - [New `get_upgrade_sweep_threshold`](#new-get_upgrade_sweep_threshold)
     - [New `upgrade_validators_to_izar`](#new-upgrade_validators_to_izar)
@@ -46,6 +49,66 @@ Warning: this configuration is not definitive.
 
 ## Helpers
 
+### Registrations
+
+#### New `compute_pq_registration_cutoff_slot`
+
+```python
+def compute_pq_registration_cutoff_slot(pre: heze.BeaconState) -> Slot:
+    """
+    Return the first slot of the registration era of the last epoch before the
+    upgrade. Registrations written from this slot on are not used.
+    """
+    epoch = heze.get_current_epoch(pre)
+    last_epoch = Epoch(epoch - 1) if epoch > GENESIS_EPOCH else GENESIS_EPOCH
+    era_start = Epoch(last_epoch // PQ_REGISTRATION_ERA_EPOCHS * PQ_REGISTRATION_ERA_EPOCHS)
+    # The registrations of the genesis state are in every history
+    return max(compute_start_slot_at_epoch(era_start), Slot(GENESIS_SLOT + 1))
+```
+
+#### New `get_selected_validator_pq_registrations`
+
+*Note*: Each validator is read as of the cutoff slot: its latest registration
+written before that slot, counted only if it is finalized. A registration
+written from the cutoff slot on cannot replace it, since Heze keeps the
+registrations of two eras. There is no fallback to an older registration when
+the one held at the cutoff slot is not finalized, so that branches that agree on
+finality never give a validator two keys anyone can sign with. Branches that
+have both finalized the cutoff slot select the same registrations.
+
+*Note*: `upgrade_validators_to_izar` and `process_consolidations` both read this
+selection, so a validator is either registered for itself or a consolidation
+source, never both. The selection keeps the order of
+`validator_pq_registrations`. A record never moves in that list, and no record
+written before the cutoff slot is replaced after it, so the selected records
+keep the same order on every branch that selects them.
+
+```python
+def get_selected_validator_pq_registrations(
+    pre: heze.BeaconState,
+) -> Sequence[heze.ValidatorPQRegistration]:
+    """
+    Return, for each validator, its latest registration written before the
+    cutoff slot, if it was written at or before the finalized slot of ``pre``.
+    """
+    cutoff_slot = compute_pq_registration_cutoff_slot(pre)
+    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
+    latest: dict[ValidatorIndex, heze.ValidatorPQRegistration] = {}
+    for registration in pre.validator_pq_registrations:
+        if registration.slot >= cutoff_slot:
+            continue
+        held = latest.get(registration.validator_index)
+        if held is None or registration.slot > held.slot:
+            latest[registration.validator_index] = registration
+    # Keep the order of the list, since consolidations are applied in it
+    return [
+        registration
+        for registration in pre.validator_pq_registrations
+        if registration == latest.get(registration.validator_index)
+        and registration.slot <= finalized_slot
+    ]
+```
+
 ### Validators
 
 #### New `get_upgrade_sweep_threshold`
@@ -71,9 +134,8 @@ def get_upgrade_sweep_threshold(
 
 #### New `upgrade_validators_to_izar`
 
-*Note*: A validator's registration for itself is eligible only if its latest
-write occurred at or before the finalized slot. An update after that slot
-overwrites the earlier registration, even if it was finalized.
+*Note*: A validator's registration for itself is the one selected by
+`get_selected_validator_pq_registrations`.
 
 *Note*: A validator keeps its eligible registration even if it has initiated an
 exit. This ensures that an exit alone cannot change the public key assigned to
@@ -116,12 +178,8 @@ def upgrade_validators_to_izar(pre: heze.BeaconState) -> Validators:
             )
         )
 
-    # Apply finalized self-registrations
-    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
-    for registration in pre.validator_pq_registrations:
-        # Skip non-finalized records
-        if registration.slot > finalized_slot:
-            continue
+    # Apply the selected self-registrations
+    for registration in get_selected_validator_pq_registrations(pre):
         # Skip PQ consolidations
         if registration.validator_index != registration.target_index:
             continue
@@ -208,9 +266,8 @@ def apply_consolidation(
 consolidations via PQ registration in registration order. Consolidations consume
 no additional churn. Consolidation churn already consumed is not released.
 
-*Note*: A consolidation via PQ registration is eligible only if the source's
-latest registration was written at or before the finalized slot. An update after
-that slot overwrites the earlier registration, even if it was finalized.
+*Note*: A consolidation via PQ registration is the registration selected for its
+source by `get_selected_validator_pq_registrations`.
 
 *Note*: A source that has initiated an exit is ineligible for consolidation via
 PQ registration. This restriction does not apply to pending consolidations.
@@ -246,15 +303,12 @@ def process_consolidations(pre: heze.BeaconState, post: BeaconState) -> None:
         for pending_consolidation in pre.pending_consolidations
     ]
 
-    # Collect finalized PQ consolidations
-    finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
+    # Collect the selected PQ consolidations
     consolidations.extend(
         (registration.validator_index, registration.target_index)
-        for registration in pre.validator_pq_registrations
-        # Record finalized
-        if registration.slot <= finalized_slot
+        for registration in get_selected_validator_pq_registrations(pre)
         # Record is a PQ consolidation
-        and registration.validator_index != registration.target_index
+        if registration.validator_index != registration.target_index
         # The source has not initiated an exit
         and pre.validators[registration.validator_index].exit_epoch == FAR_FUTURE_EPOCH
     )
@@ -536,15 +590,13 @@ If `state.slot % SLOTS_PER_EPOCH == 0` and
 `compute_epoch_at_slot(state.slot) == IZAR_FORK_EPOCH`, an irregular state
 change is made to upgrade to Izar.
 
-*Note*: A validator PQ registration counts only once finalized. Two branches
-with the same finalized checkpoint cannot assign different registered public
-keys to the same validator. One branch may assign a derived public key while the
-other assigns the registered public key.
-
-*Note*: The upgrade ignores a validator PQ registration last updated after the
-finalized slot, even if an earlier version was finalized. The last update must
-therefore occur by the first slot of epoch `IZAR_FORK_EPOCH - 2`, or earlier if
-finality lags.
+*Note*: Each validator's PQ registration is read as of the start of the
+registration era of the last epoch before the upgrade, and counts only once
+finalized. Two branches that have both finalized that slot assign every
+validator the same key. Otherwise one branch may assign a derived public key
+while the other assigns the registered public key, never two different
+registered keys. A registration must therefore be written before the start of
+that era, and be finalized by the upgrade.
 
 *Note*: `latest_execution_payload_bid` keeps its `execution_requests_root`,
 which may commit to the Heze `ExecutionRequests` type, whose root differs from

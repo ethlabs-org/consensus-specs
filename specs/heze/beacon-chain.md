@@ -14,6 +14,7 @@
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
   - [Execution](#execution)
+- [Configuration](#configuration)
 - [Containers](#containers)
   - [New containers](#new-containers)
     - [`ValidatorPQRegistrationRequest`](#validatorpqregistrationrequest)
@@ -24,6 +25,9 @@
     - [`BeaconBlockBody`](#beaconblockbody)
     - [`BeaconState`](#beaconstate)
     - [`ExecutionRequests`](#executionrequests)
+- [Helpers](#helpers)
+  - [Misc](#misc)
+    - [New `compute_pq_registration_era`](#new-compute_pq_registration_era)
 - [Beacon chain state transition function](#beacon-chain-state-transition-function)
   - [Epoch processing](#epoch-processing)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
@@ -76,7 +80,8 @@ class ValidatorPQRegistrationRequests(ProgressiveList[ValidatorPQRegistrationReq
 ```python
 class ValidatorPQRegistrations(ProgressiveList[ValidatorPQRegistration]):
     """
-    The registered validator PQ material, at most one entry per validator.
+    The registered validator PQ material, at most
+    ``MAX_PQ_REGISTRATIONS_PER_VALIDATOR`` entries per validator.
     """
 
     LIMIT = None
@@ -122,6 +127,13 @@ class BuilderPQRegistrations(ProgressiveList[BuilderPQRegistration]):
 | `MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD` | `Uint64(2**10)` (= 1,024) |
 | `MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD`   | `Uint64(2**10)` (= 1,024) |
 
+## Configuration
+
+| Name                                 | Value                  |
+| ------------------------------------ | ---------------------- |
+| `PQ_REGISTRATION_ERA_EPOCHS`         | `Uint64(2**8)` (= 256) |
+| `MAX_PQ_REGISTRATIONS_PER_VALIDATOR` | `Uint64(2**1)` (= 2)   |
+
 ## Containers
 
 ### New containers
@@ -148,9 +160,11 @@ class ValidatorPQRegistrationRequest(Container):
 *Note*: A registration whose `target_index` differs from its `validator_index`
 is a consolidation into that target, and its `pq_data` is zero.
 
-*Note*: `slot` is the slot of the latest write to the registration, so a later
-fork that uses the registered material can count only registrations written at
-or before a finalized slot.
+*Note*: `slot` is the slot of the latest write to the registration. A validator
+holds at most one registration per registration era, for the two latest eras in
+which it registered, so a later fork that uses the registered material can read
+the registration that each validator held at the start of an era, whatever was
+written after it, and count it only if it is finalized.
 
 ```python
 class ValidatorPQRegistration(Container):
@@ -300,6 +314,20 @@ class ExecutionRequests(ProgressiveContainer):
     validator_pq_registrations: ValidatorPQRegistrationRequests
     # [New in Heze:EIP8483]
     builder_pq_registrations: BuilderPQRegistrationRequests
+```
+
+## Helpers
+
+### Misc
+
+#### New `compute_pq_registration_era`
+
+```python
+def compute_pq_registration_era(slot: Slot) -> Uint64:
+    """
+    Return the registration era of ``slot``.
+    """
+    return compute_epoch_at_slot(slot) // PQ_REGISTRATION_ERA_EPOCHS
 ```
 
 ## Beacon chain state transition function
@@ -517,8 +545,13 @@ and the predeploy contract checks a proof of possession over them. Since they
 must be unique, this stops anyone from blocking a registration by registering
 its public key first.
 
-*Note*: Initiating an exit does not remove a validator's PQ registration. Its PQ
-public key, if any, remains reserved until the upgrade.
+*Note*: Initiating an exit does not remove a validator's PQ registrations. Their
+PQ public keys remain reserved until the upgrade, or until the registration
+holding one is replaced.
+
+*Note*: A request replaces the registration that the validator made in the
+current registration era, if any. Otherwise it is added, in place of the older
+one if the validator holds `MAX_PQ_REGISTRATIONS_PER_VALIDATOR`.
 
 *Note*: Because a target must be registered for itself, consolidations via
 registration cannot form a loop.
@@ -586,33 +619,44 @@ def process_validator_pq_registration_request(
         if target_validator.exit_epoch != FAR_FUTURE_EPOCH:
             return
 
-        # Verify the target has registered for itself
-        registered_indices = [
-            registration.validator_index
+        # Verify the latest registration of the target is for itself
+        target_registrations = [
+            registration
             for registration in state.validator_pq_registrations
-            if registration.target_index == registration.validator_index
+            if registration.validator_index == target_index
         ]
-        if target_index not in registered_indices:
+        if len(target_registrations) == 0:
+            return
+        latest = max(target_registrations, key=lambda registration: registration.slot)
+        if latest.target_index != target_index:
             return
 
-    # Overwrite an existing registration for the validator
-    for registration in state.validator_pq_registrations:
-        if registration.validator_index == validator_index:
-            registration.pq_data = pq_data
-            registration.target_index = target_index
-            registration.sweep_threshold = request.sweep_threshold
-            registration.slot = state.slot
-            return
-
-    state.validator_pq_registrations.append(
-        ValidatorPQRegistration(
-            validator_index=validator_index,
-            pq_data=pq_data,
-            target_index=target_index,
-            sweep_threshold=request.sweep_threshold,
-            slot=state.slot,
-        )
+    new_registration = ValidatorPQRegistration(
+        validator_index=validator_index,
+        pq_data=pq_data,
+        target_index=target_index,
+        sweep_threshold=request.sweep_threshold,
+        slot=state.slot,
     )
+    registrations = [
+        (i, registration)
+        for i, registration in enumerate(state.validator_pq_registrations)
+        if registration.validator_index == validator_index
+    ]
+
+    # Replace the registration that the validator made in the current era
+    era = compute_pq_registration_era(state.slot)
+    for i, registration in registrations:
+        if compute_pq_registration_era(registration.slot) == era:
+            state.validator_pq_registrations[i] = new_registration
+            return
+
+    # Otherwise add it, in place of the older one if the validator holds two
+    if len(registrations) < MAX_PQ_REGISTRATIONS_PER_VALIDATOR:
+        state.validator_pq_registrations.append(new_registration)
+    else:
+        oldest = min(registrations, key=lambda item: item[1].slot)[0]
+        state.validator_pq_registrations[oldest] = new_registration
 ```
 
 ##### Builder PQ registration requests
