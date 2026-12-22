@@ -12,6 +12,7 @@
 - [Helpers](#helpers)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [Modified `get_checkpoint_state`](#modified-get_checkpoint_state)
+  - [Modified `compute_shuffling_dependent_slot`](#modified-compute_shuffling_dependent_slot)
   - [Modified `validate_on_attestation`](#modified-validate_on_attestation)
   - [New `has_payload_vote_margin`](#new-has_payload_vote_margin)
   - [Modified `should_extend_payload`](#modified-should_extend_payload)
@@ -411,15 +412,30 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
 *[Modified in Izar:EIP8558]*
 
 *Note*: If `checkpoint` is from before the upgrade, its state is obtained by
-advancing `checkpoint.root` to `IZAR_FORK_EPOCH` (crossing the upgrade inside
-`process_slots`) and cached under `(IZAR_FORK_EPOCH, checkpoint.root)`.
+advancing the state of `checkpoint.root` through Heze slots to
+`IZAR_FORK_EPOCH`, upgrading it once, and caching it under
+`(IZAR_FORK_EPOCH, checkpoint.root)`.
+
+*Note*: The upgrade counts a PQ registration only once it is finalized. The
+state of `checkpoint.root` advanced through empty slots can know of an older
+finalized checkpoint than the branches that built on it, for example when
+finality returns just before the upgrade, and would then count fewer
+registrations than any of them, or none. The store's finalized checkpoint is an
+ancestor of `checkpoint.root`, so the registrations it finalizes are in that
+state, and the upgrade reads them as finalized.
 
 ```python
 def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
     # [New in Izar:EIP8558]
     if checkpoint.epoch < IZAR_FORK_EPOCH:
         checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=checkpoint.root)
-        store_target_checkpoint_state(store, checkpoint)
+        if checkpoint not in store.checkpoint_states:
+            pre = store.block_states[checkpoint.root].copy()
+            assert isinstance(pre, heze.BeaconState)
+            heze.process_slots(pre, compute_start_slot_at_epoch(IZAR_FORK_EPOCH))
+            if store.finalized_checkpoint.epoch > pre.finalized_checkpoint.epoch:
+                pre.finalized_checkpoint = store.finalized_checkpoint
+            store.checkpoint_states[checkpoint] = upgrade_to_izar(pre)
     return store.checkpoint_states[checkpoint]
 ```
 
@@ -430,8 +446,44 @@ def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
  def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
 +    if checkpoint.epoch < IZAR_FORK_EPOCH:
 +        checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=checkpoint.root)
-+        store_target_checkpoint_state(store, checkpoint)
++        if checkpoint not in store.checkpoint_states:
++            pre = store.block_states[checkpoint.root].copy()
++            assert isinstance(pre, heze.BeaconState)
++            heze.process_slots(pre, compute_start_slot_at_epoch(IZAR_FORK_EPOCH))
++            if store.finalized_checkpoint.epoch > pre.finalized_checkpoint.epoch:
++                pre.finalized_checkpoint = store.finalized_checkpoint
++            store.checkpoint_states[checkpoint] = upgrade_to_izar(pre)
      return store.checkpoint_states[checkpoint]
+```
+
+</details>
+
+### Modified `compute_shuffling_dependent_slot`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: The upgrade draws the proposers and attesting sets of `IZAR_FORK_EPOCH`
+again from the state at its start, so they depend on every block of the epoch
+before it, not only on blocks up to the end of the epoch before that.
+
+```python
+def compute_shuffling_dependent_slot(epoch: Epoch) -> Slot:
+    # [New in Izar:EIP8558]
+    if epoch == IZAR_FORK_EPOCH and IZAR_FORK_EPOCH != GENESIS_EPOCH:
+        return Slot(compute_start_slot_at_epoch(epoch) - 1)
+    lookahead_start_slot = compute_shuffling_lookahead_start_slot(epoch)
+    return saturating_sub(lookahead_start_slot, 1)
+```
+
+<details>
+<summary>Diff from Phase0</summary>
+
+```diff
+ def compute_shuffling_dependent_slot(epoch: Epoch) -> Slot:
++    if epoch == IZAR_FORK_EPOCH and IZAR_FORK_EPOCH != GENESIS_EPOCH:
++        return Slot(compute_start_slot_at_epoch(epoch) - 1)
+     lookahead_start_slot = compute_shuffling_lookahead_start_slot(epoch)
+     return saturating_sub(lookahead_start_slot, 1)
 ```
 
 </details>
