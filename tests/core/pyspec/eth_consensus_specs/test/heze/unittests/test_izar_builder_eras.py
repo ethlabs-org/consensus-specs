@@ -107,11 +107,32 @@ def test_builder_unfinalized_registration_not_used():
     assert finalized.builders[LATE].withdrawable_epoch == izar.FAR_FUTURE_EPOCH
 
 
+def test_builder_exit_after_the_cutoff_on_one_branch():
+    """
+    Both branches finalized the cutoff epoch with the same registrations. On
+    branch A only, builder ``REGISTERED`` initiates an exit after the cutoff. It
+    gets the derived key on A, which nobody can sign with, and its registered
+    key on B. Builders keep the same key only if neither branch exits them.
+    """
+    a = chain()
+    b = a.copy()
+    heze.initiate_builder_exit(a, REGISTERED)
+
+    post_a = upgrade(a, CUTOFF_EPOCH)
+    post_b = upgrade(b, CUTOFF_EPOCH)
+
+    derived = izar.compute_legacy_xmss_pubkey(a.builders[REGISTERED].pubkey)
+    assert post_a.builders[REGISTERED].pubkey == derived
+    assert post_b.builders[REGISTERED].pubkey == builder_key(REGISTERED)
+
+
 def last_heze_bid(builder_index, reached_quorum):
     """
     A chain upgraded at epoch ``F`` whose last Heze block, at the last slot of
     epoch ``F - 1``, carries a bid of ``VALUE`` from ``builder_index``. Its
-    pending payment reached the quorum or not.
+    pending payment has zero weight, as on any chain, since no later Heze block
+    includes the attestations of its slot. With ``reached_quorum``, the state is
+    constructed with the weight at the quorum instead, which no chain reaches.
     """
     state = chain()
     slot = heze.compute_start_slot_at_epoch(F) - 1
@@ -126,7 +147,7 @@ def last_heze_bid(builder_index, reached_quorum):
     )
     quorum = heze.get_builder_payment_quorum_threshold(state)
     state.builder_pending_payments[S + slot % S] = heze.BuilderPendingPayment(
-        weight=quorum if reached_quorum else quorum - 1,
+        weight=quorum if reached_quorum else 0,
         withdrawal=heze.BuilderPendingWithdrawal(
             fee_recipient=builder.execution_address,
             amount=VALUE,
@@ -180,9 +201,9 @@ def known_skipped_epoch_payment(reason):
 
 
 @pytest.mark.parametrize("path", PATHS)
-def test_registered_builder_bid_below_quorum_paid_once_if_delivered(path):
+def test_registered_builder_bid_paid_once_if_delivered(path):
     """
-    A registered builder's last Heze bid, below the quorum, is paid once when a
+    A registered builder's last Heze bid, with zero weight, is paid once when a
     child builds on the full parent, in the next epoch or after a skipped one,
     and not at all when the parent is empty.
     """
@@ -195,14 +216,14 @@ def test_registered_builder_bid_below_quorum_paid_once_if_delivered(path):
 @pytest.mark.parametrize(
     "path",
     known_skipped_epoch_payment(
-        "the upgrade pays the bid at quorum and the older-parent fallback pays it again"
+        "constructed state: the upgrade pays the bid at quorum and the older-parent fallback again"
     ),
 )
 def test_unregistered_builder_bid_at_quorum_paid_once(path):
     """
-    An unregistered builder's last Heze bid that reached the quorum is paid at
-    the upgrade, and a child on the full parent in the next epoch settles the
-    cleared entry without paying again.
+    Constructed state: an unregistered builder's last Heze bid that reached the
+    quorum is paid at the upgrade, and a child on the full parent in the next
+    epoch settles the cleared entry without paying again.
     """
     state = last_heze_bid(UNREGISTERED, reached_quorum=True)
     assert payments(state, UNREGISTERED) == 1
@@ -214,11 +235,12 @@ def test_unregistered_builder_bid_at_quorum_paid_once(path):
     "path",
     known_skipped_epoch_payment("the upgrade clears the bid and the older-parent fallback pays it"),
 )
-def test_unregistered_builder_bid_below_quorum_not_paid(path):
+def test_unregistered_builder_bid_not_paid(path):
     """
-    An unregistered builder's last Heze bid below the quorum is cleared at the
+    An unregistered builder's last Heze bid, with zero weight, is cleared at the
     upgrade without a withdrawal. A child on the full parent in the next epoch
-    settles the empty entry and pays nothing.
+    settles the empty entry and pays nothing. After a skipped epoch, the
+    older-parent fallback pays the bid, on a reachable chain.
     """
     state = last_heze_bid(UNREGISTERED, reached_quorum=False)
     assert payments(state, UNREGISTERED) == 0
@@ -229,13 +251,14 @@ def test_unregistered_builder_bid_below_quorum_not_paid(path):
 @pytest.mark.parametrize(
     "path",
     known_skipped_epoch_payment(
-        "the quorum pays at eviction and the older-parent fallback pays again"
+        "constructed state: the quorum pays at eviction and the older-parent fallback again"
     ),
 )
 def test_registered_builder_bid_at_quorum_paid_once(path):
     """
-    A registered builder's last Heze bid that reached the quorum is paid once,
-    by the child on the full parent or by the quorum at the epoch boundary.
+    Constructed state: a registered builder's last Heze bid that reached the
+    quorum is paid once, by the child on the full parent or by the quorum at
+    the epoch boundary.
     """
     state = last_heze_bid(REGISTERED, reached_quorum=True)
     assert payments(state, REGISTERED) == 0

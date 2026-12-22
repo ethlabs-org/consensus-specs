@@ -411,9 +411,14 @@ def process_legacy_partial_withdrawals(pre: heze.BeaconState, post: BeaconState)
 
 *Note*: Builders are read by era, as validators are: each builder public key
 gets its latest registration written before the cutoff slot, counted only if it
-is finalized. Two branches that have both finalized the cutoff slot assign every
-builder the same key. A builder whose selected registration is not finalized
-gets a derived key and is exited, as an unregistered builder is.
+is finalized. A builder whose selected registration is not finalized gets a
+derived key and is exited, as an unregistered builder is. Unlike a validator, a
+builder that has initiated an exit also gets a derived key. Two branches that
+have both finalized the cutoff slot therefore give the same key to a builder
+public key only if it has not initiated an exit on either branch. A builder that
+initiates an exit on one branch only gets a derived key there, which nobody can
+sign with, and its registered key on the other, so no builder gets two different
+registered keys.
 
 *Note*: A builder that has not initiated an exit can inherit a PQ registration
 for its BLS public key, even if the registration predates the creation of the
