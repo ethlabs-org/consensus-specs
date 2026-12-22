@@ -130,7 +130,7 @@ def test_pending_consolidation_zero_threshold_falls_back_to_compounding_cap(spec
     A→B with B compounding at a balance of 2,047 ETH, an effective balance of
     2,046 ETH and a registered threshold of 0. The threshold is out of range,
     so it falls back to B's Heze cap, 2,048 ETH, which leaves 1 ETH of room
-    below B's balance: A moves 1 ETH and keeps 31 ETH.
+    between B's balance and its cap: A moves 1 ETH and keeps 31 ETH.
 
     Constructed prestate. A later run can reach the pattern: B registers with
     threshold 0, then A's consolidation request sets A's exit.
@@ -224,8 +224,11 @@ def test_pending_consolidation_zero_address_source_remnant_is_locked(spec, state
     epoch. The partial sweep's address check is also tested on its own, with a
     balance one increment above A's cap.
 
-    Constructed prestate. No run reaches the pattern: a consolidation request
-    needs execution credentials on its source.
+    Constructed prestate. No run reaches this fixture: a consolidation request
+    needs execution credentials on its source, and A has BLS credentials.
+    Heze checks the prefix and the matching address, not a nonzero address,
+    so a source on 0x01 credentials with the zero address passes the request
+    handler.
     """
     eth = spec.EFFECTIVE_BALANCE_INCREMENT
     a, b = 0, 1
