@@ -41,7 +41,7 @@ timeliness committee reach fork choice only from the wire.
 Fork choice and fast confirmation count the votes of the core only. Pre-upgrade
 blocks and checkpoints keep their pre-upgrade states; for a checkpoint from
 before the upgrade, `get_checkpoint_state` advances its block state to the
-upgrade epoch and caches it there.
+upgrade epoch and upgrades it with the finality of the store.
 
 ## Handlers
 
@@ -412,9 +412,8 @@ def get_forkchoice_store(anchor_state: BeaconState, anchor_block: BeaconBlock) -
 *[Modified in Izar:EIP8558]*
 
 *Note*: If `checkpoint` is from before the upgrade, its state is obtained by
-advancing the state of `checkpoint.root` through Heze slots to
-`IZAR_FORK_EPOCH`, upgrading it once, and caching it under
-`(IZAR_FORK_EPOCH, checkpoint.root)`.
+advancing the state of `checkpoint.root` through Heze slots to `IZAR_FORK_EPOCH`
+and upgrading it once.
 
 *Note*: The upgrade counts a PQ registration only once it is finalized. The
 state of `checkpoint.root` advanced through empty slots can know of an older
@@ -424,18 +423,21 @@ registrations than any of them, or none. The store's finalized checkpoint is an
 ancestor of `checkpoint.root`, so the registrations it finalizes are in that
 state, and the upgrade reads them as finalized.
 
+*Note*: The result depends on `store.finalized_checkpoint`, so it is not stored
+in `store.checkpoint_states`, whose entry at `(IZAR_FORK_EPOCH, root)` is the
+state of the chain itself, used for attestation targets and gossip. A client can
+cache it by `checkpoint.root` and `store.finalized_checkpoint`.
+
 ```python
 def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
     # [New in Izar:EIP8558]
     if checkpoint.epoch < IZAR_FORK_EPOCH:
-        checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=checkpoint.root)
-        if checkpoint not in store.checkpoint_states:
-            pre = store.block_states[checkpoint.root].copy()
-            assert isinstance(pre, heze.BeaconState)
-            heze.process_slots(pre, compute_start_slot_at_epoch(IZAR_FORK_EPOCH))
-            if store.finalized_checkpoint.epoch > pre.finalized_checkpoint.epoch:
-                pre.finalized_checkpoint = store.finalized_checkpoint
-            store.checkpoint_states[checkpoint] = upgrade_to_izar(pre)
+        pre = store.block_states[checkpoint.root].copy()
+        assert isinstance(pre, heze.BeaconState)
+        heze.process_slots(pre, compute_start_slot_at_epoch(IZAR_FORK_EPOCH))
+        if store.finalized_checkpoint.epoch > pre.finalized_checkpoint.epoch:
+            pre.finalized_checkpoint = store.finalized_checkpoint
+        return upgrade_to_izar(pre)
     return store.checkpoint_states[checkpoint]
 ```
 
@@ -445,14 +447,12 @@ def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
 ```diff
  def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
 +    if checkpoint.epoch < IZAR_FORK_EPOCH:
-+        checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=checkpoint.root)
-+        if checkpoint not in store.checkpoint_states:
-+            pre = store.block_states[checkpoint.root].copy()
-+            assert isinstance(pre, heze.BeaconState)
-+            heze.process_slots(pre, compute_start_slot_at_epoch(IZAR_FORK_EPOCH))
-+            if store.finalized_checkpoint.epoch > pre.finalized_checkpoint.epoch:
-+                pre.finalized_checkpoint = store.finalized_checkpoint
-+            store.checkpoint_states[checkpoint] = upgrade_to_izar(pre)
++        pre = store.block_states[checkpoint.root].copy()
++        assert isinstance(pre, heze.BeaconState)
++        heze.process_slots(pre, compute_start_slot_at_epoch(IZAR_FORK_EPOCH))
++        if store.finalized_checkpoint.epoch > pre.finalized_checkpoint.epoch:
++            pre.finalized_checkpoint = store.finalized_checkpoint
++        return upgrade_to_izar(pre)
      return store.checkpoint_states[checkpoint]
 ```
 
