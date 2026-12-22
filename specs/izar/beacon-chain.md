@@ -4071,6 +4071,22 @@ public key, see `compute_pending_deposits`.
 def process_deposit_request(state: BeaconState, deposit_request: DepositRequest) -> None:
     # [New in Izar:EIP8530]
     if is_legacy_pubkey(deposit_request.pubkey):
+        # [New in Izar:ultra-fast]
+        # A top-up naming the BLS public key of a frozen validator is kept for it
+        legacy_pubkey = compute_legacy_xmss_pubkey(deposit_request.pubkey)
+        validator_pubkeys = [validator.pubkey for validator in state.validators]
+        if legacy_pubkey in validator_pubkeys and is_frozen_validator(
+            state.validators[ValidatorIndex(validator_pubkeys.index(legacy_pubkey))]
+        ):
+            state.pending_deposits.append(
+                PendingDeposit(
+                    pubkey=Bytes48(XMSS_DEPOSIT_PREFIX + legacy_pubkey),
+                    withdrawal_credentials=deposit_request.withdrawal_credentials,
+                    amount=deposit_request.amount,
+                    signature=deposit_request.signature,
+                    slot=state.slot,
+                )
+            )
         return
     # [New in Izar:EIP8530]
     pubkey = compute_deposit_pubkey(deposit_request.pubkey, deposit_request.withdrawal_credentials)

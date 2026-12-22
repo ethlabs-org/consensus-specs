@@ -272,3 +272,37 @@ def test_bls_named_full_exit():
     )
     # A live validator named by its old BLS key is not found
     assert post.validators[live].exit_epoch == izar.FAR_FUTURE_EPOCH
+
+
+def test_astra_checks():
+    """Excess skim of a frozen 0x01 validator, and a BLS-named top-up after F."""
+    state = heze_chain()
+    index = 33
+    state.validators[index].withdrawal_credentials = (
+        heze.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + address(index)
+    )
+    state.balances[index] = 33 * 10**9
+    bls_pubkey = state.validators[index].pubkey
+    credentials = state.validators[index].withdrawal_credentials
+    post = upgrade(state)
+    skim = sweep_at(post, F).get(index)
+    before = len(post.pending_deposits)
+    izar.process_deposit_request(
+        post,
+        izar.DepositRequest(
+            pubkey=bls_pubkey,
+            withdrawal_credentials=credentials,
+            amount=10**9,
+            signature=izar.BLSSignature(),
+            index=0,
+        ),
+    )
+    queued = len(post.pending_deposits) - before
+    print("ASTRA skim", skim, "; BLS top-up queued", queued)
+    if FROZEN:
+        # Credited to the frozen validator once finalized
+        post.finalized_checkpoint = izar.Checkpoint(epoch=F + 1, root=izar.Root())
+        post.slot = izar.compute_start_slot_at_epoch(F + 1)
+        balance = int(post.balances[index])
+        izar.process_pending_deposits(post)
+        assert int(post.balances[index]) == balance + 10**9
