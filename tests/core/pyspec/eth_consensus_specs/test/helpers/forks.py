@@ -10,7 +10,9 @@ from .constants import (
     FULU,
     GLOAS,
     HEZE,
+    IZAR,
     PHASE0,
+    PQ,
     PREVIOUS_FORK_OF,
 )
 
@@ -63,6 +65,10 @@ def is_post_heze(spec):
     return is_post_fork(spec.fork, HEZE)
 
 
+def is_post_izar(spec):
+    return is_post_fork(spec.fork, IZAR)
+
+
 def is_post_eip7805(spec):
     return is_post_fork(spec.fork, EIP7805)
 
@@ -73,6 +79,10 @@ def is_post_eip8025(spec):
 
 def is_post_eip8205(spec):
     return is_post_fork(spec.fork, EIP8205)
+
+
+def is_post_pq(spec):
+    return is_post_fork(spec.fork, PQ)
 
 
 def has_explicit_fork_version(spec, fork) -> bool:

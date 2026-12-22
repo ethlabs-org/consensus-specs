@@ -4,6 +4,7 @@ from eth_consensus_specs.test.context import (
     single_phase,
     spec_state_test,
     spec_test,
+    with_all_phases_from_except,
     with_custom_state,
     with_heze_and_later,
     with_matching_spec_config,
@@ -16,7 +17,7 @@ from eth_consensus_specs.test.helpers.block import build_empty_block_for_next_sl
 from eth_consensus_specs.test.helpers.builder_deposit_requests import (
     prepare_process_builder_deposit_request,
 )
-from eth_consensus_specs.test.helpers.constants import MINIMAL
+from eth_consensus_specs.test.helpers.constants import HEZE, MINIMAL, PQ
 from eth_consensus_specs.test.helpers.deposits import prepare_deposit_request
 from eth_consensus_specs.test.helpers.keys import pubkeys
 from eth_consensus_specs.test.helpers.state import transition_to_slot_via_block
@@ -71,7 +72,7 @@ def get_validator_pq_registrations_with_slots(state):
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__full_exit_and_pq_registration(spec, state):
     """
@@ -98,7 +99,7 @@ def test_process_parent_execution_payload__full_exit_and_pq_registration(spec, s
     assert get_validator_pq_registrations(state) == [(1, 1, b"\x33" * 80, 32)]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @with_presets([MINIMAL], "need sufficient consolidation churn limit")
 @with_custom_state(
     balances_fn=scaled_churn_balances_exceed_activation_exit_churn_limit,
@@ -144,7 +145,7 @@ def test_process_parent_execution_payload__consolidation_and_source_pq_registrat
     assert get_validator_pq_registrations(state) == [(other_index, other_index, b"\x33" * 80, 32)]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__deposit_and_pq_registration(spec, state):
     """
@@ -182,7 +183,7 @@ def test_process_parent_execution_payload__deposit_and_pq_registration(spec, sta
     assert len(state.validator_pq_registrations) == 0
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__pq_registrations_with_same_pq_data(spec, state):
     """
@@ -205,7 +206,7 @@ def test_process_parent_execution_payload__pq_registrations_with_same_pq_data(sp
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__builder_deposit_and_pq_registration(spec, state):
     """
@@ -234,7 +235,7 @@ def test_process_parent_execution_payload__builder_deposit_and_pq_registration(s
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__builder_exit_and_pq_registration(spec, state):
     """
@@ -268,7 +269,7 @@ def test_process_parent_execution_payload__builder_exit_and_pq_registration(spec
     ] == [(state.builders[1].pubkey, b"\x33" * 40)]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__full_exits_remove_pq_registrations(spec, state):
     """
@@ -310,7 +311,7 @@ def test_process_parent_execution_payload__full_exits_remove_pq_registrations(sp
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @with_presets([MINIMAL], "need sufficient consolidation churn limit")
 @with_custom_state(
     balances_fn=scaled_churn_balances_exceed_activation_exit_churn_limit,
@@ -362,7 +363,7 @@ def test_process_parent_execution_payload__exit_and_consolidation_remove_pq_regi
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__builder_exits_remove_pq_registrations(spec, state):
     """
@@ -401,7 +402,7 @@ def test_process_parent_execution_payload__builder_exits_remove_pq_registrations
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__pq_registration_and_consolidation(spec, state):
     """
@@ -425,7 +426,7 @@ def test_process_parent_execution_payload__pq_registration_and_consolidation(spe
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__pq_consolidation_and_registration(spec, state):
     """
@@ -447,7 +448,7 @@ def test_process_parent_execution_payload__pq_consolidation_and_registration(spe
     assert get_validator_pq_registrations(state) == [(1, 1, b"\x33" * 80, 32)]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @with_presets([MINIMAL], "need sufficient consolidation churn limit")
 @with_custom_state(
     balances_fn=scaled_churn_balances_exceed_activation_exit_churn_limit,
@@ -495,7 +496,7 @@ def test_process_parent_execution_payload__consolidation_and_target_pq_consolida
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @with_presets([MINIMAL], "need sufficient consolidation churn limit")
 @with_custom_state(
     balances_fn=scaled_churn_balances_exceed_activation_exit_churn_limit,
@@ -541,7 +542,7 @@ def test_process_parent_execution_payload__consolidation_and_pq_consolidation_in
     assert len(state.validator_pq_registrations) == 0
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__pq_registrations_after_full_exit_swap(spec, state):
     """
@@ -582,7 +583,7 @@ def test_process_parent_execution_payload__pq_registrations_after_full_exit_swap
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__pq_data_reused_after_overwrite(spec, state):
     """
@@ -629,7 +630,7 @@ def test_process_parent_execution_payload__pq_data_reused_after_overwrite(spec, 
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__pq_consolidation_target_status_changes_in_same_payload(
     spec, state
@@ -675,7 +676,7 @@ def test_process_parent_execution_payload__pq_consolidation_target_status_change
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__builder_exit_frees_pq_data(spec, state):
     """
@@ -709,7 +710,7 @@ def test_process_parent_execution_payload__builder_exit_frees_pq_data(spec, stat
     ] == [(state.builders[0].pubkey, b"\x33" * 40, state.slot)]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__builder_deposit_reusing_index_and_pq_registrations(
     spec, state
@@ -750,7 +751,7 @@ def test_process_parent_execution_payload__builder_deposit_reusing_index_and_pq_
     ] == [(new_pubkey, b"\x33" * 40, state.slot)]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__empty_parent_with_validator_pq_registration_requests(
     spec, state
@@ -775,7 +776,7 @@ def test_process_parent_execution_payload__empty_parent_with_validator_pq_regist
     yield from run_parent_execution_payload_processing(spec, state, block, valid=False)
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__empty_parent_with_builder_pq_registration_requests(
     spec, state
@@ -799,7 +800,7 @@ def test_process_parent_execution_payload__empty_parent_with_builder_pq_registra
     yield from run_parent_execution_payload_processing(spec, state, block, valid=False)
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__requests_root_missing_pq_registration(spec, state):
     """
@@ -822,7 +823,7 @@ def test_process_parent_execution_payload__requests_root_missing_pq_registration
     )
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__requests_root_extra_pq_registration(spec, state):
     """
@@ -844,7 +845,7 @@ def test_process_parent_execution_payload__requests_root_extra_pq_registration(s
     )
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_parent_execution_payload__pq_consolidation_into_target_activating_at_child_epoch(
     spec, state

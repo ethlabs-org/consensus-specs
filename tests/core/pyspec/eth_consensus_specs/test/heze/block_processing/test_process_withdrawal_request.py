@@ -1,6 +1,14 @@
-from eth_consensus_specs.test.context import spec_state_test, with_heze_and_later
+from eth_consensus_specs.test.context import (
+    spec_state_test,
+    with_all_phases_from_except,
+    with_heze_and_later,
+)
 from eth_consensus_specs.test.electra.block_processing.test_process_withdrawal_request import (
     run_withdrawal_request_processing,
+)
+from eth_consensus_specs.test.helpers.constants import HEZE, PQ
+from eth_consensus_specs.test.helpers.pq.fork import (
+    skip_exit_keeps_registration,
 )
 from eth_consensus_specs.test.helpers.withdrawals import set_compounding_withdrawal_credential
 from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_registration_request import (
@@ -13,6 +21,7 @@ from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_re
 @with_heze_and_later
 @spec_state_test
 def test_process_withdrawal_request__full_exit_removes_pq_registration(spec, state):
+    skip_exit_keeps_registration(spec)
     # Move state forward SHARD_COMMITTEE_PERIOD epochs to allow for exit
     state.slot += spec.Uint64(spec.config.SHARD_COMMITTEE_PERIOD) * spec.SLOTS_PER_EPOCH
     address = b"\x22" * 20
@@ -37,7 +46,7 @@ def test_process_withdrawal_request__full_exit_removes_pq_registration(spec, sta
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_withdrawal_request__full_exit_swaps_last_pq_registration(spec, state):
     # Move state forward SHARD_COMMITTEE_PERIOD epochs to allow for exit
@@ -68,7 +77,7 @@ def test_process_withdrawal_request__full_exit_swaps_last_pq_registration(spec, 
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_withdrawal_request__full_exit_keeps_slot_of_moved_pq_registration(spec, state):
     # Move state forward SHARD_COMMITTEE_PERIOD epochs to allow for exit
@@ -97,7 +106,7 @@ def test_process_withdrawal_request__full_exit_keeps_slot_of_moved_pq_registrati
     ] == [(2, moved_slot), (1, moved_slot - 1)]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_withdrawal_request__full_exit_removes_last_pq_registration(spec, state):
     # Move state forward SHARD_COMMITTEE_PERIOD epochs to allow for exit
@@ -128,7 +137,7 @@ def test_process_withdrawal_request__full_exit_removes_last_pq_registration(spec
     ]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_withdrawal_request__full_exit_keeps_pq_consolidations_into_validator(spec, state):
     # Move state forward SHARD_COMMITTEE_PERIOD epochs to allow for exit
@@ -154,7 +163,7 @@ def test_process_withdrawal_request__full_exit_keeps_pq_consolidations_into_vali
     assert get_validator_pq_registrations(state) == [(1, 0, b"\x00" * 80, 0)]
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_withdrawal_request__partial_withdrawal_keeps_pq_registration(spec, state):
     """

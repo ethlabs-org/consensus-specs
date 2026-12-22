@@ -1,4 +1,8 @@
-from eth_consensus_specs.test.context import spec_state_test, with_heze_and_later
+from eth_consensus_specs.test.context import (
+    spec_state_test,
+    with_all_phases_from_except,
+)
+from eth_consensus_specs.test.helpers.constants import HEZE, PQ
 from eth_consensus_specs.test.helpers.withdrawals import set_compounding_withdrawal_credential
 from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_registration_request import (
     get_validator_pq_registrations,
@@ -10,7 +14,7 @@ from eth_consensus_specs.test.phase0.epoch_processing.test_process_registry_upda
 )
 
 
-@with_heze_and_later
+@with_all_phases_from_except(HEZE, [PQ])
 @spec_state_test
 def test_process_registry_updates__ejections_remove_pq_registrations(spec, state):
     """

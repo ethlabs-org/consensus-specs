@@ -45,6 +45,10 @@ class Bytes20(BytesN):
     LENGTH = 20
 
 
+class Bytes24(BytesN):
+    LENGTH = 24
+
+
 class Bytes31(BytesN):
     LENGTH = 31
 
