@@ -126,6 +126,7 @@
     - [Modified `process_epoch`](#modified-process_epoch)
     - [Modified `process_justification_and_finalization`](#modified-process_justification_and_finalization)
     - [New `process_attesting_set_update`](#new-process_attesting_set_update)
+    - [Modified `process_slashings`](#modified-process_slashings)
     - [New `process_preregistration_expiry`](#new-process_preregistration_expiry)
     - [Modified `apply_pending_deposit`](#modified-apply_pending_deposit)
     - [Modified `process_pending_deposits`](#modified-process_pending_deposits)
@@ -736,7 +737,7 @@ class BeaconBlockBody(ProgressiveContainer):
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=53, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -794,7 +795,12 @@ class BeaconState(ProgressiveContainer):
     attesting_sets: AttestingSets
     # [New in Izar:EIP8558]
     core_entry_balance: Gwei
+    # [New in Izar:ultra-fast]
+    upgrade_total_active_balance: Gwei
 ```
+
+*Note*: `upgrade_total_active_balance` is the Heze total active balance at the
+upgrade, against which validators slashed before the upgrade are charged.
 
 <details>
 <summary>Diff from Heze</summary>
@@ -2920,6 +2926,43 @@ def process_attesting_set_update(state: BeaconState) -> None:
         orbit=AttestingSetIndices(data=compute_orbit_indices(state, epoch, orbit_candidates)),
         orbit_candidate_count=Uint64(len(orbit_candidates)),
     )
+```
+
+#### Modified `process_slashings`
+
+*[Modified in Izar:ultra-fast]*
+
+*Note*: A validator slashed before the upgrade is charged against the larger of
+the attesting set's stake and the Heze total active balance at the upgrade, so
+that a small attesting set after the upgrade does not multiply a penalty for an
+offence judged under Heze. A validator slashed after the upgrade is charged
+against the attesting set's stake.
+
+```python
+def process_slashings(state: BeaconState) -> None:
+    epoch = get_current_epoch(state)
+    increment = (
+        EFFECTIVE_BALANCE_INCREMENT  # Factored out from total balance to avoid Uint64 overflow
+    )
+    for index, validator in enumerate(state.validators):
+        if (
+            validator.slashed
+            and epoch + EPOCHS_PER_SLASHINGS_VECTOR // 2 == validator.withdrawable_epoch
+        ):
+            total_balance = get_total_active_balance(state)
+            # [New in Izar:ultra-fast]
+            if validator.exit_epoch <= IZAR_FORK_EPOCH:
+                total_balance = max(total_balance, state.upgrade_total_active_balance)
+            adjusted_total_slashing_balance = min(
+                Gwei(sum(state.slashings)) * PROPORTIONAL_SLASHING_MULTIPLIER_BELLATRIX,
+                total_balance,
+            )
+            penalty_per_effective_balance_increment = adjusted_total_slashing_balance // (
+                total_balance // increment
+            )
+            effective_balance_increments = validator.effective_balance // increment
+            penalty = penalty_per_effective_balance_increment * effective_balance_increments
+            decrease_balance(state, ValidatorIndex(index), penalty)
 ```
 
 #### New `process_preregistration_expiry`

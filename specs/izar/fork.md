@@ -654,6 +654,8 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
         attesting_sets=AttestingSets(),
         # [New in Izar:EIP8558]
         core_entry_balance=Gwei(0),
+        # [New in Izar:ultra-fast]
+        upgrade_total_active_balance=heze.get_total_active_balance(pre),
     )
 
     # [New in Izar:EIP8558]
