@@ -530,21 +530,31 @@ def initialize_attesting_sets(state: BeaconState) -> None:
 
 The fork is triggered at epoch `IZAR_FORK_EPOCH`.
 
+*Note*: The start of epoch `IZAR_FORK_EPOCH` must fall in a dequeue pause of the
+EIP-8483 contracts, after its start and no later than its end. No execution
+payload in the pause carries a PQ registration request, so the consensus layer
+records no registration after the first block at or after the start of the
+pause, which processes the requests of the last payload before it. The later the
+upgrade is in the pause, the longer finality can lag before that block is
+finalized.
+
 ### Upgrading the state
 
 If `state.slot % SLOTS_PER_EPOCH == 0` and
 `compute_epoch_at_slot(state.slot) == IZAR_FORK_EPOCH`, an irregular state
 change is made to upgrade to Izar.
 
-*Note*: A validator PQ registration counts only once finalized. Two branches
-with the same finalized checkpoint cannot assign different registered public
-keys to the same validator. One branch may assign a derived public key while the
-other assigns the registered public key.
+*Note*: Two branches that have both finalized a block at or after the start of
+the dequeue pause hold the same validator and builder PQ registrations. They
+assign every validator the same public key, and every builder for which neither
+branch has initiated an exit. All registrations are then finalized, so the
+finality check on validator registrations keeps all of them.
 
-*Note*: The upgrade ignores a validator PQ registration last updated after the
-finalized slot, even if an earlier version was finalized. The last update must
-therefore occur by the first slot of epoch `IZAR_FORK_EPOCH - 2`, or earlier if
-finality lags.
+*Note*: A validator PQ registration counts only once finalized. If finality lags
+before the start of the pause, two branches with the same finalized checkpoint
+still cannot assign different registered public keys to the same validator. One
+branch may assign a derived public key while the other assigns the registered
+public key.
 
 *Note*: `latest_execution_payload_bid` keeps its `execution_requests_root`,
 which may commit to the Heze `ExecutionRequests` type, whose root differs from
