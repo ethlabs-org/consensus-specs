@@ -69,7 +69,7 @@ def _secret_key(seed):
     The test key grown from ``seed``, pruned to its first ``TEST_KEY_LEAVES``
     leaves.
     """
-    return leanpq.XmssSecretKey.from_seed_pruned(seed, 0, TEST_KEY_LEAVES - 1)
+    return leanpq.XmssSecretKey.from_seed_pruned(seed, TEST_KEY_LEAVES.bit_length() - 1)
 
 
 def _verify(PK, message, signature):
