@@ -15,6 +15,7 @@
     - [New `apply_consolidation`](#new-apply_consolidation)
     - [New `process_consolidations`](#new-process_consolidations)
     - [New `initiate_legacy_validator_exits`](#new-initiate_legacy_validator_exits)
+    - [New `compute_slashings`](#new-compute_slashings)
     - [New `process_legacy_deposits`](#new-process_legacy_deposits)
     - [New `process_legacy_partial_withdrawals`](#new-process_legacy_partial_withdrawals)
   - [Builders](#builders)
@@ -290,6 +291,29 @@ def initiate_legacy_validator_exits(pre: heze.BeaconState, post: BeaconState) ->
         )
 ```
 
+#### New `compute_slashings`
+
+*Note*: `process_slashings` weighs the balance slashed over
+`EPOCHS_PER_SLASHINGS_VECTOR` epochs against the current attesting stake. The
+balance slashed before the upgrade was a share of all the stake active then, so
+it is scaled to the same share of the first attesting set. Otherwise, the
+penalty of every validator slashed before the upgrade would grow as the
+registered stake shrinks.
+
+```python
+def compute_slashings(pre: heze.BeaconState, post: BeaconState) -> Slashings:
+    """
+    Return the slashed balances of ``pre``, scaled from its total active balance
+    to that of ``post``.
+    """
+    pre_increments = heze.get_total_active_balance(pre) // EFFECTIVE_BALANCE_INCREMENT
+    post_increments = get_total_active_balance(post) // EFFECTIVE_BALANCE_INCREMENT
+    # Divide first to avoid Uint64 overflow
+    return Slashings(
+        data=[slashed // pre_increments * post_increments for slashed in pre.slashings]
+    )
+```
+
 #### New `process_legacy_deposits`
 
 *Note*: A pending deposit for an existing validator is updated to its XMSS
@@ -422,31 +446,33 @@ def compute_builder_pending_withdrawals(
     pre: heze.BeaconState,
 ) -> BuilderPendingWithdrawals:
     """
-    Return the builder pending withdrawals, with the pending payments of
-    unregistered builders that reached the quorum appended.
+    Return the builder pending withdrawals, with the pending payments that
+    reached the quorum appended.
     """
-    builder_pubkeys = [
-        registration.builder_pubkey for registration in get_eligible_builder_pq_registrations(pre)
-    ]
     quorum = heze.get_builder_payment_quorum_threshold(pre)
     withdrawals = pre.builder_pending_withdrawals.copy()
     for payment in pre.builder_pending_payments:
-        if payment.withdrawal.amount == 0:
-            continue
-        builder = pre.builders[payment.withdrawal.builder_index]
-        if builder.pubkey not in builder_pubkeys and payment.weight >= quorum:
+        if payment.withdrawal.amount > 0 and payment.weight >= quorum:
             withdrawals.append(payment.withdrawal)
     return withdrawals
 ```
 
 #### New `compute_builder_pending_payments`
 
+*Note*: The weights of these payments are votes of the stake active before the
+upgrade, and no attestation from before the upgrade can be included after it.
+The payments are therefore settled here against the quorum of that stake, not at
+the end of the upgrade epoch against the quorum of the attesting set. A payment
+below the quorum is kept only so that the first block can settle it by building
+on the full payload of the last block before the upgrade.
+
 ```python
 def compute_builder_pending_payments(pre: heze.BeaconState) -> BuilderPendingPayments:
     """
     Return the builder pending payments, with those of unregistered builders
-    cleared.
+    and those that reached the quorum cleared, and the weight of the rest reset.
     """
+    quorum = heze.get_builder_payment_quorum_threshold(pre)
     builder_pubkeys = [
         registration.builder_pubkey for registration in get_eligible_builder_pq_registrations(pre)
     ]
@@ -456,9 +482,11 @@ def compute_builder_pending_payments(pre: heze.BeaconState) -> BuilderPendingPay
             payments.append(payment)
             continue
         builder = pre.builders[payment.withdrawal.builder_index]
-        if builder.pubkey not in builder_pubkeys:
+        if builder.pubkey not in builder_pubkeys or payment.weight >= quorum:
             payments.append(BuilderPendingPayment.empty())
         else:
+            payment = payment.copy()
+            payment.weight = Gwei(0)
             payments.append(payment)
     return BuilderPendingPayments(data=payments)
 ```
@@ -478,7 +506,10 @@ def process_builder_payments(pre: heze.BeaconState, post: BeaconState) -> None:
 *[New in Izar:EIP8558]*
 
 *Note*: The core of the current epoch is its largest non-exiting candidates,
-with no entry budget, and the next epoch keeps that core. Attesting sets have
+with no entry budget, and the next epoch keeps that core. Seats left free go to
+the largest exiting candidates, which stay until their exit epoch as in later
+epochs, so that the core is not a small part of the registered stake, or empty,
+when many registered validators have a queued exit. Attesting sets have
 `MIN_SEED_LOOKAHEAD` epochs of lookahead, so both epochs are computed here. Each
 needs at least `SLOTS_PER_EPOCH` active, unslashed candidates, so that each
 slot's committees can draw a PTC.
@@ -500,13 +531,20 @@ def initialize_attesting_sets(state: BeaconState) -> None:
             orbit=AttestingSetIndices(),
             orbit_candidate_count=Uint64(0),
         )
-    eligible = {
+    eligible = [
         index
         for index in get_attesting_candidates(state, epoch)
-        if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
-    }
-    ranked = sorted(eligible, key=lambda index: get_core_rank(state, epoch, index))
-    upgrade_core = ranked[:CORE_SIZE]
+        if is_active_validator(state.validators[index], Epoch(epoch + 1))
+    ]
+    # Validators with a queued exit only take seats that others leave free
+    ranked = sorted(
+        eligible,
+        key=lambda index: (
+            state.validators[index].exit_epoch != FAR_FUTURE_EPOCH,
+            get_core_rank(state, epoch, index),
+        ),
+    )
+    upgrade_core = sorted(ranked[:CORE_SIZE], key=lambda index: get_core_rank(state, epoch, index))
     core_indices = set(upgrade_core)
     for next_epoch in (epoch, Epoch(epoch + 1)):
         orbit_candidates = [
@@ -653,6 +691,8 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
     # [New in Izar:EIP8558]
     # Initialize attesting sets
     initialize_attesting_sets(post)
+    # Scale the slashed balances to the stake of the attesting set
+    post.slashings = compute_slashings(pre, post)
 
     # Update proposer lookahead
     lookahead: list[ValidatorIndex] = []
