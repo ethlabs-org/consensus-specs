@@ -377,10 +377,10 @@ def validate_beacon_block_gossip(
 
     # [Modified in Izar:EIP8530]
     # [REJECT] The proposer signature is valid
-    proposer = state.validators[block.proposer_index]
+    proposer_key = state.validator_pq_keys[block.proposer_index]
     domain = get_domain(state, DOMAIN_BEACON_PROPOSER, compute_epoch_at_slot(block.slot))
     signing_root = compute_signing_root(block, domain)
-    if not xmss_verify(proposer.pubkey, signing_root, signed_beacon_block.signature):
+    if not xmss_verify(proposer_key.pubkey, signing_root, signed_beacon_block.signature):
         raise GossipReject("invalid proposer signature")
 
     # [IGNORE] If the parent block is full, the parent payload is valid
@@ -467,11 +467,12 @@ def validate_beacon_block_gossip(
      if block.proposer_index >= len(state.validators):
          raise GossipReject("proposer index out of range")
 
-     proposer = state.validators[block.proposer_index]
+-    proposer = state.validators[block.proposer_index]
++    proposer_key = state.validator_pq_keys[block.proposer_index]
      domain = get_domain(state, DOMAIN_BEACON_PROPOSER, compute_epoch_at_slot(block.slot))
      signing_root = compute_signing_root(block, domain)
 -    if not bls.Verify(proposer.pubkey, signing_root, signed_beacon_block.signature):
-+    if not xmss_verify(proposer.pubkey, signing_root, signed_beacon_block.signature):
++    if not xmss_verify(proposer_key.pubkey, signing_root, signed_beacon_block.signature):
          raise GossipReject("invalid proposer signature")
 
      if is_parent_node_full(store, block):
@@ -578,7 +579,8 @@ def validate_proposer_slashing_gossip(
             state, DOMAIN_BEACON_PROPOSER, compute_epoch_at_slot(signed_header.message.slot)
         )
         signing_root = compute_signing_root(signed_header.message, domain)
-        if not xmss_verify(proposer.pubkey, signing_root, signed_header.signature):
+        pubkey = state.validator_pq_keys[proposer_index].pubkey
+        if not xmss_verify(pubkey, signing_root, signed_header.signature):
             raise GossipReject("invalid proposer slashing signature")
 
     # Mark this proposer slashing as seen
@@ -630,7 +632,8 @@ def validate_proposer_slashing_gossip(
          )
          signing_root = compute_signing_root(signed_header.message, domain)
 -        if not bls.Verify(proposer.pubkey, signing_root, signed_header.signature):
-+        if not xmss_verify(proposer.pubkey, signing_root, signed_header.signature):
++        pubkey = state.validator_pq_keys[proposer_index].pubkey
++        if not xmss_verify(pubkey, signing_root, signed_header.signature):
              raise GossipReject("invalid proposer slashing signature")
 
      seen.proposer_slashing_indices.add(proposer_index)
@@ -890,10 +893,10 @@ def validate_payload_attestation_message_gossip(
 
     # [Modified in Izar:EIP8530]
     # [REJECT] The signature is valid
-    validator = state.validators[validator_index]
+    validator_key = state.validator_pq_keys[validator_index]
     domain = get_domain(state, DOMAIN_PTC_ATTESTER, compute_epoch_at_slot(data.slot))
     signing_root = compute_signing_root(data, domain)
-    if not xmss_verify(validator.pubkey, signing_root, payload_attestation_message.signature):
+    if not xmss_verify(validator_key.pubkey, signing_root, payload_attestation_message.signature):
         raise GossipReject("invalid payload attestation signature")
 
     # Mark this payload_attestation as seen
@@ -947,11 +950,12 @@ def validate_payload_attestation_message_gossip(
      if validator_index not in get_ptc(state, data.slot):
          raise GossipReject("validator is not in the payload timeliness committee")
 
-     validator = state.validators[validator_index]
+-    validator = state.validators[validator_index]
++    validator_key = state.validator_pq_keys[validator_index]
      domain = get_domain(state, DOMAIN_PTC_ATTESTER, compute_epoch_at_slot(data.slot))
      signing_root = compute_signing_root(data, domain)
 -    if not bls.Verify(validator.pubkey, signing_root, payload_attestation_message.signature):
-+    if not xmss_verify(validator.pubkey, signing_root, payload_attestation_message.signature):
++    if not xmss_verify(validator_key.pubkey, signing_root, payload_attestation_message.signature):
          raise GossipReject("invalid payload attestation signature")
 
      seen.payload_attestation_validators.add(payload_attestation_key)
@@ -1290,14 +1294,14 @@ def validate_proposer_preferences_gossip(
 
     # [Modified in Izar:EIP8530]
     # [REJECT] The signature is valid
-    validator = state.validators[preferences.validator_index]
+    validator_key = state.validator_pq_keys[preferences.validator_index]
     domain = compute_domain(
         DOMAIN_PROPOSER_PREFERENCES,
         compute_fork_version(proposal_epoch),
         state.genesis_validators_root,
     )
     signing_root = compute_signing_root(preferences, domain)
-    if not xmss_verify(validator.pubkey, signing_root, signed_proposer_preferences.signature):
+    if not xmss_verify(validator_key.pubkey, signing_root, signed_proposer_preferences.signature):
         raise GossipReject("invalid proposer preferences signature")
 
     # Mark these preferences as seen
@@ -1359,7 +1363,8 @@ def validate_proposer_preferences_gossip(
      if state.proposer_lookahead[lookahead_index] != preferences.validator_index:
          raise GossipReject("validator is not the proposer for the given slot")
 
-     validator = state.validators[preferences.validator_index]
+-    validator = state.validators[preferences.validator_index]
++    validator_key = state.validator_pq_keys[preferences.validator_index]
      domain = compute_domain(
          DOMAIN_PROPOSER_PREFERENCES,
          compute_fork_version(proposal_epoch),
@@ -1367,7 +1372,7 @@ def validate_proposer_preferences_gossip(
      )
      signing_root = compute_signing_root(preferences, domain)
 -    if not bls.Verify(validator.pubkey, signing_root, signed_proposer_preferences.signature):
-+    if not xmss_verify(validator.pubkey, signing_root, signed_proposer_preferences.signature):
++    if not xmss_verify(validator_key.pubkey, signing_root, signed_proposer_preferences.signature):
          raise GossipReject("invalid proposer preferences signature")
 
      seen.proposer_preferences[prefs_key] = preferences
@@ -1472,10 +1477,10 @@ def validate_beacon_attestation_gossip(
 
     # [Modified in Izar:EIP8530]
     # [REJECT] The attestation signature is valid
-    attester = state.validators[attester_index]
+    attester_key = state.validator_pq_keys[attester_index]
     domain = get_domain(state, DOMAIN_BEACON_ATTESTER, target_epoch)
     signing_root = compute_signing_root(data, domain)
-    if not xmss_verify(attester.pubkey, signing_root, attestation.signature):
+    if not xmss_verify(attester_key.pubkey, signing_root, attestation.signature):
         raise GossipReject("invalid attestation signature")
 
     # [REJECT] The attestation's target block is an ancestor of the LMD vote block
@@ -1575,11 +1580,12 @@ def validate_beacon_attestation_gossip(
      if attester_index not in committee:
          raise GossipReject("attester is not a member of the committee")
 
-     attester = state.validators[attester_index]
+-    attester = state.validators[attester_index]
++    attester_key = state.validator_pq_keys[attester_index]
      domain = get_domain(state, DOMAIN_BEACON_ATTESTER, target_epoch)
      signing_root = compute_signing_root(data, domain)
 -    if not bls.Verify(attester.pubkey, signing_root, attestation.signature):
-+    if not xmss_verify(attester.pubkey, signing_root, attestation.signature):
++    if not xmss_verify(attester_key.pubkey, signing_root, attestation.signature):
          raise GossipReject("invalid attestation signature")
 
      target_checkpoint_block = get_checkpoint_block(store, block_root, target_epoch)
@@ -1716,7 +1722,7 @@ def verify_backfilled_execution_payload_envelope_signature(
 
     envelope = signed_envelope.message
     if envelope.builder_index == BUILDER_INDEX_SELF_BUILD:
-        pubkey = state.validators[block.proposer_index].pubkey
+        pubkey = state.validator_pq_keys[block.proposer_index].pubkey
     elif is_original_builder(state, envelope.builder_index, block.slot):
         pubkey = state.builders[envelope.builder_index].pubkey
     else:
@@ -1748,7 +1754,8 @@ def verify_backfilled_execution_payload_envelope_signature(
 +
      envelope = signed_envelope.message
      if envelope.builder_index == BUILDER_INDEX_SELF_BUILD:
-         pubkey = state.validators[block.proposer_index].pubkey
+-        pubkey = state.validators[block.proposer_index].pubkey
++        pubkey = state.validator_pq_keys[block.proposer_index].pubkey
      elif is_original_builder(state, envelope.builder_index, block.slot):
          pubkey = state.builders[envelope.builder_index].pubkey
      else:

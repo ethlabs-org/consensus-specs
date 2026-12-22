@@ -78,42 +78,37 @@ overwrites the earlier registration, even if it was finalized.
 exit. This ensures that an exit alone cannot change the public key assigned to
 the validator at the upgrade.
 
+*Note*: The upgrade leaves every `Validator` record as it is, so that its hash
+tree root and the proofs against it stay valid. The keys and maximum effective
+balances that Izar adds go to `validator_pq_keys` and `max_effective_balances`.
+
 *Note*: A validator with BLS withdrawal credentials cannot hold a PQ
-registration and receives no execution address at the upgrade. Since withdrawal
+registration and has no execution address after the upgrade. Since withdrawal
 credentials can no longer be changed after the upgrade, its balance remains
 locked. To avoid this, the validator must switch to execution withdrawal
 credentials with a nonzero execution address before the upgrade.
 
 ```python
-def upgrade_validators_to_izar(pre: heze.BeaconState) -> Validators:
+def upgrade_validators_to_izar(
+    pre: heze.BeaconState,
+) -> tuple[ValidatorPQKeys, MaxEffectiveBalances]:
     """
-    Return the validators with their XMSS public keys and VRF roots. An
-    unregistered validator gets keys derived from its BLS public key and is
-    exited.
+    Return the XMSS public key, VRF root and maximum effective balance of each
+    validator. An unregistered validator gets keys derived from its BLS public
+    key and is exited.
     """
-
-    validators = Validators()
-    for validator in pre.validators:
-        if heze.has_execution_withdrawal_credential(validator):
-            execution_address = ExecutionAddress(validator.withdrawal_credentials[12:])
-        else:
-            execution_address = ExecutionAddress()
-
-        validators.append(
-            Validator(
-                version=Uint8(0),
+    validator_pq_keys = ValidatorPQKeys(
+        data=[
+            ValidatorPQKey(
                 pubkey=compute_legacy_xmss_pubkey(validator.pubkey),
                 vrf_root=compute_legacy_vrf_root(validator.pubkey),
-                execution_address=execution_address,
-                max_effective_balance=heze.get_max_effective_balance(validator),
-                effective_balance=validator.effective_balance,
-                slashed=validator.slashed,
-                activation_eligibility_epoch=validator.activation_eligibility_epoch,
-                activation_epoch=validator.activation_epoch,
-                exit_epoch=validator.exit_epoch,
-                withdrawable_epoch=validator.withdrawable_epoch,
             )
-        )
+            for validator in pre.validators
+        ]
+    )
+    max_effective_balances = MaxEffectiveBalances(
+        data=[heze.get_max_effective_balance(validator) for validator in pre.validators]
+    )
 
     # Apply finalized self-registrations
     finalized_slot = compute_start_slot_at_epoch(pre.finalized_checkpoint.epoch)
@@ -125,13 +120,15 @@ def upgrade_validators_to_izar(pre: heze.BeaconState) -> Validators:
         if registration.validator_index != registration.target_index:
             continue
 
-        validators[registration.validator_index].pubkey = XMSSPubkey(registration.pq_data[:40])
-        validators[registration.validator_index].vrf_root = VRFRoot(registration.pq_data[40:])
-        validators[
-            registration.validator_index
-        ].max_effective_balance = get_upgrade_sweep_threshold(pre, registration)
+        validator_pq_keys[registration.validator_index] = ValidatorPQKey(
+            pubkey=XMSSPubkey(registration.pq_data[:40]),
+            vrf_root=VRFRoot(registration.pq_data[40:]),
+        )
+        max_effective_balances[registration.validator_index] = get_upgrade_sweep_threshold(
+            pre, registration
+        )
 
-    return validators
+    return validator_pq_keys, max_effective_balances
 ```
 
 #### New `is_legacy_validator`
@@ -141,7 +138,7 @@ def is_legacy_validator(
     pre: heze.BeaconState, post: BeaconState, validator_index: ValidatorIndex
 ) -> bool:
     legacy_pubkey = compute_legacy_xmss_pubkey(pre.validators[validator_index].pubkey)
-    return post.validators[validator_index].pubkey == legacy_pubkey
+    return post.validator_pq_keys[validator_index].pubkey == legacy_pubkey
 ```
 
 #### New `is_valid_consolidation`
@@ -184,10 +181,9 @@ def apply_consolidation(
     source_index: ValidatorIndex,
     target_index: ValidatorIndex,
 ) -> None:
-    target_validator = post.validators[target_index]
     # Compute target capacity
     target_capacity = saturating_sub(
-        target_validator.max_effective_balance, post.balances[target_index]
+        post.max_effective_balances[target_index], post.balances[target_index]
     )
     # Subtract the locked balance
     unlocked_balance = min(
@@ -333,7 +329,7 @@ def process_legacy_deposits(pre: heze.BeaconState, post: BeaconState) -> None:
         if deposit.pubkey in validator_bls_pubkeys:
             # Update to XMSS pubkey
             validator_index = ValidatorIndex(validator_bls_pubkeys.index(deposit.pubkey))
-            pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + post.validators[validator_index].pubkey)
+            pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + post.validator_pq_keys[validator_index].pubkey)
         elif is_legacy_pubkey(deposit.pubkey):
             # Preserve BLS pubkey
             pubkey = deposit.pubkey
@@ -579,7 +575,7 @@ selects for the smaller committee, assuming `PTC_SIZE_IZAR <= PTC_SIZE`.
 ```python
 def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
     epoch = heze.get_current_epoch(pre)
-    validators = upgrade_validators_to_izar(pre)
+    validator_pq_keys, max_effective_balances = upgrade_validators_to_izar(pre)
     builders = upgrade_builders_to_izar(pre)
 
     post = BeaconState(
@@ -596,8 +592,7 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
         block_roots=pre.block_roots,
         state_roots=pre.state_roots,
         historical_roots=pre.historical_roots,
-        # [Modified in Izar:EIP8530]
-        validators=validators,
+        validators=pre.validators.copy(),
         balances=pre.balances,
         randao_mixes=pre.randao_mixes,
         slashings=pre.slashings,
@@ -647,6 +642,10 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
         attesting_sets=AttestingSets(),
         # [New in Izar:EIP8558]
         core_entry_balance=Gwei(0),
+        # [New in Izar:EIP8530]
+        validator_pq_keys=validator_pq_keys,
+        # [New in Izar:EIP8148]
+        max_effective_balances=max_effective_balances,
     )
 
     # Process regular and PQ consolidations

@@ -212,14 +212,14 @@ sign data throughout the lifetime of the validator.
 After the upgrade, a deposit carries no signature. Its `pubkey` is
 `XMSS_DEPOSIT_PREFIX`, 8 zero bytes, followed by the validator's XMSS public
 key, and its `signature` holds the validator's VRF root followed by 56 zero
-bytes. A deposit whose XMSS public key is already in `state.validators` tops up
-that validator.
+bytes. A deposit whose XMSS public key is already in `state.validator_pq_keys`
+tops up that validator.
 
-The last 20 bytes of the withdrawal credentials of a deposit that creates a
-validator become its execution address, and bytes 1 and 2 can set its sweep
-threshold in ETH, little-endian, which is otherwise
-`MAX_EFFECTIVE_BALANCE_IZAR`. A deposit with the `0x00` prefix creates no
-validator.
+A deposit that creates a validator sets its withdrawal credentials. With the
+`0x01` or `0x02` prefix, their last 20 bytes are its execution address. Bytes 1
+and 2 can set its sweep threshold in ETH, little-endian, which is otherwise
+`MAX_EFFECTIVE_BALANCE_IZAR`, and are cleared in the stored credentials. A
+deposit with the `0x00` prefix creates no validator.
 
 *Note*: A deposit whose `pubkey` does not start with 8 zero bytes names a BLS
 public key. It is ignored, and its amount is not credited.
@@ -392,7 +392,7 @@ def is_valid_single_attestation_for_block(
         return False
     domain = get_domain(state, DOMAIN_BEACON_ATTESTER, data.target.epoch)
     return xmss_verify(
-        state.validators[attester_index].pubkey,
+        state.validator_pq_keys[attester_index].pubkey,
         compute_signing_root(data, domain),
         single_attestation.signature,
     )

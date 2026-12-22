@@ -217,7 +217,7 @@ def on_payload_attestation_message(
     # [Modified in Izar:EIP8530]
     domain = get_domain(state, DOMAIN_PTC_ATTESTER, compute_epoch_at_slot(data.slot))
     signing_root = compute_signing_root(data, domain)
-    pubkey = state.validators[ptc_message.validator_index].pubkey
+    pubkey = state.validator_pq_keys[ptc_message.validator_index].pubkey
     assert xmss_verify(pubkey, signing_root, ptc_message.signature)
 
     # Update the votes for the block
@@ -274,7 +274,7 @@ def on_payload_attestation_message(
 +    assert data.slot == get_current_slot(store)
 +    domain = get_domain(state, DOMAIN_PTC_ATTESTER, compute_epoch_at_slot(data.slot))
 +    signing_root = compute_signing_root(data, domain)
-+    pubkey = state.validators[ptc_message.validator_index].pubkey
++    pubkey = state.validator_pq_keys[ptc_message.validator_index].pubkey
 +    assert xmss_verify(pubkey, signing_root, ptc_message.signature)
 
      payload_timeliness_vote = store.payload_timeliness_vote[data.beacon_block_root]

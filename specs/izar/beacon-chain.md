@@ -18,6 +18,8 @@
   - [New `SweepThresholdRequests`](#new-sweepthresholdrequests)
   - [New `AttestingSetIndices`](#new-attestingsetindices)
   - [New `AttestingSets`](#new-attestingsets)
+  - [New `ValidatorPQKeys`](#new-validatorpqkeys)
+  - [New `MaxEffectiveBalances`](#new-maxeffectivebalances)
 - [Constants](#constants)
   - [Incentivization weights](#incentivization-weights)
   - [Domains](#domains)
@@ -54,12 +56,12 @@
     - [`SignedExecutionPayloadBid`](#signedexecutionpayloadbid)
     - [`SignedExecutionPayloadEnvelope`](#signedexecutionpayloadenvelope)
     - [`SingleAttestation`](#singleattestation)
-    - [`Validator`](#validator)
     - [`WithdrawalRequest`](#withdrawalrequest)
   - [New containers](#new-containers)
     - [`VoluntaryExitRequest`](#voluntaryexitrequest)
     - [`SetSweepThresholdRequest`](#setsweepthresholdrequest)
     - [`AttestingSet`](#attestingset)
+    - [`ValidatorPQKey`](#validatorpqkey)
 - [Helpers](#helpers)
   - [Math](#math)
     - [New `bytes_to_uint16`](#new-bytes_to_uint16)
@@ -77,6 +79,7 @@
     - [New `compute_vrf_leaf`](#new-compute_vrf_leaf)
     - [New `compute_deposit_vrf_root`](#new-compute_deposit_vrf_root)
     - [New `compute_pre_fork_execution_requests_root`](#new-compute_pre_fork_execution_requests_root)
+    - [New `get_execution_address`](#new-get_execution_address)
   - [Predicates](#predicates)
     - [Modified `is_valid_indexed_attestation`](#modified-is_valid_indexed_attestation)
     - [Modified `is_fully_withdrawable_validator`](#modified-is_fully_withdrawable_validator)
@@ -117,7 +120,6 @@
     - [Modified `process_block`](#modified-process_block)
     - [Modified `process_randao`](#modified-process_randao)
     - [Withdrawals](#withdrawals)
-      - [Modified `get_pending_partial_withdrawals`](#modified-get_pending_partial_withdrawals)
       - [Modified `get_validators_sweep_withdrawals`](#modified-get_validators_sweep_withdrawals)
     - [Execution payload](#execution-payload)
       - [Modified `get_execution_requests_list`](#modified-get_execution_requests_list)
@@ -132,6 +134,7 @@
         - [Modified `process_attestation`](#modified-process_attestation)
       - [Deposit requests](#deposit-requests)
         - [Modified `process_deposit_request`](#modified-process_deposit_request)
+        - [New `get_deposit_max_effective_balance`](#new-get_deposit_max_effective_balance)
         - [Modified `get_validator_from_deposit`](#modified-get_validator_from_deposit)
         - [Modified `add_validator_to_registry`](#modified-add_validator_to_registry)
       - [Builder deposit requests](#builder-deposit-requests)
@@ -378,6 +381,32 @@ class AttestingSets(Vector[AttestingSet]):
     """
 
     LENGTH = ATTESTING_SET_EPOCHS
+```
+
+### New `ValidatorPQKeys`
+
+*[New in Izar:EIP8530]*
+
+```python
+class ValidatorPQKeys(ProgressiveList[ValidatorPQKey]):
+    """
+    The XMSS public key and VRF root of each validator, by validator index.
+    """
+
+    LIMIT = None
+```
+
+### New `MaxEffectiveBalances`
+
+*[New in Izar:EIP8148]*
+
+```python
+class MaxEffectiveBalances(ProgressiveList[Gwei]):
+    """
+    The maximum effective balance of each validator, by validator index.
+    """
+
+    LIMIT = None
 ```
 
 ## Constants
@@ -639,11 +668,15 @@ class BeaconBlockBody(ProgressiveContainer):
 
 #### `BeaconState`
 
-*[Modified in Izar:EIP8390:EIP8530:EIP8558]*
+*[Modified in Izar:EIP8148:EIP8390:EIP8530:EIP8558]*
+
+*Note*: `validators` keeps the Heze `Validator` record. `validator_pq_keys` and
+`max_effective_balances` hold what Izar adds to it, one entry per validator, at
+its index in `validators`.
 
 ```python
 class BeaconState(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
+    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
 
     genesis_time: Uint64
     genesis_validators_root: Root
@@ -697,6 +730,10 @@ class BeaconState(ProgressiveContainer):
     attesting_sets: AttestingSets
     # [New in Izar:EIP8558]
     core_entry_balance: Gwei
+    # [New in Izar:EIP8530]
+    validator_pq_keys: ValidatorPQKeys
+    # [New in Izar:EIP8148]
+    max_effective_balances: MaxEffectiveBalances
 ```
 
 <details>
@@ -705,7 +742,7 @@ class BeaconState(ProgressiveContainer):
 ```diff
  class BeaconState(ProgressiveContainer):
 -    ACTIVE_FIELDS = active_fields(width=48, gaps=(8, 9, 10, 28))
-+    ACTIVE_FIELDS = active_fields(width=50, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
++    ACTIVE_FIELDS = active_fields(width=52, gaps=(8, 9, 10, 22, 23, 28, 46, 47))
 
      genesis_time: Uint64
      genesis_validators_root: Root
@@ -753,6 +790,8 @@ class BeaconState(ProgressiveContainer):
 -    builder_pq_registrations: BuilderPQRegistrations
 +    attesting_sets: AttestingSets
 +    core_entry_balance: Gwei
++    validator_pq_keys: ValidatorPQKeys
++    max_effective_balances: MaxEffectiveBalances
 ```
 
 </details>
@@ -1152,60 +1191,6 @@ class SingleAttestation(Container):
 
 </details>
 
-#### `Validator`
-
-*[Modified in Izar:EIP8148:EIP8530]*
-
-```python
-# [Modified in Izar]
-class Validator(ProgressiveContainer):
-    ACTIVE_FIELDS = active_fields(width=11)
-
-    # [New in Izar]
-    version: Uint8
-    # [Modified in Izar:EIP8530]
-    pubkey: XMSSPubkey
-    # [New in Izar:EIP8530]
-    vrf_root: VRFRoot
-    # [New in Izar]
-    execution_address: ExecutionAddress
-    # [New in Izar:EIP8148]
-    max_effective_balance: Gwei
-    # [Modified in Izar]
-    # Removed `withdrawal_credentials`
-    effective_balance: Gwei
-    slashed: Boolean
-    activation_eligibility_epoch: Epoch
-    activation_epoch: Epoch
-    exit_epoch: Epoch
-    withdrawable_epoch: Epoch
-```
-
-<details>
-<summary>Diff from Phase0</summary>
-
-```diff
--class Validator(Container):
--    pubkey: BLSPubkey
--    withdrawal_credentials: Bytes32
-+class Validator(ProgressiveContainer):
-+    ACTIVE_FIELDS = active_fields(width=11)
-+
-+    version: Uint8
-+    pubkey: XMSSPubkey
-+    vrf_root: VRFRoot
-+    execution_address: ExecutionAddress
-+    max_effective_balance: Gwei
-     effective_balance: Gwei
-     slashed: Boolean
-     activation_eligibility_epoch: Epoch
-     activation_epoch: Epoch
-     exit_epoch: Epoch
-     withdrawable_epoch: Epoch
-```
-
-</details>
-
 #### `WithdrawalRequest`
 
 *[Modified in Izar:EIP8530]*
@@ -1267,6 +1252,16 @@ class AttestingSet(Container):
     core: AttestingSetIndices
     orbit: AttestingSetIndices
     orbit_candidate_count: Uint64
+```
+
+#### `ValidatorPQKey`
+
+*[New in Izar:EIP8530]*
+
+```python
+class ValidatorPQKey(Container):
+    pubkey: XMSSPubkey
+    vrf_root: VRFRoot
 ```
 
 ## Helpers
@@ -1611,6 +1606,25 @@ def compute_pre_fork_execution_requests_root(requests: ExecutionRequests) -> Roo
     )
 ```
 
+#### New `get_execution_address`
+
+*[New in Izar]*
+
+*Note*: A validator has an execution address only if its withdrawal credentials
+have the `0x01` or `0x02` prefix. Each validator has its own maximum effective
+balance, so after the upgrade the two prefixes are treated alike.
+
+```python
+def get_execution_address(validator: Validator) -> ExecutionAddress:
+    """
+    Return the execution address of ``validator``, or the zero address if it
+    has none.
+    """
+    if not has_execution_withdrawal_credential(validator):
+        return ExecutionAddress()
+    return ExecutionAddress(validator.withdrawal_credentials[12:])
+```
+
 ### Predicates
 
 #### Modified `is_valid_indexed_attestation`
@@ -1637,7 +1651,7 @@ def is_valid_indexed_attestation(
     domain = get_domain(state, DOMAIN_BEACON_ATTESTER, indexed_attestation.data.target.epoch)
     signing_root = compute_signing_root(indexed_attestation.data, domain)
     for index, signature in zip(indices, indexed_attestation.signature, strict=True):
-        if not xmss_verify(state.validators[index].pubkey, signing_root, signature):
+        if not xmss_verify(state.validator_pq_keys[index].pubkey, signing_root, signature):
             return False
     return True
 ```
@@ -1666,7 +1680,7 @@ def is_valid_indexed_attestation(
      signing_root = compute_signing_root(indexed_attestation.data, domain)
 -    return bls.FastAggregateVerify(pubkeys, signing_root, indexed_attestation.signature)
 +    for index, signature in zip(indices, indexed_attestation.signature, strict=True):
-+        if not xmss_verify(state.validators[index].pubkey, signing_root, signature):
++        if not xmss_verify(state.validator_pq_keys[index].pubkey, signing_root, signature):
 +            return False
 +    return True
 ```
@@ -1687,7 +1701,7 @@ def is_fully_withdrawable_validator(validator: Validator, balance: Gwei, epoch: 
     Check if ``validator`` is fully withdrawable.
     """
     # [Modified in Izar]
-    has_execution_address = validator.execution_address != ExecutionAddress()
+    has_execution_address = get_execution_address(validator) != ExecutionAddress()
     # [Modified in Izar]
     return has_execution_address and validator.withdrawable_epoch <= epoch and balance > 0
 ```
@@ -1705,7 +1719,7 @@ def is_fully_withdrawable_validator(validator: Validator, balance: Gwei, epoch: 
 -        and validator.withdrawable_epoch <= epoch
 -        and balance > 0
 -    )
-+    has_execution_address = validator.execution_address != ExecutionAddress()
++    has_execution_address = get_execution_address(validator) != ExecutionAddress()
 +    return has_execution_address and validator.withdrawable_epoch <= epoch and balance > 0
 ```
 
@@ -1716,16 +1730,19 @@ def is_fully_withdrawable_validator(validator: Validator, balance: Gwei, epoch: 
 *[Modified in Izar]*
 
 ```python
-def is_partially_withdrawable_validator(validator: Validator, balance: Gwei) -> bool:
+def is_partially_withdrawable_validator(
+    validator: Validator,
+    balance: Gwei,
+    # [New in Izar:EIP8148]
+    max_effective_balance: Gwei,
+) -> bool:
     """
     Check if ``validator`` is partially withdrawable.
     """
     # [Modified in Izar]
-    has_execution_address = validator.execution_address != ExecutionAddress()
-    # [Modified in Izar]
-    has_max_effective_balance = validator.effective_balance == validator.max_effective_balance
-    # [Modified in Izar]
-    has_excess_balance = balance > validator.max_effective_balance
+    has_execution_address = get_execution_address(validator) != ExecutionAddress()
+    has_max_effective_balance = validator.effective_balance == max_effective_balance
+    has_excess_balance = balance > max_effective_balance
     # [Modified in Izar]
     return has_execution_address and has_max_effective_balance and has_excess_balance
 ```
@@ -1734,21 +1751,24 @@ def is_partially_withdrawable_validator(validator: Validator, balance: Gwei) -> 
 <summary>Diff from Electra</summary>
 
 ```diff
- def is_partially_withdrawable_validator(validator: Validator, balance: Gwei) -> bool:
+-def is_partially_withdrawable_validator(validator: Validator, balance: Gwei) -> bool:
++def is_partially_withdrawable_validator(
++    validator: Validator,
++    balance: Gwei,
++    max_effective_balance: Gwei,
++) -> bool:
      """
      Check if ``validator`` is partially withdrawable.
      """
 -    max_effective_balance = get_max_effective_balance(validator)
--    has_max_effective_balance = validator.effective_balance == max_effective_balance
--    has_excess_balance = balance > max_effective_balance
++    has_execution_address = get_execution_address(validator) != ExecutionAddress()
+     has_max_effective_balance = validator.effective_balance == max_effective_balance
+     has_excess_balance = balance > max_effective_balance
 -    return (
 -        has_execution_withdrawal_credential(validator)
 -        and has_max_effective_balance
 -        and has_excess_balance
 -    )
-+    has_execution_address = validator.execution_address != ExecutionAddress()
-+    has_max_effective_balance = validator.effective_balance == validator.max_effective_balance
-+    has_excess_balance = balance > validator.max_effective_balance
 +    return has_execution_address and has_max_effective_balance and has_excess_balance
 ```
 
@@ -1788,7 +1808,7 @@ def is_valid_vrf_proof(
             value = shake256(proof[height + 1] + value)
         else:
             value = shake256(value + proof[height + 1])
-    return value == state.validators[validator_index].vrf_root
+    return value == state.validator_pq_keys[validator_index].vrf_root
 ```
 
 ### Beacon state accessors
@@ -2342,12 +2362,13 @@ def compute_orbit_indices(
 
 ```python
 def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) -> bool:
-    proposer = state.validators[signed_block.message.proposer_index]
+    # [Modified in Izar:EIP8530]
+    proposer_key = state.validator_pq_keys[signed_block.message.proposer_index]
     signing_root = compute_signing_root(
         signed_block.message, get_domain(state, DOMAIN_BEACON_PROPOSER)
     )
     # [Modified in Izar:EIP8530]
-    return xmss_verify(proposer.pubkey, signing_root, signed_block.signature)
+    return xmss_verify(proposer_key.pubkey, signing_root, signed_block.signature)
 ```
 
 <details>
@@ -2355,12 +2376,13 @@ def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) 
 
 ```diff
  def verify_block_signature(state: BeaconState, signed_block: SignedBeaconBlock) -> bool:
-     proposer = state.validators[signed_block.message.proposer_index]
+-    proposer = state.validators[signed_block.message.proposer_index]
++    proposer_key = state.validator_pq_keys[signed_block.message.proposer_index]
      signing_root = compute_signing_root(
          signed_block.message, get_domain(state, DOMAIN_BEACON_PROPOSER)
      )
 -    return bls.Verify(proposer.pubkey, signing_root, signed_block.signature)
-+    return xmss_verify(proposer.pubkey, signing_root, signed_block.signature)
++    return xmss_verify(proposer_key.pubkey, signing_root, signed_block.signature)
 ```
 
 </details>
@@ -2511,7 +2533,8 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
     """
     # [New in Izar:EIP8530]
     pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    # [Modified in Izar:EIP8530]
+    validator_pubkeys = [key.pubkey for key in state.validator_pq_keys]
     # [Modified in Izar:EIP8530]
     if pubkey not in validator_pubkeys:
         # Do not create validators with BLS withdrawal credentials
@@ -2548,9 +2571,10 @@ def apply_pending_deposit(state: BeaconState, deposit: PendingDeposit) -> None:
      """
      Applies ``deposit`` to the ``state`` without creating validators with BLS withdrawal credentials.
      """
-+    pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
-     validator_pubkeys = [validator.pubkey for validator in state.validators]
+-    validator_pubkeys = [validator.pubkey for validator in state.validators]
 -    if deposit.pubkey not in validator_pubkeys:
++    pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
++    validator_pubkeys = [key.pubkey for key in state.validator_pq_keys]
 +    if pubkey not in validator_pubkeys:
          if deposit.withdrawal_credentials[:1] == BLS_WITHDRAWAL_PREFIX:
              return
@@ -2609,7 +2633,8 @@ def process_pending_deposits(state: BeaconState) -> None:
         is_validator_withdrawn = False
         # [New in Izar:EIP8530]
         pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
-        validator_pubkeys = [validator.pubkey for validator in state.validators]
+        # [Modified in Izar:EIP8530]
+        validator_pubkeys = [key.pubkey for key in state.validator_pq_keys]
         # [Modified in Izar:EIP8530]
         if pubkey in validator_pubkeys:
             # [Modified in Izar:EIP8530]
@@ -2667,10 +2692,11 @@ def process_pending_deposits(state: BeaconState) -> None:
 
          is_validator_exited = False
          is_validator_withdrawn = False
-+        pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
-         validator_pubkeys = [validator.pubkey for validator in state.validators]
+-        validator_pubkeys = [validator.pubkey for validator in state.validators]
 -        if deposit.pubkey in validator_pubkeys:
 -            validator = state.validators[ValidatorIndex(validator_pubkeys.index(deposit.pubkey))]
++        pubkey = compute_deposit_pubkey(deposit.pubkey, deposit.withdrawal_credentials)
++        validator_pubkeys = [key.pubkey for key in state.validator_pq_keys]
 +        if pubkey in validator_pubkeys:
 +            validator = state.validators[ValidatorIndex(validator_pubkeys.index(pubkey))]
              is_validator_exited = validator.exit_epoch < FAR_FUTURE_EPOCH
@@ -2720,7 +2746,7 @@ def process_effective_balance_updates(state: BeaconState) -> None:
             validator.effective_balance = min(
                 balance - balance % EFFECTIVE_BALANCE_INCREMENT,
                 # [Modified in Izar]
-                validator.max_effective_balance,
+                state.max_effective_balances[index],
             )
 ```
 
@@ -2743,7 +2769,7 @@ def process_effective_balance_updates(state: BeaconState) -> None:
              validator.effective_balance = min(
 -                balance - balance % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
 +                balance - balance % EFFECTIVE_BALANCE_INCREMENT,
-+                validator.max_effective_balance,
++                state.max_effective_balances[index],
              )
 ```
 
@@ -2839,101 +2865,6 @@ def process_randao(state: BeaconState, body: BeaconBlockBody) -> None:
 
 #### Withdrawals
 
-##### Modified `get_pending_partial_withdrawals`
-
-*[Modified in Izar]*
-
-```python
-def get_pending_partial_withdrawals(
-    state: BeaconState,
-    withdrawal_index: WithdrawalIndex,
-    prior_withdrawals: Sequence[Withdrawal],
-) -> tuple[Sequence[Withdrawal], WithdrawalIndex, Uint64]:
-    epoch = get_current_epoch(state)
-    withdrawals_limit = min(
-        len(prior_withdrawals) + MAX_PENDING_PARTIALS_PER_WITHDRAWALS_SWEEP,
-        MAX_WITHDRAWALS_PER_PAYLOAD - 1,
-    )
-    assert len(prior_withdrawals) <= withdrawals_limit
-
-    processed_count = Uint64(0)
-    withdrawals: list[Withdrawal] = []
-    for withdrawal in state.pending_partial_withdrawals:
-        all_withdrawals = list(prior_withdrawals) + withdrawals
-        is_withdrawable = withdrawal.withdrawable_epoch <= epoch
-        has_reached_limit = len(all_withdrawals) >= withdrawals_limit
-        if not is_withdrawable or has_reached_limit:
-            break
-
-        validator_index = withdrawal.validator_index
-        validator = state.validators[validator_index]
-        balance = get_balance_after_withdrawals(state, validator_index, all_withdrawals)
-        if is_eligible_for_partial_withdrawals(validator, balance):
-            withdrawal_amount = min(balance - MIN_ACTIVATION_BALANCE, withdrawal.amount)
-            withdrawals.append(
-                Withdrawal(
-                    index=withdrawal_index,
-                    validator_index=validator_index,
-                    # [Modified in Izar]
-                    address=validator.execution_address,
-                    amount=withdrawal_amount,
-                )
-            )
-            withdrawal_index += 1
-
-        processed_count += 1
-
-    return withdrawals, withdrawal_index, processed_count
-```
-
-<details>
-<summary>Diff from Electra</summary>
-
-```diff
- def get_pending_partial_withdrawals(
-     state: BeaconState,
-     withdrawal_index: WithdrawalIndex,
-     prior_withdrawals: Sequence[Withdrawal],
- ) -> tuple[Sequence[Withdrawal], WithdrawalIndex, Uint64]:
-     epoch = get_current_epoch(state)
-     withdrawals_limit = min(
-         len(prior_withdrawals) + MAX_PENDING_PARTIALS_PER_WITHDRAWALS_SWEEP,
-         MAX_WITHDRAWALS_PER_PAYLOAD - 1,
-     )
-     assert len(prior_withdrawals) <= withdrawals_limit
-
-     processed_count = Uint64(0)
-     withdrawals: list[Withdrawal] = []
-     for withdrawal in state.pending_partial_withdrawals:
-         all_withdrawals = list(prior_withdrawals) + withdrawals
-         is_withdrawable = withdrawal.withdrawable_epoch <= epoch
-         has_reached_limit = len(all_withdrawals) >= withdrawals_limit
-         if not is_withdrawable or has_reached_limit:
-             break
-
-         validator_index = withdrawal.validator_index
-         validator = state.validators[validator_index]
-         balance = get_balance_after_withdrawals(state, validator_index, all_withdrawals)
-         if is_eligible_for_partial_withdrawals(validator, balance):
-             withdrawal_amount = min(balance - MIN_ACTIVATION_BALANCE, withdrawal.amount)
-             withdrawals.append(
-                 Withdrawal(
-                     index=withdrawal_index,
-                     validator_index=validator_index,
--                    address=ExecutionAddress(validator.withdrawal_credentials[12:]),
-+                    address=validator.execution_address,
-                     amount=withdrawal_amount,
-                 )
-             )
-             withdrawal_index += 1
-
-         processed_count += 1
-
-     return withdrawals, withdrawal_index, processed_count
-```
-
-</details>
-
 ##### Modified `get_validators_sweep_withdrawals`
 
 *[Modified in Izar]*
@@ -2961,26 +2892,27 @@ def get_validators_sweep_withdrawals(
 
         validator = state.validators[validator_index]
         balance = get_balance_after_withdrawals(state, validator_index, all_withdrawals)
+        # [New in Izar:EIP8148]
+        max_effective_balance = state.max_effective_balances[validator_index]
         if is_fully_withdrawable_validator(validator, balance, epoch):
             withdrawals.append(
                 Withdrawal(
                     index=withdrawal_index,
                     validator_index=validator_index,
-                    # [Modified in Izar]
-                    address=validator.execution_address,
+                    address=ExecutionAddress(validator.withdrawal_credentials[12:]),
                     amount=balance,
                 )
             )
             withdrawal_index += 1
-        elif is_partially_withdrawable_validator(validator, balance):
+        # [Modified in Izar:EIP8148]
+        elif is_partially_withdrawable_validator(validator, balance, max_effective_balance):
             withdrawals.append(
                 Withdrawal(
                     index=withdrawal_index,
                     validator_index=validator_index,
-                    # [Modified in Izar]
-                    address=validator.execution_address,
-                    # [Modified in Izar]
-                    amount=balance - validator.max_effective_balance,
+                    address=ExecutionAddress(validator.withdrawal_credentials[12:]),
+                    # [Modified in Izar:EIP8148]
+                    amount=balance - max_effective_balance,
                 )
             )
             withdrawal_index += 1
@@ -3016,26 +2948,26 @@ def get_validators_sweep_withdrawals(
 
          validator = state.validators[validator_index]
          balance = get_balance_after_withdrawals(state, validator_index, all_withdrawals)
++        max_effective_balance = state.max_effective_balances[validator_index]
          if is_fully_withdrawable_validator(validator, balance, epoch):
              withdrawals.append(
                  Withdrawal(
                      index=withdrawal_index,
                      validator_index=validator_index,
--                    address=ExecutionAddress(validator.withdrawal_credentials[12:]),
-+                    address=validator.execution_address,
+                     address=ExecutionAddress(validator.withdrawal_credentials[12:]),
                      amount=balance,
                  )
              )
              withdrawal_index += 1
-         elif is_partially_withdrawable_validator(validator, balance):
+-        elif is_partially_withdrawable_validator(validator, balance):
++        elif is_partially_withdrawable_validator(validator, balance, max_effective_balance):
              withdrawals.append(
                  Withdrawal(
                      index=withdrawal_index,
                      validator_index=validator_index,
--                    address=ExecutionAddress(validator.withdrawal_credentials[12:]),
+                     address=ExecutionAddress(validator.withdrawal_credentials[12:]),
 -                    amount=balance - get_max_effective_balance(validator),
-+                    address=validator.execution_address,
-+                    amount=balance - validator.max_effective_balance,
++                    amount=balance - max_effective_balance,
                  )
              )
              withdrawal_index += 1
@@ -3114,7 +3046,8 @@ def verify_execution_payload_envelope_signature(
     builder_index = signed_envelope.message.builder_index
     if builder_index == BUILDER_INDEX_SELF_BUILD:
         validator_index = state.latest_block_header.proposer_index
-        pubkey = state.validators[validator_index].pubkey
+        # [Modified in Izar:EIP8530]
+        pubkey = state.validator_pq_keys[validator_index].pubkey
     else:
         pubkey = state.builders[builder_index].pubkey
 
@@ -3135,7 +3068,8 @@ def verify_execution_payload_envelope_signature(
      builder_index = signed_envelope.message.builder_index
      if builder_index == BUILDER_INDEX_SELF_BUILD:
          validator_index = state.latest_block_header.proposer_index
-         pubkey = state.validators[validator_index].pubkey
+-        pubkey = state.validators[validator_index].pubkey
++        pubkey = state.validator_pq_keys[validator_index].pubkey
      else:
          pubkey = state.builders[builder_index].pubkey
 
@@ -3379,7 +3313,9 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
         )
         signing_root = compute_signing_root(signed_header.message, domain)
         # [Modified in Izar:EIP8530]
-        assert xmss_verify(proposer.pubkey, signing_root, signed_header.signature)
+        pubkey = state.validator_pq_keys[header_1.proposer_index].pubkey
+        # [Modified in Izar:EIP8530]
+        assert xmss_verify(pubkey, signing_root, signed_header.signature)
 
     slash_validator(state, header_1.proposer_index)
 ```
@@ -3403,7 +3339,8 @@ def process_proposer_slashing(state: BeaconState, proposer_slashing: ProposerSla
          )
          signing_root = compute_signing_root(signed_header.message, domain)
 -        assert bls.Verify(proposer.pubkey, signing_root, signed_header.signature)
-+        assert xmss_verify(proposer.pubkey, signing_root, signed_header.signature)
++        pubkey = state.validator_pq_keys[header_1.proposer_index].pubkey
++        assert xmss_verify(pubkey, signing_root, signed_header.signature)
 
      slash_validator(state, header_1.proposer_index)
 ```
@@ -3637,38 +3574,56 @@ def process_deposit_request(state: BeaconState, deposit_request: DepositRequest)
 
 </details>
 
+###### New `get_deposit_max_effective_balance`
+
+*[New in Izar:EIP8148:EIP8561]*
+
+```python
+def get_deposit_max_effective_balance(withdrawal_credentials: Bytes32) -> Gwei:
+    """
+    Return the maximum effective balance that bytes 1 and 2 of
+    ``withdrawal_credentials`` request, or ``MAX_EFFECTIVE_BALANCE_IZAR`` if
+    the request is out of range.
+    """
+    increments = bytes_to_uint16(withdrawal_credentials[1:3])
+    requested_threshold = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
+    if requested_threshold < MIN_ACTIVATION_BALANCE:
+        return MAX_EFFECTIVE_BALANCE_IZAR
+    if requested_threshold > MAX_EFFECTIVE_BALANCE_IZAR:
+        return MAX_EFFECTIVE_BALANCE_IZAR
+    return requested_threshold
+```
+
 ###### Modified `get_validator_from_deposit`
 
-*[Modified in Izar:EIP8148:EIP8530:EIP8561]*
+*[Modified in Izar:EIP8148:EIP8530]*
+
+*Note*: The `pubkey` of a validator created after the upgrade holds its XMSS
+public key in the deposit form, `XMSS_DEPOSIT_PREFIX` followed by the key, even
+if the deposit named a BLS public key. Such a field never holds a BLS public
+key, whose first byte is never zero, so `pubkey` stays unique in the registry.
+
+*Note*: Bytes 1 and 2 of the withdrawal credentials, which can request a maximum
+effective balance, are cleared in the stored credentials. A validator that
+requested one thus has the same credentials as one that did not, which contracts
+that compare a validator's credentials exactly expect.
 
 ```python
 def get_validator_from_deposit(
     # [Modified in Izar:EIP8530]
     pubkey: XMSSPubkey,
-    # [New in Izar:EIP8530]
-    vrf_root: VRFRoot,
     withdrawal_credentials: Bytes32,
     amount: Gwei,
+    # [New in Izar:EIP8148]
+    max_effective_balance: Gwei,
 ) -> Validator:
-    # [New in Izar:EIP8148:EIP8561]
-    increments = bytes_to_uint16(withdrawal_credentials[1:3])
-    requested_threshold = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
-    sweep_threshold = requested_threshold
-    if requested_threshold < MIN_ACTIVATION_BALANCE:
-        sweep_threshold = MAX_EFFECTIVE_BALANCE_IZAR
-    if requested_threshold > MAX_EFFECTIVE_BALANCE_IZAR:
-        sweep_threshold = MAX_EFFECTIVE_BALANCE_IZAR
-
     validator = Validator(
-        # [New in Izar]
-        version=Uint8(0),
-        pubkey=pubkey,
-        # [New in Izar:EIP8530]
-        vrf_root=vrf_root,
-        # [New in Izar]
-        execution_address=ExecutionAddress(withdrawal_credentials[12:]),
-        # [New in Izar:EIP8148]
-        max_effective_balance=sweep_threshold,
+        # [Modified in Izar:EIP8530]
+        pubkey=BLSPubkey(XMSS_DEPOSIT_PREFIX + pubkey),
+        # [Modified in Izar:EIP8148]
+        withdrawal_credentials=Bytes32(
+            withdrawal_credentials[:1] + b"\x00\x00" + withdrawal_credentials[3:]
+        ),
         effective_balance=Gwei(0),
         slashed=Boolean(False),
         activation_eligibility_epoch=FAR_FUTURE_EPOCH,
@@ -3677,9 +3632,9 @@ def get_validator_from_deposit(
         withdrawable_epoch=FAR_FUTURE_EPOCH,
     )
 
-    # [Modified in Izar]
+    # [Modified in Izar:EIP8148]
     validator.effective_balance = min(
-        amount - amount % EFFECTIVE_BALANCE_INCREMENT, validator.max_effective_balance
+        amount - amount % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
     )
 
     return validator
@@ -3692,25 +3647,17 @@ def get_validator_from_deposit(
  def get_validator_from_deposit(
 -    pubkey: BLSPubkey, withdrawal_credentials: Bytes32, amount: Gwei
 +    pubkey: XMSSPubkey,
-+    vrf_root: VRFRoot,
 +    withdrawal_credentials: Bytes32,
 +    amount: Gwei,
++    max_effective_balance: Gwei,
  ) -> Validator:
-+    increments = bytes_to_uint16(withdrawal_credentials[1:3])
-+    requested_threshold = Gwei(increments) * EFFECTIVE_BALANCE_INCREMENT
-+    sweep_threshold = requested_threshold
-+    if requested_threshold < MIN_ACTIVATION_BALANCE:
-+        sweep_threshold = MAX_EFFECTIVE_BALANCE_IZAR
-+    if requested_threshold > MAX_EFFECTIVE_BALANCE_IZAR:
-+        sweep_threshold = MAX_EFFECTIVE_BALANCE_IZAR
-+
      validator = Validator(
-+        version=Uint8(0),
-         pubkey=pubkey,
+-        pubkey=pubkey,
 -        withdrawal_credentials=withdrawal_credentials,
-+        vrf_root=vrf_root,
-+        execution_address=ExecutionAddress(withdrawal_credentials[12:]),
-+        max_effective_balance=sweep_threshold,
++        pubkey=BLSPubkey(XMSS_DEPOSIT_PREFIX + pubkey),
++        withdrawal_credentials=Bytes32(
++            withdrawal_credentials[:1] + b"\x00\x00" + withdrawal_credentials[3:]
++        ),
          effective_balance=Gwei(0),
          slashed=Boolean(False),
          activation_eligibility_epoch=FAR_FUTURE_EPOCH,
@@ -3721,8 +3668,7 @@ def get_validator_from_deposit(
 
 -    max_effective_balance = get_max_effective_balance(validator)
      validator.effective_balance = min(
--        amount - amount % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
-+        amount - amount % EFFECTIVE_BALANCE_INCREMENT, validator.max_effective_balance
+         amount - amount % EFFECTIVE_BALANCE_INCREMENT, max_effective_balance
      )
 
      return validator
@@ -3732,7 +3678,7 @@ def get_validator_from_deposit(
 
 ###### Modified `add_validator_to_registry`
 
-*[Modified in Izar:EIP8530]*
+*[Modified in Izar:EIP8148:EIP8530]*
 
 ```python
 def add_validator_to_registry(
@@ -3745,13 +3691,23 @@ def add_validator_to_registry(
     amount: Gwei,
 ) -> None:
     index = get_index_for_new_validator(state)
-    # [Modified in Izar:EIP8530]
-    validator = get_validator_from_deposit(pubkey, vrf_root, withdrawal_credentials, amount)
+    # [New in Izar:EIP8148]
+    max_effective_balance = get_deposit_max_effective_balance(withdrawal_credentials)
+    # [Modified in Izar:EIP8148:EIP8530]
+    validator = get_validator_from_deposit(
+        pubkey, withdrawal_credentials, amount, max_effective_balance
+    )
     set_or_append_list(state.validators, index, validator)
     set_or_append_list(state.balances, index, amount)
     set_or_append_list(state.previous_epoch_participation, index, ParticipationFlags(0b0000_0000))
     set_or_append_list(state.current_epoch_participation, index, ParticipationFlags(0b0000_0000))
     set_or_append_list(state.inactivity_scores, index, Uint64(0))
+    # [New in Izar:EIP8530]
+    set_or_append_list(
+        state.validator_pq_keys, index, ValidatorPQKey(pubkey=pubkey, vrf_root=vrf_root)
+    )
+    # [New in Izar:EIP8148]
+    set_or_append_list(state.max_effective_balances, index, max_effective_balance)
 ```
 
 <details>
@@ -3768,12 +3724,19 @@ def add_validator_to_registry(
  ) -> None:
      index = get_index_for_new_validator(state)
 -    validator = get_validator_from_deposit(pubkey, withdrawal_credentials, amount)
-+    validator = get_validator_from_deposit(pubkey, vrf_root, withdrawal_credentials, amount)
++    max_effective_balance = get_deposit_max_effective_balance(withdrawal_credentials)
++    validator = get_validator_from_deposit(
++        pubkey, withdrawal_credentials, amount, max_effective_balance
++    )
      set_or_append_list(state.validators, index, validator)
      set_or_append_list(state.balances, index, amount)
      set_or_append_list(state.previous_epoch_participation, index, ParticipationFlags(0b0000_0000))
      set_or_append_list(state.current_epoch_participation, index, ParticipationFlags(0b0000_0000))
      set_or_append_list(state.inactivity_scores, index, Uint64(0))
++    set_or_append_list(
++        state.validator_pq_keys, index, ValidatorPQKey(pubkey=pubkey, vrf_root=vrf_root)
++    )
++    set_or_append_list(state.max_effective_balances, index, max_effective_balance)
 ```
 
 </details>
@@ -4027,7 +3990,8 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
     ):
         return
 
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    # [Modified in Izar:EIP8530]
+    validator_pubkeys = [key.pubkey for key in state.validator_pq_keys]
     # Verify pubkey exists
     # [Modified in Izar:EIP8530]
     request_pubkey = XMSSPubkey(withdrawal_request.validator_pubkey[8:])
@@ -4038,7 +4002,7 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
 
     # Verify the execution address
     # [Modified in Izar]
-    if validator.execution_address != withdrawal_request.source_address:
+    if get_execution_address(validator) != withdrawal_request.source_address:
         return
     # Verify the validator is active
     if not is_active_validator(validator, get_current_epoch(state)):
@@ -4096,8 +4060,9 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
      ):
          return
 
-     validator_pubkeys = [validator.pubkey for validator in state.validators]
+-    validator_pubkeys = [validator.pubkey for validator in state.validators]
 -    request_pubkey = withdrawal_request.validator_pubkey
++    validator_pubkeys = [key.pubkey for key in state.validator_pq_keys]
 +    request_pubkey = XMSSPubkey(withdrawal_request.validator_pubkey[8:])
      if request_pubkey not in validator_pubkeys:
          return
@@ -4109,7 +4074,7 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
 -        validator.withdrawal_credentials[12:] == withdrawal_request.source_address
 -    )
 -    if not (has_correct_credential and is_correct_source_address):
-+    if validator.execution_address != withdrawal_request.source_address:
++    if get_execution_address(validator) != withdrawal_request.source_address:
          return
      if not is_active_validator(validator, get_current_epoch(state)):
          return
@@ -4158,8 +4123,9 @@ def process_withdrawal_request(state: BeaconState, withdrawal_request: Withdrawa
 
 *[Modified in Izar:EIP8530]*
 
-*Note*: Validators have no withdrawal credentials, so a request whose source and
-target are equal no longer switches the validator to compounding credentials.
+*Note*: Withdrawal credentials no longer set the maximum effective balance, so a
+request whose source and target are equal no longer switches the validator to
+compounding credentials.
 
 *Note*: A consolidation request is ignored if it would leave its target more
 than `EFFECTIVE_BALANCE_INCREMENT` above its maximum effective balance, an
@@ -4185,7 +4151,8 @@ def process_consolidation_request(
     if get_consolidation_churn_limit(state) <= MIN_ACTIVATION_BALANCE:
         return
 
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    # [Modified in Izar:EIP8530]
+    validator_pubkeys = [key.pubkey for key in state.validator_pq_keys]
     # Verify pubkeys exists
     # [Modified in Izar:EIP8530]
     request_source_pubkey = XMSSPubkey(consolidation_request.source_pubkey[8:])
@@ -4202,12 +4169,13 @@ def process_consolidation_request(
 
     # Verify the source execution address
     # [Modified in Izar]
-    if source_validator.execution_address != consolidation_request.source_address:
+    if get_execution_address(source_validator) != consolidation_request.source_address:
         return
 
     # [New in Izar]
     consolidated_balance = state.balances[source_index] + state.balances[target_index]
-    if consolidated_balance > target_validator.max_effective_balance + EFFECTIVE_BALANCE_INCREMENT:
+    target_max_effective_balance = state.max_effective_balances[target_index]
+    if consolidated_balance > target_max_effective_balance + EFFECTIVE_BALANCE_INCREMENT:
         return
 
     # Verify the source and the target are active
@@ -4255,9 +4223,10 @@ def process_consolidation_request(
      if get_consolidation_churn_limit(state) <= MIN_ACTIVATION_BALANCE:
          return
 
-     validator_pubkeys = [validator.pubkey for validator in state.validators]
+-    validator_pubkeys = [validator.pubkey for validator in state.validators]
 -    request_source_pubkey = consolidation_request.source_pubkey
 -    request_target_pubkey = consolidation_request.target_pubkey
++    validator_pubkeys = [key.pubkey for key in state.validator_pq_keys]
 +    request_source_pubkey = XMSSPubkey(consolidation_request.source_pubkey[8:])
 +    request_target_pubkey = XMSSPubkey(consolidation_request.target_pubkey[8:])
      if request_source_pubkey not in validator_pubkeys:
@@ -4274,12 +4243,13 @@ def process_consolidation_request(
 -        source_validator.withdrawal_credentials[12:] == consolidation_request.source_address
 -    )
 -    if not (has_correct_credential and is_correct_source_address):
-+    if source_validator.execution_address != consolidation_request.source_address:
++    if get_execution_address(source_validator) != consolidation_request.source_address:
          return
 
 -    if not has_compounding_withdrawal_credential(target_validator):
 +    consolidated_balance = state.balances[source_index] + state.balances[target_index]
-+    if consolidated_balance > target_validator.max_effective_balance + EFFECTIVE_BALANCE_INCREMENT:
++    target_max_effective_balance = state.max_effective_balances[target_index]
++    if consolidated_balance > target_max_effective_balance + EFFECTIVE_BALANCE_INCREMENT:
          return
 
      current_epoch = get_current_epoch(state)
@@ -4312,7 +4282,7 @@ def process_voluntary_exit_request(state: BeaconState, request: VoluntaryExitReq
     """
     Initiate the exit of the validator with ``request.pubkey`` if it can exit.
     """
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    validator_pubkeys = [key.pubkey for key in state.validator_pq_keys]
     if request.pubkey not in validator_pubkeys:
         return
     index = ValidatorIndex(validator_pubkeys.index(request.pubkey))
@@ -4350,18 +4320,18 @@ processing, then set the desired threshold.
 def process_set_sweep_threshold_request(
     state: BeaconState, request: SetSweepThresholdRequest
 ) -> None:
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
+    validator_pubkeys = [key.pubkey for key in state.validator_pq_keys]
     if request.validator_pubkey not in validator_pubkeys:
         return
 
     index = ValidatorIndex(validator_pubkeys.index(request.validator_pubkey))
     validator = state.validators[index]
 
-    if validator.execution_address != request.source_address:
+    if get_execution_address(validator) != request.source_address:
         return
     if validator.exit_epoch != FAR_FUTURE_EPOCH:
         return
-    if validator.max_effective_balance == request.threshold:
+    if state.max_effective_balances[index] == request.threshold:
         return
     if request.threshold < state.balances[index]:
         return
@@ -4372,7 +4342,7 @@ def process_set_sweep_threshold_request(
     if request.threshold > MAX_EFFECTIVE_BALANCE_IZAR:
         return
 
-    validator.max_effective_balance = request.threshold
+    state.max_effective_balances[index] = request.threshold
 ```
 
 #### Parent execution payload
