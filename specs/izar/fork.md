@@ -565,11 +565,6 @@ with no entry budget, and the next epoch keeps that core. Attesting sets have
 needs at least `SLOTS_PER_EPOCH` active, unslashed candidates, so that each
 slot's committees can draw a PTC.
 
-*Note*: Seats that non-exiting candidates leave free go to exiting candidates,
-in rank order, each until its exit epoch. Without them, a chain whose registered
-validators have all queued an exit would start with an empty core, and finality
-would rest on no stake.
-
 ```python
 def initialize_attesting_sets(state: BeaconState) -> None:
     """
@@ -587,23 +582,15 @@ def initialize_attesting_sets(state: BeaconState) -> None:
             orbit=AttestingSetIndices(),
             orbit_candidate_count=Uint64(0),
         )
-    # Non-exiting candidates first, then exiting ones for the seats left free
-    ranked = sorted(
-        get_attesting_candidates(state, epoch),
-        key=lambda index: (
-            state.validators[index].exit_epoch != FAR_FUTURE_EPOCH,
-            get_core_rank(state, epoch, index),
-        ),
-    )
+    eligible = {
+        index
+        for index in get_attesting_candidates(state, epoch)
+        if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH
+    }
+    ranked = sorted(eligible, key=lambda index: get_core_rank(state, epoch, index))
     upgrade_core = ranked[:CORE_SIZE]
+    core_indices = set(upgrade_core)
     for next_epoch in (epoch, Epoch(epoch + 1)):
-        # An exiting core validator leaves the core at its exit epoch
-        core = [
-            index
-            for index in upgrade_core
-            if is_active_validator(state.validators[index], next_epoch)
-        ]
-        core_indices = set(core)
         orbit_candidates = [
             index
             for index in get_attesting_candidates(state, next_epoch)
@@ -611,7 +598,7 @@ def initialize_attesting_sets(state: BeaconState) -> None:
         ]
         state.attesting_sets[next_epoch % ATTESTING_SET_EPOCHS] = AttestingSet(
             epoch=next_epoch,
-            core=AttestingSetIndices(data=core),
+            core=AttestingSetIndices(data=upgrade_core),
             orbit=AttestingSetIndices(
                 data=compute_orbit_indices(state, next_epoch, orbit_candidates)
             ),
