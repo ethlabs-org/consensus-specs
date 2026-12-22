@@ -306,3 +306,41 @@ def test_astra_checks():
         balance = int(post.balances[index])
         izar.process_pending_deposits(post)
         assert int(post.balances[index]) == balance + 10**9
+
+
+def consolidation_upgrade(target_finalized):
+    state = heze_chain()
+    source, target = 40, 3
+    heze.process_validator_pq_registration_request(
+        state,
+        heze.ValidatorPQRegistrationRequest(
+            source_address=address(source),
+            validator_pubkey=state.validators[source].pubkey,
+            pq_data=b"\x00" * 32 + bytes(state.validators[target].pubkey),
+            sweep_threshold=0,
+        ),
+    )
+    for registration in state.validator_pq_registrations:
+        if registration.validator_index == target:
+            registration.sweep_threshold = 2048
+            if not target_finalized:
+                registration.slot = 10**6
+    return upgrade(state), source, target
+
+
+def test_consolidation_sources_with_pause():
+    """
+    A source that registered a consolidation into a registered target moves its
+    balance at the upgrade. If the target's registration is not finalized, the
+    move does not happen, and the source keeps its balance frozen rather than
+    being paid out.
+    """
+    if not FROZEN:
+        return
+    post, source, target = consolidation_upgrade(True)
+    assert int(post.balances[source]) == 0
+    assert int(post.balances[target]) > 63 * 10**9
+    post, source, target = consolidation_upgrade(False)
+    assert izar.is_frozen_validator(post.validators[source])
+    assert izar.is_frozen_validator(post.validators[target])
+    assert int(post.balances[source]) > 31 * 10**9

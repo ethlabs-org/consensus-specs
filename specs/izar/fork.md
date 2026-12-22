@@ -292,8 +292,10 @@ epoch, so `process_slashings` still applies its penalty.
 exiting is frozen: its exit epoch is the upgrade epoch and its withdrawable
 epoch stays `FAR_FUTURE_EPOCH`, so it has no duties, rewards or penalties, is
 never swept, and keeps its balance for a later fork to bring back or pay out.
-Its owner can still withdraw it, see `process_withdrawal_request`. A validator
-that registered a consolidation, or was already exiting, exits as before.
+Its owner can still withdraw it, see `process_withdrawal_request`. This includes
+the source of a consolidation via PQ registration, which keeps any balance its
+target could not take, for example when the target's registration was not
+finalized. A validator that was already exiting exits as before.
 
 *Note*: A validator with BLS withdrawal credentials cannot hold a PQ
 registration, so it is exited. It gets no execution address, and its credentials
@@ -316,10 +318,6 @@ def compute_validators(
         registration.validator_index: registration
         for registration in get_validator_pq_registrations(pre)
     }
-    # [New in Izar:ultra-fast]
-    any_registration = {
-        registration.validator_index for registration in pre.validator_pq_registrations
-    }
     validators = Validators()
     for index, validator in enumerate(pre.validators):
         if ValidatorIndex(index) in registered:
@@ -337,10 +335,7 @@ def compute_validators(
             if validator.slashed:
                 withdrawable_epoch = validator.withdrawable_epoch
             # [New in Izar:ultra-fast]
-            elif (
-                validator.exit_epoch == FAR_FUTURE_EPOCH
-                and ValidatorIndex(index) not in any_registration
-            ):
+            elif validator.exit_epoch == FAR_FUTURE_EPOCH:
                 withdrawable_epoch = FAR_FUTURE_EPOCH
             else:
                 withdrawable_epoch = min(
