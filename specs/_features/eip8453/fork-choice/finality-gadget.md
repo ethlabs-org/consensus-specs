@@ -131,6 +131,16 @@ checkpoint when all conditions hold:
   any justification update made above.
 - Its block or one of its descendants passes the FG viability check.
 
+*Note*: The third or the fourth condition fails for a higher finalized
+checkpoint only if a conflicting chain passed its height. The quorum that passed
+the height and the quorum that finalized the checkpoint share validators with at
+least a third of the weight, who signed slashable attestations. The third is
+exact for undiscounted weights only, see `has_quorum`. A failure can happen
+without two conflicting finalized blocks. The store then keeps its older
+finalized block, its frame can span more than two dynasties, and each further
+dynasty adds a disputed slot per epoch, see
+[`get_elected_proposer_index`](./available-chain.md#new-get_elected_proposer_index).
+
 ```python
 def update_finality(store: Store, state: BeaconState) -> None:
     """

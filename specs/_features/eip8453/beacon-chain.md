@@ -112,6 +112,7 @@
     - [New `get_selecting_ac_snapshot_numbers`](#new-get_selecting_ac_snapshot_numbers)
     - [New `compute_snapshot_proposer_index`](#new-compute_snapshot_proposer_index)
     - [New `get_proposer_snapshot`](#new-get_proposer_snapshot)
+    - [New `get_proposer_index_at_slot`](#new-get_proposer_index_at_slot)
     - [Modified `get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices)
     - [New `compute_snapshot_seat_count`](#new-compute_snapshot_seat_count)
     - [New `compute_ac_seat_count`](#new-compute_ac_seat_count)
@@ -1987,6 +1988,22 @@ def get_proposer_snapshot(state: BeaconState, slot: Slot) -> ACSnapshot:
     if slot_position < dynasty_position:
         snapshot_number += 1
     return state.ac_snapshots[snapshot_number % len(state.ac_snapshots)]
+```
+
+#### New `get_proposer_index_at_slot`
+
+The proposer of `slot` on the chain that extends `state` with empty slots, read
+without advancing the state. Past the lookahead, only empty slots lie between
+`state` and the epoch that fills the entry of `slot`. Empty slots change neither
+the dynasty nor the active snapshots, so the draw under `state` is the entry
+that the state would hold once advanced.
+
+```python
+def get_proposer_index_at_slot(state: BeaconState, slot: Slot) -> ValidatorIndex:
+    lookahead_index = slot - compute_start_slot_at_epoch(get_current_epoch(state))
+    if lookahead_index < len(state.proposer_lookahead):
+        return state.proposer_lookahead[lookahead_index]
+    return compute_snapshot_proposer_index(get_proposer_snapshot(state, slot), slot)
 ```
 
 #### Modified `get_beacon_proposer_indices`

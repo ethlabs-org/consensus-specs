@@ -124,9 +124,10 @@ def test_upgraded_state_with_no_eligible_ac_weight(spec, pq):
             validator.exit_epoch = pq.Epoch(FORK_EPOCH)
         else:
             validator.activation_epoch = pq.Epoch(FORK_EPOCH + 1)
-    # The bootstrap snapshot has no weight to draw the upgrade's proposers from
+    upgraded = upgrade_at_fork(spec, pq, state)
+    # The bootstrap snapshot has no weight to draw the next lookahead epoch from
     with pytest.raises(AssertionError):
-        upgrade_at_fork(spec, pq, state)
+        spec.process_slots(upgraded, spec.Slot(upgraded.slot + spec.SLOTS_PER_EPOCH))
 
 
 def test_finality_advances_at_the_same_anchor_root(spec, anchor):
@@ -192,23 +193,31 @@ def test_pre_fork_block_is_ignored_on_gossip(spec, anchor):
         spec.validate_beacon_block_gossip(make_seen(spec), store, signed, store.time_ms)
 
 
-def test_upgrade_draws_proposers_from_the_bootstrap_snapshot(spec, fork):
-    _, signed_a, upgraded = fork
+def test_upgrade_keeps_the_announced_proposers(spec, fork, pq):
+    pq_state, signed_a, upgraded = fork
+    pre = pq_state.copy()
+    pq.process_slots(pre, upgraded.slot)
+    assert list(upgraded.proposer_lookahead) == list(pre.proposer_lookahead)
+    # The epoch after the lookahead is drawn from the bootstrap snapshot
     bootstrap = upgraded.ac_snapshots[0]
     assert upgraded.ac_snapshots[1] == bootstrap
-    fork_slot = int(upgraded.slot)
-    # The upgrade epoch and the next, which PQ had filled from its own shuffling
-    assert list(upgraded.proposer_lookahead) == [
-        spec.compute_snapshot_proposer_index(bootstrap, spec.Slot(fork_slot + offset))
-        for offset in range(2 * int(spec.SLOTS_PER_EPOCH))
-    ]
-    # The first block after the upgrade is valid for the bootstrap proposer only
-    proposer = upgraded.proposer_lookahead[0]
+    slots_per_epoch = int(spec.SLOTS_PER_EPOCH)
+    state = upgraded.copy()
+    spec.process_slots(state, spec.Slot(upgraded.slot + slots_per_epoch))
+    first_drawn_slot = int(upgraded.slot) + 2 * slots_per_epoch
+    for offset in range(slots_per_epoch):
+        slot = spec.Slot(first_drawn_slot + offset)
+        drawn = spec.compute_snapshot_proposer_index(bootstrap, slot)
+        assert state.proposer_lookahead[slots_per_epoch + offset] == drawn
+        assert spec.get_proposer_index_at_slot(upgraded, slot) == drawn
+    # The first block after the upgrade is valid for the announced proposer only
     block = build_empty_block(spec, upgraded, upgraded.slot)
     block.parent_root = signed_a.message.hash_tree_root()
-    assert block.proposer_index == proposer
+    assert block.proposer_index == pre.proposer_lookahead[0]
     spec.process_block_header(upgraded.copy(), block)
-    block.proposer_index = spec.ValidatorIndex((int(proposer) + 1) % len(upgraded.validators))
+    block.proposer_index = spec.ValidatorIndex(
+        (int(block.proposer_index) + 1) % len(upgraded.validators)
+    )
     with pytest.raises(AssertionError):
         spec.process_block_header(upgraded.copy(), block)
 
