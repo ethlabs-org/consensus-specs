@@ -1,10 +1,12 @@
 from eth_consensus_specs.test.context import (
     always_bls,
+    fork_epochs_at_genesis,
+    spec_configured_state_test,
     spec_state_test,
     with_all_phases_from_to,
     with_heze_and_later,
 )
-from eth_consensus_specs.test.helpers.constants import HEZE, IZAR
+from eth_consensus_specs.test.helpers.constants import GLOAS, HEZE, IZAR
 from eth_consensus_specs.test.helpers.deposits import (
     prepare_pending_deposit,
     run_pending_deposit_applying,
@@ -215,4 +217,38 @@ def test_bls_withdrawal_credentials_top_up_after_new_validator_same_epoch(spec, 
         state.balances[validator_index]
         == spec.MIN_ACTIVATION_BALANCE + spec.EFFECTIVE_BALANCE_INCREMENT
     )
+    assert state.pending_deposits == spec.PendingDeposits()
+
+
+@with_all_phases_from_to(HEZE, IZAR)
+@spec_configured_state_test({**fork_epochs_at_genesis(GLOAS), "HEZE_FORK_EPOCH": 1})
+@always_bls
+def test_new_bls_withdrawal_credentials_at_fork_boundary(spec, state):
+    """
+    A deposit with BLS withdrawal credentials from the last slot before Heze
+    creates a validator, while one from the first slot of Heze is skipped.
+    """
+    fork_slot = spec.compute_start_slot_at_epoch(spec.config.HEZE_FORK_EPOCH)
+    spec.process_slots(state, fork_slot + 2 * spec.SLOTS_PER_EPOCH)
+    state.finalized_checkpoint.epoch = spec.config.HEZE_FORK_EPOCH
+    validator_index = len(state.validators)
+    deposits = [
+        prepare_pending_deposit(
+            spec,
+            validator_index + i,
+            spec.EFFECTIVE_BALANCE_INCREMENT,
+            withdrawal_credentials=(
+                spec.BLS_WITHDRAWAL_PREFIX + spec.sha256(pubkeys[validator_index + i])[1:]
+            ),
+            signed=True,
+            slot=slot,
+        )
+        for i, slot in enumerate((fork_slot - 1, fork_slot))
+    ]
+    state.pending_deposits = spec.PendingDeposits(data=deposits)
+
+    yield from run_epoch_processing_with(spec, state, "process_pending_deposits")
+
+    assert len(state.validators) == validator_index + 1
+    assert state.validators[validator_index].pubkey == deposits[0].pubkey
     assert state.pending_deposits == spec.PendingDeposits()
