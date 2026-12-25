@@ -14,6 +14,9 @@ from eth_consensus_specs.test.helpers.block import (
     sign_block,
 )
 from eth_consensus_specs.test.helpers.genesis import create_genesis_state
+from eth_consensus_specs.test.helpers.gloas.proposer_preferences import (
+    build_signed_proposer_preferences,
+)
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
 
 from .test_locks import patch_synthetic_seats, vote
@@ -220,6 +223,28 @@ def test_upgrade_keeps_the_announced_proposers(spec, fork, pq):
     )
     with pytest.raises(AssertionError):
         spec.process_block_header(upgraded.copy(), block)
+
+
+def test_preferences_for_the_upgrade_epoch_on_a_pre_upgrade_dependent_block(spec, fork, pq, anchor):
+    _, signed_a, upgraded = fork
+    store, _, _ = anchor
+    # The dependent block of the upgrade epoch is the genesis block. Fork choice
+    # reads its state upgraded at the fork slot, past the lookahead start slot.
+    genesis = create_genesis_state(pq, [pq.MAX_EFFECTIVE_BALANCE] * 64, pq.MAX_EFFECTIVE_BALANCE)
+    genesis_root = signed_a.message.parent_root
+    store.blocks[genesis_root] = spec.BeaconBlock(slot=spec.GENESIS_SLOT)
+    store.block_states[genesis_root] = upgrade_at_fork(spec, pq, genesis)
+    store.blocks[signed_a.message.hash_tree_root()] = signed_a.message
+    slot = spec.Slot(upgraded.slot + 3)
+    proposer = upgraded.proposer_lookahead[3]
+    # The entry of the next epoch at the same offset names another validator
+    assert upgraded.proposer_lookahead[spec.SLOTS_PER_EPOCH + 3] != proposer
+    signed = build_signed_proposer_preferences(
+        spec, upgraded, proposal_slot=slot, validator_index=proposer, dependent_root=genesis_root
+    )
+    seen = make_seen(spec)
+    spec.validate_proposer_preferences_gossip(seen, store, signed, store.time_ms)
+    assert (slot, proposer) in seen.proposer_preferences
 
 
 def build_voted_block(spec, state, slot, record=None, proposer_index=None):
