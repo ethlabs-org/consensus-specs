@@ -48,6 +48,7 @@
   - [New `get_proposal_head`](#new-get_proposal_head)
   - [New `get_elected_proposer_index`](#new-get_elected_proposer_index)
   - [New `get_elected_tree`](#new-get_elected_tree)
+  - [New `get_elected_frame`](#new-get_elected_frame)
   - [New `get_slot_proposals`](#new-get_slot_proposals)
   - [New `get_vote_for_declaration`](#new-get_vote_for_declaration)
   - [New `can_support_declared_head`](#new-can_support_declared_head)
@@ -919,38 +920,42 @@ store.
 
 A chain fixes the proposer of a slot when it fills its proposer lookahead, at
 the end of the epoch two before the slot's. Nodes whose proposal heads share
-that fill elect the same validator. While no chain of the FG frame has finalized
-a block past the node's finalized block, every block in the frame is in the
-dynasty of that block or the next one, and the chains of the frame hold the same
-snapshots for the draws. Over the frame a slot then has at most two valid
-proposers, and one in all but one slot of an epoch. Each further dynasty between
-two chains moves one more slot.
+that fill elect the same validator. If the chains of the FG frame share the last
+block before the upgrade, and none of them has finalized a block past the node's
+finalized block, every block in the frame is in the dynasty of that block or the
+next one, and the chains of the frame hold the same snapshots for the draws.
+Over the frame a slot then has at most two valid proposers, and one in all but
+one slot of an epoch. Each further dynasty between two chains moves one more
+slot, and a third proposer needs two chains more than `AC_SNAPSHOT_CYCLE_LENGTH`
+dynasties apart. The store adopts the newest finalized block it imports unless
+validators with a third of the weight have signed slashable attestations, see
+[`update_finality`](./finality-gadget.md#new-update_finality).
+
+A slot is disputed for a node when two chains of its frame name different
+proposers for it. Honest proposers and voters whose proposal heads name the same
+proposer are not affected. If votes that arrive after the proposer's view of the
+slot move a voter's proposal head to the other chain, the voter elects the other
+proposer and does not vote for the proposal: view merge does not cover a
+disputed slot. The next slot that is not disputed has one proposer for all.
 
 The election is a function of the store, and nothing is kept per slot. A change
 to the store moves it only by moving the proposal head across a fork older than
 the proposer lookahead, and the election then follows the head. Clients may
 cache it until the store changes.
 
-When the head's lookahead ends before `slot`, only empty slots lie between the
-head and the epoch that fills the proposer of `slot`. Empty slots change neither
-the dynasty nor the active snapshots, so the draw under the head's state is the
-entry that the state would hold once advanced.
-
 ```python
 def get_elected_proposer_index(store: Store, slot: Slot) -> ValidatorIndex:
     head = get_proposal_head(store, slot)
-    state = store.block_states[head.root]
-    lookahead_index = slot - compute_start_slot_at_epoch(get_current_epoch(state))
-    if lookahead_index < len(state.proposer_lookahead):
-        return state.proposer_lookahead[lookahead_index]
-    return compute_snapshot_proposer_index(get_proposer_snapshot(state, slot), slot)
+    return get_proposer_index_at_slot(store.block_states[head.root], slot)
 ```
 
 ### New `get_elected_tree`
 
 *Note*: Only blocks of the elected proposer count as proposals of `slot`. A
 block of `slot` signed by the proposer of another chain of the frame is left out
-of the walk, the merged views and the voter subtree.
+of the walk, the merged views and the voter subtree. It is imported and
+forwarded like any other valid block, and is an ordinary block from the next
+slot on.
 
 ```python
 def get_elected_tree(
@@ -967,6 +972,32 @@ def get_elected_tree(
         if store.blocks[node.root].slot != slot
         or store.blocks[node.root].proposer_index == elected_proposer_index
     ]
+```
+
+### New `get_elected_frame`
+
+*Note*: The FG frame with the tree of
+[`get_elected_tree`](#new-get_elected_tree). A dropped block is not a proposal,
+but if it is a viable head it still keeps its branch viable: the node it builds
+on counts as a viable head in its place. Otherwise a branch whose only viable
+head is a dropped block would leave the viable tree for one slot, and a node
+with a lock on that branch would move the lock and vote for another branch.
+
+```python
+def get_elected_frame(store: Store, fg_frame: FGFrame, slot: Slot) -> FGFrame:
+    tree = get_elected_tree(store, fg_frame.tree, slot)
+    viable_heads = set()
+    for node in fg_frame.viable_heads:
+        if node in tree:
+            viable_heads.add(node)
+        else:
+            block = store.blocks[node.root]
+            parent = ForkChoiceNode(
+                root=block.parent_root,
+                payload_status=get_parent_payload_status(store, block),
+            )
+            viable_heads.add(parent)
+    return replace(fg_frame, tree=tree, viable_heads=viable_heads)
 ```
 
 ### New `get_slot_proposals`

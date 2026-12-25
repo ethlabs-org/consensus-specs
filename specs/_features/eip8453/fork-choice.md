@@ -220,9 +220,9 @@ can therefore have changed the dynasty of the previous slot for the voter and
 not for the proposer. This happens only when the block that enters a dynasty
 spreads after the dynasty has started. If the walk does not reach a proposal and
 the blocks received before the freeze give the previous slot another dynasty,
-the voter walks again on a copy of the store that reads only those blocks, and
-keeps that walk if it reaches a proposal. Otherwise the voter keeps the first
-walk.
+the voter elects and walks again on a copy of the store that reads the dynasty
+only from those blocks, and keeps that walk if it reaches a proposal. Otherwise
+the voter keeps the first walk.
 
 Only blocks of the slot's
 [elected proposer](./fork-choice/available-chain.md#new-get_elected_tree) count
@@ -247,9 +247,9 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         return fg_frame.finalized_node
     # [New in EIP8453]
     # Only the elected proposer's blocks are proposals of this slot
-    fg_frame = replace(fg_frame, tree=get_elected_tree(store, fg_frame.tree, current_slot))
-    votes, support_votes = get_merged_head_votes(store, fg_frame.tree, current_slot)
-    head, locks = prepare_head_vote(store, fg_frame, votes, support_votes, current_slot)
+    elected_frame = get_elected_frame(store, fg_frame, current_slot)
+    votes, support_votes = get_merged_head_votes(store, elected_frame.tree, current_slot)
+    head, locks = prepare_head_vote(store, elected_frame, votes, support_votes, current_slot)
     if store.blocks[head.root].slot != current_slot:
         view_freeze_ms = (
             compute_time_at_slot_ms(store.genesis_time_ms, current_slot - 1) + get_view_freeze_ms()
@@ -258,8 +258,11 @@ def get_ac_vote_head(store: Store) -> ForkChoiceNode | None:
         _, dynasty = get_ac_snapshots_and_dynasty(store, current_slot - 1)
         _, earlier_dynasty = get_ac_snapshots_and_dynasty(earlier_store, current_slot - 1)
         if earlier_dynasty != dynasty:
+            # The election reads the same blocks as the walk
+            earlier_frame = get_elected_frame(earlier_store, fg_frame, current_slot)
+            votes, support_votes = get_merged_head_votes(store, earlier_frame.tree, current_slot)
             earlier_head, earlier_locks = prepare_head_vote(
-                earlier_store, fg_frame, votes, support_votes, current_slot
+                earlier_store, earlier_frame, votes, support_votes, current_slot
             )
             if store.blocks[earlier_head.root].slot == current_slot:
                 head, locks = earlier_head, earlier_locks
@@ -347,7 +350,7 @@ def get_head(store: Store) -> ForkChoiceNode:
     fg_frame = get_fg_frame(store)
     # [New in EIP8453]
     # Only the elected proposer's blocks are proposals of the current slot
-    fg_frame = replace(fg_frame, tree=get_elected_tree(store, fg_frame.tree, current_slot))
+    fg_frame = get_elected_frame(store, fg_frame, current_slot)
     votes, support_votes = get_head_votes_by_cutoff(store, slot, INFINITE_TIME_MS, INFINITE_TIME_MS)
     # [New in EIP8453]
     view_freeze_ms = (

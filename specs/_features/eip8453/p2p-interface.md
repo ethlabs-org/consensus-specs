@@ -26,6 +26,7 @@
       - [New `attestation_aggregate`](#new-attestation_aggregate)
       - [Modified `proposer_slashing`](#modified-proposer_slashing)
       - [Modified `payload_attestation_message`](#modified-payload_attestation_message)
+      - [Modified `execution_payload`](#modified-execution_payload)
       - [Modified `execution_payload_bid`](#modified-execution_payload_bid)
       - [Modified `proposer_preferences`](#modified-proposer_preferences)
     - [Attestation subnets](#attestation-subnets)
@@ -92,7 +93,8 @@ class Seen:
     payload_attestation_validators: dict[tuple[Slot, ValidatorIndex], set[Root]]
     execution_payload_bid_counts: Counter[tuple[Slot, Hash32, Root, BuilderIndex]]
     best_execution_payload_bid: dict[tuple[Slot, Hash32, Root], Gwei]
-    proposer_preferences: dict[tuple[Slot, Root], ProposerPreferences]
+    # [Modified in EIP8453]
+    proposer_preferences: dict[tuple[Slot, ValidatorIndex], ProposerPreferences]
     # [New in EIP8453]
     attestation_validator_rounds: set[tuple[Round, ValidatorIndex]]
     # [New in EIP8453]
@@ -287,7 +289,29 @@ are new:
 ##### Modified `beacon_block`
 
 *Note*: This function is modified to read the finalized block from the finality
-gadget, which finalizes blocks at heights rather than epoch checkpoints.
+gadget, which finalizes blocks at heights rather than epoch checkpoints, and to
+check the proposer before the signature. The proposer check reads the parent's
+state only. It does not advance that state, whatever the distance to the parent.
+
+A block is forwarded and imported if its proposer is the one its own chain
+names, even if the node
+[elects](./fork-choice/available-chain.md#new-get_elected_proposer_index)
+another proposer for the slot. Nodes on another branch need the block, and a
+later vote or block can build on it. Only fork choice applies the election. A
+slot has at most two valid proposers among the chains through the node's
+finalized block, so at most two blocks of a slot pass this validation.
+
+A block that is ignored because its parent is unknown or its parent's payload is
+not verified MAY be queued, and the parent requested. The proposer of such a
+block cannot be checked yet. A chain in the snapshot cycle of the node's highest
+dynasty names one of two proposers for `block.slot`, the draws from the two
+active snapshots of
+[`get_ac_dynasty_state(store)`](./fork-choice/available-chain.md#new-get_ac_dynasty_state)
+with `compute_snapshot_proposer_index`. A node SHOULD check the signature before
+it queues such a block, with the proposer's key in the finalized registry,
+SHOULD queue at most one block per slot and proposer, and SHOULD prefer the
+blocks of these two proposers. It MUST NOT penalize a peer for another proposer,
+since a node that is behind cannot tell.
 
 ```python
 def validate_beacon_block_gossip(
@@ -351,14 +375,14 @@ def validate_beacon_block_gossip(
         raise GossipReject("block is not from a higher slot than its parent")
 
     # [Modified in EIP8453]
-    # The proposer's key is read from the parent's state, before it is advanced:
-    # keys never change and indices are never reused on a branch
+    # The proposer and its key are read from the parent's state, without
+    # advancing it: empty slots do not change the proposer of a slot, keys never
+    # change and indices are never reused on a branch
     parent_state = store.block_states[block.parent_root]
 
-    # [IGNORE] The proposer is in the registry of the parent's state
-    # (MAY be validated against the parent's state advanced to the block's slot)
-    if block.proposer_index >= len(parent_state.validators):
-        raise GossipIgnore("proposer is not in the registry of the parent's state")
+    # [REJECT] The block is proposed by the expected proposer for the slot
+    if block.proposer_index != get_proposer_index_at_slot(parent_state, block.slot):
+        raise GossipReject("block proposer_index does not match expected proposer")
 
     # [REJECT] The proposer signature is valid
     proposer = parent_state.validators[block.proposer_index]
@@ -388,16 +412,9 @@ def validate_beacon_block_gossip(
     if bid.parent_block_root != block.parent_root:
         raise GossipReject("bid's parent does not equal block's parent")
 
-    # [REJECT] The block is proposed by the expected proposer for the slot
-    pre_state = store.block_states[block.parent_root].copy()
-    process_slots(pre_state, block.slot)
-    expected_proposer = get_beacon_proposer_index(pre_state)
-    if block.proposer_index != expected_proposer:
-        raise GossipReject("block proposer_index does not match expected proposer")
-
     # [REJECT] If the parent is not full, the bid builds on the parent's execution head
     if not is_parent_node_full(store, block):
-        if bid.parent_block_hash != pre_state.latest_block_hash:
+        if bid.parent_block_hash != parent_state.latest_block_hash:
             raise GossipReject("bid does not build on the parent's execution head")
 
     # Mark this block as seen
@@ -659,6 +676,14 @@ def validate_payload_attestation_message_gossip(
     }
 ```
 
+##### Modified `execution_payload`
+
+*Note*: The validation is that of Gloas, with the finalized slot read as
+`store.block_states[store.finalized_checkpoint.root].slot`, since a checkpoint
+of the finality gadget has no epoch. An envelope is validated and forwarded
+whether or not the node elects the proposer of its block. *TODO*: Restate the
+function.
+
 ##### Modified `execution_payload_bid`
 
 ```python
@@ -720,13 +745,9 @@ def validate_execution_payload_bid_gossip(
 
     state = store.block_states[bid.parent_block_root]
 
-    # [IGNORE] The bid's slot is within the parent's proposer lookahead
-    if proposal_epoch > get_current_epoch(state) + MIN_SEED_LOOKAHEAD:
-        raise GossipIgnore("bid's slot is past the parent's proposer lookahead")
-
-    # [IGNORE] The matching proposer preferences have been seen
-    dependent_root = get_shuffling_dependent_root(store, bid.parent_block_root, proposal_epoch)
-    prefs_key = (bid.slot, dependent_root)
+    # [Modified in EIP8453]
+    # [IGNORE] The preferences of the slot's proposer on the bid's parent have been seen
+    prefs_key = (bid.slot, get_proposer_index_at_slot(state, bid.slot))
     if prefs_key not in seen.proposer_preferences:
         raise GossipIgnore("matching proposer preferences have not been seen")
 
@@ -801,9 +822,16 @@ def validate_execution_payload_bid_gossip(
 
 ##### Modified `proposer_preferences`
 
-*Note*: A proposer signs its preferences for a slot at the same leaf, so it must
-not sign preferences for the same proposal slot under two different dependent
-roots, even though this topic accepts one message per dependent root.
+*Note*: A proposer signs its preferences for a slot at one leaf, so it can sign
+them only once, under one dependent root. Chains with different dependent roots
+mostly name the same proposer, which no longer depends on the chain's RANDAO
+mix. Preferences are therefore kept per proposal slot and proposer, and a bid is
+matched to the proposer of its own parent, on any branch. The dependent root
+only shows a chain on which the validator is the proposer. A builder picks the
+preferences for its bid in the same way, by the bid's slot and the proposer that
+the state of `bid.parent_block_root` names. Among the chains through the node's
+finalized block a slot has at most two proposers, so at most two preferences per
+slot pass this validation.
 
 ```python
 def validate_proposer_preferences_gossip(
@@ -818,10 +846,11 @@ def validate_proposer_preferences_gossip(
     """
     preferences = signed_proposer_preferences.message
 
-    # [IGNORE] These are the first valid preferences seen for this dependent root and slot
-    prefs_key = (preferences.proposal_slot, preferences.dependent_root)
+    # [Modified in EIP8453]
+    # [IGNORE] These are the first valid preferences seen for this proposal slot and validator
+    prefs_key = (preferences.proposal_slot, preferences.validator_index)
     if prefs_key in seen.proposer_preferences:
-        raise GossipIgnore("already seen preferences for this dependent root and proposal slot")
+        raise GossipIgnore("already seen preferences for this proposal slot and validator")
 
     # [IGNORE] The proposal epoch is after the Gloas upgrade
     proposal_epoch = compute_epoch_at_slot(preferences.proposal_slot)

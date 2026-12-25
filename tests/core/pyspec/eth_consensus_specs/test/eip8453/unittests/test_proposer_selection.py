@@ -180,17 +180,16 @@ def test_block_is_valid_for_the_lookahead_proposer_only(spec, state):
                     spec.process_block_header(state.copy(), block)
 
 
-def test_upgrade_draws_proposers_from_the_bootstrap_snapshot(spec, state):
+def test_first_cycle_draws_from_the_bootstrap_snapshot(spec, state):
     cycle_length = int(spec.AC_SNAPSHOT_CYCLE_LENGTH)
     bootstrap = state.ac_snapshots[0]
     assert state.ac_snapshots[1] == bootstrap
-    epoch = int(spec.get_current_epoch(state))
+    epoch = int(spec.get_current_epoch(state)) + 2
     start_slot = int(spec.compute_start_slot_at_epoch(spec.Epoch(epoch)))
     bootstrap_proposers = [
         int(spec.compute_snapshot_proposer_index(bootstrap, spec.Slot(start_slot + offset)))
         for offset in range(2 * int(spec.SLOTS_PER_EPOCH))
     ]
-    assert list(state.proposer_lookahead) == bootstrap_proposers
     assert len(set(bootstrap_proposers)) > 1
     # Through the first cycle, both active snapshots are the bootstrap snapshot
     for position in dynasty_positions(spec):
@@ -234,11 +233,10 @@ def test_chain_of_blocks_follows_the_snapshots_through_two_rollovers(spec, state
     # Every committee of round 0, whose leaf the votes use, has reached its slot
     first_voting_slot = int(spec.SLOTS_PER_ROUND) - 1
 
-    # For each epoch, the dynasty and the snapshots when its proposers were drawn
-    fills = {
-        epoch: (int(state.dynasty), [snapshot.copy() for snapshot in state.ac_snapshots])
-        for epoch in (0, 1)
-    }
+    # The proposers of the first two epochs were announced before the upgrade
+    announced = [int(index) for index in state.proposer_lookahead]
+    # For each later epoch, the dynasty and the snapshots when its proposers were drawn
+    fills = {}
     drawn_snapshot_numbers = set()
     fork_state = None
     slot = 0
@@ -254,8 +252,14 @@ def test_chain_of_blocks_follows_the_snapshots_through_two_rollovers(spec, state
                 int(state.dynasty),
                 [snapshot.copy() for snapshot in state.ac_snapshots],
             )
-        snapshot_number, proposer = lookahead_proposer(spec, *fills[epoch], slot)
-        drawn_snapshot_numbers.add(snapshot_number)
+        # The closed form reads the same proposer from the parent's state
+        expected = spec.get_proposer_index_at_slot(entry_state, spec.Slot(slot))
+        if epoch < 2:
+            proposer = announced[slot]
+        else:
+            snapshot_number, proposer = lookahead_proposer(spec, *fills[epoch], slot)
+            drawn_snapshot_numbers.add(snapshot_number)
+        assert expected == proposer
         assert spec.get_beacon_proposer_index(state) == proposer
 
         block = build_empty_block(spec, state, spec.Slot(slot))

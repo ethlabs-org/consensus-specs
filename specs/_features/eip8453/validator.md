@@ -17,6 +17,7 @@
   - [Lookahead](#lookahead)
 - [Beacon chain responsibilities](#beacon-chain-responsibilities)
   - [Block and sidecar proposal](#block-and-sidecar-proposal)
+    - [Broadcasting `SignedProposerPreferences`](#broadcasting-signedproposerpreferences)
     - [Preparing for a `BeaconBlock`](#preparing-for-a-beaconblock)
       - [Modified `prepare_execution_payload`](#modified-prepare_execution_payload)
     - [Constructing the `BeaconBlockBody`](#constructing-the-beaconblockbody)
@@ -30,6 +31,7 @@
     - [Head vote data](#head-vote-data)
     - [Construct head vote](#construct-head-vote)
     - [Broadcast head vote](#broadcast-head-vote)
+  - [Payload timeliness attestation](#payload-timeliness-attestation)
   - [Attesting](#attesting)
     - [Attestation data](#attestation-data)
       - [Finality pair](#finality-pair)
@@ -222,7 +224,24 @@ A validator proposes in a slot only if it is the slot's
 [elected proposer](./fork-choice/available-chain.md#new-get_elected_proposer_index),
 `get_elected_proposer_index(store, slot)`, computed at the start of the slot. It
 is the proposer of the slot on the parent that the AC proposal procedure returns
-at the same time, so the block is valid on that parent.
+at the same time, so the block is valid on that parent. The validator MUST read
+both from the same store, and builds on that parent even if its head moves later
+in the slot.
+
+The proposer that a chain names depends on the dynasty in which the chain filled
+its proposer lookahead. A validator SHOULD read its proposal duties again
+whenever its head moves to a chain with another dependent root for the epoch.
+Two chains can name the same validator for a slot. The validator then still
+signs one block, on the parent above. Two signed blocks for one slot are
+slashable whatever their parents, see `process_proposer_slashing`, and reuse an
+XMSS leaf. A validator whose node is syncing does not propose.
+
+#### Broadcasting `SignedProposerPreferences`
+
+A validator signs its preferences for a proposal slot once, under the dependent
+root of its head at that time. They stay valid if the dependent block is reorged
+while the validator remains the proposer, see
+[`proposer_preferences`](./p2p-interface.md#modified-proposer_preferences).
 
 #### Preparing for a `BeaconBlock`
 
@@ -444,6 +463,16 @@ another head for the same slot.
 
 The validator broadcasts `head_vote_message` on the global `head_vote`
 [topic](./p2p-interface.md#new-head_vote) and processes it locally.
+
+### Payload timeliness attestation
+
+*Note*: A slot can have blocks by two valid proposers, and a PTC member signs
+one message per slot. `data.beacon_block_root` is the block of the slot that the
+node's prepared head vote names. If the prepared head is not a block of the
+slot, it is the first received block of the slot among the nodes of
+[`get_elected_tree`](./fork-choice/available-chain.md#new-get_elected_tree) for
+the node's FG frame. If there is none, the member submits no message. It does
+not attest to the payload of a block whose proposer the node does not elect.
 
 ### Attesting
 

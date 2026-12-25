@@ -1516,6 +1516,28 @@ def test_election_follows_finality_onto_the_other_branch(spec, tree):
     assert b1_pending in spec.get_elected_tree(store, frame.tree, spec.Slot(11))
 
 
+def test_ignored_block_keeps_its_branch_viable(spec, tree):
+    store, nodes = tree
+    store.time_ms = at_slot(spec, 11) + spec.get_head_vote_due_ms()
+    name_slot_11_proposers(spec, store, nodes)
+    # B1, a block of slot 11, is the only viable head on the branch of B
+    proposal = store.blocks[nodes["B1"].root]
+    proposal.slot = spec.Slot(11)
+    proposal.proposer_index = 2
+    for name, height in (("A", 1), ("A1", 3), ("B", 1), ("B1", 2)):
+        store.block_states[nodes[name].root].target_checkpoint = spec.HeightCheckpoint(
+            height=height, root=nodes[name].root
+        )
+    store.max_height = spec.Height(3)
+    store.locks = {lock(spec, nodes["B"])}
+    vote(spec, store, nodes["B"], 0)
+    # The node elects the proposer of the other branch, so B1 is not a proposal
+    assert spec.get_elected_proposer_index(store, spec.Slot(11)) == 1
+    # The lock and the vote stay on the branch of B
+    assert spec.get_ac_vote_head(store).root == nodes["B"].root
+    assert {held.node.root for held in store.locks} == {nodes["B"].root}
+
+
 def test_election_at_slot_start_reads_every_queued_vote(spec, tree):
     store, nodes = tree
     name_slot_11_proposers(spec, store, nodes)

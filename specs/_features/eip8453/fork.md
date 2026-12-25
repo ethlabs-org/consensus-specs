@@ -50,11 +50,20 @@ one use the eligible weights at the fork and the completed pre-fork RANDAO mix
 that mix. Their snapshot numbers distinguish their draws. The third entry
 captures its first snapshot on entry to the last dynasty of the first cycle.
 
-Proposers are drawn from the bootstrap snapshot from the upgrade epoch on, and
-through the first cycle, whose two active snapshots are both copies of it.
-Chains that fork before the upgrade each capture their own bootstrap snapshot
-and so name their own proposers. Once a block after the upgrade is finalized,
-one of these chains remains.
+The upgrade keeps the proposer lookahead, so the proposers of the upgrade epoch
+and the next are the ones that the chain announced before the upgrade. Later
+proposers of the first cycle are drawn from the bootstrap snapshot, of which
+both active snapshots are copies, so no slot of the first cycle is disputed
+between chains that share the last block before the upgrade. Chains that split
+earlier each capture their own bootstrap snapshot and so name their own
+proposers. Once the last block before the upgrade is finalized, which is the
+target of height 1, one of these chains remains.
+
+*Note*: Fork choice reads the EIP-8453 state of every block in the store. At the
+upgrade, a node replaces the post-state of each unfinalized block from before
+the upgrade, and of the finalized block, with that state advanced to the first
+slot of `EIP8453_FORK_EPOCH` and upgraded with `upgrade_to_eip8453`. *TODO*:
+Specify how the PQ store becomes the EIP-8453 store.
 
 The weights of the previous, current and next dynasty all start as the weights
 captured at the fork, which count as captured on entry to dynasty zero. The
@@ -194,11 +203,6 @@ def upgrade_to_eip8453(pre: pq.BeaconState) -> BeaconState:
     )
     post.ac_snapshots[0] = snapshot
     post.ac_snapshots[1] = snapshot
-    # Draw the proposers of the upgrade epoch and the next from the bootstrap snapshot
-    proposer_lookahead = []
-    for offset in range(MIN_SEED_LOOKAHEAD + 1):
-        proposer_lookahead.extend(get_beacon_proposer_indices(post, Epoch(epoch + offset)))
-    post.proposer_lookahead = ProposerLookahead(data=proposer_lookahead)
     post.aggregation_committee_window = initialize_aggregation_committee_window(post)
 
     return post
