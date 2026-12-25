@@ -49,10 +49,13 @@ def run_fork_test(post_spec, pre_state):
         "historical_roots",
         "randao_mixes",
         "slashings",
+        "previous_epoch_participation",
+        "current_epoch_participation",
         "justification_bits",
         "previous_justified_checkpoint",
         "current_justified_checkpoint",
         "finalized_checkpoint",
+        "inactivity_scores",
         "latest_block_hash",
         "next_withdrawal_index",
         "next_withdrawal_validator_index",
@@ -64,17 +67,6 @@ def run_fork_test(post_spec, pre_state):
     ]
     for field in stable_fields:
         assert getattr(pre_state, field) == getattr(post_state, field), field
-    # Pending deposits can append validators
-    count = len(pre_state.validators)
-    new_count = len(post_state.validators) - count
-    for field in (
-        "previous_epoch_participation",
-        "current_epoch_participation",
-        "inactivity_scores",
-    ):
-        assert list(getattr(post_state, field)) == (
-            list(getattr(pre_state, field)) + [0] * new_count
-        ), field
     assert not hasattr(post_state, "current_sync_committee")
     assert not hasattr(post_state, "next_sync_committee")
     assert not hasattr(post_state, "validator_pq_registrations")
@@ -96,7 +88,7 @@ def run_fork_test(post_spec, pre_state):
             for builder in pre_state.builders
         )
     }
-    for pre_builder, post_builder in zip(pre_state.builders, post_state.builders, strict=True):
+    for pre_builder, post_builder in zip(pre_state.builders, post_state.builders, strict=False):
         assert post_builder.balance == pre_builder.balance
         assert post_builder.execution_address == pre_builder.execution_address
         if pre_builder.pubkey in builder_keys:
@@ -121,8 +113,28 @@ def run_fork_test(post_spec, pre_state):
             assert post_payment == post_spec.BuilderPendingPayment()
             if pre_payment.weight >= quorum_of(post_spec, pre_state):
                 paid.append(pre_payment.withdrawal)
+    # Deposits for new validators are refunded from the balance of a builder that
+    # nobody controls
+    pre_validator_pubkeys = {validator.pubkey for validator in pre_state.validators}
+    refunds = [
+        post_spec.BuilderPendingWithdrawal(
+            fee_recipient=deposit.withdrawal_credentials[12:],
+            amount=deposit.amount,
+            builder_index=len(pre_state.builders),
+        )
+        for deposit in pre_state.pending_deposits
+        if deposit.pubkey not in pre_validator_pubkeys
+        and deposit.withdrawal_credentials[:1] != post_spec.BLS_WITHDRAWAL_PREFIX
+    ]
+    new_builders = list(post_state.builders)[len(pre_state.builders) :]
+    assert [builder.balance for builder in new_builders] == (
+        [sum(refund.amount for refund in refunds)] if refunds else []
+    )
+    for builder in new_builders:
+        assert builder.pubkey == post_spec.XMSSPubkey()
+        assert builder.deposit_epoch == builder.withdrawable_epoch == post_spec.FAR_FUTURE_EPOCH
     assert list(post_state.builder_pending_withdrawals) == (
-        list(pre_state.builder_pending_withdrawals) + paid
+        list(pre_state.builder_pending_withdrawals) + paid + refunds
     )
 
     # The exit and consolidation queues are carried
@@ -143,29 +155,11 @@ def run_fork_test(post_spec, pre_state):
         and registration.target_index == registration.validator_index
     }
 
-    # Pending deposits for new validators create one exited validator for each
-    # BLS public key and withdrawal credentials
+    # Pending deposits for new validators do not reach the registry
     assert len(post_state.pending_deposits) == 0
     assert post_state.deposit_balance_to_consume == 0
+    assert len(post_state.validators) == len(pre_state.validators)
     pre_pubkeys = [validator.pubkey for validator in pre_state.validators]
-    new_balances = {}
-    for deposit in pre_state.pending_deposits:
-        credentials = deposit.withdrawal_credentials
-        if deposit.pubkey not in pre_pubkeys and credentials[:1] != b"\x00":
-            key = (deposit.pubkey, credentials)
-            new_balances[key] = new_balances.get(key, 0) + int(deposit.amount)
-    assert list(post_state.balances)[count:] == list(new_balances.values())
-    new_validators = list(post_state.validators)[count:]
-    for (pubkey, credentials), validator in zip(new_balances, new_validators, strict=True):
-        digest = post_spec.keccak256(pubkey + credentials + post_spec.LEGACY_DEPOSIT_PUBKEY_DOMAIN)
-        assert validator.pubkey == digest + post_spec.Bytes8()
-        assert validator.vrf_root == post_spec.compute_legacy_vrf_root(pubkey)
-        assert validator.execution_address == credentials[12:]
-        assert validator.activation_epoch == post_spec.FAR_FUTURE_EPOCH
-        assert validator.exit_epoch == fork_epoch
-        assert validator.withdrawable_epoch == (
-            fork_epoch + post_spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY
-        )
 
     # Pending partial withdrawals of legacy validators are discarded
     assert list(post_state.pending_partial_withdrawals) == [
@@ -232,7 +226,7 @@ def run_fork_test(post_spec, pre_state):
     for deposit in pre_state.pending_deposits:
         if deposit.pubkey in pre_pubkeys:
             balances[pre_pubkeys.index(deposit.pubkey)] += int(deposit.amount)
-    assert list(post_state.balances)[:count] == balances
+    assert [int(balance) for balance in post_state.balances] == balances
     assert len(post_state.pending_consolidations) == 0
 
     increment = int(post_spec.EFFECTIVE_BALANCE_INCREMENT)
@@ -240,7 +234,7 @@ def run_fork_test(post_spec, pre_state):
     downward_threshold = hysteresis_increment * int(post_spec.HYSTERESIS_DOWNWARD_MULTIPLIER)
     upward_threshold = hysteresis_increment * int(post_spec.HYSTERESIS_UPWARD_MULTIPLIER)
     for index, (pre_validator, post_validator) in enumerate(
-        zip(pre_state.validators, list(post_state.validators)[:count], strict=True)
+        zip(pre_state.validators, post_state.validators, strict=True)
     ):
         # The execution address is that of execution withdrawal credentials
         assert post_validator.version == 0

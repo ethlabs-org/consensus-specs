@@ -291,9 +291,9 @@ def initiate_legacy_validator_exits(pre: heze.BeaconState, post: BeaconState) ->
 
 #### New `process_legacy_deposits`
 
-*Note*: Pending deposits are applied without checking their finality or
-signatures. A deposit for a new validator is refunded by creating that validator
-already exited, or dropped if it has BLS withdrawal credentials.
+*Note*: Pending deposits are processed without checking their finality or
+signatures. A deposit for a new validator is refunded to the execution address
+in its withdrawal credentials, or dropped if it has BLS withdrawal credentials.
 
 ```python
 def process_legacy_deposits(pre: heze.BeaconState, post: BeaconState) -> None:
@@ -301,38 +301,37 @@ def process_legacy_deposits(pre: heze.BeaconState, post: BeaconState) -> None:
     for index, validator in enumerate(pre.validators):
         bls_pubkey_to_index[validator.pubkey] = ValidatorIndex(index)
 
-    current_epoch = get_current_epoch(post)
-    new_pubkey_to_index: dict[XMSSPubkey, ValidatorIndex] = {}
+    refund_balance = Gwei(0)
     for deposit in pre.pending_deposits:
         if deposit.pubkey in bls_pubkey_to_index:
             increase_balance(post, bls_pubkey_to_index[deposit.pubkey], deposit.amount)
             continue
 
-        # Do not create validators with BLS withdrawal credentials
+        # Do not refund deposits with BLS withdrawal credentials
         if deposit.withdrawal_credentials[:1] == BLS_WITHDRAWAL_PREFIX:
             continue
 
-        # Deposits with different withdrawal credentials are refunded separately
-        digest = keccak256(
-            deposit.pubkey + deposit.withdrawal_credentials + LEGACY_DEPOSIT_PUBKEY_DOMAIN
+        post.builder_pending_withdrawals.append(
+            BuilderPendingWithdrawal(
+                fee_recipient=ExecutionAddress(deposit.withdrawal_credentials[12:]),
+                amount=deposit.amount,
+                builder_index=BuilderIndex(len(post.builders)),
+            )
         )
-        pubkey = XMSSPubkey(digest + Bytes8())
-        if pubkey in new_pubkey_to_index:
-            increase_balance(post, new_pubkey_to_index[pubkey], deposit.amount)
-            continue
+        refund_balance += deposit.amount
 
-        validator_index = get_index_for_new_validator(post)
-        new_pubkey_to_index[pubkey] = validator_index
-        add_validator_to_registry(
-            post,
-            pubkey,
-            compute_legacy_vrf_root(deposit.pubkey),
-            deposit.withdrawal_credentials,
-            deposit.amount,
+    # The balance of this builder pays the refunds, and nobody can sign with its key
+    if refund_balance > 0:
+        post.builders.append(
+            Builder(
+                pubkey=XMSSPubkey(),
+                version=Uint8(0),
+                execution_address=ExecutionAddress(),
+                balance=refund_balance,
+                deposit_epoch=FAR_FUTURE_EPOCH,
+                withdrawable_epoch=FAR_FUTURE_EPOCH,
+            )
         )
-        validator = post.validators[validator_index]
-        validator.exit_epoch = current_epoch
-        validator.withdrawable_epoch = current_epoch + MIN_VALIDATOR_WITHDRAWABILITY_DELAY
 ```
 
 #### New `process_legacy_partial_withdrawals`
@@ -629,11 +628,11 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
     )
 
     process_consolidations(pre, post)
+    process_builder_payments(pre, post)
+    process_legacy_deposits(pre, post)
     process_legacy_partial_withdrawals(pre, post)
     initiate_legacy_validator_exits(pre, post)
-    process_legacy_deposits(pre, post)
     process_effective_balance_updates(post)
-    process_builder_payments(pre, post)
     initialize_attesting_sets(post)
 
     # Recompute the proposer lookahead

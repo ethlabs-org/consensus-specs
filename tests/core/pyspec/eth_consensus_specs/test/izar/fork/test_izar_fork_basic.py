@@ -418,7 +418,20 @@ def test_fork_pending_new_validator_deposits(spec, phases, state):
 
     post_state = yield from run_fork_test(phases[IZAR], state)
 
-    assert list(post_state.balances)[new_index:] == [2 * amount, amount]
+    post_spec = phases[IZAR]
+    # Each deposit is refunded to its own address, from the balance of the added builder
+    post_state.latest_block_hash = post_state.latest_execution_payload_bid.block_hash
+    withdrawals = post_spec.get_expected_withdrawals(post_state).withdrawals
+    post_spec.process_withdrawals(post_state)
+    builder_index = len(state.builders)
+    payer = post_spec.convert_builder_index_to_validator_index(builder_index)
+    assert [(w.validator_index, w.address, w.amount) for w in withdrawals[:3]] == [
+        (payer, b"\x66" * 20, amount),
+        (payer, b"\x77" * 20, amount),
+        (payer, b"\x66" * 20, amount),
+    ]
+    assert len(post_state.builder_pending_withdrawals) == 0
+    assert post_state.builders[builder_index].balance == 0
 
 
 @with_phases(phases=[HEZE], other_phases=[IZAR])

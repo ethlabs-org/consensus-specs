@@ -384,11 +384,10 @@ still sum to `WEIGHT_DENOMINATOR`.
 
 *[New in Izar:EIP8530]*
 
-| Name                           | Value            |
-| ------------------------------ | ---------------- |
-| `LEGACY_XMSS_PUBKEY_DOMAIN`    | `Bytes1("0x00")` |
-| `LEGACY_VRF_ROOT_DOMAIN`       | `Bytes1("0x01")` |
-| `LEGACY_DEPOSIT_PUBKEY_DOMAIN` | `Bytes1("0x02")` |
+| Name                        | Value            |
+| --------------------------- | ---------------- |
+| `LEGACY_XMSS_PUBKEY_DOMAIN` | `Bytes1("0x00")` |
+| `LEGACY_VRF_ROOT_DOMAIN`    | `Bytes1("0x01")` |
 
 ### Misc
 
