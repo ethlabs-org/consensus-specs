@@ -297,21 +297,26 @@ A block is forwarded and imported if its proposer is the one its own chain
 names, even if the node
 [elects](./fork-choice/available-chain.md#new-get_elected_proposer_index)
 another proposer for the slot. Nodes on another branch need the block, and a
-later vote or block can build on it. Only fork choice applies the election. A
-slot has at most two valid proposers among the chains through the node's
-finalized block, so at most two blocks of a slot pass this validation.
+later vote or block can build on it. Only fork choice applies the election. If
+the chains through the node's finalized block share the last block before the
+upgrade, a slot has at most two valid proposers among them, so at most two
+blocks of a slot pass this validation. Before the last block before the upgrade
+is finalized, chains that split earlier can each name their own proposer.
 
-A block that is ignored because its parent is unknown or its parent's payload is
-not verified MAY be queued, and the parent requested. The proposer of such a
-block cannot be checked yet. A chain in the snapshot cycle of the node's highest
-dynasty names one of two proposers for `block.slot`, the draws from the two
-active snapshots of
+A block that is ignored because its parent's payload is not verified has passed
+the proposer and signature checks and MAY be queued. A block that is ignored
+because its parent is unknown MAY be queued, and the parent requested. Its
+proposer cannot be checked yet. A chain in the snapshot cycle of the node's
+highest dynasty names one of two proposers for `block.slot`, the draws from the
+two active snapshots of
 [`get_ac_dynasty_state(store)`](./fork-choice/available-chain.md#new-get_ac_dynasty_state)
-with `compute_snapshot_proposer_index`. A node SHOULD check the signature before
-it queues such a block, with the proposer's key in the finalized registry,
-SHOULD queue at most one block per slot and proposer, and SHOULD prefer the
-blocks of these two proposers. It MUST NOT penalize a peer for another proposer,
-since a node that is behind cannot tell.
+with `compute_snapshot_proposer_index`, or in the first two epochs from
+`EIP8453_FORK_EPOCH` the entry of the finalized state's proposer lookahead. A
+node MUST check the signature before it queues such a block, with the proposer's
+key in the finalized registry, MUST queue only blocks of these proposers, and at
+most one block per slot and proposer. It drops other blocks without penalizing
+the peer, since a node that is behind cannot tell. Such a node learns the chain
+by requesting blocks by range.
 
 ```python
 def validate_beacon_block_gossip(
@@ -679,10 +684,9 @@ def validate_payload_attestation_message_gossip(
 ##### Modified `execution_payload`
 
 *Note*: The validation is that of Gloas, with the finalized slot read as
-`store.block_states[store.finalized_checkpoint.root].slot`, since a checkpoint
-of the finality gadget has no epoch. An envelope is validated and forwarded
-whether or not the node elects the proposer of its block. *TODO*: Restate the
-function.
+`store.blocks[store.finalized_checkpoint.root].slot`, since a checkpoint of the
+finality gadget has no epoch. An envelope is validated and forwarded whether or
+not the node elects the proposer of its block. *TODO*: Restate the function.
 
 ##### Modified `execution_payload_bid`
 
@@ -743,6 +747,10 @@ def validate_execution_payload_bid_gossip(
     if bid.parent_block_root not in store.block_states:
         raise GossipIgnore("bid's parent block post-state is unavailable")
 
+    # [Modified in EIP8453]
+    # Bids are no longer limited to the parent's proposer lookahead. The
+    # parent is the head or its parent, so clients advance its state once per
+    # parent and slot, and reuse it for every bid.
     state = store.block_states[bid.parent_block_root]
 
     # [Modified in EIP8453]
@@ -829,9 +837,13 @@ mix. Preferences are therefore kept per proposal slot and proposer, and a bid is
 matched to the proposer of its own parent, on any branch. The dependent root
 only shows a chain on which the validator is the proposer. A builder picks the
 preferences for its bid in the same way, by the bid's slot and the proposer that
-the state of `bid.parent_block_root` names. Among the chains through the node's
-finalized block a slot has at most two proposers, so at most two preferences per
-slot pass this validation.
+the state of `bid.parent_block_root` names. If the chains through the node's
+finalized block share the last block before the upgrade, a slot has at most two
+proposers among them, so at most two preferences per slot pass this validation.
+At the upgrade, a node re-keys each entry of `seen.proposer_preferences` from
+`(proposal_slot, dependent_root)` to
+`(proposal_slot, preferences.validator_index)`, keeping the first one for each
+key, since the upgrade keeps the proposers that these preferences name.
 
 ```python
 def validate_proposer_preferences_gossip(
@@ -888,9 +900,10 @@ def validate_proposer_preferences_gossip(
     if state.slot < lookahead_start_slot:
         process_slots(state, lookahead_start_slot)
 
+    # [Modified in EIP8453]
     # [REJECT] The validator is the proposer for the given slot in the proposer lookahead
-    lookahead_index = preferences.proposal_slot - lookahead_start_slot
-    if state.proposer_lookahead[lookahead_index] != preferences.validator_index:
+    # (the state of a block from before the upgrade is read at the upgrade slot)
+    if get_proposer_index_at_slot(state, preferences.proposal_slot) != preferences.validator_index:
         raise GossipReject("validator is not the proposer for the given slot")
 
     # [REJECT] The signature is valid

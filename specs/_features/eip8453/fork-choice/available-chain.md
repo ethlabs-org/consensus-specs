@@ -939,9 +939,11 @@ proposer and does not vote for the proposal: view merge does not cover a
 disputed slot. The next slot that is not disputed has one proposer for all.
 
 The election is a function of the store, and nothing is kept per slot. A change
-to the store moves it only by moving the proposal head across a fork older than
-the proposer lookahead, and the election then follows the head. Clients may
-cache it until the store changes.
+to the store moves it only by moving the proposal head to a chain that filled
+the entry of `slot` under another dynasty: across a fork older than the proposer
+lookahead, or onto a block that enters a dynasty before the fill. The election
+then follows the head. It depends on the held votes of the previous slot and the
+blocks, so clients may cache it until either changes.
 
 ```python
 def get_elected_proposer_index(store: Store, slot: Slot) -> ValidatorIndex:
