@@ -1808,7 +1808,7 @@ def test_head_vote_gossip_uses_stale_voted_head(spec, tree):
     assert store.block_states[root].slot == 5
 
 
-@pytest.mark.parametrize("gap", [1, 2])
+@pytest.mark.parametrize("gap", [1, 2, 3])
 def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     store, nodes = tree
     head = store.block_states[nodes["B"].root]
@@ -1855,7 +1855,8 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     proposal.body.head_vote_support_bits.append(False)
     store.time_ms = at_slot(spec, slot + 1) + spec.get_head_vote_due_ms() - 1
     seen = SimpleNamespace(head_vote_validator_slots={})
-    if gap == 2:
+    # Votes seated two dynasties below the highest are admitted, three are not
+    if gap == 3:
         # A valid opening but invalid signature is ignored before XMSS.
         invalid = message.copy()
         invalid.signature = spec.XMSSSignature()
@@ -1885,6 +1886,7 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
 @pytest.mark.parametrize(
     ("dynasty", "seated_dynasty", "admitted"),
     [
+        (5, 2, False),
         (5, 3, False),
         (5, 4, True),
         (5, 5, True),
@@ -1922,7 +1924,10 @@ def test_admission_takes_the_highest_dynasty_and_its_neighbours(
         blob_data_available=spec.Boolean(value=True),
         secret=spec.Bytes32(),
     )
-    assert spec.has_ac_seat(snapshots, spec.Dynasty(dynasty), head_vote) == admitted
+    # Head votes are also admitted two dynasties below, for the count of a slot
+    # under the neighbours of the dynasty before the highest
+    two_below = dynasty >= 2 and seated_dynasty == dynasty - 2
+    assert spec.has_ac_seat(snapshots, spec.Dynasty(dynasty), head_vote) == (admitted or two_below)
     assert spec.has_ptc_seat(snapshots, spec.Dynasty(dynasty), ptc_vote) == admitted
 
 
