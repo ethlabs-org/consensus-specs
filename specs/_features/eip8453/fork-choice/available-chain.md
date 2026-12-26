@@ -942,9 +942,10 @@ The election is a function of the store, and nothing is kept per slot. A change
 to the store moves it only by moving the proposal head to a chain that filled
 the entry of `slot` under another dynasty: across a fork older than the proposer
 lookahead, or onto a block that enters a dynasty before the fill. The election
-then follows the head. It also depends on the held votes of the previous slot
-and their PTC votes, the blocks, payloads and locks, and the time through lock
-expiry, so a client that caches it must invalidate the cache on any of these.
+then follows the head. It also depends on the held votes and PTC votes of the
+previous slot, the blocks, payloads and locks, the time through lock expiry, and
+`dynasty_cutoff_ms` for a copy of the store, so a client that caches it must
+invalidate the cache on any of these.
 
 ```python
 def get_elected_proposer_index(store: Store, slot: Slot) -> ValidatorIndex:
