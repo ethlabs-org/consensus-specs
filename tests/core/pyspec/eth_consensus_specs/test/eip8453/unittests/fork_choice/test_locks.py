@@ -530,6 +530,99 @@ def test_equivocators_do_not_supply_fast_lock_support(spec, tree):
     assert not store.locks
 
 
+def seats_by_dynasty(spec, monkeypatch, table):
+    # Validators in ``table`` have the given seat count in each dynasty
+    compute_count = spec.compute_ac_seat_count
+
+    def seat_count(snapshots, dynasty, slot, validator_index, secret):
+        if int(validator_index) in table:
+            return spec.Uint64(table[int(validator_index)][int(dynasty)])
+        return compute_count(snapshots, dynasty, slot, validator_index, secret)
+
+    monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
+
+
+def test_confirmation_needs_a_majority_under_the_neighbouring_dynasty(spec, tree, monkeypatch):
+    store, nodes = tree
+    # The store counts slot 10 under dynasty 0. A node one dynasty ahead counts
+    # validator 0 with one seat instead of three.
+    seats_by_dynasty(spec, monkeypatch, {0: [3, 1, 1], 1: [2, 2, 2]})
+    vote(spec, store, nodes["A"], 0)
+    vote(spec, store, nodes["B"], 1)
+    votes, support = spec.get_head_votes_by_cutoff(
+        store, spec.Slot(10), spec.INFINITE_TIME_MS, spec.INFINITE_TIME_MS
+    )
+    tree = finalized_subtree(spec, store)
+    assert spec.get_ac_counting_dynasties(store, spec.Slot(10)) == [0, 1]
+    # A wins 3:2 under dynasty 0 but loses 1:2 under dynasty 1, so only their
+    # common ancestor is confirmed
+    confirmed = spec.get_confirmed_head(store, tree, votes, support, spec.Slot(10))
+    assert confirmed.root == nodes["P"].root
+
+
+@pytest.mark.parametrize("raised_late", [False, True])
+def test_no_confirmation_when_the_dynasty_rose_during_the_slot(spec, tree, raised_late):
+    store, nodes = tree
+    vote(spec, store, nodes["A"], 0, seat_count=3)
+    # A block of a higher dynasty, received before slot 10 or during it
+    store.block_states[nodes["A1"].root].dynasty = spec.Dynasty(1)
+    early = -int(spec.config.MAXIMUM_GOSSIP_CLOCK_DISPARITY) - 1
+    store.block_receipt_times[nodes["A1"].root] = at_slot(spec, 10) + (1 if raised_late else early)
+    spec.update_confirmation(store, spec.Slot(10))
+    if raised_late:
+        # Votes seated only under the new neighbour may have been dropped
+        assert spec.Slot(10) not in store.saved_confirmations
+        assert store.latest_confirmed.root == nodes["F"].root
+    else:
+        assert store.latest_confirmed.root == nodes["A"].root
+
+
+def test_confirmation_after_an_on_time_dynasty_switch(spec, tree):
+    store, nodes = tree
+    vote(spec, store, nodes["A"], 0, seat_count=3)
+    # The block that enters dynasty 1 arrives during slot 10, before the
+    # dynasty starts at slot 18, so slot 10 is still counted under dynasty 0
+    state = store.block_states[nodes["A1"].root]
+    state.dynasty = spec.Dynasty(1)
+    state.dynasty_start_slot = spec.Slot(18)
+    store.block_receipt_times[nodes["A1"].root] = at_slot(spec, 10) + 1
+    spec.update_confirmation(store, spec.Slot(10))
+    assert store.latest_confirmed.root == nodes["A"].root
+
+
+def test_confirmation_needs_a_majority_under_the_lower_neighbour(spec, tree, monkeypatch):
+    store, nodes = tree
+    # The store counts slot 10 under dynasty 1, so it also counts under 0 and 2
+    for state in store.block_states.values():
+        state.dynasty = spec.Dynasty(1)
+    seats_by_dynasty(spec, monkeypatch, {0: [1, 3, 3], 1: [2, 2, 2]})
+    vote(spec, store, nodes["A"], 0)
+    vote(spec, store, nodes["B"], 1)
+    votes, support = spec.get_head_votes_by_cutoff(
+        store, spec.Slot(10), spec.INFINITE_TIME_MS, spec.INFINITE_TIME_MS
+    )
+    assert spec.get_ac_counting_dynasties(store, spec.Slot(10)) == [0, 1, 2]
+    # A wins 3:2 under dynasties 1 and 2 but loses 1:2 under dynasty 0
+    confirmed = spec.get_confirmed_head(
+        store, finalized_subtree(spec, store), votes, support, spec.Slot(10)
+    )
+    assert confirmed.root == nodes["P"].root
+
+
+def test_fast_lock_needs_the_threshold_under_the_neighbouring_dynasty(spec, tree, monkeypatch):
+    store, nodes = tree
+    threshold = int(spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
+    seats_by_dynasty(spec, monkeypatch, {0: [threshold, threshold - 1, threshold - 1]})
+    vote(spec, store, nodes["A"], 0)
+    spec.update_confirmation(store, spec.Slot(10))
+    assert store.latest_confirmed.root == nodes["A"].root
+    assert not store.locks
+    # With the threshold in both dynasties the fast lock is created
+    seats_by_dynasty(spec, monkeypatch, {0: [threshold] * 3})
+    spec.update_confirmation(store, spec.Slot(10))
+    assert {held.node.root for held in store.locks} == {nodes["A"].root}
+
+
 @pytest.mark.parametrize(
     ("non_equivocating_seats", "expected"), [(5, None), (6, "A1"), (0, "finalized")]
 )
@@ -1764,7 +1857,7 @@ def test_head_vote_gossip_uses_stale_voted_head(spec, tree):
     assert store.block_states[root].slot == 5
 
 
-@pytest.mark.parametrize("gap", [1, 2])
+@pytest.mark.parametrize("gap", [1, 2, 3])
 def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     store, nodes = tree
     head = store.block_states[nodes["B"].root]
@@ -1811,7 +1904,8 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
     proposal.body.head_vote_support_bits.append(False)
     store.time_ms = at_slot(spec, slot + 1) + spec.get_head_vote_due_ms() - 1
     seen = SimpleNamespace(head_vote_validator_slots={})
-    if gap == 2:
+    # Votes seated two dynasties below the highest are admitted, three are not
+    if gap == 3:
         # A valid opening but invalid signature is ignored before XMSS.
         invalid = message.copy()
         invalid.signature = spec.XMSSSignature()
@@ -1841,6 +1935,7 @@ def test_head_vote_admission_across_snapshot_rollover(spec, tree, gap):
 @pytest.mark.parametrize(
     ("dynasty", "seated_dynasty", "admitted"),
     [
+        (5, 2, False),
         (5, 3, False),
         (5, 4, True),
         (5, 5, True),
@@ -1878,7 +1973,10 @@ def test_admission_takes_the_highest_dynasty_and_its_neighbours(
         blob_data_available=spec.Boolean(value=True),
         secret=spec.Bytes32(),
     )
-    assert spec.has_ac_seat(snapshots, spec.Dynasty(dynasty), head_vote) == admitted
+    # Head votes are also admitted two dynasties below, for the count of a slot
+    # under the neighbours of the dynasty before the highest
+    two_below = dynasty >= 2 and seated_dynasty == dynasty - 2
+    assert spec.has_ac_seat(snapshots, spec.Dynasty(dynasty), head_vote) == (admitted or two_below)
     assert spec.has_ptc_seat(snapshots, spec.Dynasty(dynasty), ptc_vote) == admitted
 
 

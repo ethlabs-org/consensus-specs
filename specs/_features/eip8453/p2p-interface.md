@@ -508,7 +508,7 @@ def validate_head_vote_gossip(
     if not is_valid_head_vote_opening(state, head_vote_message):
         raise GossipReject("invalid head vote opening")
 
-    # [IGNORE] The opening wins in the node's highest dynasty, the one before
+    # [IGNORE] The opening wins in the node's highest dynasty, the two before
     # or the one after
     vote = get_ac_vote_from_message(state, head_vote_message)
     dynasty_state = get_ac_dynasty_state(store)
