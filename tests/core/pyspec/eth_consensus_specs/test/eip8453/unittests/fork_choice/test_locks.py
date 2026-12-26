@@ -560,6 +560,22 @@ def test_confirmation_needs_a_majority_under_the_neighbouring_dynasty(spec, tree
     assert confirmed.root == nodes["P"].root
 
 
+@pytest.mark.parametrize("raised_late", [False, True])
+def test_no_confirmation_when_the_dynasty_rose_during_the_slot(spec, tree, raised_late):
+    store, nodes = tree
+    vote(spec, store, nodes["A"], 0, seat_count=3)
+    # A block of a higher dynasty, received before slot 10 or during it
+    store.block_states[nodes["A1"].root].dynasty = spec.Dynasty(1)
+    store.block_receipt_times[nodes["A1"].root] = at_slot(spec, 10) + (1 if raised_late else -1)
+    spec.update_confirmation(store, spec.Slot(10))
+    if raised_late:
+        # Votes seated only under the new neighbour may have been dropped
+        assert spec.Slot(10) not in store.saved_confirmations
+        assert store.latest_confirmed.root == nodes["F"].root
+    else:
+        assert store.latest_confirmed.root == nodes["A"].root
+
+
 def test_fast_lock_needs_the_threshold_under_the_neighbouring_dynasty(spec, tree, monkeypatch):
     store, nodes = tree
     threshold = int(spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
