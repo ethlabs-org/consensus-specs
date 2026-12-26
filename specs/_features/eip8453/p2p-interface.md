@@ -305,16 +305,24 @@ is finalized, chains that split earlier can each name their own proposer.
 
 A block that is ignored because its parent's payload is not verified has passed
 the proposer and signature checks and MAY be queued. A block that is ignored
-because its parent is unknown MAY be queued. The node MUST request the parent by
-root, and MUST import a requested block of the same slot and proposer as a block
-it has seen, without the limit of one queued block per slot and proposer. It
-forwards such a block only if the block raises the node's highest dynasty, which
-happens at most once per dynasty. The node MUST also queue a received FG
-attestation whose target block it does not hold, and request that block by root.
-Every honest node then holds each block on a chain that honest validators build
-on or attest through, which the bound on the dynasties under which honest nodes
-count a slot uses, see
+because its parent is unknown MAY be queued, and the parent requested by root.
+
+A node MUST forward a block, however it obtained it, whose import changes
+[`get_ac_dynasty_state(store)`](./fork-choice/available-chain.md#new-get_ac_dynasty_state)
+to a higher dynasty, or to the same dynasty with an earlier
+`dynasty_start_slot`. Such a block is validated without the check for the first
+block of its slot and proposer. The node MUST request by root the unknown
+ancestors of such a block, and MUST import them even if one is a second block of
+its slot and proposer, outside the limit of one queued block per slot and
+proposer. A block is forwarded under this rule only if it improves the
+receiver's dynasty state, and each improvement needs a chain that finalized a
+block after the previous entry, so a node forwards at most a few blocks per
+change of its dynasty state. Variants of one entry block share its start slot,
+so only the first is forwarded. Every honest node then holds the dynasty state
+of every honest node within the synchrony bound, which the bound on the
+dynasties under which honest nodes count a slot uses, see
 [`get_ac_counting_dynasties`](./fork-choice/available-chain.md#new-get_ac_counting_dynasties).
+
 The proposer of a queued block cannot be checked yet. A chain in the snapshot
 cycle of the node's highest dynasty names one of two proposers for `block.slot`,
 the draws from the two active snapshots of
@@ -344,6 +352,8 @@ def validate_beacon_block_gossip(
     bid = block.body.signed_execution_payload_bid.message
 
     # [IGNORE] The block is the first block with valid signature received for the slot and proposer
+    # [Modified in EIP8453]
+    # (a block whose import changes the node's dynasty state is exempt, see the note above)
     proposer_slot_key = (block.slot, block.proposer_index)
     if proposer_slot_key in seen.proposer_slots:
         raise GossipIgnore("block is not the first valid block for this slot and proposer")
@@ -515,7 +525,9 @@ def validate_head_vote_gossip(
 
     # [REJECT] The vote has a valid opening
     if not is_valid_head_vote_opening(state, head_vote_message):
-        raise GossipReject("invalid head vote opening")    # [IGNORE] The opening wins in the node's highest dynasty, the two before
+        raise GossipReject("invalid head vote opening")
+
+    # [IGNORE] The opening wins in the node's highest dynasty, the two before
     # or the one after
     vote = get_ac_vote_from_message(state, head_vote_message)
     dynasty_state = get_ac_dynasty_state(store)

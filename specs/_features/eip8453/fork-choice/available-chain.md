@@ -1229,8 +1229,9 @@ def get_voter_subtree(
 slot under the highest dynasty among the blocks it holds, or the one before it
 until that dynasty starts. A chain enters a dynasty only after finalizing a
 block at or after the block that entered the previous one, and the attestations
-that finalize it name that block or a descendant, which every honest node then
-requests and holds with a start of the dynasty no later than that chain's, see
+that finalize it name that block or a descendant, so the honest attesters' nodes
+held that entry, and every honest node receives their dynasty states and holds
+the entry with a start of the dynasty no later than that chain's, see
 [`beacon_block`](../p2p-interface.md#modified-beacon_block). So two honest nodes
 that have been awake and synchronous since the entry of the dynasty before count
 a slot at most one dynasty apart, if fewer than a third of the finality weight
