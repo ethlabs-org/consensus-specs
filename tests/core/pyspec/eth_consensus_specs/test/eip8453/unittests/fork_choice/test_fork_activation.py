@@ -247,6 +247,18 @@ def test_preferences_for_the_upgrade_epoch_on_a_pre_upgrade_dependent_block(spec
     assert (slot, proposer) in seen.proposer_preferences
 
 
+def test_state_root_of_the_first_block_on_a_pre_upgrade_parent(spec, fork):
+    _, signed_a, upgraded = fork
+    # The parent's state is read upgraded, already at the block's slot
+    signed, post = build_block(spec, upgraded, upgraded.slot, signed_a.message.hash_tree_root())
+    assert spec.compute_new_state_root(upgraded, signed.message) == post.hash_tree_root()
+    # A later block still advances the state first
+    later, later_post = build_block(
+        spec, upgraded, spec.Slot(upgraded.slot + 1), signed_a.message.hash_tree_root()
+    )
+    assert spec.compute_new_state_root(upgraded, later.message) == later_post.hash_tree_root()
+
+
 def test_bid_at_the_upgrade_slot_on_a_pre_upgrade_parent(spec, fork, anchor, monkeypatch):
     _, signed_a, upgraded = fork
     store, _, _ = anchor
