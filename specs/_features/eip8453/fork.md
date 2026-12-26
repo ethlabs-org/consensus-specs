@@ -59,15 +59,19 @@ earlier each capture their own bootstrap snapshot and so name their own
 proposers. Once the last block before the upgrade is finalized, which is the
 target of height 1, one of these chains remains.
 
-*Note*: A node keeps the post-state of each block from before the upgrade.
-`on_block` applies a block whose parent is from before the upgrade to that state
-advanced with `pq.process_slots` to the first slot of `EIP8453_FORK_EPOCH` and
-upgraded with `upgrade_to_eip8453`, then advanced with `process_slots` only if
-`block.slot` is later, followed by the signature, `process_block` and state-root
-checks of `state_transition`. `on_execution_payload_envelope` reads the kept
-state. Every other read of `store.block_states[root]` for such a block, in fork
-choice, gossip validation and the validator guide, reads the upgraded state.
-*TODO*: Specify how the PQ store becomes the EIP-8453 store.
+*Note*: A node keeps the post-state of each block from before the upgrade, and
+applies a block from before the upgrade with `pq.state_transition`. `on_block`
+applies a block at or after the first slot of `EIP8453_FORK_EPOCH` whose parent
+is from before the upgrade to the parent's kept post-state advanced with
+`pq.process_slots` to that slot and upgraded with `upgrade_to_eip8453`, then
+advanced with `process_slots` only if `block.slot` is later, followed by the
+signature, `process_block` and state-root checks of `state_transition`. For a
+block from before the upgrade, `on_execution_payload_envelope` reads its kept
+post-state, and every other read of `store.block_states[root]`, in fork choice,
+gossip validation and the validator guide, reads that state upgraded as above.
+`compute_new_state_root` then skips `process_slots` when
+`state.slot == block.slot`. *TODO*: Specify how the PQ store becomes the
+EIP-8453 store.
 
 The weights of the previous, current and next dynasty all start as the weights
 captured at the fork, which count as captured on entry to dynasty zero. The

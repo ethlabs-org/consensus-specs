@@ -310,15 +310,17 @@ proposer cannot be checked yet. A chain in the snapshot cycle of the node's
 highest dynasty names one of two proposers for `block.slot`, the draws from the
 two active snapshots of
 [`get_ac_dynasty_state(store)`](./fork-choice/available-chain.md#new-get_ac_dynasty_state)
-with `compute_snapshot_proposer_index`. A node MUST check the signature before
-it queues such a block, with the proposer's key in the finalized registry, and
-MUST queue at most one block per slot and proposer. Once
-`store.finalized_checkpoint.height > 0`, it MUST queue only blocks of these two
+with `compute_snapshot_proposer_index`, or
+`get_proposer_index_at_slot(store.block_states[store.finalized_checkpoint.root], block.slot)`
+while `block.slot` is in that state's proposer lookahead. A node MUST check the
+signature before it queues such a block, with the proposer's key in the
+finalized registry, and MUST queue at most one block per slot and proposer. Once
+`store.finalized_checkpoint.height > 0`, it MUST queue only blocks of these
 proposers. Before that, the finalized block is the last Casper checkpoint before
 the upgrade, whose state does not hold the chain's proposers, so the node SHOULD
-prefer them. It drops other blocks without penalizing the peer, since a node
-that is behind cannot tell. Such a node learns the chain by requesting blocks by
-range.
+prefer blocks whose proposer is `get_proposer_index_at_slot` of the state of its
+head. It drops other blocks without penalizing the peer, since a node that is
+behind cannot tell. Such a node learns the chain by requesting blocks by range.
 
 ```python
 def validate_beacon_block_gossip(
@@ -847,8 +849,8 @@ finalized block share the last block before the upgrade, a slot has at most two
 proposers among them, so at most two preferences per slot pass this validation.
 At the upgrade, a node re-keys each entry of `seen.proposer_preferences` from
 `(proposal_slot, dependent_root)` to
-`(proposal_slot, preferences.validator_index)`, keeping the first one for each
-key, since the upgrade keeps the proposers that these preferences name.
+`(proposal_slot, preferences.validator_index)`, keeping the first one received
+for each key, since the upgrade keeps the proposers that these preferences name.
 
 ```python
 def validate_proposer_preferences_gossip(
