@@ -900,7 +900,10 @@ the node holds, with no binding and no cutoff, in a temporary unlocked view. It
 leaves out the blocks of `slot` itself, which a proposer of `slot` cannot build
 on. As in [`get_elected_frame`](#new-get_elected_frame), a block of `slot` that
 is a viable head keeps its branch viable through the node it builds on, so
-importing it does not move the election of `slot`.
+importing it does not move the election of `slot`. In the slot of the store's
+anchor, whose parent the store does not hold, the head is the anchor itself, and
+the node does not propose in that slot, see
+[`get_ac_proposal`](../fork-choice.md#new-get_ac_proposal).
 
 ```python
 def get_proposal_head(store: Store, slot: Slot) -> ForkChoiceNode:
@@ -909,13 +912,14 @@ def get_proposal_head(store: Store, slot: Slot) -> ForkChoiceNode:
     fg_frame = get_fg_frame(store)
     earlier_tree = [node for node in fg_frame.tree if store.blocks[node.root].slot < slot]
     # [New in EIP8453]
-    # A block of the slot that is a viable head keeps its branch viable
+    # A block of the slot that is a viable head keeps its branch viable. The
+    # anchor has no parent in the store, and it roots every walk anyway.
     viable_heads = set()
     for node in fg_frame.viable_heads:
         block = store.blocks[node.root]
         if block.slot < slot:
             viable_heads.add(node)
-        else:
+        elif block.parent_root in store.blocks:
             viable_heads.add(
                 ForkChoiceNode(
                     root=block.parent_root, payload_status=get_parent_payload_status(store, block)
@@ -1153,10 +1157,12 @@ def get_merged_head_votes(
 ### New `get_full_bound_root`
 
 *Note*: A current-slot proposal binds its parent's payload when the proposer
-built only that one block. Two or more proposals in `tree` are an equivocation
-and bind nothing. Only imported blocks count: an equivocating block the node has
-received but not imported does not cancel the binding, by design, unlike the
-linked Lean `uniqueProposal`, which also counts received proposals. See
+built only that one block. The anchor of the store, which can be a block of the
+current slot, binds nothing, since its parent is not in the store. Two or more
+proposals in `tree` are an equivocation and bind nothing. Only imported blocks
+count: an equivocating block the node has received but not imported does not
+cancel the binding, by design, unlike the linked Lean `uniqueProposal`, which
+also counts received proposals. See
 [the Lean `fullBound`](https://github.com/ethlabs-org/verified-consensus/blob/8ab93d3c7d4c492f2cf4c50e00cf6739df2cf1a5/ConsensusLean/Instances/EpbsGoldilocks/Spec/AC.lean#L154-L159).
 
 ```python
@@ -1169,6 +1175,10 @@ def get_full_bound_root(store: Store, tree: Sequence[ForkChoiceNode], slot: Slot
     if len(proposals) != 1:
         return None
     (proposal,) = proposals
+    # [New in EIP8453]
+    # The anchor's parent is not in the store, so it binds no payload
+    if proposal.parent_root not in store.blocks:
+        return None
     if get_parent_payload_status(store, proposal) != PAYLOAD_STATUS_FULL:
         return None
     return proposal.parent_root

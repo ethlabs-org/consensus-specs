@@ -224,11 +224,13 @@ All validator responsibilities remain unchanged other than those noted below.
 
 A validator proposes in a slot only if it is the slot's
 [elected proposer](./fork-choice/available-chain.md#new-get_elected_proposer_index),
-`get_elected_proposer_index(store, slot)`, computed at the start of the slot. It
-is the proposer of the slot on the parent that the AC proposal procedure returns
-at the same time, so the block is valid on that parent. The validator MUST read
-both from the same store, and builds on that parent even if its head moves later
-in the slot.
+`get_elected_proposer_index(store, slot)`, computed at the start of the slot. In
+the slot of the store's anchor the validator does not propose: the anchor is
+that slot's block, and the AC proposal procedure fails its assertion. Otherwise
+it is the proposer of the slot on the parent that the AC proposal procedure
+returns at the same time, so the block is valid on that parent. The validator
+MUST read both from the same store, and builds on that parent even if its head
+moves later in the slot.
 
 The proposer that a chain names depends on the dynasty in which the chain filled
 its proposer lookahead. A validator SHOULD read its proposal duties again

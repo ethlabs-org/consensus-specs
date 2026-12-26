@@ -108,6 +108,10 @@ def get_ac_proposal(
     # [Modified in EIP8453]
     # The head that also elects the proposer of the slot
     head = get_proposal_head(store, current_slot)
+    # [New in EIP8453]
+    # In the slot of the store's anchor the head is the anchor, a block of the
+    # slot, and the node does not propose
+    assert store.blocks[head.root].slot < current_slot
 
     # Convert a pending head to empty for proposal construction
     if head.payload_status == PAYLOAD_STATUS_PENDING:

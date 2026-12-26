@@ -180,6 +180,39 @@ def test_anchor_start_performs_current_slot_duties(spec, anchor, missed_slots):
     assert store.time_ms == slot_time(spec, current_slot) + spec.get_head_vote_due_ms()
 
 
+def checkpoint_anchor(spec, upgraded, parent_root, height_entries):
+    """
+    A store anchored at a later finalized block, as after checkpoint sync: a chain of
+    ``height_entries`` blocks from the fork slot, each entering a new height.
+    """
+    signed, state = build_block(spec, upgraded, upgraded.slot, parent_root)
+    for _ in range(height_entries):
+        parent = signed.message.hash_tree_root()
+        signed, state = build_block(spec, state, spec.Slot(state.slot + 1), parent)
+    spec.advance_height(state)
+    block = signed.message.copy()
+    block.state_root = state.hash_tree_root()
+    return spec.get_forkchoice_store(state, block), block
+
+
+@pytest.mark.parametrize("start", ["upgrade", "checkpoint"])
+def test_fork_choice_in_the_anchor_slot(spec, fork, anchor, start):
+    if start == "upgrade":
+        store, block, _ = anchor
+    else:
+        _, signed_a, upgraded = fork
+        store, block = checkpoint_anchor(spec, upgraded, signed_a.message.hash_tree_root(), 3)
+    root = block.hash_tree_root()
+    # The anchor is a block of the current slot whose parent the store does not hold
+    assert store.blocks[root].parent_root not in store.blocks
+    store.time_ms = slot_time(spec, block.slot) + 1
+    assert spec.get_head(store).root == root
+    assert spec.get_proposal_head(store, block.slot).root == root
+    spec.on_tick(store, slot_time(spec, block.slot) + spec.get_head_vote_due_ms())
+    assert store.prepared_head_vote[0] == block.slot
+    assert store.prepared_head_vote[1].root == root
+
+
 def test_block_after_anchor_passes_gossip(spec, anchor):
     store, block, state = anchor
     slot = block.slot + 1
