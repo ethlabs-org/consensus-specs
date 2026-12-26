@@ -3674,6 +3674,8 @@ def process_consolidation_request(
 
 *[Modified in Izar]*
 
+*Note*: This function has been rewritten to handle late registrations.
+
 *Note*: A validator that the upgrade exited for having no registration can still
 register. Its balance moves to a pending deposit, which creates a new validator
 with the registered XMSS public key.
@@ -3682,52 +3684,42 @@ with the registered XMSS public key.
 def process_validator_pq_registration_request(
     state: BeaconState, request: ValidatorPQRegistrationRequest
 ) -> None:
-    validator_pubkeys = [validator.pubkey for validator in state.validators]
-    # [Modified in Izar]
-    legacy_pubkey = compute_legacy_xmss_pubkey(request.validator_pubkey)
-    if legacy_pubkey not in validator_pubkeys:
-        return
-    validator_index = ValidatorIndex(validator_pubkeys.index(legacy_pubkey))
-    validator = state.validators[validator_index]
-
-    # Verify the request comes from the validator's execution address
-    # [Modified in Izar]
-    if validator.execution_address != request.source_address:
-        return
-
-    # Verify the validator is not slashed
-    # [New in Izar]
-    if validator.slashed:
-        return
-
-    # Verify the balance can activate the new validator
-    # [New in Izar]
-    balance = state.balances[validator_index]
-    if balance < MIN_ACTIVATION_BALANCE:
-        return
-
-    # Verify the sweep cannot withdraw effective balance
-    # [New in Izar]
-    sweep_threshold = Gwei(request.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
-    if sweep_threshold < validator.effective_balance:
-        return
-
-    # A request is a consolidation if the first 32 bytes of its PQ data are zero
-    # [Modified in Izar]
     if request.pq_data[:32] == Bytes32():
         return
 
-    # Verify the XMSS public key is not already used
-    # [Modified in Izar]
-    xmss_pubkey = XMSSPubkey(request.pq_data[:40])
-    if xmss_pubkey in validator_pubkeys:
+    pubkey_to_index: dict[XMSSPubkey, ValidatorIndex] = {}
+    for index, validator in enumerate(state.validators):
+        pubkey_to_index[validator.pubkey] = ValidatorIndex(index)
+
+    legacy_pubkey = compute_legacy_xmss_pubkey(request.validator_pubkey)
+    if legacy_pubkey not in pubkey_to_index:
         return
-    deposit_pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + xmss_pubkey)
-    if deposit_pubkey in [deposit.pubkey for deposit in state.pending_deposits]:
+    validator_index = pubkey_to_index[legacy_pubkey]
+    validator = state.validators[validator_index]
+
+    if validator.slashed:
+        return
+    if validator.execution_address != request.source_address:
         return
 
-    # [Modified in Izar]
+    balance = state.balances[validator_index]
+    sweep_threshold = Gwei(request.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
+    xmss_pubkey = XMSSPubkey(request.pq_data[:40])
+    deposit_pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + xmss_pubkey)
+
+    if balance < MIN_ACTIVATION_BALANCE:
+        return
+    if sweep_threshold < validator.effective_balance:
+        return
+    if xmss_pubkey in pubkey_to_index:
+        return
+
+    for pending_deposit in state.pending_deposits:
+        if pending_deposit.pubkey == deposit_pubkey:
+            return
+
     state.balances[validator_index] = Gwei(0)
+
     state.pending_deposits.append(
         PendingDeposit(
             pubkey=deposit_pubkey,
@@ -3751,35 +3743,48 @@ def process_validator_pq_registration_request(
  def process_validator_pq_registration_request(
      state: BeaconState, request: ValidatorPQRegistrationRequest
  ) -> None:
-     validator_pubkeys = [validator.pubkey for validator in state.validators]
+-    validator_pubkeys = [validator.pubkey for validator in state.validators]
 -    if request.validator_pubkey not in validator_pubkeys:
-+    legacy_pubkey = compute_legacy_xmss_pubkey(request.validator_pubkey)
-+    if legacy_pubkey not in validator_pubkeys:
++    if request.pq_data[:32] == Bytes32():
          return
 -    validator_index = ValidatorIndex(validator_pubkeys.index(request.validator_pubkey))
-+    validator_index = ValidatorIndex(validator_pubkeys.index(legacy_pubkey))
++
++    pubkey_to_index: dict[XMSSPubkey, ValidatorIndex] = {}
++    for index, validator in enumerate(state.validators):
++        pubkey_to_index[validator.pubkey] = ValidatorIndex(index)
++
++    legacy_pubkey = compute_legacy_xmss_pubkey(request.validator_pubkey)
++    if legacy_pubkey not in pubkey_to_index:
++        return
++    validator_index = pubkey_to_index[legacy_pubkey]
      validator = state.validators[validator_index]
 
 -    if validator.exit_epoch != FAR_FUTURE_EPOCH:
++    if validator.slashed:
++        return
 +    if validator.execution_address != request.source_address:
          return
 
 -    if not has_execution_withdrawal_credential(validator):
-+    if validator.slashed:
++    balance = state.balances[validator_index]
++    sweep_threshold = Gwei(request.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
++    xmss_pubkey = XMSSPubkey(request.pq_data[:40])
++    deposit_pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + xmss_pubkey)
++
++    if balance < MIN_ACTIVATION_BALANCE:
++        return
++    if sweep_threshold < validator.effective_balance:
++        return
++    if xmss_pubkey in pubkey_to_index:
          return
 
 -    if validator.withdrawal_credentials[12:] != request.source_address:
-+    balance = state.balances[validator_index]
-+    if balance < MIN_ACTIVATION_BALANCE:
-         return
-
+-        return
+-
 -    if request.pq_data[:32] != Bytes32():
 -        target_index = validator_index
 -        pq_data = request.pq_data
-+    sweep_threshold = Gwei(request.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
-+    if sweep_threshold < validator.effective_balance:
-+        return
-
+-
 -        for registration in state.validator_pq_registrations:
 -            if registration.validator_index == validator_index:
 -                continue
@@ -3791,21 +3796,16 @@ def process_validator_pq_registration_request(
 -            return
 -        target_index = ValidatorIndex(validator_pubkeys.index(target_pubkey))
 -        pq_data = Bytes80()
-+    if request.pq_data[:32] == Bytes32():
-+        return
-
+-
 -        if target_index == validator_index:
--            return
-+    xmss_pubkey = XMSSPubkey(request.pq_data[:40])
-+    if xmss_pubkey in validator_pubkeys:
-+        return
-+    deposit_pubkey = Bytes48(XMSS_DEPOSIT_PREFIX + xmss_pubkey)
-+    if deposit_pubkey in [deposit.pubkey for deposit in state.pending_deposits]:
-+        return
++    for pending_deposit in state.pending_deposits:
++        if pending_deposit.pubkey == deposit_pubkey:
+             return
 
 -        if request.sweep_threshold != 0:
 -            return
--
++    state.balances[validator_index] = Gwei(0)
+
 -        target_validator = state.validators[target_index]
 -        if not is_active_validator(target_validator, get_current_epoch(state)):
 -            return
@@ -3834,7 +3834,6 @@ def process_validator_pq_registration_request(
 -            pq_data=pq_data,
 -            target_index=target_index,
 -            sweep_threshold=request.sweep_threshold,
-+    state.balances[validator_index] = Gwei(0)
 +    state.pending_deposits.append(
 +        PendingDeposit(
 +            pubkey=deposit_pubkey,
