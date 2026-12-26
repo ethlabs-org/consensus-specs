@@ -230,6 +230,11 @@ def is_finalized_ancestor(store: Store, state: BeaconState, root: Root) -> bool:
     # root, which stands for the genesis block, an ancestor of every block
     if state.finalized_checkpoint.root == Root():
         return True
+    # [New in EIP8453]
+    # The finalized block of a state the store holds is not in the store only
+    # if it is before the store's anchor, which descends from it
+    if state.finalized_checkpoint.root not in store.blocks:
+        return is_ancestor_root(store, root, store.finalized_checkpoint.root)
     node = ForkChoiceNode(root=root, payload_status=PAYLOAD_STATUS_PENDING)
     return get_ancestor(store, node, state.finalized_slot).root == state.finalized_checkpoint.root
 ```

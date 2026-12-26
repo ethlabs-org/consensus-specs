@@ -182,35 +182,57 @@ def test_anchor_start_performs_current_slot_duties(spec, anchor, missed_slots):
 
 def checkpoint_anchor(spec, upgraded, parent_root, height_entries):
     """
-    A store anchored at a later finalized block, as after checkpoint sync: a chain of
-    ``height_entries`` blocks from the fork slot, each entering a new height.
+    A store anchored at a later block whose state has finalized an earlier block, as
+    after checkpoint sync: a chain of ``height_entries`` blocks from the fork slot.
     """
     signed, state = build_block(spec, upgraded, upgraded.slot, parent_root)
+    first = signed.message.hash_tree_root()
     for _ in range(height_entries):
         parent = signed.message.hash_tree_root()
         signed, state = build_block(spec, state, spec.Slot(state.slot + 1), parent)
     spec.advance_height(state)
+    # The finalized block of the anchor's state is not in the store
+    state.finalized_checkpoint = spec.HeightCheckpoint(height=1, root=first)
+    state.finalized_slot = upgraded.slot
     block = signed.message.copy()
     block.state_root = state.hash_tree_root()
-    return spec.get_forkchoice_store(state, block), block
+    return spec.get_forkchoice_store(state, block), block, state
 
 
 @pytest.mark.parametrize("start", ["upgrade", "checkpoint"])
 def test_fork_choice_in_the_anchor_slot(spec, fork, anchor, start):
     if start == "upgrade":
-        store, block, _ = anchor
+        store, block, state = anchor
     else:
         _, signed_a, upgraded = fork
-        store, block = checkpoint_anchor(spec, upgraded, signed_a.message.hash_tree_root(), 3)
+        store, block, state = checkpoint_anchor(
+            spec, upgraded, signed_a.message.hash_tree_root(), 3
+        )
     root = block.hash_tree_root()
     # The anchor is a block of the current slot whose parent the store does not hold
     assert store.blocks[root].parent_root not in store.blocks
+    # The node does not propose a second block in the anchor's slot
+    assert store.time_ms == slot_time(spec, block.slot)
+    with pytest.raises(AssertionError):
+        spec.get_ac_proposal(store)
     store.time_ms = slot_time(spec, block.slot) + 1
     assert spec.get_head(store).root == root
     assert spec.get_proposal_head(store, block.slot).root == root
     spec.on_tick(store, slot_time(spec, block.slot) + spec.get_head_vote_due_ms())
     assert store.prepared_head_vote[0] == block.slot
     assert store.prepared_head_vote[1].root == root
+    spec.on_tick(store, slot_time(spec, block.slot) + spec.get_support_cutoff_ms())
+    assert spec.get_head(store).root == root
+    # A child in the next slot passes gossip validation and imports
+    next_slot = spec.Slot(block.slot + 1)
+    spec.on_tick(store, slot_time(spec, next_slot))
+    child, _ = build_block(spec, state, next_slot, root)
+    spec.validate_beacon_block_gossip(make_seen(spec), store, child, store.time_ms)
+    spec.on_block(store, child)
+    assert (
+        spec.get_proposal_head(store, spec.Slot(next_slot + 1)).root
+        == child.message.hash_tree_root()
+    )
 
 
 def test_block_after_anchor_passes_gossip(spec, anchor):
