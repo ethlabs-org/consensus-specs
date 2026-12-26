@@ -881,7 +881,9 @@ def get_head_in_tree(
 and resolved P2P votes of the previous slot and every PTC vote of that slot that
 the node holds, with no binding and no cutoff, in a temporary unlocked view. It
 leaves out the blocks of `slot` itself, which a proposer of `slot` cannot build
-on.
+on. As in [`get_elected_frame`](#new-get_elected_frame), a block of `slot` that
+is a viable head keeps its branch viable through the node it builds on, so
+importing it does not move the election of `slot`.
 
 ```python
 def get_proposal_head(store: Store, slot: Slot) -> ForkChoiceNode:
@@ -889,7 +891,20 @@ def get_proposal_head(store: Store, slot: Slot) -> ForkChoiceNode:
 
     fg_frame = get_fg_frame(store)
     earlier_tree = [node for node in fg_frame.tree if store.blocks[node.root].slot < slot]
-    fg_frame = replace(fg_frame, tree=earlier_tree)
+    # [New in EIP8453]
+    # A block of the slot that is a viable head keeps its branch viable
+    viable_heads = set()
+    for node in fg_frame.viable_heads:
+        block = store.blocks[node.root]
+        if block.slot < slot:
+            viable_heads.add(node)
+        else:
+            viable_heads.add(
+                ForkChoiceNode(
+                    root=block.parent_root, payload_status=get_parent_payload_status(store, block)
+                )
+            )
+    fg_frame = replace(fg_frame, tree=earlier_tree, viable_heads=viable_heads)
     votes, support_votes = get_head_votes_by_cutoff(
         store,
         slot - 1,

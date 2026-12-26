@@ -1531,11 +1531,36 @@ def test_ignored_block_keeps_its_branch_viable(spec, tree):
     store.max_height = spec.Height(3)
     store.locks = {lock(spec, nodes["B"])}
     vote(spec, store, nodes["B"], 0)
-    # The node elects the proposer of the other branch, so B1 is not a proposal
+    # A heavy vote for the other branch arrives after the view freeze of slot
+    # 10. It moves the proposal head, so the node elects the proposer of the
+    # other branch and B1 is not a proposal, but the voter's frozen view lacks it.
+    after_freeze = at_slot(spec, 10) + spec.get_view_freeze_ms() + 1
+    vote(spec, store, nodes["A1"], 3, received=after_freeze, seat_count=300)
     assert spec.get_elected_proposer_index(store, spec.Slot(11)) == 1
     # The lock and the vote stay on the branch of B
     assert spec.get_ac_vote_head(store).root == nodes["B"].root
     assert {held.node.root for held in store.locks} == {nodes["B"].root}
+
+
+def test_importing_the_only_viable_head_of_a_branch_keeps_the_election(spec, tree, monkeypatch):
+    store, nodes = tree
+    name_slot_11_proposers(spec, store, nodes)
+    store.time_ms = at_slot(spec, 11)
+    # Slot 10 votes put the proposal head on the branch of B, whose chain
+    # names validator 2 for slot 11
+    vote(spec, store, nodes["A"], 0)
+    vote(spec, store, nodes["B"], 1, seat_count=3)
+    proposal = store.blocks.pop(nodes["B1"].root)
+    proposal.slot = spec.Slot(11)
+    proposal.proposer_index = 2
+    viable = set(store.blocks)
+    monkeypatch.setattr(spec, "is_fg_viable_block", lambda store, root: root in viable)
+    before = spec.get_elected_proposer_index(store, spec.Slot(11))
+    assert before == 2
+    # B1 arrives and is now the only viable head on its branch
+    store.blocks[nodes["B1"].root] = proposal
+    viable = {root for root in store.blocks if root != nodes["B"].root}
+    assert spec.get_elected_proposer_index(store, spec.Slot(11)) == before
 
 
 def test_election_at_slot_start_reads_every_queued_vote(spec, tree):
