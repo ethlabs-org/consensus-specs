@@ -2241,6 +2241,8 @@ def process_attesting_set_update(state: BeaconState) -> None:
 
 *[Modified in Izar]*
 
+*Note*: This function has been rewritten to only handle late registrations.
+
 *Note*: Every pending deposit is from a late registration of an unused XMSS
 public key, so it creates a validator. It consumes no churn, since validators
 consume it when they enter the core.
@@ -2251,16 +2253,10 @@ def process_pending_deposits(state: BeaconState) -> None:
     finalized_slot = compute_start_slot_at_epoch(state.finalized_checkpoint.epoch)
 
     for deposit in state.pending_deposits:
-        # Check if deposit has been finalized, otherwise, stop processing.
         if deposit.slot > finalized_slot:
             break
-
-        # Check if number of processed deposits has not reached the limit, otherwise, stop processing.
-        # [Modified in Izar]
         if next_deposit_index >= MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR:
             break
-
-        # [Modified in Izar]
         add_validator_to_registry(
             state,
             XMSSPubkey(deposit.pubkey[8:]),
@@ -2270,7 +2266,6 @@ def process_pending_deposits(state: BeaconState) -> None:
         )
         next_deposit_index += 1
 
-    # [Modified in Izar]
     state.pending_deposits = state.pending_deposits[next_deposit_index:]
 ```
 
@@ -2290,11 +2285,11 @@ def process_pending_deposits(state: BeaconState) -> None:
      for deposit in state.pending_deposits:
          if deposit.slot > finalized_slot:
              break
-
+-
 -        if next_deposit_index >= MAX_PENDING_DEPOSITS_PER_EPOCH:
 +        if next_deposit_index >= MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR:
              break
-
+-
 -        is_validator_exited = False
 -        is_validator_withdrawn = False
 -        validator_pubkeys = [validator.pubkey for validator in state.validators]
