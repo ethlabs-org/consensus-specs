@@ -12,6 +12,7 @@
 - [Helpers](#helpers)
   - [Modified `get_forkchoice_store`](#modified-get_forkchoice_store)
   - [Modified `get_checkpoint_state`](#modified-get_checkpoint_state)
+  - [Modified `compute_shuffling_dependent_slot`](#modified-compute_shuffling_dependent_slot)
   - [Modified `validate_on_attestation`](#modified-validate_on_attestation)
   - [New `has_payload_vote_margin`](#new-has_payload_vote_margin)
   - [Modified `should_extend_payload`](#modified-should_extend_payload)
@@ -437,6 +438,36 @@ def get_checkpoint_state(store: Store, checkpoint: Checkpoint) -> BeaconState:
 +        checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=checkpoint.root)
 +        store_target_checkpoint_state(store, checkpoint)
      return store.checkpoint_states[checkpoint]
+```
+
+</details>
+
+### Modified `compute_shuffling_dependent_slot`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: The upgrade draws the attesting sets, proposers and payload timeliness
+committees of `IZAR_FORK_EPOCH` again from the upgraded state, so they depend on
+the last slot before the upgrade, not on the last slot of the epoch before that.
+
+```python
+def compute_shuffling_dependent_slot(epoch: Epoch) -> Slot:
+    # [New in Izar:EIP8558]
+    if epoch == IZAR_FORK_EPOCH and IZAR_FORK_EPOCH != GENESIS_EPOCH:
+        return Slot(compute_start_slot_at_epoch(epoch) - 1)
+    lookahead_start_slot = compute_shuffling_lookahead_start_slot(epoch)
+    return saturating_sub(lookahead_start_slot, 1)
+```
+
+<details>
+<summary>Diff from Phase0</summary>
+
+```diff
+ def compute_shuffling_dependent_slot(epoch: Epoch) -> Slot:
++    if epoch == IZAR_FORK_EPOCH and IZAR_FORK_EPOCH != GENESIS_EPOCH:
++        return Slot(compute_start_slot_at_epoch(epoch) - 1)
+     lookahead_start_slot = compute_shuffling_lookahead_start_slot(epoch)
+     return saturating_sub(lookahead_start_slot, 1)
 ```
 
 </details>

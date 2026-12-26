@@ -83,11 +83,14 @@ def test_proposer_preferences_gossip__ignore_upgrade_epoch(spec, state):
         # The proposers of the epoch are known in the epoch before it
         proposal_slot = spec.compute_start_slot_at_epoch(proposal_epoch)
         import_blocks(spec, store, state, proposal_slot - spec.SLOTS_PER_EPOCH + 1)
+        # The duties of the upgrade epoch depend on a block not yet produced
+        dependent_root = spec.get_head(store).root if proposal_epoch == fork_epoch else None
         signed_preferences = build_signed_proposer_preferences(
             spec,
             state,
             proposal_slot=proposal_slot,
             validator_index=state.proposer_lookahead[spec.SLOTS_PER_EPOCH],
+            dependent_root=dependent_root,
         )
 
         result = run_validate_gossip(

@@ -37,6 +37,7 @@ from eth_consensus_specs.test.helpers.izar.registrations import (
     register_xmss_pubkeys,
 )
 from eth_consensus_specs.test.helpers.keys import privkeys
+from eth_consensus_specs.test.helpers.proposer_slashings import get_valid_proposer_slashing
 from eth_consensus_specs.test.helpers.signatures import sign
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
 
@@ -560,3 +561,66 @@ def test_is_one_confirmed_weighs_heze_committees(spec, phases, state):
     assert not post_spec.is_one_confirmed(store, balance_source, root)
     store.latest_messages = dict.fromkeys(voters, message)
     assert post_spec.is_one_confirmed(store, balance_source, root)
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="too slow")
+@spec_test
+@with_config_overrides({**NO_ORBIT, "CORE_SIZE": CAP, "IZAR_FORK_EPOCH": FORK_EPOCH})
+@with_state
+@never_bls
+def test_upgrade_epoch_duties_depend_on_the_last_heze_block(spec, phases, state):
+    """
+    Two branches that differ only in the epoch before the upgrade get different
+    proposers and PTCs for the upgrade epoch, since the upgrade draws them
+    again. Their dependent roots for that epoch differ too, while the last
+    block of the epoch before that is common to both.
+    """
+    post_spec, store, genesis_root = setup_heze_store(spec, phases, state)
+    fork_slot = post_spec.compute_start_slot_at_epoch(FORK_EPOCH)
+    slot = post_spec.compute_start_slot_at_epoch(FORK_EPOCH - 1)
+
+    def upgraded_duties(branch_state):
+        upgraded = branch_state.copy()
+        spec.process_slots(upgraded, fork_slot)
+        upgraded = post_spec.upgrade_to_izar(upgraded)
+        proposers = list(upgraded.proposer_lookahead[: post_spec.SLOTS_PER_EPOCH])
+        ptcs = list(upgraded.ptc_window[post_spec.SLOTS_PER_EPOCH : 2 * post_spec.SLOTS_PER_EPOCH])
+        return proposers, ptcs
+
+    # The first branch has an empty block at the first slot of the epoch
+    first_state = state.copy()
+    first_root = add_late_heze_block(spec, post_spec, store, first_state, slot)
+    first_proposers, first_ptcs = upgraded_duties(first_state)
+
+    # The second branch has a block at the same slot that slashes the first
+    # proposer of the upgrade epoch on the first branch
+    second_state = state.copy()
+    slashed_index = first_proposers[0]
+    second_block = build_empty_block(spec, second_state, slot=slot)
+    assert second_block.proposer_index != slashed_index
+    second_block.body.proposer_slashings.append(
+        get_valid_proposer_slashing(spec, second_state, slashed_index=slashed_index)
+    )
+    signed = state_transition_and_sign_block(spec, second_state, second_block)
+    post_spec.on_block(store, signed)
+    second_root = signed.message.hash_tree_root()
+    second_proposers, second_ptcs = upgraded_duties(second_state)
+
+    assert second_state.validators[slashed_index].slashed
+    assert second_proposers[0] != slashed_index
+    assert all(slashed_index not in ptc for ptc in second_ptcs)
+    assert first_proposers != second_proposers
+    assert first_ptcs != second_ptcs
+
+    # The last slot of the epoch two before the upgrade is the same on both
+    # branches, but the duties of the upgrade epoch depend on the last slot
+    # before it, as do those of the next epoch
+    common_slot = post_spec.compute_start_slot_at_epoch(FORK_EPOCH - 1) - 1
+    for root in (first_root, second_root):
+        node = post_spec.ForkChoiceNode(root=root, payload_status=post_spec.PAYLOAD_STATUS_PENDING)
+        assert post_spec.get_ancestor(store, node, common_slot).root == genesis_root
+    assert post_spec.compute_shuffling_dependent_slot(FORK_EPOCH) == fork_slot - 1
+    assert post_spec.compute_shuffling_dependent_slot(FORK_EPOCH + 1) == fork_slot - 1
+    assert post_spec.get_shuffling_dependent_root(store, first_root, FORK_EPOCH) == first_root
+    assert post_spec.get_shuffling_dependent_root(store, second_root, FORK_EPOCH) == second_root
