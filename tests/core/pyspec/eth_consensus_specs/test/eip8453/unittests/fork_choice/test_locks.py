@@ -414,6 +414,46 @@ def test_unlock_below_threshold_keeps_lock(spec, tree):
     assert store.locks == {original}
 
 
+@pytest.mark.parametrize("lock_slot", [10, 11])
+def test_unlock_does_not_move_same_or_newer_slot_lock(spec, tree, lock_slot):
+    store, nodes = tree
+    original = lock(spec, nodes["A"], slot=lock_slot)
+    store.locks = {original}
+    vote(spec, store, nodes["B"], 0, seat_count=spec.HEAD_VOTE_UNLOCK_THRESHOLD)
+    spec.unlock(
+        store,
+        spec.get_fg_frame(store),
+        spec.Slot(10),
+        *spec.get_head_votes_by_cutoff(
+            store, spec.Slot(10), spec.INFINITE_TIME_MS, spec.INFINITE_TIME_MS
+        ),
+    )
+    assert store.locks == {original}
+
+
+def test_election_after_the_cutoff_keeps_the_new_lock(spec, tree):
+    store, nodes = tree
+    name_slot_11_proposers(spec, store, nodes)
+    store.time_ms = at_slot(spec, 11) + spec.get_support_cutoff_ms()
+    # Slot 10 on time: 157 honest and 170 faulty seats for B, 107 honest for A,
+    # 434 seats in all. B has 327 non-equivocating seats, a fast lock.
+    vote(spec, store, nodes["B"], 0, seat_count=157)
+    vote(spec, store, nodes["B"], 1, seat_count=170)
+    vote(spec, store, nodes["A"], 2, seat_count=107)
+    spec.update_confirmation(store, spec.Slot(10))
+    assert {(held.node.root, held.vote_slot) for held in store.locks} == {(nodes["B"].root, 10)}
+    assert spec.get_elected_proposer_index(store, spec.Slot(11)) == 2
+    # After the cutoff the faulty seats also vote for A, and 60 honest seats for A
+    # arrive late: 337 seats oppose B, and A outweighs B from the finalized node
+    late = store.time_ms + 1
+    store.time_ms = late
+    vote(spec, store, nodes["A"], 1, received=late, seat_count=170)
+    vote(spec, store, nodes["A"], 3, received=late, seat_count=60)
+    # The election, like the walk of get_head, still starts from the lock on B
+    assert spec.get_elected_proposer_index(store, spec.Slot(11)) == 2
+    assert spec.is_ancestor(store, spec.get_head(store), nodes["B"])
+
+
 def test_unlock_equivocators_count_without_resolved_votes(spec, tree):
     store, nodes = tree
     original = lock(spec, nodes["A"])

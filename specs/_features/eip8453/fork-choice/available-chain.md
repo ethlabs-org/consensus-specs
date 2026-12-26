@@ -95,13 +95,13 @@ Each section uses only the sections before it:
 
 The duties that use these sections:
 
-| Duty                                                         | Runs                                         | Votes                                                                    | Locks          |
-| ------------------------------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------ | -------------- |
-| [`get_head`](../fork-choice.md#modified-get_head)            | Any time                                     | Current slot from the support cutoff, else previous slot; all held votes | Reads          |
-| [`get_ac_proposal`](../fork-choice.md#new-get_ac_proposal)   | Slot start                                   | Previous slot; all held votes                                            | Unlocks a copy |
-| [`get_ac_vote_head`](../fork-choice.md#new-get_ac_vote_head) | On reaching a proposal, by the head-vote due | Previous slot, frozen at its view freeze, plus proposal declarations     | Unlocks        |
-| [`update_confirmation`](#new-update_confirmation)            | Support cutoff, from `on_tick`               | Previous slot; support resolved before that slot's support cutoff        | Adds locks     |
-| [`get_ac_frame`](../fork-choice.md#new-get_ac_frame)         | From the support cutoff                      | None                                                                     | Reads          |
+| Duty                                                         | Runs                                         | Votes                                                                    | Locks                              |
+| ------------------------------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------- |
+| [`get_head`](../fork-choice.md#modified-get_head)            | Any time                                     | Current slot from the support cutoff, else previous slot; all held votes | Reads; its election unlocks a copy |
+| [`get_ac_proposal`](../fork-choice.md#new-get_ac_proposal)   | Slot start                                   | Previous slot; all held votes                                            | Unlocks a copy                     |
+| [`get_ac_vote_head`](../fork-choice.md#new-get_ac_vote_head) | On reaching a proposal, by the head-vote due | Previous slot, frozen at its view freeze, plus proposal declarations     | Unlocks                            |
+| [`update_confirmation`](#new-update_confirmation)            | Support cutoff, from `on_tick`               | Previous slot; support resolved before that slot's support cutoff        | Adds locks                         |
+| [`get_ac_frame`](../fork-choice.md#new-get_ac_frame)         | From the support cutoff                      | None                                                                     | Reads                              |
 
 ## Constants
 
@@ -665,6 +665,11 @@ def add_locks(store: Store, fg_frame: FGFrame, locks: set[ACLock]) -> None:
 
 ### New `unlock`
 
+*Note*: Only locks from before the vote slot can move. After the support cutoff,
+the election in [`get_head`](../fork-choice.md#modified-get_head) unlocks with
+the votes of the slot that confirmation has just written a lock from; that lock
+stays, as in the walk of `get_head`, which starts from live locks.
+
 ```python
 def unlock(
     store: Store,
@@ -674,13 +679,18 @@ def unlock(
     support_votes: set[ACVote],
 ) -> None:
     """
-    Move live locks using the supplied vote and support view.
+    Move live locks from before ``slot`` using the supplied vote and support view.
     """
     equivocating_pubkeys = get_equivocating_pubkeys(votes)
     equivocating_votes = {vote for vote in votes if vote.pubkey in equivocating_pubkeys}
 
     locks = set()
     for lock in get_live_locks(store, fg_frame):
+        # [Modified in EIP8453]
+        # A lock written from the votes of ``slot`` or later stays
+        if lock.vote_slot >= slot:
+            locks.add(lock)
+            continue
         fallback_path = {
             ancestor
             for ancestor in fg_frame.tree
