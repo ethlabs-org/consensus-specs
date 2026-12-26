@@ -305,7 +305,8 @@ is finalized, chains that split earlier can each name their own proposer.
 
 A block that is ignored because its parent's payload is not verified has passed
 the proposer and signature checks and MAY be queued. A block that is ignored
-because its parent is unknown MAY be queued, and the parent requested by root.
+because its parent is unknown MAY be queued, and the parent requested by root,
+unless the asynchronous validation below applies.
 
 A node MUST forward a block, however it obtained it, whose import changes
 [`get_ac_dynasty_state(store)`](./fork-choice/available-chain.md#new-get_ac_dynasty_state)
@@ -313,16 +314,18 @@ to a higher dynasty, or to the same dynasty with an earlier
 `dynasty_start_slot`, or which becomes the dynasty state when the finalized
 checkpoint changes. Whether a block does so is known only after import, so the
 node validates a block that is ignored only because its parent is unknown, or
-only because it is a second block of its slot and proposer, asynchronously: it
-MUST request the block's unknown ancestors by root from the peer that sent it
-and import them, and then accepts the block if its import changed the dynasty
-state and ignores it otherwise. The node MUST keep at most one such pending
-validation per peer, and MUST penalize a peer whose block did not change the
-dynasty state and whose post-state has a lower dynasty, or the same dynasty with
-a later `dynasty_start_slot`, than the node's own dynasty state. Requested
-ancestors are exempt from the limit of one queued block per slot and proposer
-only while such a validation is pending. Each improvement needs a chain that
-finalized a block after the previous entry, and variants of one entry block
+only because it is a second block of its slot and proposer, asynchronously, once
+it passes the proposer and signature checks for a queued block below: it MUST
+request the block's unknown ancestors by root from the peer that sent it and
+import them, and then accepts the block if its import changed the dynasty state
+and ignores it otherwise. The node MUST keep at most one such pending validation
+per peer, and MUST penalize a peer whose block did not change the dynasty state
+and whose post-state has a lower dynasty, or the same dynasty with a later
+`dynasty_start_slot`, than the node's own dynasty state. It MUST also penalize a
+peer that does not serve those ancestors, or whose ancestors fail validation.
+Requested ancestors are exempt from the limit of one queued block per slot and
+proposer only while such a validation is pending. Each improvement needs a chain
+that finalized a block after the previous entry, and variants of one entry block
 share its start slot, so an honest node forwards at most a few blocks per change
 of its dynasty state. Every honest node then holds the dynasty state of every
 honest node within the synchrony bound, including a hop's ancestor fetch and
