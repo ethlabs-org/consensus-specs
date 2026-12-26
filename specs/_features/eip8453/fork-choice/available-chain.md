@@ -1252,19 +1252,25 @@ count a slot at most one dynasty apart. The reading that matters is the
 confirming node's at its confirmation against each voter's when it votes in the
 next slot. The highest dynasty's snapshots hold the draws of all of them.
 
-*Note*: The assumption is argued, not ensured by the networking rules. A node
+*Note*: The assumption rests on the skip rule and message delivery. A node
 counts a slot under the highest dynasty among the blocks it holds, or the one
-before it until that dynasty starts. A chain enters a dynasty only after
-finalizing a block at or after the block that entered the previous one, and the
-attestations that finalize it name that block or a descendant, so honest
-attesters' nodes held that entry. Two honest nodes that have been awake and
-synchronous since the entry of the dynasty before then count a slot at most one
-dynasty apart if every honest node also holds an entry of that dynasty in time,
-fewer than a third of the finality weight is faulty, and finality weights carry
-no inactivity discount. Gossip forwards only the first block of a slot and
-proposer, so a proposer that signs two blocks can keep the entry from some
-honest nodes unless they request it as the parent of a later block and the
-request completes within the synchrony bound.
+before it until that dynasty starts. A node that confirms `slot` held, at the
+start of `slot` or as its finalized block, a block of the dynasty it counts
+`slot` under or of a later one, or
+[`has_stable_dynasty`](#new-has_stable_dynasty) skips the slot. If the block
+that enters a dynasty reaches every awake honest node within a quarter of a slot
+less `MAXIMUM_GOSSIP_CLOCK_DISPARITY`, every honest voter of the next slot holds
+such a block by the view freeze of `slot`, the earliest view that
+[`get_ac_vote_head`](../fork-choice.md#new-get_ac_vote_head) counts `slot` by,
+and counts `slot` at most one dynasty lower, unless the node's finalized block
+arrived after the start of `slot`. If the blocks a voter holds when it votes
+also reach the confirming node by its confirmation, the voter counts `slot` at
+most one dynasty higher. Gossip forwards only the first block of a slot and
+proposer, so a proposer that signs two blocks can keep a block from some honest
+nodes unless they request it as the parent of a later block and the request
+completes within that time. A node also refuses a block that does not descend
+from its finalized block, which matters only if two conflicting blocks are
+finalized.
 
 ```python
 def get_ac_confirmation_dynasties(store: Store, slot: Slot) -> Sequence[Dynasty]:
