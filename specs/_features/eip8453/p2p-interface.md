@@ -305,10 +305,17 @@ is finalized, chains that split earlier can each name their own proposer.
 
 A block that is ignored because its parent's payload is not verified has passed
 the proposer and signature checks and MAY be queued. A block that is ignored
-because its parent is unknown MAY be queued, and the parent requested. Its
-proposer cannot be checked yet. A chain in the snapshot cycle of the node's
-highest dynasty names one of two proposers for `block.slot`, the draws from the
-two active snapshots of
+because its parent is unknown MAY be queued. The node MUST request the parent by
+root, and MUST import, without forwarding, a requested block of the same slot
+and proposer as a block it has seen. The node MUST also request by root the
+target block of a received FG attestation that it does not hold. Every honest
+node then holds each block on a chain that honest validators build on or attest
+through, which the bound on the dynasties under which honest nodes count a slot
+uses, see
+[`get_ac_counting_dynasties`](./fork-choice/available-chain.md#new-get_ac_counting_dynasties).
+The proposer of a queued block cannot be checked yet. A chain in the snapshot
+cycle of the node's highest dynasty names one of two proposers for `block.slot`,
+the draws from the two active snapshots of
 [`get_ac_dynasty_state(store)`](./fork-choice/available-chain.md#new-get_ac_dynasty_state)
 with `compute_snapshot_proposer_index`, or
 `get_proposer_index_at_slot(store.block_states[store.finalized_checkpoint.root], block.slot)`

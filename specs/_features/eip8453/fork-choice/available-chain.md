@@ -58,6 +58,7 @@
   - [New `get_voter_subtree`](#new-get_voter_subtree)
 - [Confirmation and new locks](#confirmation-and-new-locks)
   - [New `get_ac_counting_dynasties`](#new-get_ac_counting_dynasties)
+  - [New `has_stable_dynasty`](#new-has_stable_dynasty)
   - [New `get_confirmed_head`](#new-get_confirmed_head)
   - [New `get_lock_path_candidates`](#new-get_lock_path_candidates)
   - [New `compute_fast_lock`](#new-compute_fast_lock)
@@ -1225,16 +1226,34 @@ slot under the highest dynasty among the blocks it holds, or the one before it
 until that dynasty starts. A chain enters a dynasty only after finalizing a
 block at or after the block that entered the previous one, and the attestations
 that finalize it name that block or a descendant, which every honest node then
-requests. So two honest nodes count a slot at most one dynasty apart, while
-fewer than a third of the weight is slashable and finality weights carry no
-inactivity discount. Confirming only with a majority under each of these
-dynasties makes the confirmed votes a majority for every honest next voter. The
-highest dynasty's snapshots hold the draws of all of them.
+requests, see [`beacon_block`](../p2p-interface.md#modified-beacon_block). So
+two honest nodes that have been awake and synchronous since the entry of the
+dynasty before count a slot at most one dynasty apart, while fewer than a third
+of the weight is slashable and finality weights carry no inactivity discount.
+The reading that matters is the confirming node's at its confirmation against
+each voter's when it votes in the next slot. Confirming only with a majority
+under each of these dynasties makes the confirmed votes a majority for every
+honest next voter. The highest dynasty's snapshots hold the draws of all of
+them.
 
 ```python
 def get_ac_counting_dynasties(store: Store, slot: Slot) -> Sequence[Dynasty]:
     _, dynasty = get_ac_snapshots_and_dynasty(store, slot)
     return [Dynasty(d) for d in range(max(int(dynasty) - 1, 0), int(dynasty) + 2)]
+```
+
+### New `has_stable_dynasty`
+
+*Note*: Votes are admitted under the dynasties around the node's highest dynasty
+when they arrive, see [`has_ac_seat`](#new-has_ac_seat). If the highest dynasty
+rose after the votes of `slot` began to arrive, a vote that has seats only under
+the new neighbour was not admitted, so the node does not confirm `slot`.
+
+```python
+def has_stable_dynasty(store: Store, slot: Slot) -> bool:
+    slot_start_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot)
+    earlier_store = replace(store, dynasty_cutoff_ms=slot_start_ms)
+    return get_ac_dynasty_state(store).dynasty == get_ac_dynasty_state(earlier_store).dynasty
 ```
 
 ### New `get_confirmed_head`
@@ -1464,7 +1483,8 @@ def update_confirmation(store: Store, slot: Slot) -> None:
     confirmed = get_confirmed_head(store, fg_frame.tree, votes, support_votes, slot)
 
     # Return if there is no confirmation
-    if confirmed is None:
+    # [Modified in EIP8453]
+    if confirmed is None or not has_stable_dynasty(store, slot):
         store.saved_confirmations.pop(slot, None)
         return
 
