@@ -68,9 +68,11 @@ advanced with `process_slots` only if `block.slot` is later, followed by the
 signature, `process_block` and state-root checks of `state_transition`. For a
 block from before the upgrade, `on_execution_payload_envelope` verifies its
 envelope with `pq.verify_execution_payload_envelope` on its kept post-state, and
-every other read of `store.block_states[root]`, in fork choice,
-`update_finality`, gossip validation and the validator guide, reads that state
-upgraded as above. See also the modified
+the `execution_payload` gossip validation reads the kept post-state, so the
+envelope signature is checked under the PQ fork version, and every other read of
+`store.block_states[root]`, in fork choice, `update_finality`, gossip validation
+and the validator guide, reads that state upgraded as above. See also the
+modified
 [`compute_new_state_root`](./validator.md#modified-compute_new_state_root).
 *TODO*: Specify how the PQ store becomes the EIP-8453 store.
 
@@ -81,9 +83,13 @@ different proposers in every slot, and a node that elects the proposer of one
 branch does not count the other branch's blocks as proposals: view merge can
 fail between such branches until height 1 is finalized. In that time
 [`get_ac_dynasty_state`](./fork-choice/available-chain.md#new-get_ac_dynasty_state)
-returns the upgraded state of the Casper checkpoint, so fork choice counts head
-vote and PTC seats under its snapshots, which can differ from those that blocks
-of a live branch use. This window is accepted.
+returns the upgraded state of the Casper checkpoint while no held state has
+entered a later dynasty, so fork choice counts head vote and PTC seats under its
+snapshots, which differ from those of every branch with a block after the
+checkpoint, since its seed has no later RANDAO reveal. Blocks can then include
+almost none of the head votes cast in that time, so builder payments miss their
+quorum and head vote rewards are lost until height 1 is finalized. This window
+is accepted.
 
 The weights of the previous, current and next dynasty all start as the weights
 captured at the fork, which count as captured on entry to dynasty zero. The
