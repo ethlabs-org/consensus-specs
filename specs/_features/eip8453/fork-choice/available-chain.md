@@ -57,7 +57,7 @@
   - [New `is_fresh_full_ready`](#new-is_fresh_full_ready)
   - [New `get_voter_subtree`](#new-get_voter_subtree)
 - [Confirmation and new locks](#confirmation-and-new-locks)
-  - [New `get_ac_counting_dynasties`](#new-get_ac_counting_dynasties)
+  - [New `get_ac_confirmation_dynasties`](#new-get_ac_confirmation_dynasties)
   - [New `has_stable_dynasty`](#new-has_stable_dynasty)
   - [New `get_confirmed_head`](#new-get_confirmed_head)
   - [New `get_lock_path_candidates`](#new-get_lock_path_candidates)
@@ -444,7 +444,7 @@ seat indices. Each seat index is drawn once in expectation in each snapshot. The
 highest dynasty's snapshots also hold the draws of the dynasty two before it,
 since `AC_SNAPSHOT_CYCLE_LENGTH` is at least three, which `SLOTS_PER_EPOCH`
 ensures. Confirmation also counts under a given neighbouring `dynasty`, see
-[`get_ac_counting_dynasties`](#new-get_ac_counting_dynasties).
+[`get_ac_confirmation_dynasties`](#new-get_ac_confirmation_dynasties).
 
 ```python
 def count_head_vote_seats(
@@ -1222,7 +1222,7 @@ def get_voter_subtree(
 
 ## Confirmation and new locks
 
-### New `get_ac_counting_dynasties`
+### New `get_ac_confirmation_dynasties`
 
 *Note*: The dynasties under which another honest node may count the votes of
 `slot`: the one the store gives `slot` and its two neighbours. Confirming only
@@ -1247,7 +1247,7 @@ honest nodes unless they request it as the parent of a later block and the
 request completes within the synchrony bound.
 
 ```python
-def get_ac_counting_dynasties(store: Store, slot: Slot) -> Sequence[Dynasty]:
+def get_ac_confirmation_dynasties(store: Store, slot: Slot) -> Sequence[Dynasty]:
     _, dynasty = get_ac_snapshots_and_dynasty(store, slot)
     return [Dynasty(d) for d in range(max(int(dynasty) - 1, 0), int(dynasty) + 2)]
 ```
@@ -1270,8 +1270,8 @@ def has_stable_dynasty(store: Store, slot: Slot) -> bool:
     earlier_store = replace(
         store, dynasty_cutoff_ms=saturating_sub(slot_start_ms, MAXIMUM_GOSSIP_CLOCK_DISPARITY)
     )
-    highest_counted = max(get_ac_counting_dynasties(store, slot))
-    return highest_counted <= get_ac_dynasty_state(earlier_store).dynasty + 1
+    highest_confirmation_dynasty = max(get_ac_confirmation_dynasties(store, slot))
+    return highest_confirmation_dynasty <= get_ac_dynasty_state(earlier_store).dynasty + 1
 ```
 
 ### New `get_confirmed_head`
@@ -1279,7 +1279,7 @@ def has_stable_dynasty(store: Store, slot: Slot) -> bool:
 *Note*: Nodes with a strict majority of participating seats form a single chain:
 non-equivocating support cannot extend two conflicting nodes. The majority must
 hold under each of
-[`get_ac_counting_dynasties`](#new-get_ac_counting_dynasties).
+[`get_ac_confirmation_dynasties`](#new-get_ac_confirmation_dynasties).
 
 ```python
 def get_confirmed_head(
@@ -1295,7 +1295,7 @@ def get_confirmed_head(
     """
     # [Modified in EIP8453]
     # A majority under every dynasty another honest node may use for the slot
-    dynasties = get_ac_counting_dynasties(store, slot)
+    dynasties = get_ac_confirmation_dynasties(store, slot)
     voting_seat_counts = {
         dynasty: count_head_vote_seats(store, votes, slot, dynasty) for dynasty in dynasties
     }
@@ -1341,9 +1341,9 @@ def get_lock_path_candidates(
 
 *Note*: Selects non-genesis nodes on the path to `confirmed` within the FG frame
 whose confirmation support reaches the fast-lock seat threshold under each of
-[`get_ac_counting_dynasties`](#new-get_ac_counting_dynasties), so that an unlock
-under any of them counts the same seats. The highest selected node is the fast
-lock.
+[`get_ac_confirmation_dynasties`](#new-get_ac_confirmation_dynasties), so that
+the threshold holds under whichever of them an unlocking node uses. The highest
+selected node is the fast lock.
 
 ```python
 def compute_fast_lock(
@@ -1365,7 +1365,7 @@ def compute_fast_lock(
         if all(
             count_non_equivocating_support_seats(store, votes, support_votes, slot, node, dynasty)
             >= HEAD_VOTE_FAST_LOCK_THRESHOLD
-            for dynasty in get_ac_counting_dynasties(store, slot)
+            for dynasty in get_ac_confirmation_dynasties(store, slot)
         )
     }
     return get_highest_node(store, path) if len(path) > 0 else None

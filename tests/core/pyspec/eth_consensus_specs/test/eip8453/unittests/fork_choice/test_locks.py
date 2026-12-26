@@ -553,7 +553,7 @@ def test_confirmation_needs_a_majority_under_the_neighbouring_dynasty(spec, tree
         store, spec.Slot(10), spec.INFINITE_TIME_MS, spec.INFINITE_TIME_MS
     )
     tree = finalized_subtree(spec, store)
-    assert spec.get_ac_counting_dynasties(store, spec.Slot(10)) == [0, 1]
+    assert spec.get_ac_confirmation_dynasties(store, spec.Slot(10)) == [0, 1]
     # A wins 3:2 under dynasty 0 but loses 1:2 under dynasty 1, so only their
     # common ancestor is confirmed
     confirmed = spec.get_confirmed_head(store, tree, votes, support, spec.Slot(10))
@@ -601,7 +601,7 @@ def test_confirmation_needs_a_majority_under_the_lower_neighbour(spec, tree, mon
     votes, support = spec.get_head_votes_by_cutoff(
         store, spec.Slot(10), spec.INFINITE_TIME_MS, spec.INFINITE_TIME_MS
     )
-    assert spec.get_ac_counting_dynasties(store, spec.Slot(10)) == [0, 1, 2]
+    assert spec.get_ac_confirmation_dynasties(store, spec.Slot(10)) == [0, 1, 2]
     # A wins 3:2 under dynasties 1 and 2 but loses 1:2 under dynasty 0
     confirmed = spec.get_confirmed_head(
         store, finalized_subtree(spec, store), votes, support, spec.Slot(10)
