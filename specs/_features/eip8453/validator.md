@@ -27,6 +27,8 @@
       - [Attestations](#attestations)
       - [Attester slashings](#attester-slashings)
       - [Proof](#proof)
+    - [Packaging into a `SignedBeaconBlock`](#packaging-into-a-signedbeaconblock)
+      - [Modified `compute_new_state_root`](#modified-compute_new_state_root)
   - [Head voting](#head-voting)
     - [Head vote data](#head-vote-data)
     - [Construct head vote](#construct-head-vote)
@@ -397,6 +399,26 @@ holds the proofs of the aggregates behind `body.attestations`, ordered as the
 attestations are and, within each, by committee index, followed by the proofs of
 the aggregates behind `body.head_votes`, ordered as the head votes are. The
 merged proof then proves the statements that `process_stark` checks.
+
+#### Packaging into a `SignedBeaconBlock`
+
+##### Modified `compute_new_state_root`
+
+*Note*: The state of a parent from before the upgrade is read upgraded at the
+first slot of `EIP8453_FORK_EPOCH`, see [the upgrade](./fork.md). A block at
+that slot is then applied without advancing the state.
+
+```python
+def compute_new_state_root(state: BeaconState, block: BeaconBlock) -> Root:
+    temp_state: BeaconState = state.copy()
+    # [Modified in EIP8453]
+    if temp_state.slot == block.slot:
+        process_block(temp_state, block)
+    else:
+        signed_block = SignedBeaconBlock(message=block, signature=XMSSSignature())
+        state_transition(temp_state, signed_block, validate_result=False)
+    return hash_tree_root(temp_state)
+```
 
 ### Head voting
 

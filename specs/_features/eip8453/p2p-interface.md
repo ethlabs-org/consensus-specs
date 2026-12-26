@@ -316,11 +316,9 @@ while `block.slot` is in that state's proposer lookahead. A node MUST check the
 signature before it queues such a block, with the proposer's key in the
 finalized registry, and MUST queue at most one block per slot and proposer. Once
 `store.finalized_checkpoint.height > 0`, it MUST queue only blocks of these
-proposers. Before that, the finalized block is the last Casper checkpoint before
-the upgrade, whose state does not hold the chain's proposers, so the node SHOULD
-prefer blocks whose proposer is `get_proposer_index_at_slot` of the state of its
-head. It drops other blocks without penalizing the peer, since a node that is
-behind cannot tell. Such a node learns the chain by requesting blocks by range.
+proposers. It drops other blocks without penalizing the peer, since a node that
+is behind cannot tell. Such a node learns the chain by requesting blocks by
+range.
 
 ```python
 def validate_beacon_block_gossip(
