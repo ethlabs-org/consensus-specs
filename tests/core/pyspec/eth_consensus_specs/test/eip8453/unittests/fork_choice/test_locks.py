@@ -530,6 +530,50 @@ def test_equivocators_do_not_supply_fast_lock_support(spec, tree):
     assert not store.locks
 
 
+def seats_by_dynasty(spec, monkeypatch, table):
+    # Validators in ``table`` have the given seat count in each dynasty
+    compute_count = spec.compute_ac_seat_count
+
+    def seat_count(snapshots, dynasty, slot, validator_index, secret):
+        if int(validator_index) in table:
+            return spec.Uint64(table[int(validator_index)][int(dynasty)])
+        return compute_count(snapshots, dynasty, slot, validator_index, secret)
+
+    monkeypatch.setattr(spec, "compute_ac_seat_count", seat_count)
+
+
+def test_confirmation_needs_a_majority_under_the_neighbouring_dynasty(spec, tree, monkeypatch):
+    store, nodes = tree
+    # The store counts slot 10 under dynasty 0. A node one dynasty ahead counts
+    # validator 0 with one seat instead of three.
+    seats_by_dynasty(spec, monkeypatch, {0: [3, 1, 1], 1: [2, 2, 2]})
+    vote(spec, store, nodes["A"], 0)
+    vote(spec, store, nodes["B"], 1)
+    votes, support = spec.get_head_votes_by_cutoff(
+        store, spec.Slot(10), spec.INFINITE_TIME_MS, spec.INFINITE_TIME_MS
+    )
+    tree = finalized_subtree(spec, store)
+    assert spec.get_ac_counting_dynasties(store, spec.Slot(10)) == [0, 1]
+    # A wins 3:2 under dynasty 0 but loses 1:2 under dynasty 1, so only their
+    # common ancestor is confirmed
+    confirmed = spec.get_confirmed_head(store, tree, votes, support, spec.Slot(10))
+    assert confirmed.root == nodes["P"].root
+
+
+def test_fast_lock_needs_the_threshold_under_the_neighbouring_dynasty(spec, tree, monkeypatch):
+    store, nodes = tree
+    threshold = int(spec.HEAD_VOTE_FAST_LOCK_THRESHOLD)
+    seats_by_dynasty(spec, monkeypatch, {0: [threshold, threshold - 1, threshold - 1]})
+    vote(spec, store, nodes["A"], 0)
+    spec.update_confirmation(store, spec.Slot(10))
+    assert store.latest_confirmed.root == nodes["A"].root
+    assert not store.locks
+    # With the threshold in both dynasties the fast lock is created
+    seats_by_dynasty(spec, monkeypatch, {0: [threshold] * 3})
+    spec.update_confirmation(store, spec.Slot(10))
+    assert {held.node.root for held in store.locks} == {nodes["A"].root}
+
+
 @pytest.mark.parametrize(
     ("non_equivocating_seats", "expected"), [(5, None), (6, "A1"), (0, "finalized")]
 )
