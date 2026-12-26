@@ -66,12 +66,24 @@ is from before the upgrade to the parent's kept post-state advanced with
 `pq.process_slots` to that slot and upgraded with `upgrade_to_eip8453`, then
 advanced with `process_slots` only if `block.slot` is later, followed by the
 signature, `process_block` and state-root checks of `state_transition`. For a
-block from before the upgrade, `on_execution_payload_envelope` reads its kept
-post-state, and every other read of `store.block_states[root]`, in fork choice,
-gossip validation and the validator guide, reads that state upgraded as above.
-`compute_new_state_root` then skips `process_slots` when
-`state.slot == block.slot`. *TODO*: Specify how the PQ store becomes the
-EIP-8453 store.
+block from before the upgrade, `on_execution_payload_envelope` verifies its
+envelope with `pq.verify_execution_payload_envelope` on its kept post-state, and
+every other read of `store.block_states[root]`, in fork choice,
+`update_finality`, gossip validation and the validator guide, reads that state
+upgraded as above. See also the modified
+[`compute_new_state_root`](./validator.md#modified-compute_new_state_root).
+*TODO*: Specify how the PQ store becomes the EIP-8453 store.
+
+*Note*: Until the target of height 1 is finalized, the store's finalized block
+is the last Casper checkpoint before the upgrade. Branches that split after it
+and before the upgrade capture their own bootstrap snapshots, so they can name
+different proposers in every slot, and a node that elects the proposer of one
+branch does not count the other branch's blocks as proposals: view merge can
+fail between such branches until height 1 is finalized. In that time
+[`get_ac_dynasty_state`](./fork-choice/available-chain.md#new-get_ac_dynasty_state)
+returns the upgraded state of the Casper checkpoint, so fork choice counts head
+vote and PTC seats under its snapshots, which can differ from those that blocks
+of a live branch use. This window is accepted.
 
 The weights of the previous, current and next dynasty all start as the weights
 captured at the fork, which count as captured on entry to dynasty zero. The
