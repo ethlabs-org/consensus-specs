@@ -88,8 +88,11 @@ entered a later dynasty, so fork choice counts head vote and PTC seats under its
 snapshots, which differ from those of every branch with a block after the
 checkpoint, since its seed has no later RANDAO reveal. Blocks can then include
 almost none of the head votes cast in that time, so builder payments miss their
-quorum and head vote rewards are lost until height 1 is finalized. This window
-is accepted.
+quorum and head vote rewards are lost. This happens at every upgrade, also
+without a fork, and lasts until height 1 is finalized, which takes longer if
+finality is slow. Once it is finalized, the finalized state is the last block
+before the upgrade, whose upgraded snapshots are those of the chain, and the
+loss ends. This window is accepted.
 
 The weights of the previous, current and next dynasty all start as the weights
 captured at the fork, which count as captured on entry to dynasty zero. The
