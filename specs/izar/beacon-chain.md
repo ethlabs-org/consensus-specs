@@ -3701,6 +3701,8 @@ def process_validator_pq_registration_request(
         return
     if validator.execution_address != request.source_address:
         return
+    if get_current_epoch(state) >= validator.withdrawable_epoch:
+        return
 
     balance = state.balances[validator_index]
     sweep_threshold = Gwei(request.sweep_threshold) * EFFECTIVE_BALANCE_INCREMENT
@@ -3763,6 +3765,8 @@ def process_validator_pq_registration_request(
 +    if validator.slashed:
 +        return
 +    if validator.execution_address != request.source_address:
++        return
++    if get_current_epoch(state) >= validator.withdrawable_epoch:
          return
 
 -    if not has_execution_withdrawal_credential(validator):

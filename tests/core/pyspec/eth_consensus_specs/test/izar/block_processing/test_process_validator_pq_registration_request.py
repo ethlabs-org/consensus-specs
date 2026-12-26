@@ -84,12 +84,22 @@ def test_registration_with_sweep_threshold_at_effective_balance(spec, state):
 
 @with_izar_and_later
 @spec_state_test
-def test_registration_of_withdrawable_validator(spec, state):
+def test_registration_in_last_epoch_before_withdrawable(spec, state):
+    exit_unregistered_validator(spec, state, VALIDATOR_INDEX)
+    state.validators[VALIDATOR_INDEX].withdrawable_epoch = spec.get_current_epoch(state) + 1
+    request = prepare_validator_pq_registration_request(spec, state, VALIDATOR_INDEX)
+
+    yield from run_validator_pq_registration_request_processing(spec, state, request)
+
+
+@with_izar_and_later
+@spec_state_test
+def test_registration_of_withdrawable_validator_ignored(spec, state):
     exit_unregistered_validator(spec, state, VALIDATOR_INDEX)
     state.validators[VALIDATOR_INDEX].withdrawable_epoch = spec.get_current_epoch(state)
     request = prepare_validator_pq_registration_request(spec, state, VALIDATOR_INDEX)
 
-    yield from run_validator_pq_registration_request_processing(spec, state, request)
+    yield from run_validator_pq_registration_request_processing(spec, state, request, valid=False)
 
 
 @with_izar_and_later
