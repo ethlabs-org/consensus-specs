@@ -247,6 +247,36 @@ def test_preferences_for_the_upgrade_epoch_on_a_pre_upgrade_dependent_block(spec
     assert (slot, proposer) in seen.proposer_preferences
 
 
+def test_bid_at_the_upgrade_slot_on_a_pre_upgrade_parent(spec, fork, anchor, monkeypatch):
+    _, signed_a, upgraded = fork
+    store, _, _ = anchor
+    # Fork choice reads the parent's state upgraded, already at the upgrade slot
+    parent_root = signed_a.message.hash_tree_root()
+    store.blocks[parent_root] = signed_a.message
+    store.block_states[parent_root] = upgraded
+    slot = upgraded.slot
+    store.time_ms = slot_time(spec, slot)
+    bid = spec.ExecutionPayloadBid(
+        slot=slot,
+        parent_block_root=parent_root,
+        parent_block_hash=upgraded.latest_block_hash,
+        block_hash=spec.Hash32(b"\x01" * 32),
+        prev_randao=spec.get_randao_mix(upgraded, spec.get_current_epoch(upgraded)),
+        builder_index=spec.BuilderIndex(2**40),
+    )
+    seen = make_seen(spec)
+    proposer = spec.get_proposer_index_at_slot(upgraded, slot)
+    seen.proposer_preferences[(slot, proposer)] = spec.ProposerPreferences(
+        target_gas_limit=bid.gas_limit
+    )
+    seen.execution_payloads[bid.parent_block_hash] = spec.ExecutionPayload(gas_limit=bid.gas_limit)
+    monkeypatch.setattr(spec, "is_bid_compatible_with_head", lambda store, bid: True)
+    signed = spec.SignedExecutionPayloadBid(message=bid)
+    # The bid reaches the builder checks after the slot processing
+    with pytest.raises(spec.GossipReject, match="builder index out of range"):
+        spec.validate_execution_payload_bid_gossip(seen, store, signed, store.time_ms)
+
+
 def build_voted_block(spec, state, slot, record=None, proposer_index=None):
     """
     Return a signed block at ``slot`` on ``state`` and its post-state, or

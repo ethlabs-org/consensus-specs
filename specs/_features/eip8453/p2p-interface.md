@@ -310,13 +310,15 @@ proposer cannot be checked yet. A chain in the snapshot cycle of the node's
 highest dynasty names one of two proposers for `block.slot`, the draws from the
 two active snapshots of
 [`get_ac_dynasty_state(store)`](./fork-choice/available-chain.md#new-get_ac_dynasty_state)
-with `compute_snapshot_proposer_index`, or in the first two epochs from
-`EIP8453_FORK_EPOCH` the entry of the finalized state's proposer lookahead. A
-node MUST check the signature before it queues such a block, with the proposer's
-key in the finalized registry, MUST queue only blocks of these proposers, and at
-most one block per slot and proposer. It drops other blocks without penalizing
-the peer, since a node that is behind cannot tell. Such a node learns the chain
-by requesting blocks by range.
+with `compute_snapshot_proposer_index`. A node MUST check the signature before
+it queues such a block, with the proposer's key in the finalized registry, and
+MUST queue at most one block per slot and proposer. Once
+`store.finalized_checkpoint.height > 0`, it MUST queue only blocks of these two
+proposers. Before that, the finalized block is the last Casper checkpoint before
+the upgrade, whose state does not hold the chain's proposers, so the node SHOULD
+prefer them. It drops other blocks without penalizing the peer, since a node
+that is behind cannot tell. Such a node learns the chain by requesting blocks by
+range.
 
 ```python
 def validate_beacon_block_gossip(
@@ -785,7 +787,10 @@ def validate_execution_payload_bid_gossip(
         raise GossipReject("bid's previous randao is incorrect")
 
     state = state.copy()
-    process_slots(state, bid.slot)
+    # [Modified in EIP8453]
+    # The state of a block from before the upgrade is already at the upgrade slot
+    if state.slot < bid.slot:
+        process_slots(state, bid.slot)
 
     # [REJECT] The builder index is valid
     if bid.builder_index >= len(state.builders):

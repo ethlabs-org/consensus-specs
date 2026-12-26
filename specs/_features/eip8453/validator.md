@@ -469,11 +469,12 @@ The validator broadcasts `head_vote_message` on the global `head_vote`
 *Note*: A slot can have blocks by two valid proposers, and a PTC member signs
 one message per slot. `data.beacon_block_root` is the block of the slot that the
 node's prepared head vote names. If that is not a block of the slot, it is the
-first received block of the slot in
-[`get_elected_tree(store, get_fg_frame(store).tree, slot)`](./fork-choice/available-chain.md#new-get_elected_tree)
-evaluated at the head vote deadline. If there is none, the member submits no
-message. In a disputed slot the PTC can split between the two blocks, and a
-timely payload can then miss the PTC majority.
+first received block of the slot whose proposer is
+[`get_elected_proposer_index(store, slot)`](./fork-choice/available-chain.md#new-get_elected_proposer_index),
+evaluated at the head vote deadline, including blocks received after that
+deadline. If the node prepared no head vote or received no such block, the
+member submits no message. In a disputed slot the PTC can split between the two
+blocks, and a timely payload can then miss the PTC majority.
 
 ### Attesting
 
