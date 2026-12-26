@@ -566,7 +566,8 @@ def test_no_confirmation_when_the_dynasty_rose_during_the_slot(spec, tree, raise
     vote(spec, store, nodes["A"], 0, seat_count=3)
     # A block of a higher dynasty, received before slot 10 or during it
     store.block_states[nodes["A1"].root].dynasty = spec.Dynasty(1)
-    store.block_receipt_times[nodes["A1"].root] = at_slot(spec, 10) + (1 if raised_late else -1)
+    early = -int(spec.config.MAXIMUM_GOSSIP_CLOCK_DISPARITY) - 1
+    store.block_receipt_times[nodes["A1"].root] = at_slot(spec, 10) + (1 if raised_late else early)
     spec.update_confirmation(store, spec.Slot(10))
     if raised_late:
         # Votes seated only under the new neighbour may have been dropped
@@ -574,6 +575,38 @@ def test_no_confirmation_when_the_dynasty_rose_during_the_slot(spec, tree, raise
         assert store.latest_confirmed.root == nodes["F"].root
     else:
         assert store.latest_confirmed.root == nodes["A"].root
+
+
+def test_confirmation_after_an_on_time_dynasty_switch(spec, tree):
+    store, nodes = tree
+    vote(spec, store, nodes["A"], 0, seat_count=3)
+    # The block that enters dynasty 1 arrives during slot 10, before the
+    # dynasty starts at slot 18, so slot 10 is still counted under dynasty 0
+    state = store.block_states[nodes["A1"].root]
+    state.dynasty = spec.Dynasty(1)
+    state.dynasty_start_slot = spec.Slot(18)
+    store.block_receipt_times[nodes["A1"].root] = at_slot(spec, 10) + 1
+    spec.update_confirmation(store, spec.Slot(10))
+    assert store.latest_confirmed.root == nodes["A"].root
+
+
+def test_confirmation_needs_a_majority_under_the_lower_neighbour(spec, tree, monkeypatch):
+    store, nodes = tree
+    # The store counts slot 10 under dynasty 1, so it also counts under 0 and 2
+    for state in store.block_states.values():
+        state.dynasty = spec.Dynasty(1)
+    seats_by_dynasty(spec, monkeypatch, {0: [1, 3, 3], 1: [2, 2, 2]})
+    vote(spec, store, nodes["A"], 0)
+    vote(spec, store, nodes["B"], 1)
+    votes, support = spec.get_head_votes_by_cutoff(
+        store, spec.Slot(10), spec.INFINITE_TIME_MS, spec.INFINITE_TIME_MS
+    )
+    assert spec.get_ac_counting_dynasties(store, spec.Slot(10)) == [0, 1, 2]
+    # A wins 3:2 under dynasties 1 and 2 but loses 1:2 under dynasty 0
+    confirmed = spec.get_confirmed_head(
+        store, finalized_subtree(spec, store), votes, support, spec.Slot(10)
+    )
+    assert confirmed.root == nodes["P"].root
 
 
 def test_fast_lock_needs_the_threshold_under_the_neighbouring_dynasty(spec, tree, monkeypatch):

@@ -479,7 +479,7 @@ def on_payload_attestation_message(
 vote's own slot, not its head's, must be the current slot or the one before; a
 vote for the next slot waits for that slot. Registrations are final before use,
 so the finalized state checks the opening and the signature, and the seat is
-checked in the node's highest dynasty, the one before or the one after, see
+checked in the node's highest dynasty, the two before or the one after, see
 [`has_ac_seat`](./available-chain.md#new-has_ac_seat). The vote counts toward
 participation and equivocation at once, and toward support only once its head
 resolves, see

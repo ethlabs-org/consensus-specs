@@ -603,9 +603,10 @@ epoch to the newer snapshot.
 
 Two nodes that weigh a slot under adjacent dynasties draw the seat indices that
 the later dynasty switched from different snapshots, and so count two lotteries
-for them. With 8 of them, this raises the chance of conflicting fast locks about
-ninefold in such a slot. Such slots need the block that enters the dynasty to
-reach some nodes after the dynasty has started.
+for them. Such slots need the block that enters the dynasty to reach some nodes
+after the dynasty has started. Fork choice therefore confirms and fast-locks
+only under the dynasty a node gives the slot and both neighbours, see
+[`get_ac_counting_dynasties`](./fork-choice/available-chain.md#new-get_ac_counting_dynasties).
 
 The active snapshots retain their frozen stake as the committee interpolates
 between them. Through a finality stall, the seat draws remain fresh each slot

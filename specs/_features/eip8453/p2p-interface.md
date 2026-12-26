@@ -306,12 +306,14 @@ is finalized, chains that split earlier can each name their own proposer.
 A block that is ignored because its parent's payload is not verified has passed
 the proposer and signature checks and MAY be queued. A block that is ignored
 because its parent is unknown MAY be queued. The node MUST request the parent by
-root, and MUST import, without forwarding, a requested block of the same slot
-and proposer as a block it has seen. The node MUST also request by root the
-target block of a received FG attestation that it does not hold. Every honest
-node then holds each block on a chain that honest validators build on or attest
-through, which the bound on the dynasties under which honest nodes count a slot
-uses, see
+root, and MUST import a requested block of the same slot and proposer as a block
+it has seen, without the limit of one queued block per slot and proposer. It
+forwards such a block only if the block raises the node's highest dynasty, which
+happens at most once per dynasty. The node MUST also queue a received FG
+attestation whose target block it does not hold, and request that block by root.
+Every honest node then holds each block on a chain that honest validators build
+on or attest through, which the bound on the dynasties under which honest nodes
+count a slot uses, see
 [`get_ac_counting_dynasties`](./fork-choice/available-chain.md#new-get_ac_counting_dynasties).
 The proposer of a queued block cannot be checked yet. A chain in the snapshot
 cycle of the node's highest dynasty names one of two proposers for `block.slot`,
@@ -513,9 +515,7 @@ def validate_head_vote_gossip(
 
     # [REJECT] The vote has a valid opening
     if not is_valid_head_vote_opening(state, head_vote_message):
-        raise GossipReject("invalid head vote opening")
-
-    # [IGNORE] The opening wins in the node's highest dynasty, the one before
+        raise GossipReject("invalid head vote opening")    # [IGNORE] The opening wins in the node's highest dynasty, the two before
     # or the one after
     vote = get_ac_vote_from_message(state, head_vote_message)
     dynasty_state = get_ac_dynasty_state(store)

@@ -245,7 +245,7 @@ def get_ac_snapshots_and_dynasty(store: Store, slot: Slot) -> tuple[ACSnapshots,
 
 ### New `has_ac_seat`
 
-Check the lotteries of the node's highest dynasty, the one before and the one
+Check the lotteries of the node's highest dynasty, the two before and the one
 after for a vote from a signed message, which has one opening. Tallies count a
 vote only under the dynasty of its slot, so a vote admitted under another one
 can propagate without contributing.
@@ -329,7 +329,9 @@ def get_ptc_vote_from_message(message: PayloadAttestationMessage) -> PTCVote:
 ### New `has_ptc_seat`
 
 Check the PTC lotteries of the node's highest dynasty, the one before and the
-one after, as [`has_ac_seat`](#new-has_ac_seat) does for head votes.
+one after. Unlike [`has_ac_seat`](#new-has_ac_seat), the dynasty two before is
+not admitted, since PTC counts use only the dynasty that the store gives the
+slot.
 
 ```python
 def has_ptc_seat(snapshots: ACSnapshots, dynasty: Dynasty, vote: PTCVote) -> bool:
@@ -438,8 +440,10 @@ voted for multiple heads. The count uses the dynasty that the store gives
 The highest dynasty's snapshots also hold the draws of the dynasty before it,
 since `AC_SNAPSHOT_CYCLE_LENGTH` is at least two. With the same snapshot
 history, adjacent dynasties replace the draws for `HEAD_VOTE_SEATS_PER_DYNASTY`
-seat indices. Each seat index is drawn once in expectation in each snapshot.
-Confirmation also counts under a given neighbouring `dynasty`, see
+seat indices. Each seat index is drawn once in expectation in each snapshot. The
+highest dynasty's snapshots also hold the draws of the dynasty two before it,
+since `AC_SNAPSHOT_CYCLE_LENGTH` is at least three, which `SLOTS_PER_EPOCH`
+ensures. Confirmation also counts under a given neighbouring `dynasty`, see
 [`get_ac_counting_dynasties`](#new-get_ac_counting_dynasties).
 
 ```python
@@ -1226,15 +1230,17 @@ slot under the highest dynasty among the blocks it holds, or the one before it
 until that dynasty starts. A chain enters a dynasty only after finalizing a
 block at or after the block that entered the previous one, and the attestations
 that finalize it name that block or a descendant, which every honest node then
-requests, see [`beacon_block`](../p2p-interface.md#modified-beacon_block). So
-two honest nodes that have been awake and synchronous since the entry of the
-dynasty before count a slot at most one dynasty apart, while fewer than a third
-of the weight is slashable and finality weights carry no inactivity discount.
-The reading that matters is the confirming node's at its confirmation against
-each voter's when it votes in the next slot. Confirming only with a majority
-under each of these dynasties makes the confirmed votes a majority for every
-honest next voter. The highest dynasty's snapshots hold the draws of all of
-them.
+requests and holds with a start of the dynasty no later than that chain's, see
+[`beacon_block`](../p2p-interface.md#modified-beacon_block). So two honest nodes
+that have been awake and synchronous since the entry of the dynasty before count
+a slot at most one dynasty apart, if fewer than a third of the finality weight
+is faulty, so that every finalizing quorum holds an honest attestation, requests
+by root complete within the synchrony bound, and finality weights carry no
+inactivity discount. The reading that matters is the confirming node's at its
+confirmation against each voter's when it votes in the next slot. Confirming
+only with a majority under each of these dynasties makes the confirmed votes a
+majority for every honest next voter. The highest dynasty's snapshots hold the
+draws of all of them.
 
 ```python
 def get_ac_counting_dynasties(store: Store, slot: Slot) -> Sequence[Dynasty]:
@@ -1244,16 +1250,24 @@ def get_ac_counting_dynasties(store: Store, slot: Slot) -> Sequence[Dynasty]:
 
 ### New `has_stable_dynasty`
 
-*Note*: Votes are admitted under the dynasties around the node's highest dynasty
-when they arrive, see [`has_ac_seat`](#new-has_ac_seat). If the highest dynasty
-rose after the votes of `slot` began to arrive, a vote that has seats only under
-the new neighbour was not admitted, so the node does not confirm `slot`.
+*Note*: Votes are admitted under the dynasties from two below to one above the
+node's highest dynasty when they arrive, see [`has_ac_seat`](#new-has_ac_seat).
+Confirmation counts `slot` under up to one above the dynasty that the store
+gives it. If that is more than one above the highest dynasty the node held when
+votes of `slot` could first arrive, a vote seated only under it was not
+admitted, so the node does not confirm `slot`. This happens only when the block
+that enters a dynasty reaches the node after the dynasty has started. A block
+that arrives on time raises the highest dynasty before its start, and the
+dynasty that the store gives the slot stays the one before.
 
 ```python
 def has_stable_dynasty(store: Store, slot: Slot) -> bool:
     slot_start_ms = compute_time_at_slot_ms(store.genesis_time_ms, slot)
-    earlier_store = replace(store, dynasty_cutoff_ms=slot_start_ms)
-    return get_ac_dynasty_state(store).dynasty == get_ac_dynasty_state(earlier_store).dynasty
+    earlier_store = replace(
+        store, dynasty_cutoff_ms=saturating_sub(slot_start_ms, MAXIMUM_GOSSIP_CLOCK_DISPARITY)
+    )
+    highest_counted = max(get_ac_counting_dynasties(store, slot))
+    return highest_counted <= get_ac_dynasty_state(earlier_store).dynasty + 1
 ```
 
 ### New `get_confirmed_head`
@@ -1285,9 +1299,8 @@ def get_confirmed_head(
         node
         for node in tree
         if all(
-            2 * count_non_equivocating_support_seats(
-                store, votes, support_votes, slot, node, dynasty
-            )
+            2
+            * count_non_equivocating_support_seats(store, votes, support_votes, slot, node, dynasty)
             > voting_seat_counts[dynasty]
             for dynasty in dynasties
         )
@@ -1346,9 +1359,7 @@ def compute_fast_lock(
         for node in get_lock_path_candidates(store, tree, highest_lock_node, confirmed)
         # [Modified in EIP8453]
         if all(
-            count_non_equivocating_support_seats(
-                store, votes, support_votes, slot, node, dynasty
-            )
+            count_non_equivocating_support_seats(store, votes, support_votes, slot, node, dynasty)
             >= HEAD_VOTE_FAST_LOCK_THRESHOLD
             for dynasty in get_ac_counting_dynasties(store, slot)
         )
