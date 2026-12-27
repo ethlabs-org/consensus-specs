@@ -420,7 +420,20 @@ def test_fork_pending_new_validator_deposits(spec, phases, state):
 
     post_state = yield from run_fork_test(phases[IZAR], state)
 
-    assert list(post_state.balances)[new_index:] == [2 * amount, amount]
+    post_spec = phases[IZAR]
+    # Each deposit is refunded to its own address, from the balance of the added builder
+    post_state.latest_block_hash = post_state.latest_execution_payload_bid.block_hash
+    withdrawals = post_spec.get_expected_withdrawals(post_state).withdrawals
+    post_spec.process_withdrawals(post_state)
+    builder_index = len(state.builders)
+    payer = post_spec.convert_builder_index_to_validator_index(builder_index)
+    assert [(w.validator_index, w.address, w.amount) for w in withdrawals[:3]] == [
+        (payer, b"\x66" * 20, amount),
+        (payer, b"\x77" * 20, amount),
+        (payer, b"\x66" * 20, amount),
+    ]
+    assert len(post_state.builder_pending_withdrawals) == 0
+    assert post_state.builders[builder_index].balance == 0
 
 
 @with_phases(phases=[HEZE], other_phases=[IZAR])
@@ -493,7 +506,11 @@ def test_fork_pending_new_validator_deposits_with_same_credentials(spec, phases,
 
     post_state = yield from run_fork_test(phases[IZAR], state)
 
-    assert list(post_state.balances)[new_index:] == amounts
+    # One refund per deposit, both from the balance of the added builder
+    refunds = list(post_state.builder_pending_withdrawals)
+    assert [refund.amount for refund in refunds] == amounts
+    assert {refund.fee_recipient for refund in refunds} == {credentials[12:]}
+    assert post_state.builders[len(state.builders)].balance == sum(amounts)
 
 
 @with_phases(phases=[HEZE], other_phases=[IZAR])
@@ -511,7 +528,26 @@ def test_fork_pending_new_validator_deposit_with_unknown_credentials(spec, phase
 
     post_state = yield from run_fork_test(phases[IZAR], state)
 
-    assert post_state.validators[new_index].execution_address == b"\x66" * 20
+    assert post_state.builder_pending_withdrawals[0].fee_recipient == b"\x66" * 20
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@spec_test
+@with_state
+@with_meta_tags(IZAR_FORK_TEST_META_TAGS)
+def test_fork_pending_new_validator_deposit_with_zero_amount(spec, phases, state):
+    register_xmss_pubkeys(spec, state)
+    new_index = len(state.validators)
+    credentials = spec.COMPOUNDING_WITHDRAWAL_PREFIX + b"\x00" * 11 + b"\x66" * 20
+    state.pending_deposits.append(
+        prepare_pending_deposit(spec, new_index, 0, withdrawal_credentials=credentials)
+    )
+
+    post_state = yield from run_fork_test(phases[IZAR], state)
+
+    # No refund is queued, and no builder is added to pay it
+    assert len(post_state.builder_pending_withdrawals) == 0
+    assert len(post_state.builders) == len(state.builders)
 
 
 @with_phases(phases=[HEZE], other_phases=[IZAR])

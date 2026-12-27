@@ -31,9 +31,8 @@ def test_late_registrations_on_two_branches(spec, phases, state):
     )
 
     post_states = [post_spec.upgrade_to_izar(state), post_spec.upgrade_to_izar(other_state)]
-    # The other branch gives the next index to a key that nobody can sign with
-    assert [len(post_state.validators) for post_state in post_states] == [count, count + 1]
-    assert post_states[1].validators[count].pubkey not in xmss_pubkeys
+    # The refund of the other branch does not change its registry
+    assert post_states[0].validators == post_states[1].validators
 
     for branch, post_state in enumerate(post_states):
         fork_epoch = post_state.fork.epoch
