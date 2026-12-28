@@ -30,6 +30,7 @@ from eth_consensus_specs.test.helpers.izar.upgrade_epoch import (
     get_duties,
     get_izar_store,
     OVERRIDES,
+    setup_registered_consolidation,
     setup_registration_overwrite,
     setup_slashing,
     setup_validators,
@@ -276,3 +277,39 @@ def test_upgrade_epoch_finalized_registration(spec, phases, state):
         if registration.validator_index == CHANGED:
             registration.slot = spec.Slot(1)
     yield from run_upgrade_epoch(spec, phases, state, different=DUTIES, finalize=True)
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="too slow")
+@spec_test
+@with_config_overrides(OVERRIDES)
+@with_state
+@with_matching_spec_config(emitted_fork=IZAR)
+def test_upgrade_epoch_registered_consolidation(spec, phases, state):
+    """
+    The target of a consolidation via registration switches to compounding in the
+    last epoch before the upgrade.
+    """
+    setup_registered_consolidation(spec, state)
+    pubkey = state.validators[CHANGED].pubkey
+    switch = spec.ConsolidationRequest(
+        source_address=ADDRESS, source_pubkey=pubkey, target_pubkey=pubkey
+    )
+    requests = spec.ExecutionRequests(consolidations=spec.ConsolidationRequests(data=[switch]))
+    yield from run_upgrade_epoch(spec, phases, state, requests=requests)
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="too slow")
+@spec_test
+@with_config_overrides(OVERRIDES)
+@with_state
+@with_matching_spec_config(emitted_fork=IZAR)
+def test_upgrade_epoch_registered_consolidation_exit(spec, phases, state):
+    """
+    The target of a consolidation via registration initiates an exit in the last
+    epoch before the upgrade, so its balance does not receive the consolidation.
+    """
+    setup_registered_consolidation(spec, state)
+    (signed_exit,) = prepare_signed_exits(spec, state, [CHANGED])
+    yield from run_upgrade_epoch(spec, phases, state, operations={"voluntary_exits": signed_exit})

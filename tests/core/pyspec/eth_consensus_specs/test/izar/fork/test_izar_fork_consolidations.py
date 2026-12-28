@@ -117,7 +117,7 @@ def test_fork_pq_consolidation_ignores_unfinalized_registration(spec, phases, st
 @spec_test
 @with_custom_state(default_balances_electra, default_activation_threshold)
 @with_meta_tags(IZAR_FORK_TEST_META_TAGS)
-def test_fork_pq_consolidation_ignores_exiting_source(spec, phases, state):
+def test_fork_pq_consolidation_late_exiting_source(spec, phases, state):
     source, target = 0, 1
     register_xmss_pubkeys(spec, state)
     state.validator_pq_registrations[target].sweep_threshold = 8192
@@ -129,8 +129,9 @@ def test_fork_pq_consolidation_ignores_exiting_source(spec, phases, state):
 
     post = yield from run_fork_test(phases[IZAR], state)
 
-    assert post.balances[source] == state.balances[source]
-    assert post.balances[target] == state.balances[target]
+    # The last epoch of Heze could have initiated the exit, so it is ignored.
+    assert post.balances[source] == 0
+    assert post.balances[target] == state.balances[source] + state.balances[target]
 
 
 @with_phases(phases=[HEZE], other_phases=[IZAR])
@@ -154,7 +155,25 @@ def test_fork_pending_consolidation_ignores_slashed_source(spec, phases, state):
 @spec_test
 @with_custom_state(default_balances_electra, default_activation_threshold)
 @with_meta_tags(IZAR_FORK_TEST_META_TAGS)
-def test_fork_pq_consolidation_ignores_exiting_target(spec, phases, state):
+def test_fork_pq_consolidation_ignores_slashed_source(spec, phases, state):
+    source, target = 0, 1
+    register_xmss_pubkeys(spec, state)
+    state.validator_pq_registrations[target].sweep_threshold = 8192
+    request = prepare_validator_pq_consolidation_request(spec, state, source, target)
+    spec.process_validator_pq_registration_request(state, request)
+    spec.slash_validator(state, source)
+
+    post = yield from run_fork_test(phases[IZAR], state)
+
+    assert post.balances[source] == state.balances[source]
+    assert post.balances[target] == state.balances[target]
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@spec_test
+@with_custom_state(default_balances_electra, default_activation_threshold)
+@with_meta_tags(IZAR_FORK_TEST_META_TAGS)
+def test_fork_pq_consolidation_late_exiting_target(spec, phases, state):
     source, target = 0, 1
     register_xmss_pubkeys(spec, state)
     state.validator_pq_registrations[target].sweep_threshold = 8192
@@ -164,10 +183,85 @@ def test_fork_pq_consolidation_ignores_exiting_target(spec, phases, state):
 
     post = yield from run_fork_test(phases[IZAR], state)
 
-    # The target keeps its registration for itself, but it is exiting.
+    # The last epoch of Heze could have initiated the exit, so it is ignored.
     assert post.validators[target].pubkey == xmss_pubkeys[target]
+    assert post.validators[target].exit_epoch == state.validators[target].exit_epoch
+    assert post.balances[source] == 0
+    assert post.balances[target] == state.balances[source] + state.balances[target]
+    # The stake it receives does not leave before that of legacy validators
+    delay = phases[IZAR].config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    delayed_epoch = phases[IZAR].get_current_epoch(post) + delay
+    assert state.validators[target].withdrawable_epoch < delayed_epoch
+    assert post.validators[target].withdrawable_epoch == delayed_epoch
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@spec_test
+@with_custom_state(default_balances_electra, default_activation_threshold)
+@with_meta_tags(IZAR_FORK_TEST_META_TAGS)
+def test_fork_pending_consolidation_late_exiting_target(spec, phases, state):
+    source, target, full_source, full_target = 0, 1, 2, 3
+    register_xmss_pubkeys(spec, state)
+    state.validator_pq_registrations[target].sweep_threshold = 8192
+    spec.initiate_validator_consolidation(state, source, target)
+    spec.initiate_validator_consolidation(state, full_source, full_target)
+    for index in (target, full_target):
+        spec.initiate_validator_exit(state, index)
+
+    post = yield from run_fork_test(phases[IZAR], state)
+
+    delay = phases[IZAR].config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    delayed_epoch = phases[IZAR].get_current_epoch(post) + delay
+    assert post.balances[target] == state.balances[source] + state.balances[target]
+    assert post.validators[target].withdrawable_epoch == delayed_epoch
+    # An exiting target without room receives nothing and is not delayed.
+    assert post.balances[full_target] == state.balances[full_target]
+    pre_target = state.validators[full_target]
+    assert post.validators[full_target].withdrawable_epoch == pre_target.withdrawable_epoch
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@spec_test
+@with_custom_state(default_balances_electra, default_activation_threshold)
+@with_meta_tags(IZAR_FORK_TEST_META_TAGS)
+def test_fork_consolidation_late_exiting_target_replaces_its_balance(spec, phases, state):
+    source, intermediate, target = 0, 1, 2
+    register_xmss_pubkeys(spec, state)
+    state.validator_pq_registrations[target].sweep_threshold = 8192
+    request = prepare_validator_pq_consolidation_request(spec, state, source, intermediate)
+    spec.process_validator_pq_registration_request(state, request)
+    spec.initiate_validator_consolidation(state, intermediate, target)
+
+    post = yield from run_fork_test(phases[IZAR], state)
+
+    # The intermediate gives its balance away, then receives as much. Neither its
+    # balance nor its effective balance changes, but the stake it holds is new.
+    delay = phases[IZAR].config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+    delayed_epoch = phases[IZAR].get_current_epoch(post) + delay
+    assert post.balances[source] == 0
+    assert post.balances[intermediate] == state.balances[intermediate]
+    assert post.validators[intermediate].withdrawable_epoch == delayed_epoch
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@spec_test
+@with_custom_state(default_balances_electra, default_activation_threshold)
+@with_meta_tags(IZAR_FORK_TEST_META_TAGS)
+def test_fork_pq_consolidation_ignores_slashed_target(spec, phases, state):
+    source, target = 0, 1
+    register_xmss_pubkeys(spec, state)
+    state.validator_pq_registrations[target].sweep_threshold = 8192
+    request = prepare_validator_pq_consolidation_request(spec, state, source, target)
+    spec.process_validator_pq_registration_request(state, request)
+    spec.slash_validator(state, target)
+
+    post = yield from run_fork_test(phases[IZAR], state)
+
+    # The target would become withdrawable before the source does.
     assert post.balances[source] == state.balances[source]
     assert post.balances[target] == state.balances[target]
+    source_epoch = post.validators[source].withdrawable_epoch
+    assert post.validators[target].withdrawable_epoch < source_epoch
 
 
 @with_phases(phases=[HEZE], other_phases=[IZAR])

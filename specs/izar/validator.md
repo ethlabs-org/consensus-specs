@@ -246,10 +246,10 @@ upgrade epoch is included in a block.
 The attesting set, committees, proposers and payload timeliness committees of
 the upgrade epoch have the dependent slot that
 `compute_shuffling_dependent_slot` returns, as those of any other epoch, see
-`get_lookahead_state`. A validator learns its duties in that epoch once the
-epoch before it starts, by processing its head state through `upgrade_to_izar`.
-The Heze duties of that epoch have the same dependent root and differ, so a
-cache keyed by the dependent root also needs the fork.
+`upgrade_validators_to_izar`. A validator learns its duties in that epoch once
+the epoch before it starts, by processing its head state through
+`upgrade_to_izar`. The Heze duties of that epoch have the same dependent root
+and differ, so a cache keyed by the dependent root also needs the fork.
 
 A validator outside the core keeps its client running, since it is drawn into
 the orbit and gets proposer slots without acting.

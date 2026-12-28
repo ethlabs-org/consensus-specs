@@ -58,6 +58,25 @@ def setup_validators(spec, state, balances):
     )
 
 
+def setup_registered_consolidation(spec, state):
+    """
+    Set up the validators, with the registration of a consolidation of a core
+    member into one outside the core. The target has credentials that are not
+    compounding and registered no sweep threshold. Only the consolidation puts it
+    in the core, and only if it does not keep the maximum effective balance of its
+    credentials.
+    """
+    source = CHANGED + 1
+    setup_validators(spec, state, {CHANGED: 32, source: 48})
+    state.validators[CHANGED].withdrawal_credentials = (
+        spec.ETH1_ADDRESS_WITHDRAWAL_PREFIX + b"\x00" * 11 + ADDRESS
+    )
+    for registration in state.validator_pq_registrations:
+        if registration.validator_index == source:
+            registration.target_index = CHANGED
+            registration.pq_data = spec.Bytes80()
+
+
 def setup_slashing(spec, state):
     """
     Set up the validators, and return the operations that slash a core member.

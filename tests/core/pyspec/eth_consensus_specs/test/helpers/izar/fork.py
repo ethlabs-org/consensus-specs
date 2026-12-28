@@ -161,8 +161,9 @@ def run_fork_test(post_spec, pre_state):
         if int(withdrawal.validator_index) in registrations
     ]
 
-    # The maximum effective balance is that of the credentials, or the one
-    # registered if in range, never below the effective balance
+    # The maximum effective balance is the one registered, or a default if that is
+    # out of range, never below the effective balance. An unregistered validator
+    # keeps that of its credentials
     max_effective_balances = []
     for index, validator in enumerate(pre_state.validators):
         if validator.withdrawal_credentials[:1] == b"\x02":
@@ -170,6 +171,7 @@ def run_fork_test(post_spec, pre_state):
         else:
             max_effective_balance = post_spec.MIN_ACTIVATION_BALANCE
         if index in registrations:
+            max_effective_balance = post_spec.MAX_EFFECTIVE_BALANCE_ELECTRA
             threshold = int(registrations[index].sweep_threshold) * int(
                 post_spec.EFFECTIVE_BALANCE_INCREMENT
             )
@@ -183,10 +185,12 @@ def run_fork_test(post_spec, pre_state):
         max_effective_balances.append(max_effective_balance)
 
     # Pending consolidations, then the finalized consolidations via
-    # registration of sources that have not initiated an exit, move as much of
-    # the source's unlocked balance as fits below the target's maximum
-    # effective balance, if the source is activated and not slashed and the
-    # target is registered and not exiting. No pending consolidation survives.
+    # registration, move as much of the source's unlocked balance as fits below
+    # the target's maximum effective balance, if the source is activated, neither
+    # is slashed and the target is registered, without an exit from before the last
+    # epoch. The source of one via registration has none either. No pending
+    # consolidation survives.
+    first_exit_epoch = fork_epoch + int(post_spec.MAX_SEED_LOOKAHEAD)
     consolidations = [
         (int(consolidation.source_index), int(consolidation.target_index))
         for consolidation in pre_state.pending_consolidations
@@ -195,16 +199,19 @@ def run_fork_test(post_spec, pre_state):
         for registration in pre_state.validator_pq_registrations
         if registration.slot <= finalized_slot
         and registration.target_index != registration.validator_index
-        and pre_state.validators[registration.validator_index].exit_epoch
-        == post_spec.FAR_FUTURE_EPOCH
+        and pre_state.validators[registration.validator_index].exit_epoch >= first_exit_epoch
     ]
     balances = [int(balance) for balance in pre_state.balances]
+    receivers = set()
     for source_index, target_index in consolidations:
         source = pre_state.validators[source_index]
-        target = pre_state.validators[target_index]
         if source.activation_epoch > fork_epoch or source.slashed:
             continue
-        if target.exit_epoch != post_spec.FAR_FUTURE_EPOCH or target_index not in registrations:
+        if pre_state.validators[target_index].slashed:
+            continue
+        if target_index not in registrations:
+            continue
+        if pre_state.validators[target_index].exit_epoch < first_exit_epoch:
             continue
         capacity = max(0, int(max_effective_balances[target_index]) - balances[target_index])
         locked = sum(
@@ -215,9 +222,12 @@ def run_fork_test(post_spec, pre_state):
         amount = min(capacity, max(0, balances[source_index] - locked))
         balances[source_index] -= amount
         balances[target_index] += amount
+        if amount > 0:
+            receivers.add(target_index)
     assert [int(balance) for balance in post_state.balances] == balances
     assert len(post_state.pending_consolidations) == 0
 
+    lookahead_state = get_lookahead_model(post_spec, pre_state, post_state, registrations)
     increment = int(post_spec.EFFECTIVE_BALANCE_INCREMENT)
     hysteresis_increment = increment // int(post_spec.HYSTERESIS_QUOTIENT)
     downward_threshold = hysteresis_increment * int(post_spec.HYSTERESIS_DOWNWARD_MULTIPLIER)
@@ -235,10 +245,10 @@ def run_fork_test(post_spec, pre_state):
             assert post_validator.execution_address == post_spec.ExecutionAddress()
         assert post_validator.max_effective_balance == max_effective_balances[index]
 
-        # Effective balances are updated, with hysteresis, after the
-        # consolidations
+        # Effective balances are updated from those that the duties are drawn
+        # with, with hysteresis
         balance = balances[index]
-        effective_balance = int(pre_validator.effective_balance)
+        effective_balance = int(lookahead_state.validators[index].effective_balance)
         if (
             balance + downward_threshold < effective_balance
             or effective_balance + upward_threshold < balance
@@ -266,7 +276,15 @@ def run_fork_test(post_spec, pre_state):
             pre_validator.activation_eligibility_epoch
         )
         assert post_validator.activation_epoch == pre_validator.activation_epoch
-        if (
+        delayed_epoch = fork_epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+        if index in receivers:
+            # Its exit is unchanged. If it is exiting, it waits with the stake
+            # that it received
+            assert post_validator.exit_epoch == pre_validator.exit_epoch
+            assert post_validator.withdrawable_epoch == max(
+                pre_validator.withdrawable_epoch, delayed_epoch
+            )
+        elif (
             index in registrations
             or pre_validator.slashed
             or pre_validator.withdrawable_epoch < fork_epoch
@@ -278,9 +296,6 @@ def run_fork_test(post_spec, pre_state):
         else:
             # Exited at the fork, and withdrawable after the delay unless due
             # later
-            delayed_epoch = (
-                fork_epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
-            )
             assert post_validator.exit_epoch == min(pre_validator.exit_epoch, fork_epoch)
             if pre_validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH:
                 assert post_validator.withdrawable_epoch == delayed_epoch
@@ -306,8 +321,6 @@ def run_fork_test(post_spec, pre_state):
     # keeps it. The orbit of each epoch is drawn from the other candidates.
     # Slashings do not count, nor do exits that the epoch before the fork could
     # have initiated.
-    lookahead_state = get_lookahead_model(post_spec, pre_state, post_state, registrations)
-    first_exit_epoch = fork_epoch + int(post_spec.MAX_SEED_LOOKAHEAD)
 
     def get_candidates(epoch):
         return [
