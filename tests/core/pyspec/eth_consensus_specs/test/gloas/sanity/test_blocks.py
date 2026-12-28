@@ -591,7 +591,20 @@ def test_max_attestations(spec, state):
 
     next_epoch(spec, state)
     num_attestations = get_max_attestations(spec)
-    attestations = get_random_attestations(spec, state, rng, num_attestations)
+    if is_post_izar(spec):
+        # One attester each, since the block's signatures are limited too
+        attestations = [
+            get_valid_attestation(
+                spec,
+                state,
+                slot=rng.randrange(state.slot - spec.SLOTS_PER_EPOCH + 1, state.slot),
+                filter_participant_set=lambda committee: {min(committee)},
+                signed=True,
+            )
+            for _ in range(num_attestations)
+        ]
+    else:
+        attestations = get_random_attestations(spec, state, rng, num_attestations)
 
     yield "pre", state
 

@@ -450,7 +450,7 @@ def test_compute_block_attestations__data_limit(spec, state):
     votes = []
     for i in range(int(spec.MAX_ATTESTATIONS_IZAR) + 1):
         data = build_attestation_data(spec, state, state.slot, 0)
-        data.beacon_block_root = spec.Root(bytes([i]) * 32)
+        data.beacon_block_root = spec.Root(i.to_bytes(32, "big"))
         votes.append(data)
     singles = []
     for data in votes:

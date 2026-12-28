@@ -86,9 +86,10 @@ def test_outside_attesting_set_proposes_blocks(spec, state):
 
 # Attestations with set aggregation bits across committees and slots
 #
-# The minimal preset's 64 validators fill at most ``MAX_ATTESTATIONS_IZAR``
-# attestations of 8 attesters each, no more than ``MAX_ATTESTATION_SIGNATURES_PER_BLOCK``,
-# so these tests use a larger validator set, whose slots have 4 committees of 8.
+# The slots that a block can include attestations for have at most 128 attesters
+# in all with the minimal preset's 64 validators, no more than
+# ``MAX_ATTESTATION_SIGNATURES_PER_BLOCK``, so these tests use a larger validator
+# set, whose slots have 4 committees of 8.
 
 
 def build_unsigned_attestation(spec, state, slot, set_bits):

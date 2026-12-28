@@ -132,7 +132,16 @@ def get_random_attester_slashings(spec, state, rng, slashed_indices=None):
 
 def get_random_attestations(spec, state, rng, num_attestations=None):
     if num_attestations is None:
-        num_attestations = rng.randrange(1, get_max_attestations(spec))
+        max_attestations = get_max_attestations(spec)
+        if is_post_izar(spec):
+            # Each has the signatures of a whole committee, beside those of attester slashings
+            signatures_left = (
+                spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK
+                - spec.MAX_ATTESTER_SLASHING_SIGNATURES_PER_BLOCK
+            )
+            committee = spec.get_beacon_committee(state, state.slot, spec.CommitteeIndex(0))
+            max_attestations = min(max_attestations, int(signatures_left) // len(committee))
+        num_attestations = rng.randrange(1, max_attestations)
 
     attestations = [
         get_valid_attestation(
