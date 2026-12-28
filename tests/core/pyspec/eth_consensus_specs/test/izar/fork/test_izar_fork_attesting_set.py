@@ -16,6 +16,10 @@ from eth_consensus_specs.test.helpers.izar.fork import (
 from eth_consensus_specs.test.helpers.izar.registrations import (
     register_xmss_pubkeys,
 )
+from eth_consensus_specs.test.helpers.izar.upgrade_epoch import (
+    CHANGED,
+    setup_registered_consolidation,
+)
 from eth_consensus_specs.test.helpers.state import next_epoch
 from eth_consensus_specs.test.utils import with_meta_tags
 
@@ -30,6 +34,35 @@ def set_credentials(spec, state, indices, prefix):
 def set_balance(spec, state, index, eth):
     state.validators[index].effective_balance = eth * spec.EFFECTIVE_BALANCE_INCREMENT
     state.balances[index] = eth * spec.EFFECTIVE_BALANCE_INCREMENT
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@spec_test
+@with_state
+@with_meta_tags(IZAR_FORK_TEST_META_TAGS)
+def test_fork_prepare_one_epoch_early(spec, phases, state):
+    """
+    Preparing without blocks in the last Heze epoch gives the same result as
+    preparing at the fork, even when that epoch changes the next draw.
+    """
+    post_spec = phases[IZAR]
+    setup_registered_consolidation(spec, state)
+    spec.process_slots(state, 2 * spec.SLOTS_PER_EPOCH - 1)
+    early = state.copy()
+    next_epoch(spec, state)
+    spec.slash_validator(state, CHANGED)
+    state.randao_mixes[spec.get_current_epoch(state)] = b"\x42" * 32
+    for branch in (early, state):
+        spec.process_slots(branch, 3 * spec.SLOTS_PER_EPOCH - 1)
+        spec.process_slot(branch)
+        post_spec.process_last_heze_epoch(branch)
+        branch.slot += 1
+
+    prepared = post_spec.prepare_izar_upgrade(early)
+    assert prepared == post_spec.prepare_izar_upgrade(state)
+    reused = post_spec.complete_izar_upgrade(state.copy(), prepared)
+    post = yield from run_fork_test(post_spec, state)
+    assert reused == post
 
 
 @with_phases(phases=[HEZE], other_phases=[IZAR])

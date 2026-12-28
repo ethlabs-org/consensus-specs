@@ -187,7 +187,8 @@ def create_genesis_state(spec, validator_balances, activation_threshold, builder
     if is_post_izar(spec):
         # The attesting sets of the first two epochs are those of an upgrade at
         # genesis: a core of at most CORE_SIZE validators and an orbit
-        spec.initialize_attesting_sets(state)
+        spec.initialize_attesting_set(state, spec.GENESIS_EPOCH)
+        spec.initialize_attesting_set(state, spec.GENESIS_EPOCH + 1)
 
     # Set genesis validators root for domain separation and chain versioning
     state.genesis_validators_root = spec.hash_tree_root(state.validators)

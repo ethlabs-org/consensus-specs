@@ -308,7 +308,7 @@ def test_upgrade_epoch_registered_consolidation(spec, phases, state):
 def test_upgrade_epoch_registered_consolidation_exit(spec, phases, state):
     """
     The target of a consolidation via registration initiates an exit in the last
-    epoch before the upgrade, so its balance does not receive the consolidation.
+    epoch before the upgrade. It receives the consolidation but must wait to withdraw.
     """
     setup_registered_consolidation(spec, state)
     (signed_exit,) = prepare_signed_exits(spec, state, [CHANGED])
