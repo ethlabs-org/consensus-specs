@@ -238,17 +238,21 @@ attesting sets and proposers of the upgrade epoch and the next after their seeds
 are fixed. A client computes the shufflings, committees and stake totals of
 these three epochs, and the proposer lookahead, from the upgraded state, see
 `upgrade_to_izar`, and reads their payload timeliness committees from its
-`ptc_window`. The upgrade draws those of the upgrade epoch and the next again
-from the upgraded state. A client never reuses any of these computed from a
-state before the upgrade, including caches keyed only by the seed and caches
-carried through the upgrade. After the upgrade, no attestation whose target is
-before the upgrade epoch is included in a block.
+`ptc_window`. A client never reuses any of these computed from a state before
+the upgrade, including caches keyed only by the seed and caches carried through
+the upgrade. After the upgrade, no attestation whose target is before the
+upgrade epoch is included in a block.
 
-The upgrade draws the proposers of the upgrade epoch again, so a validator
-learns whether it proposes in that epoch only near the end of the epoch before,
-by processing its head state through `upgrade_to_izar`, and checks again if that
-head changes. A validator outside the core keeps its client running, since it is
-drawn into the orbit and gets proposer slots without acting.
+The attesting set, committees, proposers and payload timeliness committees of
+the upgrade epoch have the dependent slot that
+`compute_shuffling_dependent_slot` returns, as those of any other epoch, see
+`get_lookahead_state`. A validator learns its duties in that epoch once the
+epoch before it starts, by processing its head state through `upgrade_to_izar`.
+The Heze duties of that epoch have the same dependent root and differ, so a
+cache keyed by the dependent root also needs the fork.
+
+A validator outside the core keeps its client running, since it is drawn into
+the orbit and gets proposer slots without acting.
 
 ## Beacon chain responsibilities
 
@@ -261,8 +265,8 @@ All validator responsibilities remain unchanged other than those noted below.
 *[Modified in Izar:EIP8530]*
 
 *Note*: No proposer preferences are broadcast for the upgrade epoch, whose
-proposers are known only at its start. Its proposers build their own payloads or
-take bids sent to them directly.
+proposers are not in the state before it. Its proposers build their own payloads
+or take bids sent to them directly.
 
 ```python
 def get_signed_proposer_preferences(

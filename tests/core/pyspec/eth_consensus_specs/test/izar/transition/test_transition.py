@@ -20,6 +20,7 @@ from eth_consensus_specs.test.helpers.constants import HEZE, IZAR
 from eth_consensus_specs.test.helpers.deposits import prepare_deposit_request
 from eth_consensus_specs.test.helpers.fork_transition import state_transition_across_slots
 from eth_consensus_specs.test.helpers.izar.attestations import next_epoch_with_attestations
+from eth_consensus_specs.test.helpers.izar.fork import cross_upgrade
 from eth_consensus_specs.test.helpers.izar.registrations import (
     register_xmss_pubkeys,
 )
@@ -48,8 +49,7 @@ def _transition_to_izar_after_full_payload(spec, post_spec, state, fork_epoch, p
     blocks.append(pre_tag(state_transition_and_sign_block(spec, state, block)))
     assert state.slot == last_pre_fork_slot
 
-    spec.process_slots(state, state.slot + 1)
-    state = post_spec.upgrade_to_izar(state)
+    state = cross_upgrade(spec, post_spec, state)
 
     return blocks, state
 
@@ -203,8 +203,7 @@ def test_transition_with_unregistered(state, fork_epoch, spec, post_spec, pre_ta
     yield "pre", state
 
     blocks = [pre_tag(block) for block in state_transition_across_slots(spec, state, fork_slot - 1)]
-    spec.process_slots(state, fork_slot)
-    state = post_spec.upgrade_to_izar(state)
+    state = cross_upgrade(spec, post_spec, state)
     for index in unregistered:
         assert state.validators[index].exit_epoch == fork_epoch
     pre_balances = [int(balance) for balance in state.balances]
@@ -305,8 +304,7 @@ def test_transition_invalid_attestation_targeting_epoch_before_upgrade(
     committee = spec.get_beacon_committee(state, slot, spec.CommitteeIndex(0))
     assert len(committee) > 0
 
-    spec.process_slots(state, fork_slot)
-    state = post_spec.upgrade_to_izar(state)
+    state = cross_upgrade(spec, post_spec, state)
     assert len(post_spec.get_beacon_committee(state, slot, post_spec.CommitteeIndex(0))) == 0
 
     post_data = post_spec.AttestationData.decode_bytes(data.encode_bytes())
@@ -366,8 +364,7 @@ def test_transition_earlier_forks_at_genesis(state, fork_epoch, spec, post_spec,
 
     fork_slot = spec.compute_start_slot_at_epoch(fork_epoch)
     blocks = [pre_tag(block) for block in state_transition_across_slots(spec, state, fork_slot - 1)]
-    spec.process_slots(state, fork_slot)
-    state = post_spec.upgrade_to_izar(state)
+    state = cross_upgrade(spec, post_spec, state)
     # The upgrade leaves the attesting set of the epoch before it empty, so the
     # first epoch's blocks carry votes of their own epoch only
     new_blocks = next_epoch_with_attestations(

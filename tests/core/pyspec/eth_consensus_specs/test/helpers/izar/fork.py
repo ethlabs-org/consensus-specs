@@ -300,31 +300,36 @@ def run_fork_test(post_spec, pre_state):
     if fork_epoch > 0:
         assert len(post_spec.get_active_validator_indices(post_state, fork_epoch - 1)) == 0
 
-    # The core of the fork epoch is its largest candidates that are not
-    # exiting, up to the cap, by effective balance, largest first, ties by the
-    # epoch's tie-break (see ``core_tie_rank``), sorted by validator index, and
-    # the next epoch keeps it. The orbit of each epoch is drawn from the other
-    # candidates.
+    # The core of the fork epoch is its largest candidates, up to the cap, by
+    # lookahead effective balance, largest first, ties by the epoch's tie-break
+    # (see ``core_tie_rank``), sorted by validator index, and the next epoch
+    # keeps it. The orbit of each epoch is drawn from the other candidates.
+    # Slashings do not count, nor do exits that the epoch before the fork could
+    # have initiated.
+    lookahead_state = get_lookahead_model(post_spec, pre_state, post_state, registrations)
+    first_exit_epoch = fork_epoch + int(post_spec.MAX_SEED_LOOKAHEAD)
+
     def get_candidates(epoch):
         return [
             index
-            for index, validator in enumerate(post_state.validators)
-            if validator.activation_epoch <= epoch < validator.exit_epoch and not validator.slashed
+            for index, validator in enumerate(pre_state.validators)
+            if index in registrations
+            and validator.activation_epoch <= epoch
+            and (validator.exit_epoch > epoch or validator.exit_epoch >= first_exit_epoch)
         ]
 
     core = sorted(
         (
             index
             for index in get_candidates(fork_epoch)
-            if post_state.validators[index].exit_epoch == post_spec.FAR_FUTURE_EPOCH
+            if pre_state.validators[index].exit_epoch >= first_exit_epoch
         ),
         key=lambda index: (
-            -int(post_state.validators[index].effective_balance),
+            -int(lookahead_state.validators[index].effective_balance),
             core_tie_rank(post_spec, post_state, fork_epoch, index),
             index,
         ),
     )[: int(post_spec.config.CORE_SIZE)]
-    assert all(index in registrations for index in core)
     for epoch in (fork_epoch, fork_epoch + 1):
         attesting_set = post_spec.get_attesting_set(post_state, epoch)
         assert [int(index) for index in attesting_set.core] == sorted(core)
@@ -334,7 +339,7 @@ def run_fork_test(post_spec, pre_state):
         assert len(attesting_set.orbit) == min(len(others), post_spec.config.ORBIT_SIZE)
 
     # The epoch before the upgrade keeps the first members of each committee;
-    # the upgrade epoch and the next are drawn from the upgraded state
+    # the upgrade epoch and the next are drawn with the lookahead balances
     assert len(post_state.ptc_window) == len(pre_state.ptc_window)
     slots_per_epoch = int(post_spec.SLOTS_PER_EPOCH)
     for pre_ptc, post_ptc in zip(
@@ -344,7 +349,7 @@ def run_fork_test(post_spec, pre_state):
     start_slot = post_spec.compute_start_slot_at_epoch(fork_epoch)
     for offset in range(slots_per_epoch, len(post_state.ptc_window)):
         slot = start_slot + offset - slots_per_epoch
-        assert post_state.ptc_window[offset] == post_spec.compute_ptc(post_state, slot)
+        assert post_state.ptc_window[offset] == post_spec.compute_ptc(lookahead_state, slot)
 
     assert post_state.fork.previous_version == pre_state.fork.current_version
     assert post_state.fork.current_version == post_spec.config.IZAR_FORK_VERSION
@@ -353,6 +358,42 @@ def run_fork_test(post_spec, pre_state):
     yield "post", post_state
 
     return post_state
+
+
+def get_lookahead_model(post_spec, pre_state, post_state, registrations):
+    """
+    Return ``post_state`` with the effective balances that the upgrade draws
+    duties with: those from before it, after the finalized consolidations via
+    registration. ``registrations`` are the eligible ones of validators for
+    themselves, by validator index.
+    """
+    fork_epoch = int(post_spec.get_current_epoch(post_state))
+    first_exit_epoch = fork_epoch + int(post_spec.MAX_SEED_LOOKAHEAD)
+    finalized_slot = post_spec.compute_start_slot_at_epoch(pre_state.finalized_checkpoint.epoch)
+    increment = int(post_spec.EFFECTIVE_BALANCE_INCREMENT)
+    pre_validators = pre_state.validators
+    balances = [int(validator.effective_balance) for validator in pre_validators]
+    for registration in pre_state.validator_pq_registrations:
+        source_index, target_index = int(registration.validator_index), registration.target_index
+        target_index = int(target_index)
+        if registration.slot > finalized_slot or source_index == target_index:
+            continue
+        source, target = pre_validators[source_index], pre_validators[target_index]
+        if source.exit_epoch < first_exit_epoch or target.exit_epoch < first_exit_epoch:
+            continue
+        if source.activation_epoch > fork_epoch or target_index not in registrations:
+            continue
+        limit = int(registrations[target_index].sweep_threshold) * increment
+        if not (post_spec.MIN_ACTIVATION_BALANCE <= limit <= post_spec.MAX_EFFECTIVE_BALANCE_IZAR):
+            limit = int(post_spec.MAX_EFFECTIVE_BALANCE_ELECTRA)
+        amount = min(max(0, limit - balances[target_index]), balances[source_index])
+        balances[source_index] -= amount
+        balances[target_index] += amount
+
+    lookahead_state = post_state.copy()
+    for validator, balance in zip(lookahead_state.validators, balances, strict=True):
+        validator.effective_balance = balance
+    return lookahead_state
 
 
 def advance_to_fork(spec, state):
@@ -385,6 +426,21 @@ def core_tie_rank(spec, state, epoch, index):
     return int.from_bytes(digest[:8], "little")
 
 
+def cross_upgrade(pre_spec, post_spec, state):
+    """
+    Advance the Heze ``state`` to the first slot of the upgrade epoch, and return
+    the upgraded state.
+    """
+    fork_slot = pre_spec.compute_start_slot_at_epoch(post_spec.config.IZAR_FORK_EPOCH)
+    if state.slot < fork_slot:
+        if state.slot < fork_slot - 1:
+            pre_spec.process_slots(state, fork_slot - 1)
+        pre_spec.process_slot(state)
+        post_spec.process_last_heze_epoch(state)
+        state.slot = fork_slot
+    return post_spec.upgrade_to_izar(state)
+
+
 def enable_cross_fork_dispatch(pre_spec, post_spec):
     """
     Give a copy of ``post_spec`` polymorphic dispatch across the Heze -> Izar
@@ -403,9 +459,7 @@ def enable_cross_fork_dispatch(pre_spec, post_spec):
             if slot < fork_slot:
                 pre_spec.process_slots(state, slot)
                 return
-            if state.slot < fork_slot:
-                pre_spec.process_slots(state, fork_slot)
-            upgraded = post_spec.upgrade_to_izar(state)
+            upgraded = cross_upgrade(pre_spec, post_spec, state)
             state.__class__ = type(upgraded)
             state.__dict__.clear()
             state.__dict__.update(upgraded.__dict__)

@@ -18,6 +18,7 @@
     - [New `process_legacy_deposits`](#new-process_legacy_deposits)
     - [New `process_legacy_partial_withdrawals`](#new-process_legacy_partial_withdrawals)
     - [New `initialize_attesting_sets`](#new-initialize_attesting_sets)
+    - [New `get_lookahead_state`](#new-get_lookahead_state)
   - [Builders](#builders)
     - [New `get_eligible_builder_pq_registrations`](#new-get_eligible_builder_pq_registrations)
     - [New `upgrade_builders_to_izar`](#new-upgrade_builders_to_izar)
@@ -26,6 +27,8 @@
     - [New `process_builder_payments`](#new-process_builder_payments)
 - [Fork to Izar](#fork-to-izar)
   - [Fork trigger](#fork-trigger)
+  - [Last epoch transition of Heze](#last-epoch-transition-of-heze)
+    - [New `process_last_heze_epoch`](#new-process_last_heze_epoch)
   - [Upgrading the state](#upgrading-the-state)
 
 <!-- mdformat-toc end -->
@@ -408,6 +411,59 @@ def initialize_attesting_sets(state: BeaconState) -> None:
         )
 ```
 
+#### New `get_lookahead_state`
+
+*Note*: The attesting sets, proposers and payload timeliness committees of the
+upgrade epoch and the next are drawn from this state. No block of the last epoch
+of Heze changes a candidate or its effective balance in it, so those duties
+depend on the same blocks as the ones of any other epoch. This holds if no
+validator PQ registration is written in the last two epochs of Heze, and
+branches that share the blocks before the last one have finalized the same
+registrations.
+
+*Note*: That last epoch can slash validators, switch them to compounding, and
+initiate exits. Such an exit has an exit epoch of
+`compute_activation_exit_epoch(epoch - 1)` or later, whoever initiated it. The
+state cannot tell when any of these occurred, so they are ignored even if they
+occurred before. The duties can therefore include slashed and exiting
+validators, as they can in any epoch when these occur after the draw.
+
+*Note*: `process_last_heze_epoch` does not update the effective balances. The
+balances here are the effective ones, and only consolidations via PQ
+registration change them. Pending consolidations and partial withdrawals are
+ignored. The upgraded state itself applies all of these.
+
+```python
+def get_lookahead_state(pre: heze.BeaconState, post: BeaconState) -> BeaconState:
+    """
+    Return ``post`` with the validators and balances that the upgrade would give
+    if the last epoch of ``pre`` had changed neither.
+    """
+    lookahead_pre = pre.copy()
+    epoch = heze.get_current_epoch(pre)
+    # The earliest exit epoch that the last epoch could assign
+    earliest_exit_epoch = heze.compute_activation_exit_epoch(epoch) - 1
+    for index, validator in enumerate(lookahead_pre.validators):
+        lookahead_pre.balances[index] = validator.effective_balance
+        validator.slashed = Boolean(False)
+        if validator.exit_epoch >= earliest_exit_epoch:
+            validator.exit_epoch = FAR_FUTURE_EPOCH
+        if heze.has_execution_withdrawal_credential(validator):
+            validator.withdrawal_credentials = Bytes32(
+                COMPOUNDING_WITHDRAWAL_PREFIX + validator.withdrawal_credentials[1:]
+            )
+    lookahead_pre.pending_partial_withdrawals = heze.PendingPartialWithdrawals()
+    lookahead_pre.pending_consolidations = heze.PendingConsolidations()
+
+    state = post.copy()
+    state.validators = upgrade_validators_to_izar(lookahead_pre)
+    state.balances = lookahead_pre.balances
+    process_consolidations(lookahead_pre, state)
+    initiate_legacy_validator_exits(lookahead_pre, state)
+    process_effective_balance_updates(state)
+    return state
+```
+
 ### Builders
 
 #### New `get_eligible_builder_pq_registrations`
@@ -533,6 +589,32 @@ def process_builder_payments(pre: heze.BeaconState, post: BeaconState) -> None:
 
 The fork is triggered at epoch `IZAR_FORK_EPOCH`.
 
+### Last epoch transition of Heze
+
+Whenever a state is advanced from the last slot of epoch `IZAR_FORK_EPOCH - 1`
+to the first slot of epoch `IZAR_FORK_EPOCH`, with or without a block in that
+slot, `heze.process_slots` runs `process_last_heze_epoch` in place of
+`heze.process_epoch`. `upgrade_to_izar` runs directly after it, once
+`state.slot` is that first slot.
+
+#### New `process_last_heze_epoch`
+
+*Note*: `upgrade_to_izar` updates the effective balances instead, and draws the
+duties of the upgrade epoch with the previous ones. The only state that differs
+from Heze's is the one that `upgrade_to_izar` takes, which no block or state
+root commits to, so Heze itself does not change.
+
+```python
+def process_last_heze_epoch(state: heze.BeaconState) -> None:
+    """
+    Run ``heze.process_epoch``, but keep the effective balances.
+    """
+    effective_balances = [validator.effective_balance for validator in state.validators]
+    heze.process_epoch(state)
+    for index, effective_balance in enumerate(effective_balances):
+        state.validators[index].effective_balance = effective_balance
+```
+
 ### Upgrading the state
 
 If `state.slot % SLOTS_PER_EPOCH == 0` and
@@ -550,12 +632,13 @@ therefore occur by the first slot of epoch `IZAR_FORK_EPOCH - 2`, or earlier if
 finality lags.
 
 *Note*: The proposers and the payload timeliness committees of the upgrade epoch
-and the next are drawn again from the upgraded state, since committees are drawn
-from the attesting sets and proposers from the attesting candidates, and those
-drawn before the upgrade can include validators that it exits, which cannot
-sign. Each committee of the epoch before the upgrade keeps its first
-`PTC_SIZE_IZAR` members, which are the members that the Heze `compute_ptc`
-selects for the smaller committee, assuming `PTC_SIZE_IZAR <= PTC_SIZE`.
+and the next are drawn again with the attesting sets, from
+`get_lookahead_state`, since committees are drawn from the attesting sets and
+proposers from the attesting candidates, and those drawn before the upgrade can
+include validators that it exits, which cannot sign. Each committee of the epoch
+before the upgrade keeps its first `PTC_SIZE_IZAR` members, which are the
+members that the Heze `compute_ptc` selects for the smaller committee, assuming
+`PTC_SIZE_IZAR <= PTC_SIZE`.
 
 ```python
 def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
@@ -636,12 +719,16 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
     initiate_legacy_validator_exits(pre, post)
     process_effective_balance_updates(post)
     process_builder_payments(pre, post)
-    initialize_attesting_sets(post)
+
+    # Draw the duties of the current and next epoch
+    lookahead_state = get_lookahead_state(pre, post)
+    initialize_attesting_sets(lookahead_state)
+    post.attesting_sets = lookahead_state.attesting_sets
 
     # Recompute the proposer lookahead
     proposer_lookahead: list[ValidatorIndex] = []
     for i in range(MIN_SEED_LOOKAHEAD + 1):
-        proposer_lookahead.extend(get_beacon_proposer_indices(post, epoch + i))
+        proposer_lookahead.extend(get_beacon_proposer_indices(lookahead_state, epoch + i))
     post.proposer_lookahead = ProposerLookahead(data=proposer_lookahead)
 
     # Truncate the PTCs of the previous epoch
@@ -652,7 +739,7 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
     # Recompute the PTCs of the current and lookahead epochs
     for offset in range(SLOTS_PER_EPOCH, len(post.ptc_window)):
         slot = compute_start_slot_at_epoch(epoch) + offset - SLOTS_PER_EPOCH
-        post.ptc_window[offset] = compute_ptc(post, slot)
+        post.ptc_window[offset] = compute_ptc(lookahead_state, slot)
 
     return post
 ```

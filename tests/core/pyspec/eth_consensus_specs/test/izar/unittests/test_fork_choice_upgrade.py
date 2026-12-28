@@ -30,6 +30,7 @@ from eth_consensus_specs.test.helpers.gossip import (
 from eth_consensus_specs.test.helpers.izar.attestations import state_transition_with_attestations
 from eth_consensus_specs.test.helpers.izar.attesting_set import NO_ORBIT
 from eth_consensus_specs.test.helpers.izar.fork import (
+    cross_upgrade,
     enable_cross_fork_dispatch,
     setup_heze_store,
 )
@@ -264,10 +265,7 @@ def test_get_head_state_across_the_upgrade(spec, phases, state):
     assert post_spec.get_head_state(store) is head_state
 
     # Import an Izar block at fork_slot; get_head_state now returns its block state directly
-    fork_slot = post_spec.compute_start_slot_at_epoch(FORK_EPOCH)
-    chain_state = state.copy()
-    spec.process_slots(chain_state, fork_slot)
-    chain_state = post_spec.upgrade_to_izar(chain_state)
+    chain_state = cross_upgrade(spec, post_spec, state.copy())
     signed = _state_transition_and_sign_block_at_slot(post_spec, chain_state)
     post_spec.on_block(store, signed)
     izar_root = signed.message.hash_tree_root()
@@ -305,17 +303,13 @@ def test_payload_attestation_message_gossip_with_heze_head(spec, phases, state):
     spec.on_block(store, heze_signed)
     heze_root = heze_signed.message.hash_tree_root()
 
-    upgraded_heze = heze_state.copy()
-    spec.process_slots(upgraded_heze, fork_slot)
-    upgraded_heze = post_spec.upgrade_to_izar(upgraded_heze)
+    upgraded_heze = cross_upgrade(spec, post_spec, heze_state.copy())
     core = list(post_spec.get_fork_choice_indices(upgraded_heze))
     for index in core[:3]:
         store.latest_messages[index] = post_spec.LatestMessage(
             slot=post_spec.Slot(fork_slot - 1), root=heze_root, payload_present=False
         )
-    chain_state = state.copy()
-    spec.process_slots(chain_state, fork_slot)
-    chain_state = post_spec.upgrade_to_izar(chain_state)
+    chain_state = cross_upgrade(spec, post_spec, state.copy())
     signed = _state_transition_and_sign_block_at_slot(post_spec, chain_state)
     post_spec.on_block(store, signed)
     izar_root = signed.message.hash_tree_root()
@@ -431,8 +425,7 @@ def test_fast_confirmation_end_to_end_across_upgrade(spec, phases, state):
             spec.on_attestation(store, att, is_from_block=True)
 
     # Transition state to Izar at fork_slot
-    spec.process_slots(state, fork_slot)
-    state = post_spec.upgrade_to_izar(state)
+    state = cross_upgrade(spec, post_spec, state)
 
     # Start FCR store at the end of F-1 and step through F and into F+1
     fcr_store = post_spec.get_fast_confirmation_store(store)

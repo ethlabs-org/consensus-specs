@@ -41,6 +41,7 @@ from eth_consensus_specs.test.helpers.forks import (
     is_post_gloas,
     is_post_izar,
 )
+from eth_consensus_specs.test.helpers.izar.fork import cross_upgrade
 from eth_consensus_specs.test.helpers.izar.registrations import (
     register_xmss_pubkeys,
 )
@@ -235,12 +236,14 @@ def do_fork(
     operation_dict=None,
     execution_requests=None,
 ):
-    spec.process_slots(state, state.slot + 1)
+    if is_post_izar(post_spec):
+        state = cross_upgrade(spec, post_spec, state)
+    else:
+        spec.process_slots(state, state.slot + 1)
+        state = get_upgrade_fn(post_spec, post_spec.fork)(state)
 
     assert state.slot % spec.SLOTS_PER_EPOCH == 0
-    assert spec.get_current_epoch(state) == fork_epoch
-
-    state = get_upgrade_fn(post_spec, post_spec.fork)(state)
+    assert post_spec.get_current_epoch(state) == fork_epoch
 
     assert state.fork.epoch == fork_epoch
 
