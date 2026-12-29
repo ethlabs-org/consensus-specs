@@ -194,14 +194,12 @@ def get_duties(spec, state, slots, ptc_size):
     epoch = spec.compute_epoch_at_slot(slots[0])
     lookahead_start = spec.compute_start_slot_at_epoch(spec.get_current_epoch(state))
     committee_count = spec.get_committee_count_per_slot(state, epoch)
-    return {
-        "committees": [
-            [
-                list(spec.get_beacon_committee(state, slot, index))
-                for index in range(committee_count)
-            ]
-            for slot in slots
-        ],
-        "ptcs": [list(spec.get_ptc(state, slot))[:ptc_size] for slot in slots],
-        "proposers": [state.proposer_lookahead[slot - lookahead_start] for slot in slots],
-    }
+    duties = {"committees": [], "ptcs": [], "proposers": []}
+    for slot in slots:
+        committees = []
+        for index in range(committee_count):
+            committees.append(list(spec.get_beacon_committee(state, slot, index)))
+        duties["committees"].append(committees)
+        duties["ptcs"].append(list(spec.get_ptc(state, slot))[:ptc_size])
+        duties["proposers"].append(state.proposer_lookahead[slot - lookahead_start])
+    return duties

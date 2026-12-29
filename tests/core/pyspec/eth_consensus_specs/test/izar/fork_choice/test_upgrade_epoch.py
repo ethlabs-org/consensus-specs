@@ -31,7 +31,6 @@ from eth_consensus_specs.test.helpers.izar.upgrade_epoch import (
     get_izar_store,
     OVERRIDES,
     setup_registered_consolidation,
-    setup_registration_overwrite,
     setup_slashing,
     setup_validators,
 )
@@ -57,15 +56,15 @@ def add_ptc_votes(spec, store, state, root, steps):
     add_payload_vote_checks(store, root, steps)
 
 
-def run_upgrade_epoch(spec, phases, state, different=(), first_slot_empty=False, **branch_kwargs):
+def run_upgrade_epoch(spec, phases, state, first_slot_empty=False, **branch_kwargs):
     """
     Import the two branches of ``build_heze_branches``, then blocks of the upgrade
     epoch and the next on both, with the votes of their own committees and PTCs.
     The fourth slot of the upgrade epoch is empty: only votes of a later slot than
     their block give weight to a leaf.
 
-    ``different`` are the duties of the upgrade epoch that must differ between the
-    branches. All duties must differ from those that Heze drew for that epoch.
+    The duties of the upgrade epoch must be the same on both branches, and differ
+    from those that Heze drew for that epoch.
     """
     yield "post_fork", "meta", IZAR
     post_spec, store, signed_anchor = get_izar_store(spec, phases, state)
@@ -83,7 +82,7 @@ def run_upgrade_epoch(spec, phases, state, different=(), first_slot_empty=False,
     heze_duties = [get_duties(spec, branch, slots, ptc_size) for branch in branches]
     votes = ([], [])
     # The last block is of the first branch, and the one before it of the other
-    tips = [signed_block.message.hash_tree_root() for signed_block, _ in blocks[:-3:-1]]
+    tips = [blocks[-1][0].message.hash_tree_root(), blocks[-2][0].message.hash_tree_root()]
     for slot in (*slots, next_epoch_slot, next_epoch_slot + 1):
         tick_store_to_slot(post_spec, store, slot, steps)
         for attestations in votes:
@@ -92,8 +91,7 @@ def run_upgrade_epoch(spec, phases, state, different=(), first_slot_empty=False,
         if slot - 1 in empty_slots or slot == next_epoch_slot:
             leaves = steps[-1]["checks"]["viable_for_head_roots_and_weights"]
             # With the same committees, only the first vote of each validator counts
-            quantifier = all if "committees" in different else any
-            assert quantifier(leaf["weight"] > 0 for leaf in leaves)
+            assert any(leaf["weight"] > 0 for leaf in leaves)
         if slot in empty_slots:
             for branch in branches:
                 post_spec.process_slots(branch, slot)
@@ -112,7 +110,7 @@ def run_upgrade_epoch(spec, phases, state, different=(), first_slot_empty=False,
         if slot == fork_slot:
             duties = [get_duties(post_spec, branch, slots, ptc_size) for branch in branches]
             for kind in DUTIES:
-                assert (duties[0][kind] != duties[1][kind]) == (kind in different), kind
+                assert duties[0][kind] == duties[1][kind], kind
                 assert duties[0][kind] != heze_duties[0][kind], kind
                 assert duties[1][kind] != heze_duties[1][kind], kind
         # The justified state is one that the upgrade changes
@@ -206,21 +204,6 @@ def test_upgrade_epoch_consolidation(spec, phases, state):
 @with_config_overrides(OVERRIDES)
 @with_state
 @with_matching_spec_config(emitted_fork=IZAR)
-def test_upgrade_epoch_registration_overwrite(spec, phases, state):
-    """
-    A core member registers another key in the last epoch before the upgrade. The
-    new registration is not finalized, so the upgrade exits the validator.
-    """
-    requests = setup_registration_overwrite(spec, state)
-    yield from run_upgrade_epoch(spec, phases, state, different=DUTIES, requests=requests)
-
-
-@with_phases(phases=[HEZE], other_phases=[IZAR])
-@with_presets([MINIMAL], reason="too slow")
-@spec_test
-@with_config_overrides(OVERRIDES)
-@with_state
-@with_matching_spec_config(emitted_fork=IZAR)
 def test_upgrade_epoch_balance_loss(spec, phases, state):
     """
     A core member withdraws 8 ETH in the last epoch before the upgrade, which leaves
@@ -270,13 +253,14 @@ def test_upgrade_epoch_balance_gain(spec, phases, state):
 def test_upgrade_epoch_finalized_registration(spec, phases, state):
     """
     The registration of a core member is finalized in the last epoch before the
-    upgrade. On the other branch it is not, so the upgrade exits the validator.
+    upgrade. On the other branch it is not, so the upgrade exits the validator. It
+    has no duties in the upgrade epoch and the next on either.
     """
     setup_validators(spec, state, {CHANGED: 48})
     for registration in state.validator_pq_registrations:
         if registration.validator_index == CHANGED:
             registration.slot = spec.Slot(1)
-    yield from run_upgrade_epoch(spec, phases, state, different=DUTIES, finalize=True)
+    yield from run_upgrade_epoch(spec, phases, state, finalize=True)
 
 
 @with_phases(phases=[HEZE], other_phases=[IZAR])
@@ -308,7 +292,8 @@ def test_upgrade_epoch_registered_consolidation(spec, phases, state):
 def test_upgrade_epoch_registered_consolidation_exit(spec, phases, state):
     """
     The target of a consolidation via registration initiates an exit in the last
-    epoch before the upgrade. It receives the consolidation but must wait to withdraw.
+    epoch before the upgrade. It does not receive the consolidation, but the duties
+    of the upgrade epoch and the next count it.
     """
     setup_registered_consolidation(spec, state)
     (signed_exit,) = prepare_signed_exits(spec, state, [CHANGED])

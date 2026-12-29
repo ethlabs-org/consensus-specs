@@ -105,7 +105,7 @@ def test_fork_branches_agreeing_on_finality_share_keys(spec, phases, state):
             registration.slot = finalized_slot + 2
 
     post_spec = phases[IZAR]
-    post_a = post_spec.upgrade_to_izar(branch_a.copy())
+    post_a = post_spec.upgrade_to_izar(branch_a.copy(), branch_a.copy())
     post_b = yield from run_fork_test(post_spec, branch_b)
 
     keys_a = [validator.pubkey for validator in post_a.validators]

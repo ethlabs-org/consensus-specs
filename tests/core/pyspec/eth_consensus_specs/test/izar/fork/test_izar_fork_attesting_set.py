@@ -5,6 +5,7 @@ from eth_consensus_specs.test.context import (
     with_state,
 )
 from eth_consensus_specs.test.helpers.constants import HEZE, IZAR, MINIMAL
+from eth_consensus_specs.test.helpers.deposits import prepare_pending_deposit
 from eth_consensus_specs.test.helpers.izar.attesting_set import (
     get_core,
     is_outside_core,
@@ -40,29 +41,55 @@ def set_balance(spec, state, index, eth):
 @spec_test
 @with_state
 @with_meta_tags(IZAR_FORK_TEST_META_TAGS)
-def test_fork_prepare_one_epoch_early(spec, phases, state):
+def test_fork_duties_one_epoch_early(spec, phases, state):
     """
-    Preparing without blocks in the last Heze epoch gives the same result as
-    preparing at the fork, even when that epoch changes the next draw.
+    The duties of the upgrade epoch are the same when drawn one epoch early,
+    without the blocks of the last Heze epoch, and so is the upgraded state with
+    them, even when that epoch slashes a core member, overwrites the registration
+    of another and appends validators.
     """
     post_spec = phases[IZAR]
     setup_registered_consolidation(spec, state)
     spec.process_slots(state, 2 * spec.SLOTS_PER_EPOCH - 1)
+    validator_count = len(state.validators)
+    amount = spec.MIN_ACTIVATION_BALANCE
+    # Appended on both branches, after the end of the epoch two before the fork
+    state.pending_deposits.append(
+        prepare_pending_deposit(spec, validator_count, amount, signed=True)
+    )
     early = state.copy()
     next_epoch(spec, state)
+    # Appended only on the branch with blocks
+    state.pending_deposits.append(
+        prepare_pending_deposit(spec, validator_count + 1, amount, signed=True)
+    )
     spec.slash_validator(state, CHANGED)
+    overwritten = CHANGED + 2
+    for registration in state.validator_pq_registrations:
+        if registration.validator_index == overwritten:
+            registration.slot = state.slot
     state.randao_mixes[spec.get_current_epoch(state)] = b"\x42" * 32
     for branch in (early, state):
-        spec.process_slots(branch, 3 * spec.SLOTS_PER_EPOCH - 1)
-        spec.process_slot(branch)
-        post_spec.process_last_heze_epoch(branch)
-        branch.slot += 1
+        spec.process_slots(branch, 3 * spec.SLOTS_PER_EPOCH)
 
-    prepared = post_spec.prepare_izar_upgrade(early)
-    assert prepared == post_spec.prepare_izar_upgrade(state)
-    reused = post_spec.complete_izar_upgrade(state.copy(), prepared)
-    post = yield from run_fork_test(post_spec, state)
+    assert len(early.validators) == validator_count + 1
+    assert len(state.validators) == validator_count + 2
+
+    cached = post_spec.upgrade_to_izar(early.copy(), early.copy())
+    post = yield from run_fork_test(post_spec, state, early)
+    reused = post.copy()
+    epoch = post_spec.get_current_epoch(post)
+    reused.attesting_sets[epoch % post_spec.ATTESTING_SET_EPOCHS] = post_spec.get_attesting_set(
+        cached, epoch
+    )
+    for offset in range(post_spec.SLOTS_PER_EPOCH):
+        reused.proposer_lookahead[offset] = cached.proposer_lookahead[offset]
+        ptc_index = post_spec.SLOTS_PER_EPOCH + offset
+        reused.ptc_window[ptc_index] = cached.ptc_window[ptc_index]
     assert reused == post
+    # The validator that cannot sign any more keeps its place in the core
+    assert overwritten in post_spec.get_attesting_set(post, epoch).core
+    assert post.validators[overwritten].exit_epoch == epoch
 
 
 @with_phases(phases=[HEZE], other_phases=[IZAR])

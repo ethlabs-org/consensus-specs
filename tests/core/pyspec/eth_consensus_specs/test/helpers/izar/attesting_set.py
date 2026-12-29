@@ -121,8 +121,7 @@ def set_fork_in_past(spec, state, epochs=3):
     # Redraw the attesting sets from the test's config and the balances it has
     # set
     assert state.slot == spec.GENESIS_SLOT
-    spec.initialize_attesting_set(state, spec.GENESIS_EPOCH)
-    spec.initialize_attesting_set(state, spec.GENESIS_EPOCH + 1)
+    spec.initialize_attesting_sets(state)
     for _ in range(epochs):
         spec.process_slots(state, state.slot + spec.SLOTS_PER_EPOCH)
     state.fork.epoch = spec.get_current_epoch(state) - 1

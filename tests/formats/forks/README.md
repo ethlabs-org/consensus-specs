@@ -32,6 +32,11 @@ Key of valid `fork` strings that might be found in `meta.yaml`
 An SSZ-snappy encoded `BeaconState`, the state before running the fork
 transition.
 
+### `dependent_state.ssz_snappy`
+
+Only for `izar`. An SSZ-snappy encoded `BeaconState` of the same type as `pre`,
+the second input of `upgrade_to_izar`, already processed to the slot of `pre`.
+
 ### `post.ssz_snappy`
 
 An SSZ-snappy encoded `BeaconState`, the state after applying the fork
@@ -43,7 +48,7 @@ as `pre`.
 ## Processing
 
 To process this test, pass `pre` into the upgrade function defined by the `fork`
-in `meta.yaml`.
+in `meta.yaml`. For `izar`, pass `dependent_state` too.
 
 ## Condition
 

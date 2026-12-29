@@ -1,4 +1,5 @@
 import hashlib
+from importlib import import_module
 
 from eth_consensus_specs.test.context import get_copy_of_spec
 from eth_consensus_specs.test.helpers.constants import (
@@ -31,10 +32,23 @@ def quorum_of(post_spec, pre_state):
     )
 
 
-def run_fork_test(post_spec, pre_state):
+def run_fork_test(post_spec, pre_state, dependent_state=None):
+    """
+    Upgrade ``pre_state``, by default with itself as the dependent state, as if
+    the last epoch before the fork had no blocks.
+    """
+    if dependent_state is None:
+        dependent_state = pre_state.copy()
     yield "pre", pre_state
+    yield "dependent_state", dependent_state
 
-    post_state = post_spec.upgrade_to_izar(pre_state.copy())
+    post_state = post_spec.upgrade_to_izar(pre_state.copy(), dependent_state.copy())
+
+    # The duties are those of the upgraded dependent state, with the RANDAO mixes
+    # of ``pre_state``
+    dependent_pre = dependent_state.copy()
+    dependent_pre.randao_mixes = pre_state.randao_mixes
+    duty_state = post_spec.upgrade_state_to_izar(dependent_pre)
 
     # Every field but the fork, the validators, their balances, the queues
     # that the upgrade consolidates from or filters, the proposer lookahead and
@@ -161,9 +175,8 @@ def run_fork_test(post_spec, pre_state):
         if int(withdrawal.validator_index) in registrations
     ]
 
-    # The maximum effective balance is the one registered, or a default if that is
-    # out of range, never below the effective balance. An unregistered validator
-    # keeps that of its credentials
+    # The maximum effective balance is that of the credentials, or the one
+    # registered if in range, never below the effective balance
     max_effective_balances = []
     for index, validator in enumerate(pre_state.validators):
         if validator.withdrawal_credentials[:1] == b"\x02":
@@ -171,7 +184,6 @@ def run_fork_test(post_spec, pre_state):
         else:
             max_effective_balance = post_spec.MIN_ACTIVATION_BALANCE
         if index in registrations:
-            max_effective_balance = post_spec.MAX_EFFECTIVE_BALANCE_ELECTRA
             threshold = int(registrations[index].sweep_threshold) * int(
                 post_spec.EFFECTIVE_BALANCE_INCREMENT
             )
@@ -185,12 +197,10 @@ def run_fork_test(post_spec, pre_state):
         max_effective_balances.append(max_effective_balance)
 
     # Pending consolidations, then the finalized consolidations via
-    # registration, move as much of the source's unlocked balance as fits below
-    # the target's maximum effective balance, if the source is activated, neither
-    # is slashed and the target is registered, without an exit from before the last
-    # epoch. The source of one via registration has none either. No pending
-    # consolidation survives.
-    first_exit_epoch = fork_epoch + int(post_spec.MAX_SEED_LOOKAHEAD)
+    # registration of sources that have not initiated an exit, move as much of
+    # the source's unlocked balance as fits below the target's maximum
+    # effective balance, if the source is activated and not slashed and the
+    # target is registered and not exiting. No pending consolidation survives.
     consolidations = [
         (int(consolidation.source_index), int(consolidation.target_index))
         for consolidation in pre_state.pending_consolidations
@@ -199,19 +209,16 @@ def run_fork_test(post_spec, pre_state):
         for registration in pre_state.validator_pq_registrations
         if registration.slot <= finalized_slot
         and registration.target_index != registration.validator_index
-        and pre_state.validators[registration.validator_index].exit_epoch >= first_exit_epoch
+        and pre_state.validators[registration.validator_index].exit_epoch
+        == post_spec.FAR_FUTURE_EPOCH
     ]
     balances = [int(balance) for balance in pre_state.balances]
-    receivers = set()
     for source_index, target_index in consolidations:
         source = pre_state.validators[source_index]
+        target = pre_state.validators[target_index]
         if source.activation_epoch > fork_epoch or source.slashed:
             continue
-        if pre_state.validators[target_index].slashed:
-            continue
-        if target_index not in registrations:
-            continue
-        if pre_state.validators[target_index].exit_epoch < first_exit_epoch:
+        if target.exit_epoch != post_spec.FAR_FUTURE_EPOCH or target_index not in registrations:
             continue
         capacity = max(0, int(max_effective_balances[target_index]) - balances[target_index])
         locked = sum(
@@ -222,12 +229,9 @@ def run_fork_test(post_spec, pre_state):
         amount = min(capacity, max(0, balances[source_index] - locked))
         balances[source_index] -= amount
         balances[target_index] += amount
-        if amount > 0:
-            receivers.add(target_index)
     assert [int(balance) for balance in post_state.balances] == balances
     assert len(post_state.pending_consolidations) == 0
 
-    lookahead_state = get_lookahead_model(post_spec, pre_state, post_state, registrations)
     increment = int(post_spec.EFFECTIVE_BALANCE_INCREMENT)
     hysteresis_increment = increment // int(post_spec.HYSTERESIS_QUOTIENT)
     downward_threshold = hysteresis_increment * int(post_spec.HYSTERESIS_DOWNWARD_MULTIPLIER)
@@ -245,10 +249,10 @@ def run_fork_test(post_spec, pre_state):
             assert post_validator.execution_address == post_spec.ExecutionAddress()
         assert post_validator.max_effective_balance == max_effective_balances[index]
 
-        # Effective balances are updated from those that the duties are drawn
-        # with, with hysteresis
+        # Effective balances are updated, with hysteresis, after the
+        # consolidations
         balance = balances[index]
-        effective_balance = int(lookahead_state.validators[index].effective_balance)
+        effective_balance = int(pre_validator.effective_balance)
         if (
             balance + downward_threshold < effective_balance
             or effective_balance + upward_threshold < balance
@@ -276,15 +280,7 @@ def run_fork_test(post_spec, pre_state):
             pre_validator.activation_eligibility_epoch
         )
         assert post_validator.activation_epoch == pre_validator.activation_epoch
-        delayed_epoch = fork_epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
-        if index in receivers:
-            # Its exit is unchanged. If it is exiting, it waits with the stake
-            # that it received
-            assert post_validator.exit_epoch == pre_validator.exit_epoch
-            assert post_validator.withdrawable_epoch == max(
-                pre_validator.withdrawable_epoch, delayed_epoch
-            )
-        elif (
+        if (
             index in registrations
             or pre_validator.slashed
             or pre_validator.withdrawable_epoch < fork_epoch
@@ -296,6 +292,9 @@ def run_fork_test(post_spec, pre_state):
         else:
             # Exited at the fork, and withdrawable after the delay unless due
             # later
+            delayed_epoch = (
+                fork_epoch + post_spec.config.UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY
+            )
             assert post_validator.exit_epoch == min(pre_validator.exit_epoch, fork_epoch)
             if pre_validator.exit_epoch == post_spec.FAR_FUTURE_EPOCH:
                 assert post_validator.withdrawable_epoch == delayed_epoch
@@ -305,40 +304,36 @@ def run_fork_test(post_spec, pre_state):
                 )
 
     # Every proposer of the upgrade epoch and the next is registered and active
-    # then
+    # then in the upgraded dependent state
     for i, proposer_index in enumerate(post_state.proposer_lookahead):
         proposer_epoch = post_spec.Epoch(fork_epoch + i // int(post_spec.SLOTS_PER_EPOCH))
-        assert int(proposer_index) in registrations
-        assert post_spec.is_active_validator(post_state.validators[proposer_index], proposer_epoch)
+        assert not post_spec.is_legacy_validator(dependent_pre, duty_state, proposer_index)
+        assert post_spec.is_active_validator(duty_state.validators[proposer_index], proposer_epoch)
 
     # No validator attests in the epoch before the fork
     if fork_epoch > 0:
         assert len(post_spec.get_active_validator_indices(post_state, fork_epoch - 1)) == 0
 
-    # The core of the fork epoch is its largest candidates, up to the cap, by
-    # lookahead effective balance, largest first, ties by the epoch's tie-break
-    # (see ``core_tie_rank``), sorted by validator index, and the next epoch
-    # keeps it. The orbit of each epoch is drawn from the other candidates.
-    # Slashings do not count, nor do exits that the epoch before the fork could
-    # have initiated.
-
+    # The core of the fork epoch is its largest candidates that are not
+    # exiting, up to the cap, by effective balance, largest first, ties by the
+    # epoch's tie-break (see ``core_tie_rank``), sorted by validator index, and
+    # the next epoch keeps it. The orbit of each epoch is drawn from the other
+    # candidates.
     def get_candidates(epoch):
         return [
             index
-            for index, validator in enumerate(pre_state.validators)
-            if index in registrations
-            and validator.activation_epoch <= epoch
-            and (validator.exit_epoch > epoch or validator.exit_epoch >= first_exit_epoch)
+            for index, validator in enumerate(duty_state.validators)
+            if validator.activation_epoch <= epoch < validator.exit_epoch and not validator.slashed
         ]
 
     core = sorted(
         (
             index
             for index in get_candidates(fork_epoch)
-            if pre_state.validators[index].exit_epoch >= first_exit_epoch
+            if duty_state.validators[index].exit_epoch == post_spec.FAR_FUTURE_EPOCH
         ),
         key=lambda index: (
-            -int(lookahead_state.validators[index].effective_balance),
+            -int(duty_state.validators[index].effective_balance),
             core_tie_rank(post_spec, post_state, fork_epoch, index),
             index,
         ),
@@ -352,7 +347,7 @@ def run_fork_test(post_spec, pre_state):
         assert len(attesting_set.orbit) == min(len(others), post_spec.config.ORBIT_SIZE)
 
     # The epoch before the upgrade keeps the first members of each committee;
-    # the upgrade epoch and the next are drawn with the lookahead balances
+    # the upgrade epoch and the next are drawn from the upgraded dependent state
     assert len(post_state.ptc_window) == len(pre_state.ptc_window)
     slots_per_epoch = int(post_spec.SLOTS_PER_EPOCH)
     for pre_ptc, post_ptc in zip(
@@ -362,7 +357,8 @@ def run_fork_test(post_spec, pre_state):
     start_slot = post_spec.compute_start_slot_at_epoch(fork_epoch)
     for offset in range(slots_per_epoch, len(post_state.ptc_window)):
         slot = start_slot + offset - slots_per_epoch
-        assert post_state.ptc_window[offset] == post_spec.compute_ptc(lookahead_state, slot)
+        assert post_state.ptc_window[offset] == post_spec.compute_ptc(duty_state, slot)
+    assert post_state.proposer_lookahead == duty_state.proposer_lookahead
 
     assert post_state.fork.previous_version == pre_state.fork.current_version
     assert post_state.fork.current_version == post_spec.config.IZAR_FORK_VERSION
@@ -373,40 +369,48 @@ def run_fork_test(post_spec, pre_state):
     return post_state
 
 
-def get_lookahead_model(post_spec, pre_state, post_state, registrations):
-    """
-    Return ``post_state`` with the effective balances that the upgrade draws
-    duties with: those from before it, after the finalized consolidations via
-    registration. ``registrations`` are the eligible ones of validators for
-    themselves, by validator index.
-    """
-    fork_epoch = int(post_spec.get_current_epoch(post_state))
-    first_exit_epoch = fork_epoch + int(post_spec.MAX_SEED_LOOKAHEAD)
-    finalized_slot = post_spec.compute_start_slot_at_epoch(pre_state.finalized_checkpoint.epoch)
-    increment = int(post_spec.EFFECTIVE_BALANCE_INCREMENT)
-    pre_validators = pre_state.validators
-    balances = [int(validator.effective_balance) for validator in pre_validators]
-    for registration in pre_state.validator_pq_registrations:
-        source_index, target_index = int(registration.validator_index), registration.target_index
-        target_index = int(target_index)
-        if registration.slot > finalized_slot or source_index == target_index:
-            continue
-        source, target = pre_validators[source_index], pre_validators[target_index]
-        if source.exit_epoch < first_exit_epoch or target.exit_epoch < first_exit_epoch:
-            continue
-        if source.activation_epoch > fork_epoch or target_index not in registrations:
-            continue
-        limit = int(registrations[target_index].sweep_threshold) * increment
-        if not (post_spec.MIN_ACTIVATION_BALANCE <= limit <= post_spec.MAX_EFFECTIVE_BALANCE_IZAR):
-            limit = int(post_spec.MAX_EFFECTIVE_BALANCE_ELECTRA)
-        amount = min(max(0, limit - balances[target_index]), balances[source_index])
-        balances[source_index] -= amount
-        balances[target_index] += amount
+# The Heze states at the end of an epoch, and at genesis, by slot and state root
+_epoch_end_states = {}
 
-    lookahead_state = post_state.copy()
-    for validator, balance in zip(lookahead_state.validators, balances, strict=True):
-        validator.effective_balance = balance
-    return lookahead_state
+
+def _record_epoch_ends(spec):
+    process_slot = spec.process_slot
+
+    def process_slot_and_record(state):
+        process_slot(state)
+        if state.slot == 0 or (state.slot + 1) % spec.SLOTS_PER_EPOCH == 0:
+            root = state.state_roots[state.slot % spec.SLOTS_PER_HISTORICAL_ROOT]
+            _epoch_end_states[int(state.slot), bytes(root)] = state.copy()
+            while len(_epoch_end_states) > 64:
+                del _epoch_end_states[next(iter(_epoch_end_states))]
+
+    spec.process_slot = process_slot_and_record
+
+
+for _preset in ("minimal", "mainnet"):
+    _record_epoch_ends(import_module(f"eth_consensus_specs.heze.{_preset}"))
+
+
+def cross_upgrade(pre_spec, post_spec, state):
+    """
+    Advance the Heze ``state`` to the first slot of the upgrade epoch, and return
+    the upgraded state.
+    """
+    fork_epoch = post_spec.config.IZAR_FORK_EPOCH
+    fork_slot = pre_spec.compute_start_slot_at_epoch(fork_epoch)
+    if state.slot < fork_slot:
+        pre_spec.process_slots(state, fork_slot)
+    if fork_epoch == 0:
+        return post_spec.upgrade_to_izar(state, state.copy())
+    dependent_slot = max(int(fork_slot) - int(pre_spec.SLOTS_PER_EPOCH) - 1, 0)
+    root = state.state_roots[dependent_slot % pre_spec.SLOTS_PER_HISTORICAL_ROOT]
+    dependent_state = _epoch_end_states[dependent_slot, bytes(root)].copy()
+    # ``process_slot`` has run for this slot
+    if (dependent_slot + 1) % pre_spec.SLOTS_PER_EPOCH == 0:
+        pre_spec.process_epoch(dependent_state)
+    dependent_state.slot += 1
+    pre_spec.process_slots(dependent_state, fork_slot)
+    return post_spec.upgrade_to_izar(state, dependent_state)
 
 
 def advance_to_fork(spec, state):
@@ -437,21 +441,6 @@ def core_tie_rank(spec, state, epoch, index):
     seed = bytes(spec.get_seed(state, epoch, spec.DOMAIN_ORBIT))
     digest = hashlib.sha256(seed + int(index).to_bytes(8, "little")).digest()
     return int.from_bytes(digest[:8], "little")
-
-
-def cross_upgrade(pre_spec, post_spec, state):
-    """
-    Advance the Heze ``state`` to the first slot of the upgrade epoch, and return
-    the upgraded state.
-    """
-    fork_slot = pre_spec.compute_start_slot_at_epoch(post_spec.config.IZAR_FORK_EPOCH)
-    if state.slot < fork_slot:
-        if state.slot < fork_slot - 1:
-            pre_spec.process_slots(state, fork_slot - 1)
-        pre_spec.process_slot(state)
-        post_spec.process_last_heze_epoch(state)
-        state.slot = fork_slot
-    return post_spec.upgrade_to_izar(state)
 
 
 def enable_cross_fork_dispatch(pre_spec, post_spec):

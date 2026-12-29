@@ -31,9 +31,8 @@ from eth_consensus_specs.test.helpers.signatures import get_payload_attestation_
 
 def setup_branches(spec, phases, state, topic, with_izar_blocks):
     """
-    Import two branches with different duties in the upgrade epoch, because one has
-    a registration that is not finalized. With
-    ``with_izar_blocks``, both have a block in its first slot, and the first
+    Import two branches, of which one has a registration that is not finalized.
+    With ``with_izar_blocks``, both have a block in its first slot, and the first
     branch, which is the head, has one in the next slot too.
 
     Return the Izar spec, the store, and for each branch its state and the duties
@@ -146,21 +145,16 @@ def get_attestation_messages(spec, state, other_committees):
 @with_matching_spec_config(emitted_fork=IZAR)
 def test_gossip_upgrade_epoch__beacon_block(spec, phases, state):
     """
-    The first block of the upgrade epoch on each branch is valid, from the
-    proposer that the upgrade draws on that branch.
+    The first block of the upgrade epoch is valid, from the proposer that the
+    upgrade draws, not Heze's.
     """
     post_spec, store, branches, heze_duties = yield from setup_branches(
         spec, phases, state, "beacon_block", with_izar_blocks=False
     )
     slot = post_spec.compute_start_slot_at_epoch(FORK_EPOCH)
-    signed_blocks = [build_izar_block(post_spec, branch, slot, []) for branch in branches]
-    proposers = [signed_block.message.proposer_index for signed_block in signed_blocks]
-    assert proposers[0] != proposers[1]
-    for proposer, duties in zip(proposers, heze_duties, strict=True):
-        assert proposer != duties["proposers"][0]
-    messages = [
-        ("signed_beacon_block", signed_block, "valid", None, {}) for signed_block in signed_blocks
-    ]
+    signed_block = build_izar_block(post_spec, branches[0], slot, [])
+    assert signed_block.message.proposer_index != heze_duties[0]["proposers"][0]
+    messages = [("signed_beacon_block", signed_block, "valid", None, {})]
     yield from validate_messages(post_spec, store, slot, messages)
 
 
@@ -172,17 +166,14 @@ def test_gossip_upgrade_epoch__beacon_block(spec, phases, state):
 @with_matching_spec_config(emitted_fork=IZAR)
 def test_gossip_upgrade_epoch__beacon_attestation(spec, phases, state):
     """
-    The committees of the upgrade epoch are those that the upgrade draws on the
-    branch of the head, not on the branch whose Izar block came first.
+    The committees of the upgrade epoch are those that the upgrade draws, not
+    Heze's.
     """
     post_spec, store, branches, heze_duties = yield from setup_branches(
         spec, phases, state, "beacon_attestation", with_izar_blocks=True
     )
-    changed, unchanged = branches
-    duties = get_duties(post_spec, unchanged, [changed.slot], post_spec.PTC_SIZE_IZAR)
-    messages = get_attestation_messages(
-        post_spec, changed, duties["committees"][0] + heze_duties[0]["committees"][1]
-    )
+    changed = branches[0]
+    messages = get_attestation_messages(post_spec, changed, heze_duties[0]["committees"][1])
     yield from validate_messages(post_spec, store, changed.slot, messages)
 
 
@@ -218,15 +209,13 @@ def test_gossip_upgrade_epoch__beacon_attestation_empty_first_slot(spec, phases,
 @with_matching_spec_config(emitted_fork=IZAR)
 def test_gossip_upgrade_epoch__payload_attestation_message(spec, phases, state):
     """
-    The PTCs of the upgrade epoch are those that the upgrade draws on the branch
-    of the head, not on the branch whose Izar block came first.
+    The PTCs of the upgrade epoch are those that the upgrade draws, not Heze's.
     """
     post_spec, store, branches, heze_duties = yield from setup_branches(
         spec, phases, state, "payload_attestation_message", with_izar_blocks=True
     )
-    changed, unchanged = branches
+    changed = branches[0]
     ptc = post_spec.get_ptc(changed, changed.slot)
-    other_ptc = post_spec.get_ptc(unchanged, changed.slot)
     heze_ptc = heze_duties[0]["ptcs"][1]
     data = post_spec.PayloadAttestationData(
         beacon_block_root=post_spec.get_head(store).root,
@@ -236,9 +225,9 @@ def test_gossip_upgrade_epoch__payload_attestation_message(spec, phases, state):
     )
     messages = []
     for index, expected, reason in (
-        (next(i for i in ptc if i not in other_ptc and i not in heze_ptc), "valid", None),
+        (next(index for index in ptc if index not in heze_ptc), "valid", None),
         (
-            next(i for i in other_ptc if i not in ptc),
+            next(index for index in heze_ptc if index not in ptc),
             "reject",
             "validator is not in the payload timeliness committee",
         ),

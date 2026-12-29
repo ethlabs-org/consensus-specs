@@ -238,18 +238,16 @@ attesting sets and proposers of the upgrade epoch and the next after their seeds
 are fixed. A client computes the shufflings, committees and stake totals of
 these three epochs, and the proposer lookahead, from the upgraded state, see
 `upgrade_to_izar`, and reads their payload timeliness committees from its
-`ptc_window`. A client never reuses any of these computed from a state before
-the upgrade, including caches keyed only by the seed and caches carried through
-the upgrade. After the upgrade, no attestation whose target is before the
-upgrade epoch is included in a block.
+`ptc_window`. A client never reuses any of these computed from a Heze state,
+including caches keyed only by the seed or the dependent root. After the
+upgrade, no attestation whose target is before the upgrade epoch is included in
+a block.
 
-The attesting set, committees, proposers and payload timeliness committees of
-the upgrade epoch have the dependent slot that
-`compute_shuffling_dependent_slot` returns, as those of any other epoch, see
-`upgrade_validators_to_izar`. A validator learns its duties in that epoch once
-the epoch before it starts, by processing its head state through
-`upgrade_to_izar`. The Heze duties of that epoch have the same dependent root
-and differ, so a cache keyed by the dependent root also needs the fork.
+A validator can know its duties in the upgrade epoch once the epoch before it
+starts, from the upgrade of `dependent_state`, see `upgrade_to_izar`. It draws
+them again only if the last block before that epoch changes. In that epoch, the
+next-epoch committees, `proposer_lookahead` and `ptc_window` of a Heze state
+still hold Heze duties for the upgrade epoch, with the same dependent root.
 
 A validator outside the core keeps its client running, since it is drawn into
 the orbit and gets proposer slots without acting.
@@ -265,8 +263,8 @@ All validator responsibilities remain unchanged other than those noted below.
 *[Modified in Izar:EIP8530]*
 
 *Note*: No proposer preferences are broadcast for the upgrade epoch, whose
-proposers are not in the state before it. Its proposers build their own payloads
-or take bids sent to them directly.
+proposers are not those in the proposer lookahead before the upgrade. Its
+proposers build their own payloads or take bids sent to them directly.
 
 ```python
 def get_signed_proposer_preferences(

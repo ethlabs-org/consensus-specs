@@ -394,9 +394,7 @@ def test_beacon_attestation_gossip_for_heze_block(spec, phases, state):
     result, reason = validate()
     assert result == "valid", reason
 
-    chain_state = state.copy()
-    spec.process_slots(chain_state, fork_slot)
-    chain_state = post_spec.upgrade_to_izar(chain_state)
+    chain_state = cross_upgrade(spec, post_spec, state.copy())
     signed = _state_transition_and_sign_block_at_slot(post_spec, chain_state)
     post_spec.on_block(store, signed)
     assert post_spec.get_head(store).root == signed.message.hash_tree_root()

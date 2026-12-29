@@ -432,7 +432,7 @@ def run_transition_with_operation(
             # Izar evidence must be signed with the post-upgrade XMSS key and
             # domain. Prepare it from a copy of the actual fork-slot state.
             target_spec = post_spec
-            target_state = post_spec.upgrade_to_izar(future_state)
+            target_state = cross_upgrade(spec, post_spec, state.copy())
             future_state = target_state
         proposer_index = target_spec.get_beacon_proposer_index(future_state)
         selected_validator_index = (proposer_index + 1) % len(state.validators)
