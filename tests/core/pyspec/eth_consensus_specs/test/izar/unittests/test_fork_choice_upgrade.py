@@ -14,8 +14,12 @@ from eth_consensus_specs.test.helpers.attestations import (
     sign_indexed_attestation,
     state_transition_with_full_block,
 )
-from eth_consensus_specs.test.helpers.block import build_empty_block
+from eth_consensus_specs.test.helpers.block import build_empty_block, sign_block
 from eth_consensus_specs.test.helpers.constants import HEZE, IZAR, MINIMAL
+from eth_consensus_specs.test.helpers.execution_payload import (
+    build_signed_execution_payload_envelope,
+    commit_bid_to_execution_payload,
+)
 from eth_consensus_specs.test.helpers.fork_choice import (
     get_genesis_forkchoice_store_and_block,
     on_tick_and_append_step,
@@ -572,3 +576,49 @@ def test_is_one_confirmed_weighs_heze_committees(spec, phases, state):
     assert not post_spec.is_one_confirmed(store, balance_source, root)
     store.latest_messages = dict.fromkeys(voters, message)
     assert post_spec.is_one_confirmed(store, balance_source, root)
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@with_presets([MINIMAL], reason="too slow")
+@spec_test
+@with_config_overrides({**NO_ORBIT, "CORE_SIZE": CAP, "IZAR_FORK_EPOCH": FORK_EPOCH})
+@with_state
+@always_bls
+def test_on_execution_payload_envelope_of_a_heze_block_after_the_upgrade(spec, phases, state):
+    """
+    The envelope of the last Heze block arrives after the upgrade. It is signed
+    with a BLS key and verified against the Heze state of its block, and the
+    first block from the upgrade on can then build on the full payload.
+    """
+    post_spec, store, _ = setup_heze_store(spec, phases, state)
+    fork_slot = post_spec.compute_start_slot_at_epoch(FORK_EPOCH)
+
+    block = build_empty_block(spec, state, slot=fork_slot - 1)
+    commit_bid_to_execution_payload(spec, state, block)
+    signed = state_transition_and_sign_block(spec, state, block)
+    post_spec.on_block(store, signed)
+    root = signed.message.hash_tree_root()
+    assert isinstance(store.block_states[root], spec.BeaconState)
+
+    # An envelope with another signature is refused
+    signed_envelope = build_signed_execution_payload_envelope(spec, state, root, signed)
+    forged_envelope = signed_envelope.copy()
+    forged_envelope.signature = spec.BLSSignature(b"\x11" * 96)
+    expect_assertion_error(lambda: post_spec.on_execution_payload_envelope(store, forged_envelope))
+    assert not post_spec.is_payload_verified(store, root)
+
+    post_spec.on_execution_payload_envelope(store, signed_envelope)
+    assert post_spec.is_payload_verified(store, root)
+
+    # The first block from the upgrade on builds on the full payload
+    spec.process_slots(state, fork_slot)
+    state = post_spec.upgrade_to_izar(state)
+    child = build_empty_block(post_spec, state, slot=fork_slot)
+    bid = child.body.signed_execution_payload_bid.message
+    bid.parent_block_hash = state.latest_execution_payload_bid.block_hash
+    post_spec.process_block(state, child)
+    child.state_root = state.hash_tree_root()
+    signed_child = sign_block(post_spec, state, child)
+    assert post_spec.is_parent_node_full(store, signed_child.message)
+    post_spec.on_block(store, signed_child)
+    assert post_spec.get_head(store).root == signed_child.message.hash_tree_root()

@@ -1656,6 +1656,11 @@ block type.
 | `HEZE_FORK_VERSION`      | `heze.SignedBeaconBlock`      |
 | `IZAR_FORK_VERSION`      | `izar.SignedBeaconBlock`      |
 
+*Note*: An Izar state holds no BLS public keys, so a node that backfills from it
+cannot verify the proposer signatures of blocks from before the upgrade. It
+checks only that these blocks form a chain up to a block that it trusts, and
+stores and serves them as received.
+
 #### BeaconBlocksByRoot v2
 
 **Protocol ID:** `/eth2/beacon_chain/req/beacon_blocks_by_root/2/`

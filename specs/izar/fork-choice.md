@@ -42,6 +42,15 @@ blocks and checkpoints keep their pre-upgrade states; for a checkpoint from
 before the upgrade, `get_checkpoint_state` advances its block state to the
 upgrade epoch and caches it there.
 
+A block from before the upgrade that arrives after it is processed with the
+state transition from before the upgrade. Its execution payload envelope is also
+verified as before the upgrade, against the state of that block.
+
+If the first Izar slot is empty, a node can start from an Izar state of the last
+block before the upgrade. That state holds no BLS public keys, so the node
+verifies the envelope of that block without its signature. The bid in the block
+commits to the payload.
+
 ## Handlers
 
 ### Modified `on_block`
