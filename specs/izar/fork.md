@@ -516,6 +516,11 @@ The upgrade appends refunds for Heze's pending deposits after existing builder
 payouts. It starts the Izar validator deposit queue empty, with zero accumulated
 deposit churn.
 
+*Note*: Heze can create a validator on one branch while the upgrade refunds its
+deposit on another. The same validator index can then have different public keys
+on the two branches, so clients must not reuse the public key of an index from
+another branch.
+
 *Note*: A validator PQ registration counts only once finalized. Two branches
 with the same finalized checkpoint cannot assign different registered public
 keys to the same validator. One branch may assign a derived public key while the
