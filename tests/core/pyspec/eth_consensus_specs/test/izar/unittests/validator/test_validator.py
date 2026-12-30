@@ -24,13 +24,42 @@ from eth_consensus_specs.test.helpers.izar.attestations import (
     get_single_attestations,
     get_single_attestations_at_slot,
 )
-from eth_consensus_specs.test.helpers.izar.attesting_set import move_core_to_orbit, NO_ORBIT
+from eth_consensus_specs.test.helpers.izar.attesting_set import (
+    move_core_to_orbit,
+    NO_ORBIT,
+    remove_from_attesting_sets,
+)
 from eth_consensus_specs.test.helpers.keys import privkeys
 from eth_consensus_specs.test.helpers.state import (
+    next_epoch,
     next_slot,
     next_slots,
     state_transition_and_sign_block,
 )
+
+
+@with_izar_and_later
+@spec_state_test
+def test_is_core_node(spec, state):
+    """
+    A node is a core node if one of its validators is in the core of the current
+    or the next epoch. The core of the previous epoch and the orbit don't count.
+    """
+    next_epoch(spec, state)
+    epoch = spec.get_current_epoch(state)
+    index = spec.ValidatorIndex(0)
+    unknown_index = spec.ValidatorIndex(len(state.validators))
+    remove_from_attesting_sets(spec, state, index)
+    assert not spec.is_core_node(state, [])
+    assert not spec.is_core_node(state, [unknown_index, index])
+
+    for core_epoch, expected in [(epoch - 1, False), (epoch, True), (epoch + 1, True)]:
+        core_state = state.copy()
+        spec.get_attesting_set(core_state, core_epoch).core.append(index)
+        assert spec.is_core_node(core_state, [unknown_index, index]) == expected
+
+    spec.get_attesting_set(state, epoch).orbit.append(index)
+    assert not spec.is_core_node(state, [index])
 
 
 def apply_block(spec, state):

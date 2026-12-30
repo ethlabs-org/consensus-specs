@@ -21,6 +21,8 @@
   - [Submit deposit](#submit-deposit)
 - [Validator assignments](#validator-assignments)
 - [Beacon chain responsibilities](#beacon-chain-responsibilities)
+  - [Validator custody](#validator-custody)
+    - [New `is_core_node`](#new-is_core_node)
   - [Block and sidecar proposal](#block-and-sidecar-proposal)
     - [Broadcasting `SignedProposerPreferences`](#broadcasting-signedproposerpreferences)
     - [Constructing the `BeaconBlockBody`](#constructing-the-beaconblockbody)
@@ -244,6 +246,30 @@ drawn into the orbit and gets proposer slots without acting.
 ## Beacon chain responsibilities
 
 All validator responsibilities remain unchanged other than those noted below.
+
+### Validator custody
+
+*[Modified in Izar:EIP8558]*
+
+A node also custodies all custody groups if
+`is_core_node(state, validator_indices)` returns `True`, where `state` is the
+state of its head block, not the latest finalized state.
+
+#### New `is_core_node`
+
+*[New in Izar:EIP8558]*
+
+```python
+def is_core_node(state: BeaconState, validator_indices: Sequence[ValidatorIndex]) -> bool:
+    """
+    Return whether any of ``validator_indices`` is in the core of the current
+    or the next epoch.
+    """
+    epoch = get_current_epoch(state)
+    core = set(get_attesting_set(state, epoch).core)
+    next_core = set(get_attesting_set(state, Epoch(epoch + 1)).core)
+    return any(index in core or index in next_core for index in validator_indices)
+```
 
 ### Block and sidecar proposal
 
