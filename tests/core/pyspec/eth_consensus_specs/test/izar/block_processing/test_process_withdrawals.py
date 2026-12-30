@@ -4,6 +4,46 @@ from eth_consensus_specs.test.helpers.withdrawals import prepare_process_withdra
 
 @with_izar_and_later
 @spec_state_test
+def test_builder_sweep_leaves_pending_payments(spec, state):
+    """
+    The sweep pays an exited builder only the balance that neither its queued
+    withdrawal nor a payment that is not queued yet needs.
+    """
+    builder_index = 0
+    unit = spec.MIN_DEPOSIT_AMOUNT
+    balance, queued, payment = 1000 * unit, 1 * unit, 900 * unit
+    prepare_process_withdrawals(
+        spec,
+        state,
+        builder_indices=[builder_index],
+        builder_sweep_indices=[builder_index],
+        builder_withdrawal_amounts={builder_index: queued},
+        builder_balances={builder_index: balance},
+        next_withdrawal_builder_index=builder_index,
+    )
+    state.builder_pending_payments[spec.SLOTS_PER_EPOCH] = spec.BuilderPendingPayment(
+        weight=0,
+        withdrawal=spec.BuilderPendingWithdrawal(
+            fee_recipient=b"\x42" * 20, amount=payment, builder_index=builder_index
+        ),
+        proposer_index=0,
+    )
+
+    yield "pre", state
+    spec.process_withdrawals(state)
+    yield "post", state
+
+    validator_index = spec.convert_builder_index_to_validator_index(builder_index)
+    assert [
+        withdrawal.amount
+        for withdrawal in state.payload_expected_withdrawals
+        if withdrawal.validator_index == validator_index
+    ] == [queued, balance - queued - payment]
+    assert state.builders[builder_index].balance == payment
+
+
+@with_izar_and_later
+@spec_state_test
 def test_legacy_refunds_share_builder_withdrawal_limit(spec, state):
     amount = spec.MIN_DEPOSIT_AMOUNT
     prepare_process_withdrawals(
