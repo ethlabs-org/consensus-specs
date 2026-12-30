@@ -1730,8 +1730,9 @@ Per `fork_version = compute_fork_version(epoch)`:
 
 ## Publishing requested data
 
-A node that requests a `DataColumnSidecar` to import a payload MUST publish it
-once, on the corresponding topic, if all of the following hold:
+A node that requests a `DataColumnSidecar` or `SignedExecutionPayloadEnvelope`
+to import a payload MUST publish it once, on the corresponding topic, if all of
+the following hold:
 
 - It passes the gossip validation of that topic.
 - The slot of its block is greater than the start slot of the previous epoch.
