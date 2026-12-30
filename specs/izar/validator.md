@@ -212,7 +212,8 @@ sign data throughout the lifetime of the validator.
 *[Modified in Izar:EIP8394:EIP8530]*
 
 Submit deposits through the new deposit contract once it is enabled. Deposits
-sent through the legacy contract receive no credit or refund in Izar.
+sent through the legacy contract are refunded in Izar, except those with BLS
+withdrawal credentials. This includes top-ups.
 
 ## Validator assignments
 
