@@ -50,6 +50,7 @@
     - [BeaconBlocksByHead v1](#beaconblocksbyhead-v1)
     - [ExecutionPayloadEnvelopesByRange v1](#executionpayloadenvelopesbyrange-v1)
     - [ExecutionPayloadEnvelopesByRoot v1](#executionpayloadenvelopesbyroot-v1)
+- [Publishing requested data](#publishing-requested-data)
 
 <!-- mdformat-toc end -->
 
@@ -1726,3 +1727,15 @@ Per `fork_version = compute_fork_version(epoch)`:
 | `fork_version`       | Chunk SSZ type                         |
 | -------------------- | -------------------------------------- |
 | `GLOAS_FORK_VERSION` | `gloas.SignedExecutionPayloadEnvelope` |
+
+## Publishing requested data
+
+A node that requests a `DataColumnSidecar` to import a payload MUST publish it
+once, on the corresponding topic, if all of the following hold:
+
+- It passes the gossip validation of that topic.
+- The slot of its block is greater than the start slot of the previous epoch.
+- The node's head block is from at most 4 slots before the current slot.
+
+A node publishes sidecars only on subnets to which it is subscribed, and MAY
+wait until it has all the columns it samples for that block.
