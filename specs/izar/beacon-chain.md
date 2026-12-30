@@ -3449,11 +3449,11 @@ def process_attestation(
 
 ###### New `queue_legacy_deposit_refund`
 
-Queue the full amount to the destination in the deposit, including for a key
-that already exists. BLS withdrawal credentials do not specify an execution
-address and receive no refund. Other prefixes use the last 20 bytes. Refunds use
-the ordinary builder withdrawal ordering and payload limit. They consume no
-validator deposit churn.
+Queue the full amount to the destination in the deposit. From the upgrade on,
+this includes deposits for a key that already exists. BLS withdrawal credentials
+do not specify an execution address and receive no refund. Other prefixes use
+the last 20 bytes. Refunds use the ordinary builder withdrawal ordering and
+payload limit. They consume no validator deposit churn.
 
 ```python
 def queue_legacy_deposit_refund(state: BeaconState, credentials: Bytes32, amount: Gwei) -> None:

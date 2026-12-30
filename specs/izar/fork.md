@@ -15,6 +15,7 @@
     - [New `apply_consolidation`](#new-apply_consolidation)
     - [New `process_consolidations`](#new-process_consolidations)
     - [New `initiate_legacy_validator_exits`](#new-initiate_legacy_validator_exits)
+    - [New `process_legacy_deposits`](#new-process_legacy_deposits)
     - [New `process_legacy_partial_withdrawals`](#new-process_legacy_partial_withdrawals)
     - [New `initialize_attesting_sets`](#new-initialize_attesting_sets)
   - [Builders](#builders)
@@ -290,6 +291,25 @@ def initiate_legacy_validator_exits(pre: heze.BeaconState, post: BeaconState) ->
                 post_validator.exit_epoch = current_epoch
             if pre_validator.withdrawable_epoch < withdrawable_epoch:
                 post_validator.withdrawable_epoch = withdrawable_epoch
+```
+
+#### New `process_legacy_deposits`
+
+*Note*: A pending deposit for an existing validator is refunded to the execution
+address of the validator, as the withdrawal credentials of such a deposit have
+no effect before the upgrade. If the validator has none, it is refunded like any
+other deposit, to the address in the deposit.
+
+```python
+def process_legacy_deposits(pre: heze.BeaconState, post: BeaconState) -> None:
+    validators = {validator.pubkey: validator for validator in pre.validators}
+    for deposit in pre.pending_deposits:
+        credentials = deposit.withdrawal_credentials
+        if deposit.pubkey in validators:
+            validator = validators[deposit.pubkey]
+            if heze.has_execution_withdrawal_credential(validator):
+                credentials = validator.withdrawal_credentials
+        queue_legacy_deposit_refund(post, credentials, deposit.amount)
 ```
 
 #### New `process_legacy_partial_withdrawals`
@@ -593,8 +613,7 @@ def upgrade_to_izar(pre: heze.BeaconState) -> BeaconState:
     initiate_legacy_validator_exits(pre, post)
     process_effective_balance_updates(post)
     process_builder_payments(pre, post)
-    for deposit in pre.pending_deposits:
-        queue_legacy_deposit_refund(post, deposit.withdrawal_credentials, deposit.amount)
+    process_legacy_deposits(pre, post)
     initialize_attesting_sets(post)
 
     # Recompute the proposer lookahead
