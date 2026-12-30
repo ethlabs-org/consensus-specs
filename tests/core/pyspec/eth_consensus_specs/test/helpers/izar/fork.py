@@ -113,15 +113,23 @@ def run_fork_test(post_spec, pre_state):
             assert post_payment == post_spec.BuilderPendingPayment()
             if pre_payment.weight >= quorum_of(post_spec, pre_state):
                 paid.append(pre_payment.withdrawal)
-    refunds = [
-        post_spec.BuilderPendingWithdrawal(
-            fee_recipient=deposit.withdrawal_credentials[12:],
-            amount=deposit.amount,
-            builder_index=post_spec.BUILDER_INDEX_DEPOSIT_REFUND,
-        )
-        for deposit in pre_state.pending_deposits
-        if deposit.withdrawal_credentials[:1] != post_spec.BLS_WITHDRAWAL_PREFIX
-    ]
+    # A top-up is refunded to the validator, if that has an execution address
+    addresses = {
+        validator.pubkey: validator.withdrawal_credentials
+        for validator in pre_state.validators
+        if validator.withdrawal_credentials[:1] != post_spec.BLS_WITHDRAWAL_PREFIX
+    }
+    refunds = []
+    for deposit in pre_state.pending_deposits:
+        credentials = addresses.get(deposit.pubkey, deposit.withdrawal_credentials)
+        if credentials[:1] != post_spec.BLS_WITHDRAWAL_PREFIX:
+            refunds.append(
+                post_spec.BuilderPendingWithdrawal(
+                    fee_recipient=credentials[12:],
+                    amount=deposit.amount,
+                    builder_index=post_spec.BUILDER_INDEX_DEPOSIT_REFUND,
+                )
+            )
     assert list(post_state.builder_pending_withdrawals) == (
         list(pre_state.builder_pending_withdrawals) + paid + refunds
     )

@@ -483,10 +483,21 @@ def process_builder_payments(pre: heze.BeaconState, post: BeaconState) -> None:
 
 #### New `process_legacy_deposits`
 
+*Note*: A pending deposit for an existing validator is refunded to the execution
+address of the validator, as the withdrawal credentials of such a deposit have
+no effect before the upgrade. If the validator has no execution address, the
+refund goes to the address in the deposit, as for any other deposit.
+
 ```python
 def process_legacy_deposits(pre: heze.BeaconState, post: BeaconState) -> None:
+    validators = {validator.pubkey: validator for validator in pre.validators}
     for deposit in pre.pending_deposits:
-        queue_legacy_deposit_refund(post, deposit.withdrawal_credentials, deposit.amount)
+        credentials = deposit.withdrawal_credentials
+        if deposit.pubkey in validators:
+            validator = validators[deposit.pubkey]
+            if heze.has_execution_withdrawal_credential(validator):
+                credentials = validator.withdrawal_credentials
+        queue_legacy_deposit_refund(post, credentials, deposit.amount)
 ```
 
 ## Fork to Izar
