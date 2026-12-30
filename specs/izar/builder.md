@@ -37,7 +37,8 @@ joins with a deposit instead, see [Becoming a builder](#becoming-a-builder).
 *[Modified in Izar:EIP8394:EIP8530]*
 
 Submit builder deposits through the new deposit contract once it is enabled.
-Legacy builder deposits, including top-ups, receive no credit or refund in Izar.
+Legacy builder deposits, including top-ups, are refunded in Izar, except those
+with BLS withdrawal credentials.
 
 ### Exiting
 
