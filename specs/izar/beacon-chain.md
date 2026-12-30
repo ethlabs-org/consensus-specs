@@ -543,10 +543,11 @@ validator each, which carry two signatures.
 
 *[New in Izar:EIP8558]*
 
-| Name         | Value                         |
-| ------------ | ----------------------------- |
-| `CORE_SIZE`  | `Uint64(7 * 2**10)` (= 7,168) |
-| `ORBIT_SIZE` | `Uint64(1 * 2**10)` (= 1,024) |
+| Name                          | Value                         |
+| ----------------------------- | ----------------------------- |
+| `CORE_SIZE`                   | `Uint64(7 * 2**10)` (= 7,168) |
+| `ORBIT_SIZE`                  | `Uint64(1 * 2**10)` (= 1,024) |
+| `CORE_ENTRY_CHURN_MULTIPLIER` | `Uint64(2)`                   |
 
 ## Containers
 
@@ -2169,12 +2170,15 @@ def get_core_target_balance(state: BeaconState, epoch: Epoch) -> Gwei:
 counts once and a displaced core validator's twice. See
 `compute_core_indices_and_update_churn` for the full entry budget.
 
+*Note*: The limit is `CORE_ENTRY_CHURN_MULTIPLIER` times the exit churn limit,
+so that a small core refills faster. The weak subjectivity period counts it.
+
 ```python
 def get_core_entry_churn_limit(state: BeaconState) -> Gwei:
     """
     Return the per-epoch churn limit for core entry.
     """
-    return get_exit_churn_limit(state)
+    return get_exit_churn_limit(state) * CORE_ENTRY_CHURN_MULTIPLIER
 ```
 
 #### New `get_core_rank`

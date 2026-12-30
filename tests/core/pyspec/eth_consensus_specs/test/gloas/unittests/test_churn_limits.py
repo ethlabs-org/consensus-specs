@@ -154,8 +154,10 @@ def test_compute_weak_subjectivity_period_ignores_orbit_stake(spec, state):
     floor = int(spec.config.MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA)
     consolidation = core_stake // int(spec.config.CONSOLIDATION_CHURN_LIMIT_QUOTIENT)
     consolidation -= consolidation % int(spec.EFFECTIVE_BALANCE_INCREMENT)
-    # Exit, activation and core entry churn are all at the floor
-    delta = 2 * floor // 3 + floor // 3 + consolidation + floor // 3
+    # Exit and activation churn are at the floor, and core entry churn is a
+    # multiple of it
+    entry = int(spec.config.CORE_ENTRY_CHURN_MULTIPLIER) * floor
+    delta = 2 * floor // 3 + floor // 3 + consolidation + entry // 3
     epochs = int(spec.SAFETY_DECAY) * core_stake // (2 * delta * 100)
     assert epochs > 0
     expected = int(spec.config.MIN_VALIDATOR_WITHDRAWABILITY_DELAY) + epochs
@@ -182,9 +184,9 @@ def test_compute_weak_subjectivity_period_ignores_orbit_stake(spec, state):
 )
 def test_get_core_entry_churn_limit_is_share_of_core_stake(spec, state):
     """
-    Core entry churn is a share of the core's stake alone, also when the orbit
-    holds stake: with half of the core moved to the orbit, it is half of the
-    attesting set's share.
+    Core entry churn is a multiple of the exit churn, a share of the core's stake
+    alone, also when the orbit holds stake: with half of the core moved to the
+    orbit, it is half of what the attesting set's stake would give.
     """
     next_epoch(spec, state)
     core_stake = move_half_of_core_to_orbit(spec, state)
@@ -196,7 +198,9 @@ def test_get_core_entry_churn_limit_is_share_of_core_stake(spec, state):
     assert churn > int(spec.config.MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA)
     assert churn != attesting_set_churn
 
-    assert spec.get_core_entry_churn_limit(state) == churn
+    multiplier = int(spec.config.CORE_ENTRY_CHURN_MULTIPLIER)
+    assert multiplier > 1
+    assert spec.get_core_entry_churn_limit(state) == multiplier * churn
 
 
 @with_gloas_and_later

@@ -181,8 +181,8 @@ def test_entry_budget_accumulates_while_entrant_waits(spec, state):
     next_epoch(spec, state)
     outside = list(range(CAP, len(state.validators)))
     outside_core(spec, state, outside)
-    # The exit churn of the core's stake, computed here rather than read from
-    # the function under test
+    # A multiple of the exit churn of the core's stake, computed here rather than
+    # read from the function under test
     total = sum(
         int(state.validators[index].effective_balance)
         for index in get_core(spec, state, spec.get_current_epoch(state))
@@ -192,6 +192,7 @@ def test_entry_budget_accumulates_while_entrant_waits(spec, state):
         total // int(spec.config.CHURN_LIMIT_QUOTIENT_GLOAS),
     )
     churn -= churn % int(spec.EFFECTIVE_BALANCE_INCREMENT)
+    churn *= int(spec.config.CORE_ENTRY_CHURN_MULTIPLIER)
     assert spec.get_core_entry_churn_limit(state) == churn
     # The entrant displaces a 32 ETH validator: covered by three epochs of
     # churn, not by two
