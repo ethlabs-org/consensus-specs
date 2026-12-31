@@ -13,6 +13,7 @@
   - [Modified `compute_attestation_subnet_prefix_bits`](#modified-compute_attestation_subnet_prefix_bits)
   - [Modified `compute_subscribed_subnet`](#modified-compute_subscribed_subnet)
   - [Modified `compute_subscribed_subnets`](#modified-compute_subscribed_subnets)
+  - [New `get_upgraded_block_state`](#new-get_upgraded_block_state)
   - [New `get_head_state`](#new-get_head_state)
 - [MetaData](#metadata)
 - [The gossip domain: gossipsub](#the-gossip-domain-gossipsub)
@@ -251,15 +252,34 @@ def compute_subscribed_subnets(node_id: NodeID, epoch: Epoch) -> Sequence[Subnet
 
 </details>
 
+### New `get_upgraded_block_state`
+
+*[New in Izar:EIP8530]*
+
+*Note*: The state of a block from before the upgrade holds no XMSS public keys,
+so Izar topics use its upgraded state. It is computed once per block, so that
+unsigned messages checked with it cannot make a node repeat the upgrade.
+
+```python
+def get_upgraded_block_state(store: Store, root: Root) -> BeaconState:
+    """
+    Return the state of the block ``root``, processed to ``IZAR_FORK_EPOCH`` if
+    the block is from before the upgrade.
+    """
+    state = store.block_states[root]
+    if get_current_epoch(state) < IZAR_FORK_EPOCH:
+        checkpoint = Checkpoint(epoch=IZAR_FORK_EPOCH, root=root)
+        store_target_checkpoint_state(store, checkpoint)
+        return store.checkpoint_states[checkpoint]
+    return state
+```
+
 ### New `get_head_state`
 
 *[New in Izar:EIP8530]*
 
-*Note*: While the head block is from before the upgrade, its state holds BLS
-public keys and the fork version before the upgrade, so gossip is validated
-against that state processed across the upgrade to `IZAR_FORK_EPOCH`.
-`get_checkpoint_state` computes it once and caches it at
-`(IZAR_FORK_EPOCH, head_root)`, until the first Izar block becomes head.
+*Note*: While the head block is from before the upgrade, gossip is validated
+against its upgraded state, until the first Izar block becomes head.
 
 ```python
 def get_head_state(store: Store) -> BeaconState:
@@ -267,13 +287,7 @@ def get_head_state(store: Store) -> BeaconState:
     Return the state of the head, processed to ``IZAR_FORK_EPOCH`` if the head
     is from before the upgrade.
     """
-    head_root = get_head(store).root
-    state = store.block_states[head_root]
-    if get_current_epoch(state) < IZAR_FORK_EPOCH:
-        return get_checkpoint_state(
-            store, Checkpoint(epoch=get_current_epoch(state), root=head_root)
-        )
-    return state
+    return get_upgraded_block_state(store, get_head(store).root)
 ```
 
 ## MetaData
@@ -1114,7 +1128,11 @@ def validate_proposer_preferences_gossip(
     if not is_valid_dependent_root(store, preferences.dependent_root, dependent_slot):
         raise GossipIgnore("dependent block is not a possible dependent block")
 
-    state = store.block_states[preferences.dependent_root].copy()
+    state = store.block_states[preferences.dependent_root]
+    # [New in Izar:EIP8530]
+    if compute_epoch_at_slot(lookahead_start_slot) >= IZAR_FORK_EPOCH:
+        state = get_upgraded_block_state(store, preferences.dependent_root)
+    state = state.copy()
     if state.slot < lookahead_start_slot:
         process_slots(state, lookahead_start_slot)
 
@@ -1186,7 +1204,11 @@ def validate_proposer_preferences_gossip(
      if not is_valid_dependent_root(store, preferences.dependent_root, dependent_slot):
          raise GossipIgnore("dependent block is not a possible dependent block")
 
-     state = store.block_states[preferences.dependent_root].copy()
+-    state = store.block_states[preferences.dependent_root].copy()
++    state = store.block_states[preferences.dependent_root]
++    if compute_epoch_at_slot(lookahead_start_slot) >= IZAR_FORK_EPOCH:
++        state = get_upgraded_block_state(store, preferences.dependent_root)
++    state = state.copy()
      if state.slot < lookahead_start_slot:
          process_slots(state, lookahead_start_slot)
 
