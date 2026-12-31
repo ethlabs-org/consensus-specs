@@ -65,8 +65,8 @@ def test_deposit_request_bounds(spec):
         (b"\x03", 184, spec.MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD),
         (b"\x07", 116, spec.MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD),
         (b"\x08", 68, spec.MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD),
-        (b"\x09", 48, spec.MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD),
-        (b"\x0a", 48, spec.MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD),
+        (b"\x09", 48, spec.MAX_VALIDATOR_TOP_UP_REQUESTS_PER_PAYLOAD),
+        (b"\x0a", 48, spec.MAX_BUILDER_TOP_UP_REQUESTS_PER_PAYLOAD),
     ):
         record = bytes(size)
         encoded = [prefix + record * limit]

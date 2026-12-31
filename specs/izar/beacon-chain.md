@@ -348,7 +348,7 @@ class ValidatorDepositRequests(ProgressiveList[ValidatorDepositRequest]):
 
 ```python
 class ValidatorTopUpRequests(ProgressiveList[ValidatorTopUpRequest]):
-    LIMIT = MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD
+    LIMIT = MAX_VALIDATOR_TOP_UP_REQUESTS_PER_PAYLOAD
 ```
 
 ### New `BuilderTopUpRequests`
@@ -357,7 +357,7 @@ class ValidatorTopUpRequests(ProgressiveList[ValidatorTopUpRequest]):
 
 ```python
 class BuilderTopUpRequests(ProgressiveList[BuilderTopUpRequest]):
-    LIMIT = MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD
+    LIMIT = MAX_BUILDER_TOP_UP_REQUESTS_PER_PAYLOAD
 ```
 
 ### New `PendingValidatorDeposits`
@@ -531,6 +531,8 @@ as `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` is of all signatures in a slot.
 | ------------------------------------------------- | --------------------- |
 | `MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD` | `Uint64(2**6)` (= 64) |
 | `MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD`      | `Uint64(2**6)` (= 64) |
+| `MAX_VALIDATOR_TOP_UP_REQUESTS_PER_PAYLOAD`       | `Uint64(2**6)` (= 64) |
+| `MAX_BUILDER_TOP_UP_REQUESTS_PER_PAYLOAD`         | `Uint64(2**6)` (= 64) |
 
 ### Pending deposits processing
 
@@ -4636,15 +4638,6 @@ def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> 
         pre_requests = heze.get_execution_requests(get_execution_requests_list(requests))
         requests_root = hash_tree_root(pre_requests)
     else:
-        # Deposits and top-ups share the per-payload limit for each role.
-        assert (
-            len(requests.validator_deposits) + len(requests.validator_top_ups)
-            <= MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD
-        )
-        assert (
-            len(requests.builder_deposits) + len(requests.builder_top_ups)
-            <= MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD
-        )
         requests_root = hash_tree_root(requests)
 
     # Parent was FULL -- verify the bid commitment and apply the payload
@@ -4676,6 +4669,7 @@ def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> 
 -                builder_deposits=requests.builder_deposits,
 -                builder_exits=requests.builder_exits,
 -            )
+-        )
 +    if compute_epoch_at_slot(parent_bid.slot) < IZAR_FORK_EPOCH:
 +        assert len(requests.validator_deposits) == 0
 +        assert len(requests.builder_deposits) == 0
@@ -4683,16 +4677,7 @@ def process_parent_execution_payload(state: BeaconState, block: BeaconBlock) -> 
 +        assert len(requests.builder_top_ups) == 0
 +        pre_requests = heze.get_execution_requests(get_execution_requests_list(requests))
 +        requests_root = hash_tree_root(pre_requests)
-+    else:
-+        assert (
-+            len(requests.validator_deposits) + len(requests.validator_top_ups)
-+            <= MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD
-         )
--    else:
-+        assert (
-+            len(requests.builder_deposits) + len(requests.builder_top_ups)
-+            <= MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD
-+        )
+     else:
          requests_root = hash_tree_root(requests)
 
      assert requests_root == parent_bid.execution_requests_root

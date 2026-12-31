@@ -358,23 +358,39 @@ def test_parent_payload_xmss_top_ups_preserve_registration(spec, state):
 
 @with_izar_and_later
 @spec_state_test
-def test_parent_payload_validator_deposit_and_top_up_limit(spec, state):
+def test_parent_payload_deposit_and_top_up_limits_are_independent(spec, state):
+    """
+    A payload can carry the maximum number of deposits and of top-ups.
+    """
+    validator, builder = state.validators[0].copy(), state.builders[0].copy()
+    amount = spec.MIN_DEPOSIT_AMOUNT
+    validator_count = spec.MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD
+    builder_count = spec.MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD
+    validator_top_up_count = spec.MAX_VALIDATOR_TOP_UP_REQUESTS_PER_PAYLOAD
+    builder_top_up_count = spec.MAX_BUILDER_TOP_UP_REQUESTS_PER_PAYLOAD
     requests = spec.ExecutionRequests(
         validator_deposits=spec.ValidatorDepositRequests(
-            data=[spec.ValidatorDepositRequest()] * spec.MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD
+            data=[spec.ValidatorDepositRequest(pubkey=validator.pubkey, amount=amount)]
+            * validator_count
         ),
-        validator_top_ups=spec.ValidatorTopUpRequests.of(spec.ValidatorTopUpRequest()),
-    )
-    yield from run_parent_execution_payload_processing(spec, state, requests, valid=False)
-
-
-@with_izar_and_later
-@spec_state_test
-def test_parent_payload_builder_deposit_and_top_up_limit(spec, state):
-    requests = spec.ExecutionRequests(
         builder_deposits=spec.BuilderDepositRequests(
-            data=[spec.BuilderDepositRequest()] * spec.MAX_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD
+            data=[spec.BuilderDepositRequest(pubkey=builder.pubkey, amount=amount)] * builder_count
         ),
-        builder_top_ups=spec.BuilderTopUpRequests.of(spec.BuilderTopUpRequest()),
+        validator_top_ups=spec.ValidatorTopUpRequests(
+            data=[spec.ValidatorTopUpRequest(pubkey=validator.pubkey, amount=amount)]
+            * validator_top_up_count
+        ),
+        builder_top_ups=spec.BuilderTopUpRequests(
+            data=[spec.BuilderTopUpRequest(pubkey=builder.pubkey, amount=amount)]
+            * builder_top_up_count
+        ),
     )
-    yield from run_parent_execution_payload_processing(spec, state, requests, valid=False)
+    queued = len(state.pending_validator_deposits)
+
+    yield from run_parent_execution_payload_processing(spec, state, requests)
+
+    assert (
+        len(state.pending_validator_deposits) == queued + validator_count + validator_top_up_count
+    )
+    builder_requests = builder_count + builder_top_up_count
+    assert state.builders[0].balance == builder.balance + builder_requests * amount
