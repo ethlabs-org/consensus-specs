@@ -328,7 +328,7 @@ with no entry budget, and the next epoch keeps that core. Attesting sets have
 needs at least `SLOTS_PER_EPOCH` active, unslashed candidates, so that each
 slot's committees can draw a PTC.
 
-*Note*: Ties in effective balance are broken with the seed of
+*Note*: The first core breaks ties in effective balance with the seed of
 `PQ_REGISTRATION_CUTOFF_EPOCH`, which is the same on all branches that finalized
 the cutoff epoch. If the cutoff is more than `EPOCHS_PER_HISTORICAL_VECTOR - 3`
 epochs before the upgrade, the RANDAO mix of that seed has been overwritten, and
