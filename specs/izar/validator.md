@@ -241,6 +241,14 @@ by processing its head state through `upgrade_to_izar`, and checks again if that
 head changes. A validator outside the core keeps its client running, since it is
 drawn into the orbit and gets proposer slots without acting.
 
+In the first slot of the upgrade epoch, a proposer builds on `get_head(store)`
+and does not use `get_proposer_head`. The upgrade can draw another proposer from
+the state of the head's parent, on which its block would then be invalid.
+
+The committees, proposers and payload timeliness committees of the upgrade epoch
+depend on the last block before the upgrade. A validator computes its duties of
+that epoch again when this block changes.
+
 ## Beacon chain responsibilities
 
 All validator responsibilities remain unchanged other than those noted below.
