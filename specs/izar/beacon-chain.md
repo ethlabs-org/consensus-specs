@@ -26,6 +26,7 @@
   - [XMSS](#xmss)
   - [VRF](#vrf)
   - [Deposits](#deposits)
+  - [Validator versions](#validator-versions)
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
   - [Protocol refund builder](#protocol-refund-builder)
   - [Misc](#misc)
@@ -34,8 +35,10 @@
   - [Gwei values](#gwei-values)
   - [Max operations per block](#max-operations-per-block)
   - [Execution requests](#execution-requests)
+  - [Pending deposits processing](#pending-deposits-processing)
 - [Configs](#configs)
   - [Time parameters](#time-parameters)
+  - [Validator cycle](#validator-cycle)
   - [Attesting set](#attesting-set)
 - [Containers](#containers)
   - [Modified containers](#modified-containers)
@@ -86,6 +89,9 @@
     - [Modified `get_beacon_proposer_indices`](#modified-get_beacon_proposer_indices)
     - [Modified `get_base_reward_per_increment`](#modified-get_base_reward_per_increment)
     - [Modified `get_flag_index_deltas`](#modified-get_flag_index_deltas)
+    - [Modified `get_activation_churn_limit`](#modified-get_activation_churn_limit)
+    - [Modified `get_exit_churn_limit`](#modified-get_exit_churn_limit)
+    - [Modified `get_consolidation_churn_limit`](#modified-get_consolidation_churn_limit)
     - [New `get_attesting_set`](#new-get_attesting_set)
     - [New `get_attesting_candidates`](#new-get_attesting_candidates)
     - [New `get_total_active_stake`](#new-get_total_active_stake)
@@ -426,6 +432,17 @@ still sum to `WEIGHT_DENOMINATOR`.
 | --------------------- | ---------- |
 | `XMSS_DEPOSIT_PREFIX` | `Bytes8()` |
 
+### Validator versions
+
+*[New in Izar]*
+
+| Name                            | Value      |
+| ------------------------------- | ---------- |
+| `BLS_VALIDATOR_VERSION`         | `Uint8(0)` |
+| `ETH1_VALIDATOR_VERSION`        | `Uint8(1)` |
+| `COMPOUNDING_VALIDATOR_VERSION` | `Uint8(2)` |
+| `PQ_VALIDATOR_VERSION`          | `Uint8(3)` |
+
 ### Execution-layer triggered requests
 
 *[Modified in Izar:EIP8394]*
@@ -515,6 +532,14 @@ as `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` is of all signatures in a slot.
 | `MAX_LEGACY_BUILDER_DEPOSIT_REQUESTS_PER_PAYLOAD` | `Uint64(2**6)` (= 64) |
 | `MAX_VALIDATOR_DEPOSIT_REQUESTS_PER_PAYLOAD`      | `Uint64(2**6)` (= 64) |
 
+### Pending deposits processing
+
+*[New in Izar:EIP8558]*
+
+| Name                                  | Value                  |
+| ------------------------------------- | ---------------------- |
+| `MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR` | `Uint64(2**7)` (= 128) |
+
 ## Configs
 
 ### Time parameters
@@ -525,14 +550,23 @@ as `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` is of all signatures in a slot.
 | ---------------------------------------------- | ------------------------ |
 | `UNREGISTERED_VALIDATOR_WITHDRAWABILITY_DELAY` | `Epoch(2**11)` (= 2,048) |
 
+### Validator cycle
+
+*[New in Izar:EIP8558]*
+
+| Name                                   | Value                     |
+| -------------------------------------- | ------------------------- |
+| `ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR` | `Uint64(2**11)` (= 2,048) |
+
 ### Attesting set
 
 *[New in Izar:EIP8558]*
 
-| Name         | Value                         |
-| ------------ | ----------------------------- |
-| `CORE_SIZE`  | `Uint64(5 * 2**10)` (= 5,120) |
-| `ORBIT_SIZE` | `Uint64(1 * 2**10)` (= 1,024) |
+| Name                              | Value                         |
+| --------------------------------- | ----------------------------- |
+| `CORE_SIZE`                       | `Uint64(5 * 2**10)` (= 5,120) |
+| `ORBIT_SIZE`                      | `Uint64(1 * 2**10)` (= 1,024) |
+| `CORE_ENTRY_CHURN_LIMIT_QUOTIENT` | `Uint64(2**15)` (= 32,768)    |
 
 ## Containers
 
@@ -1929,6 +1963,122 @@ def get_flag_index_deltas(
 
 </details>
 
+#### Modified `get_activation_churn_limit`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: The limit is a share of the stake of the core, on which the weak
+subjectivity period depends, and has no fixed maximum.
+
+```python
+def get_activation_churn_limit(state: BeaconState) -> Gwei:
+    """
+    Per-epoch churn limit for activations, rounded to
+    ``EFFECTIVE_BALANCE_INCREMENT``.
+    """
+    # [Modified in Izar:EIP8558]
+    churn = max(
+        MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA,
+        get_total_core_balance(state) // ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR,
+    )
+    return churn - churn % EFFECTIVE_BALANCE_INCREMENT
+```
+
+<details>
+<summary>Diff from Gloas</summary>
+
+```diff
+ def get_activation_churn_limit(state: BeaconState) -> Gwei:
+     """
+     Per-epoch churn limit for activations, rounded to
+     ``EFFECTIVE_BALANCE_INCREMENT``.
+     """
+     churn = max(
+         MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA,
+-        get_total_active_balance(state) // CHURN_LIMIT_QUOTIENT_GLOAS,
++        get_total_core_balance(state) // ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR,
+     )
+-    churn = churn - churn % EFFECTIVE_BALANCE_INCREMENT
+-    return min(MAX_PER_EPOCH_ACTIVATION_CHURN_LIMIT_GLOAS, churn)
++    return churn - churn % EFFECTIVE_BALANCE_INCREMENT
+```
+
+</details>
+
+#### Modified `get_exit_churn_limit`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: The churn limits are shares of the stake of the core, on which the weak
+subjectivity period depends. Stake outside the core does not raise them.
+
+```python
+def get_exit_churn_limit(state: BeaconState) -> Gwei:
+    """
+    Per-epoch churn limit for exits, rounded to
+    ``EFFECTIVE_BALANCE_INCREMENT``.
+    """
+    churn = max(
+        MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA,
+        # [Modified in Izar:EIP8558]
+        get_total_core_balance(state) // CHURN_LIMIT_QUOTIENT_GLOAS,
+    )
+    return churn - churn % EFFECTIVE_BALANCE_INCREMENT
+```
+
+<details>
+<summary>Diff from Gloas</summary>
+
+```diff
+ def get_exit_churn_limit(state: BeaconState) -> Gwei:
+     """
+     Per-epoch churn limit for exits, rounded to
+     ``EFFECTIVE_BALANCE_INCREMENT``.
+     """
+     churn = max(
+         MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA,
+-        get_total_active_balance(state) // CHURN_LIMIT_QUOTIENT_GLOAS,
++        get_total_core_balance(state) // CHURN_LIMIT_QUOTIENT_GLOAS,
+     )
+     return churn - churn % EFFECTIVE_BALANCE_INCREMENT
+```
+
+</details>
+
+#### Modified `get_consolidation_churn_limit`
+
+*[Modified in Izar:EIP8558]*
+
+```python
+def get_consolidation_churn_limit(state: BeaconState) -> Gwei:
+    """
+    Per-epoch churn limit reserved for consolidations (EIP-7251).
+    Derived from the stake of the core and rounded to
+    ``EFFECTIVE_BALANCE_INCREMENT``.
+    """
+    # [Modified in Izar:EIP8558]
+    churn = get_total_core_balance(state) // CONSOLIDATION_CHURN_LIMIT_QUOTIENT
+    return churn - churn % EFFECTIVE_BALANCE_INCREMENT
+```
+
+<details>
+<summary>Diff from Gloas</summary>
+
+```diff
+ def get_consolidation_churn_limit(state: BeaconState) -> Gwei:
+     """
+     Per-epoch churn limit reserved for consolidations (EIP-7251).
+-    Derived from total active balance and rounded to
++    Derived from the stake of the core and rounded to
+     ``EFFECTIVE_BALANCE_INCREMENT``.
+     """
+-    churn = get_total_active_balance(state) // CONSOLIDATION_CHURN_LIMIT_QUOTIENT
++    churn = get_total_core_balance(state) // CONSOLIDATION_CHURN_LIMIT_QUOTIENT
+     return churn - churn % EFFECTIVE_BALANCE_INCREMENT
+```
+
+</details>
+
 #### New `get_attesting_set`
 
 *[New in Izar:EIP8558]*
@@ -2018,9 +2168,14 @@ counts once and a displaced core validator's twice. See
 ```python
 def get_core_entry_churn_limit(state: BeaconState) -> Gwei:
     """
-    Return the per-epoch churn limit for core entry.
+    Return the per-epoch churn limit for core entry, rounded to
+    ``EFFECTIVE_BALANCE_INCREMENT``.
     """
-    return get_exit_churn_limit(state)
+    churn = max(
+        MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA,
+        get_total_core_balance(state) // CORE_ENTRY_CHURN_LIMIT_QUOTIENT,
+    )
+    return churn - churn % EFFECTIVE_BALANCE_INCREMENT
 ```
 
 #### New `get_core_rank`
@@ -2408,7 +2563,7 @@ def apply_pending_deposit(
 
 #### Modified `process_pending_deposits`
 
-*[Modified in Izar:EIP8394]*
+*[Modified in Izar:EIP8394:EIP8558]*
 
 ```python
 def process_pending_deposits(state: BeaconState) -> None:
@@ -2427,7 +2582,8 @@ def process_pending_deposits(state: BeaconState) -> None:
             break
 
         # Check if number of processed deposits has not reached the limit, otherwise, stop processing.
-        if next_deposit_index >= MAX_PENDING_DEPOSITS_PER_EPOCH:
+        # [Modified in Izar:EIP8558]
+        if next_deposit_index >= MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR:
             break
 
         # Read validator state
@@ -2488,7 +2644,8 @@ def process_pending_deposits(state: BeaconState) -> None:
          if deposit.slot > finalized_slot:
              break
 
-         if next_deposit_index >= MAX_PENDING_DEPOSITS_PER_EPOCH:
+-        if next_deposit_index >= MAX_PENDING_DEPOSITS_PER_EPOCH:
++        if next_deposit_index >= MAX_PENDING_DEPOSITS_PER_EPOCH_IZAR:
              break
 
          is_validator_exited = False
@@ -3710,7 +3867,7 @@ def get_validator_from_deposit(
 
     validator = Validator(
         # [New in Izar]
-        version=Uint8(0),
+        version=PQ_VALIDATOR_VERSION,
         pubkey=deposit.pubkey,
         # [New in Izar:EIP8530]
         vrf_root=deposit.vrf_root,
@@ -3752,7 +3909,7 @@ def get_validator_from_deposit(
      validator = Validator(
 -        pubkey=pubkey,
 -        withdrawal_credentials=withdrawal_credentials,
-+        version=Uint8(0),
++        version=PQ_VALIDATOR_VERSION,
 +        pubkey=deposit.pubkey,
 +        vrf_root=deposit.vrf_root,
 +        execution_address=deposit.execution_address,
