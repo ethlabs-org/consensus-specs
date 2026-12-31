@@ -318,6 +318,11 @@ after decoding with `has_valid_signature_counts`, as block processing does. That
 function counts attesters, not signatures, so the topic also requires one
 signature for each attester.
 
+*Note*: Once the head block is from `IZAR_FORK_EPOCH` or later, its state holds
+no BLS public keys. For a block from before `IZAR_FORK_EPOCH` on the pre-upgrade
+topic, the `validate_beacon_block_gossip` of Heze then uses the state of the
+block's parent in place of the state of the head.
+
 ```python
 def validate_beacon_block_gossip(
     seen: Seen,
