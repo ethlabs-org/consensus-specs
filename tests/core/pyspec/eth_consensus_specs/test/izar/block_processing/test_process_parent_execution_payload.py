@@ -278,6 +278,38 @@ def test_pre_fork_parent_cannot_include_xmss_deposit(spec, state):
 
 
 @with_izar_and_later
+@spec_configured_state_test({"IZAR_FORK_EPOCH": 1}, activate_at_genesis=True)
+def test_pre_fork_parent_cannot_include_validator_top_up(spec, state):
+    advance_to_last_pre_fork_slot(spec, state)
+    requests = spec.ExecutionRequests(
+        validator_top_ups=spec.ValidatorTopUpRequests.of(
+            spec.ValidatorTopUpRequest(
+                pubkey=state.validators[0].pubkey, amount=spec.MIN_DEPOSIT_AMOUNT
+            )
+        )
+    )
+    yield from run_parent_execution_payload_processing(
+        spec, state, requests, committed_requests=spec.heze.ExecutionRequests(), valid=False
+    )
+
+
+@with_izar_and_later
+@spec_configured_state_test({"IZAR_FORK_EPOCH": 1}, activate_at_genesis=True)
+def test_pre_fork_parent_cannot_include_builder_top_up(spec, state):
+    advance_to_last_pre_fork_slot(spec, state)
+    requests = spec.ExecutionRequests(
+        builder_top_ups=spec.BuilderTopUpRequests.of(
+            spec.BuilderTopUpRequest(
+                pubkey=state.builders[0].pubkey, amount=spec.MIN_DEPOSIT_AMOUNT
+            )
+        )
+    )
+    yield from run_parent_execution_payload_processing(
+        spec, state, requests, committed_requests=spec.heze.ExecutionRequests(), valid=False
+    )
+
+
+@with_izar_and_later
 @spec_state_test
 def test_parent_payload_xmss_deposits(spec, state):
     index = len(state.validators) + len(state.builders)
@@ -394,3 +426,93 @@ def test_parent_payload_deposit_and_top_up_limits_are_independent(spec, state):
     )
     builder_requests = builder_count + builder_top_up_count
     assert state.builders[0].balance == builder.balance + builder_requests * amount
+
+
+@with_izar_and_later
+@spec_state_test
+def test_parent_payload_deposits_before_top_ups(spec, state):
+    """
+    A payload's deposits are processed before its top-ups, so a new validator
+    or builder can be topped up in the payload of its deposit.
+    """
+    index = len(state.validators) + len(state.builders)
+    amount = spec.MIN_DEPOSIT_AMOUNT
+    validator_pubkey, builder_pubkey = xmss_pubkeys[index], xmss_pubkeys[index + 1]
+    requests = spec.ExecutionRequests(
+        validator_deposits=spec.ValidatorDepositRequests.of(
+            spec.ValidatorDepositRequest(
+                pubkey=validator_pubkey,
+                vrf_root=get_vrf_root(index),
+                execution_address=ADDRESS,
+                amount=spec.MIN_ACTIVATION_BALANCE,
+            )
+        ),
+        builder_deposits=spec.BuilderDepositRequests.of(
+            spec.BuilderDepositRequest(
+                pubkey=builder_pubkey, execution_address=ADDRESS, amount=amount
+            )
+        ),
+        validator_top_ups=spec.ValidatorTopUpRequests.of(
+            spec.ValidatorTopUpRequest(pubkey=validator_pubkey, amount=amount)
+        ),
+        builder_top_ups=spec.BuilderTopUpRequests.of(
+            spec.BuilderTopUpRequest(pubkey=builder_pubkey, amount=2 * amount)
+        ),
+    )
+
+    yield from run_parent_execution_payload_processing(spec, state, requests)
+
+    deposit, top_up = state.pending_validator_deposits[-2:]
+    assert deposit.pubkey == top_up.pubkey == validator_pubkey
+    assert not deposit.is_top_up
+    assert top_up.is_top_up
+    builder = next(b for b in state.builders if b.pubkey == builder_pubkey)
+    assert builder.execution_address == ADDRESS
+    assert builder.balance == 3 * amount
+
+
+@with_izar_and_later
+@spec_state_test
+def test_parent_payload_unknown_builder_top_up_ignored(spec, state):
+    pubkey = xmss_pubkeys[len(state.validators) + len(state.builders)]
+    requests = spec.ExecutionRequests(
+        builder_top_ups=spec.BuilderTopUpRequests.of(
+            spec.BuilderTopUpRequest(pubkey=pubkey, amount=spec.MIN_DEPOSIT_AMOUNT)
+        )
+    )
+    builders = state.builders.copy()
+
+    yield from run_parent_execution_payload_processing(spec, state, requests)
+
+    assert state.builders == builders
+
+
+@with_izar_and_later
+@spec_state_test
+def test_parent_payload_exiting_builder_top_ups(spec, state):
+    """
+    Top-ups of exiting builders are credited at once. Only a builder with no
+    balance waits for the withdrawability delay again.
+    """
+    amount = spec.MIN_DEPOSIT_AMOUNT
+    epoch = spec.get_current_epoch(state)
+    for index, balance in ((0, 10 * amount), (1, 0)):
+        state.builders[index].withdrawable_epoch = epoch
+        state.builders[index].balance = balance
+    requests = spec.ExecutionRequests(
+        builder_top_ups=spec.BuilderTopUpRequests(
+            data=[
+                spec.BuilderTopUpRequest(pubkey=state.builders[index].pubkey, amount=amount)
+                for index in range(2)
+            ]
+        )
+    )
+
+    yield from run_parent_execution_payload_processing(spec, state, requests)
+
+    assert state.builders[0].balance == 11 * amount
+    assert state.builders[0].withdrawable_epoch == epoch
+    assert state.builders[1].balance == amount
+    assert state.builders[1].withdrawable_epoch == (
+        spec.get_current_epoch(state) + spec.config.MIN_BUILDER_WITHDRAWABILITY_DELAY
+    )

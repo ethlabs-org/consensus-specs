@@ -103,17 +103,6 @@ def test_xmss_deposit_max_effective_balance(spec):
 @with_izar_and_later
 @spec_test
 @single_phase
-def test_unknown_builder_top_up_does_not_create_builder(spec):
-    state = spec.BeaconState()
-    spec.process_builder_top_up_request(
-        state, spec.BuilderTopUpRequest(amount=spec.MIN_DEPOSIT_AMOUNT)
-    )
-    assert len(state.builders) == 0
-
-
-@with_izar_and_later
-@spec_test
-@single_phase
 def test_pending_validator_deposits_ssz_round_trip(spec):
     state = spec.BeaconState(slot=spec.Slot(42))
     key = b"\x11" * 40
