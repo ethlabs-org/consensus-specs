@@ -531,9 +531,26 @@ keys to the same validator. One branch may assign a derived public key while the
 other assigns the registered public key.
 
 *Note*: The upgrade ignores a validator PQ registration last updated after the
-finalized slot, even if an earlier version was finalized. The last update must
-therefore occur by the first slot of epoch `IZAR_FORK_EPOCH - 2`, or earlier if
-finality lags.
+finalized slot, even if an earlier version was finalized. No registration is
+written from `PQ_REGISTRATION_CUTOFF_EPOCH` on, so once a checkpoint of that
+epoch or a later one is finalized, every registration counts, and all branches
+that contain the checkpoint have the same registrations.
+
+*Note*: `PQ_REGISTRATION_CUTOFF_EPOCH` must be after `HEZE_FORK_EPOCH`, with
+enough time in between to register. Every state that enters the upgrade must
+have finalized the cutoff epoch, on each branch and in the checkpoint states
+that fork choice and fast confirmation use. The upgrade does not check this. If
+it does not hold, the upgrade exits every unslashed validator whose registration
+was written after the finalized slot. If fewer than `SLOTS_PER_EPOCH` unslashed
+validators with a registration that counts are active in the upgrade epoch, or
+in the epoch after it, the upgrade fails and the chain stops.
+
+*Note*: The condition holds once the post-state of the finalized block has
+itself finalized the cutoff epoch. On a chain with healthy finality that takes
+four justified epochs in a row, or five if the first slot of the third one is
+empty, so the cutoff must not be later than `IZAR_FORK_EPOCH - 5`. On mainnet
+the cutoff should be at least 1,024 epochs (about 4.55 days) before the upgrade,
+so that the upgrade can still be postponed if finality is lost.
 
 *Note*: The proposers and the payload timeliness committees of the upgrade epoch
 and the next are drawn again from the upgraded state, since committees are drawn

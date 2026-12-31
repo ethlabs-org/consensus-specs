@@ -2,6 +2,7 @@ from eth_consensus_specs.test.context import (
     default_activation_threshold,
     scaled_churn_balances_exceed_activation_exit_churn_limit,
     single_phase,
+    spec_configured_state_test,
     spec_state_test,
     spec_test,
     with_all_phases_from_to,
@@ -896,3 +897,88 @@ def test_max_builder_pq_registration_requests(spec, state):
     )
 
     yield from run_parent_execution_requests_processing(spec, state, requests)
+
+
+def run_pq_registration_cutoff_test(spec, state, epoch):
+    """
+    Register validators 0 and 1 and builder 0, then process a child block in the
+    first slot of ``epoch`` whose parent payload updates validator 0 and builder
+    0, consolidates validator 1 into 0, and registers validator 2 and builder 1.
+    The payload also has a deposit, which must be processed in any case.
+    Return the registrations from before the block.
+    """
+    for validator_index in range(3):
+        set_compounding_withdrawal_credential(spec, state, validator_index)
+    for validator_index in range(2):
+        spec.process_validator_pq_registration_request(
+            state,
+            prepare_validator_pq_registration_request(
+                spec, state, validator_index, bytes([validator_index + 1]) * 80
+            ),
+        )
+    spec.process_builder_pq_registration_request(
+        state, prepare_builder_pq_registration_request(spec, state, 0, b"\x11" * 40)
+    )
+    transition_to_slot_via_block(spec, state, spec.compute_start_slot_at_epoch(epoch) - 1)
+    pre_registrations = (
+        state.validator_pq_registrations.copy(),
+        state.builder_pq_registrations.copy(),
+    )
+    pre_pending_deposits_len = len(state.pending_deposits)
+    requests = spec.ExecutionRequests(
+        deposits=spec.DepositRequests.of(
+            prepare_deposit_request(
+                spec, len(state.validators), spec.MIN_ACTIVATION_BALANCE, signed=True
+            )
+        ),
+        validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
+            prepare_validator_pq_registration_request(spec, state, 0, b"\x33" * 80),
+            prepare_validator_pq_consolidation_request(spec, state, 1, 0),
+            prepare_validator_pq_registration_request(spec, state, 2, b"\x44" * 80),
+        ),
+        builder_pq_registrations=spec.BuilderPQRegistrationRequests.of(
+            prepare_builder_pq_registration_request(spec, state, 0, b"\x55" * 40),
+            prepare_builder_pq_registration_request(spec, state, 1, b"\x66" * 40),
+        ),
+    )
+
+    yield from run_parent_execution_requests_processing(spec, state, requests)
+
+    assert state.slot == spec.compute_start_slot_at_epoch(epoch)
+    assert len(state.pending_deposits) == pre_pending_deposits_len + 1
+    return pre_registrations
+
+
+@with_all_phases_from_to(HEZE, IZAR)
+@spec_configured_state_test({"PQ_REGISTRATION_CUTOFF_EPOCH": 2}, activate_at_genesis=True)
+def test_process_parent_execution_payload__pq_registrations_before_cutoff(spec, state):
+    """
+    Test that PQ registration requests are processed in the epoch before
+    ``PQ_REGISTRATION_CUTOFF_EPOCH``.
+    """
+    cutoff_epoch = spec.config.PQ_REGISTRATION_CUTOFF_EPOCH
+    yield from run_pq_registration_cutoff_test(spec, state, cutoff_epoch - 1)
+
+    assert get_validator_pq_registrations_with_slots(state) == [
+        (0, 0, b"\x33" * 80, 32, state.slot),
+        (1, 0, b"\x00" * 80, 0, state.slot),
+        (2, 2, b"\x44" * 80, 32, state.slot),
+    ]
+    assert [
+        (registration.builder_pubkey, registration.pq_data)
+        for registration in state.builder_pq_registrations
+    ] == [(state.builders[0].pubkey, b"\x55" * 40), (state.builders[1].pubkey, b"\x66" * 40)]
+
+
+@with_all_phases_from_to(HEZE, IZAR)
+@spec_configured_state_test({"PQ_REGISTRATION_CUTOFF_EPOCH": 2}, activate_at_genesis=True)
+def test_process_parent_execution_payload__pq_registrations_from_cutoff(spec, state):
+    """
+    Test that a block in the first slot of ``PQ_REGISTRATION_CUTOFF_EPOCH`` is
+    valid but ignores the PQ registration requests of its parent payload, which
+    is from before the cutoff.
+    """
+    cutoff_epoch = spec.config.PQ_REGISTRATION_CUTOFF_EPOCH
+    pre_registrations = yield from run_pq_registration_cutoff_test(spec, state, cutoff_epoch)
+
+    assert (state.validator_pq_registrations, state.builder_pq_registrations) == pre_registrations

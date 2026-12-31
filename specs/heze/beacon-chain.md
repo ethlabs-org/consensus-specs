@@ -14,6 +14,8 @@
   - [Execution-layer triggered requests](#execution-layer-triggered-requests)
 - [Presets](#presets)
   - [Execution](#execution)
+- [Configs](#configs)
+  - [PQ registration](#pq-registration)
 - [Containers](#containers)
   - [New containers](#new-containers)
     - [`ValidatorPQRegistrationRequest`](#validatorpqregistrationrequest)
@@ -121,6 +123,35 @@ class BuilderPQRegistrations(ProgressiveList[BuilderPQRegistration]):
 | ---------------------------------------------------- | ------------------------- |
 | `MAX_VALIDATOR_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD` | `Uint64(2**10)` (= 1,024) |
 | `MAX_BUILDER_PQ_REGISTRATION_REQUESTS_PER_PAYLOAD`   | `Uint64(2**10)` (= 1,024) |
+
+## Configs
+
+### PQ registration
+
+*[New in Heze:EIP8483]*
+
+*Note*: From `PQ_REGISTRATION_CUTOFF_EPOCH` on, validator and builder PQ
+registration requests are ignored, including updates and consolidations. What
+counts is the epoch of the block that processes the requests, so those in the
+last payload before the cutoff epoch are ignored too. The cutoff epoch is a
+setting of its own and can be set before the epoch of the fork that uses the
+registrations is known. It must only be set or moved to an epoch that has not
+started yet. Once a block has been processed in or after the cutoff epoch, the
+value must not change, even if that fork is postponed.
+
+*Note*: The cutoff only stops new writes. Registrations that are already in the
+state are kept, including those in a genesis state. A network that leaves the
+value at far future never stops registrations.
+
+*Note*: A validator or builder created in or after the cutoff epoch cannot
+register, so the fork that uses the registrations exits it, unless a builder's
+BLS public key is already registered. A validator's balance then stays locked
+for that fork's withdrawal delay. New validators and builders must therefore be
+created early enough to register before the cutoff.
+
+| Name                           | Value                                 |
+| ------------------------------ | ------------------------------------- |
+| `PQ_REGISTRATION_CUTOFF_EPOCH` | `Epoch(18446744073709551615)` **TBD** |
 
 ## Containers
 
@@ -433,9 +464,9 @@ def apply_parent_execution_payload(
     for_ops(requests.builder_deposits, process_builder_deposit_request)
     for_ops(requests.builder_exits, process_builder_exit_request)
     # [New in Heze:EIP8483]
-    for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
-    # [New in Heze:EIP8483]
-    for_ops(requests.builder_pq_registrations, process_builder_pq_registration_request)
+    if get_current_epoch(state) < PQ_REGISTRATION_CUTOFF_EPOCH:
+        for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
+        for_ops(requests.builder_pq_registrations, process_builder_pq_registration_request)
 
     # Update parent payload availability and latest block hash
     state.execution_payload_availability[parent_slot % SLOTS_PER_HISTORICAL_ROOT] = Boolean(True)

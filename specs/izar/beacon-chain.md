@@ -4482,8 +4482,9 @@ def apply_parent_execution_payload(
 +    for_ops(requests.validator_deposits, process_validator_deposit_request)
      for_ops(requests.builder_deposits, process_builder_deposit_request)
 -    for_ops(requests.builder_exits, process_builder_exit_request)
--    for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
--    for_ops(requests.builder_pq_registrations, process_builder_pq_registration_request)
+-    if get_current_epoch(state) < PQ_REGISTRATION_CUTOFF_EPOCH:
+-        for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
+-        for_ops(requests.builder_pq_registrations, process_builder_pq_registration_request)
 
      state.execution_payload_availability[parent_slot % SLOTS_PER_HISTORICAL_ROOT] = Boolean(True)
      state.latest_block_hash = parent_bid.block_hash

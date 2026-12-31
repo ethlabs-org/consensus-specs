@@ -512,8 +512,9 @@ def apply_parent_execution_payload(
     for_ops(requests.consolidations, process_consolidation_request)
     for_ops(requests.builder_deposits, process_builder_deposit_request)
     for_ops(requests.builder_exits, process_builder_exit_request)
-    for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
-    for_ops(requests.builder_pq_registrations, process_builder_pq_registration_request)
+    if get_current_epoch(state) < PQ_REGISTRATION_CUTOFF_EPOCH:
+        for_ops(requests.validator_pq_registrations, process_validator_pq_registration_request)
+        for_ops(requests.builder_pq_registrations, process_builder_pq_registration_request)
     # [New in EIP8205]
     for_ops(requests.preregistrations, process_preregistration_request)
 

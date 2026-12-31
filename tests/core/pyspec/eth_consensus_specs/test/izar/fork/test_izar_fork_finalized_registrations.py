@@ -1,5 +1,6 @@
 from eth_consensus_specs.test.context import (
     spec_test,
+    with_config_overrides,
     with_phases,
     with_state,
 )
@@ -14,6 +15,10 @@ from eth_consensus_specs.test.helpers.izar.registrations import (
 )
 from eth_consensus_specs.test.helpers.keys import get_vrf_root, xmss_builder_pubkeys, xmss_pubkeys
 from eth_consensus_specs.test.helpers.state import next_epoch
+from eth_consensus_specs.test.helpers.withdrawals import set_compounding_withdrawal_credential
+from eth_consensus_specs.test.heze.block_processing.test_process_validator_pq_registration_request import (
+    prepare_validator_pq_registration_request,
+)
 from eth_consensus_specs.test.utils import with_meta_tags
 
 ETH = 10**9
@@ -157,3 +162,53 @@ def test_fork_keeps_unfinalized_builder_registrations(spec, phases, state):
     builder = post_state.builders[1]
     assert builder.pubkey == post_spec.compute_legacy_xmss_pubkey(state.builders[1].pubkey)
     assert builder.withdrawable_epoch == epoch
+
+
+@with_phases(phases=[HEZE], other_phases=[IZAR])
+@spec_test
+@with_config_overrides({"PQ_REGISTRATION_CUTOFF_EPOCH": FINALIZED_EPOCH})
+@with_state
+@with_meta_tags(IZAR_FORK_TEST_META_TAGS)
+def test_fork_keeps_key_updated_after_cutoff(spec, phases, state):
+    """
+    Two epochs after ``PQ_REGISTRATION_CUTOFF_EPOCH``, validator 0 asks for
+    another key and validator 1 registers for the first time. Both requests are
+    ignored, so 0 keeps its finalized key at the upgrade and 1 is unregistered.
+    Without the cutoff, the update would replace the finalized registration, and
+    0 would be unregistered too.
+    """
+    finalized_slot = finalize_at(spec, state, FINALIZED_EPOCH)
+    count = len(state.validators)
+    for index in range(count):
+        if index != 1:
+            register(spec, state, index, finalized_slot - 1)
+    for index in range(2):
+        set_compounding_withdrawal_credential(spec, state, index)
+    assert spec.get_current_epoch(state) == spec.config.PQ_REGISTRATION_CUTOFF_EPOCH + 2
+
+    spec.apply_parent_execution_payload(
+        state,
+        spec.ExecutionRequests(
+            validator_pq_registrations=spec.ValidatorPQRegistrationRequests.of(
+                *(
+                    prepare_validator_pq_registration_request(
+                        spec,
+                        state,
+                        index,
+                        get_registration_pq_data(xmss_pubkeys[key_index], get_vrf_root(key_index)),
+                    )
+                    for index, key_index in ((0, count), (1, 1))
+                )
+            )
+        ),
+    )
+
+    post_spec = phases[IZAR]
+    post_state = yield from run_fork_test(post_spec, state)
+
+    assert post_state.validators[0].pubkey == xmss_pubkeys[0]
+    assert post_state.validators[0].exit_epoch == spec.FAR_FUTURE_EPOCH
+    assert post_state.validators[1].pubkey == post_spec.compute_legacy_xmss_pubkey(
+        state.validators[1].pubkey
+    )
+    assert post_state.validators[1].exit_epoch == post_state.fork.epoch
