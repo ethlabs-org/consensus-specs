@@ -391,7 +391,11 @@ allowing time for other columns to arrive over the network. If delaying
 reconstruction, nodes may use a random delay in order to desynchronize
 reconstruction among nodes, thus reducing overall CPU load.
 
-Once the node obtains a column through reconstruction, the node MUST expose the
+The node MUST verify each reconstructed `DataColumnSidecar` against the KZG
+commitments of its block through `verify_data_column_sidecar_kzg_proofs` before
+it considers the sidecar available, serves it or publishes it.
+
+Once the node has verified the reconstructed column, the node MUST expose the
 new column as if it had received it over the network. If the node is subscribed
 to the subnet corresponding to the column, it MUST send the reconstructed
 `DataColumnSidecar` to its topic mesh neighbors. If instead the node is not

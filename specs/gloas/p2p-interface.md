@@ -50,6 +50,7 @@
     - [BeaconBlocksByHead v1](#beaconblocksbyhead-v1)
     - [ExecutionPayloadEnvelopesByRange v1](#executionpayloadenvelopesbyrange-v1)
     - [ExecutionPayloadEnvelopesByRoot v1](#executionpayloadenvelopesbyroot-v1)
+- [Reconstruction and cross-seeding](#reconstruction-and-cross-seeding)
 
 <!-- mdformat-toc end -->
 
@@ -1726,3 +1727,10 @@ Per `fork_version = compute_fork_version(epoch)`:
 | `fork_version`       | Chunk SSZ type                         |
 | -------------------- | -------------------------------------- |
 | `GLOAS_FORK_VERSION` | `gloas.SignedExecutionPayloadEnvelope` |
+
+## Reconstruction and cross-seeding
+
+For blocks from Gloas on, nodes, including supernodes, are not required to
+perform the
+[reconstruction and cross-seeding](../fulu/das-core.md#reconstruction-and-cross-seeding)
+of Fulu. A node that reconstructs columns follows the rules of that section.
