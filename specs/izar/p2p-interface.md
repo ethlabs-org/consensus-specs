@@ -304,6 +304,19 @@ Topics follow the same specification as in prior upgrades. Every topic whose
 message holds a validator or builder signature is updated to the modified type,
 which carries an XMSS signature instead.
 
+*Note*: On the pre-upgrade topics, also before the upgrade, a message for a slot
+in `IZAR_FORK_EPOCH` or later is IGNOREd before any other check. A
+`beacon_block` for such a slot is REJECTed instead. The slot of an attestation
+or aggregate is its `data.slot`, that of proposer preferences is
+`proposal_slot`, and that of a payload is `payload.slot_number`. This does not
+apply to exits, slashings, `bls_to_execution_change` messages and light client
+updates.
+
+*Note*: On the pre-upgrade topics, `voluntary_exit`, `proposer_slashing` and
+`bls_to_execution_change` messages are IGNOREd once the head block is from
+`IZAR_FORK_EPOCH` or later, because its state holds neither the BLS public keys
+nor the withdrawal credentials to check them with.
+
 *Note*: A node validates Izar gossip messages once the store reaches
 `IZAR_FORK_EPOCH`, and MAY queue early messages until then.
 
@@ -540,6 +553,10 @@ requests. A new voluntary exit execution request will be added later.
 
 *[Modified in Izar:EIP8530]*
 
+*Note*: `seen.proposer_slashing_indices` starts empty at the upgrade. A slashing
+seen on the pre-upgrade topic can no longer be included, so it does not hide a
+later one of the same proposer.
+
 ```python
 def validate_proposer_slashing_gossip(
     seen: Seen,
@@ -653,7 +670,10 @@ def validate_proposer_slashing_gossip(
 
 *[Modified in Izar:EIP8390]*
 
-Sync committees are removed in Izar, so this topic is no longer used.
+Sync committees are removed in Izar, so this topic is no longer used. Messages
+on the pre-upgrade `sync_committee_contribution_and_proof` topic are IGNOREd
+once the head block is from `IZAR_FORK_EPOCH` or later, because the state of
+such a block has no sync committee to validate them against.
 
 ##### Removed `bls_to_execution_change`
 
@@ -1427,7 +1447,10 @@ def validate_beacon_attestation_gossip(
 *[Modified in Izar:EIP8390]*
 
 Sync committees are removed in Izar, so the `sync_committee_{subnet_id}` topics
-are no longer used.
+are no longer used. Messages on the pre-upgrade `sync_committee_{subnet_id}`
+topics are IGNOREd once the head block is from `IZAR_FORK_EPOCH` or later,
+because the state of such a block has no sync committee to validate them
+against.
 
 ## The Req/Resp domain
 
