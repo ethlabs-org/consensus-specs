@@ -353,3 +353,29 @@ def test_parent_payload_xmss_top_ups_preserve_registration(spec, state):
     spec.apply_pending_deposit(copy, state.pending_validator_deposits[-1])
     assert copy.balances[0] == balance + amount
     assert copy.validators[0] == validator
+
+
+@with_izar_and_later
+@spec_state_test
+def test_parent_payload_xmss_top_ups_unknown_keys(spec, state):
+    """
+    A top-up for a key that names no validator or builder creates none.
+    """
+    index = len(state.validators) + len(state.builders)
+    amount = spec.MIN_ACTIVATION_BALANCE
+    requests = spec.ExecutionRequests(
+        validator_deposits=spec.ValidatorDepositRequests.of(
+            spec.ValidatorDepositRequest(pubkey=xmss_pubkeys[index], amount=amount)
+        ),
+        builder_deposits=spec.BuilderDepositRequests.of(
+            spec.BuilderDepositRequest(pubkey=xmss_pubkeys[index + 1], amount=amount)
+        ),
+    )
+    builders = state.builders.copy()
+    yield from run_parent_execution_payload_processing(spec, state, requests)
+
+    assert state.builders == builders
+    copy = state.copy()
+    spec.apply_pending_deposit(copy, state.pending_validator_deposits[-1])
+    assert copy.validators == state.validators
+    assert copy.balances == state.balances

@@ -2462,6 +2462,12 @@ def process_attesting_set_update(state: BeaconState) -> None:
 
 *[Modified in Izar:EIP8394]*
 
+*Note*: The deposit contract must send a zero execution address in every request
+whose proof of possession it did not check, such as a top-up. If no validator
+has the key of such a request when it is processed, the request is ignored and
+its amount is lost, as it could otherwise create a validator without a proof of
+possession. The same holds for any other deposit with a zero execution address.
+
 ```python
 def apply_pending_deposit(
     state: BeaconState,
@@ -2471,6 +2477,8 @@ def apply_pending_deposit(
     validator_pubkeys = [validator.pubkey for validator in state.validators]
     if deposit.pubkey not in validator_pubkeys:
         # [Modified in Izar:EIP8394]
+        if deposit.execution_address == ExecutionAddress():
+            return
         add_validator_to_registry(state, deposit)
     else:
         validator_index = ValidatorIndex(validator_pubkeys.index(deposit.pubkey))
@@ -2500,6 +2508,8 @@ def apply_pending_deposit(
 -            add_validator_to_registry(
 -                state, deposit.pubkey, deposit.withdrawal_credentials, deposit.amount
 -            )
++        if deposit.execution_address == ExecutionAddress():
++            return
 +        add_validator_to_registry(state, deposit)
      else:
          validator_index = ValidatorIndex(validator_pubkeys.index(deposit.pubkey))
@@ -2511,6 +2521,9 @@ def apply_pending_deposit(
 #### Modified `process_pending_deposits`
 
 *[Modified in Izar:EIP8394:EIP8558]*
+
+*Note*: An ignored top-up for an unknown key consumes churn too and counts as a
+processed deposit.
 
 ```python
 def process_pending_deposits(state: BeaconState) -> None:
@@ -3957,10 +3970,17 @@ def add_builder_to_registry(
 
 *[Modified in Izar:EIP8394]*
 
+*Note*: As for validators, a request with a zero execution address is ignored
+and its amount is lost if no builder has its key. This includes a top-up for an
+exited builder whose index was reused.
+
 ```python
 def process_builder_deposit_request(state: BeaconState, request: BuilderDepositRequest) -> None:
     builder_pubkeys = [builder.pubkey for builder in state.builders]
     if request.pubkey not in builder_pubkeys:
+        # A top-up carries no execution address and cannot create a builder
+        if request.execution_address == ExecutionAddress():
+            return
         add_builder_to_registry(
             state,
             request.pubkey,
@@ -3996,6 +4016,8 @@ def process_builder_deposit_request(state: BeaconState, request: BuilderDepositR
 -                request.amount,
 -                state.slot,
 -            )
++        if request.execution_address == ExecutionAddress():
++            return
 +        add_builder_to_registry(
 +            state,
 +            request.pubkey,

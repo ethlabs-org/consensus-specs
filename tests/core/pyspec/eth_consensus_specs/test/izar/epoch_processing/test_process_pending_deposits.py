@@ -289,3 +289,89 @@ def test_deposit_churn_minimum(spec, state):
     assert state.balances[0] == pre_balance + churn
     assert len(state.pending_validator_deposits) == 1
     assert state.pending_validator_deposits[0] == waiting
+
+
+@with_izar_and_later
+@spec_state_test
+def test_unknown_key_deposit_creates_validator_only_with_execution_address(spec, state):
+    """
+    A pending deposit for an unknown key creates a validator exactly when it
+    carries an execution address, whatever its VRF root. A deposit with an
+    address and a zero VRF root creates one, and a deposit with a VRF root and
+    a zero address creates none and leaves the queue.
+    """
+    index = len(state.validators) + len(state.builders)
+    amount = spec.MIN_ACTIVATION_BALANCE
+    address = spec.ExecutionAddress(b"\x42" * 20)
+    with_address = spec.PendingValidatorDeposit(
+        pubkey=xmss_pubkeys[index], execution_address=address, amount=amount
+    )
+    with_vrf_root = spec.PendingValidatorDeposit(
+        pubkey=xmss_pubkeys[index + 1], vrf_root=get_vrf_root(index + 1), amount=amount
+    )
+    assert with_address.slot == with_vrf_root.slot == spec.GENESIS_SLOT
+    state.pending_validator_deposits.append(with_address)
+    state.pending_validator_deposits.append(with_vrf_root)
+    pre_count = len(state.validators)
+
+    yield from run_process_pending_deposits(spec, state)
+
+    assert len(state.validators) == pre_count + 1
+    validator = state.validators[pre_count]
+    assert validator.pubkey == xmss_pubkeys[index]
+    assert validator.execution_address == address
+    assert validator.vrf_root == spec.VRFRoot()
+    assert state.balances[pre_count] == amount
+    assert xmss_pubkeys[index + 1] not in [v.pubkey for v in state.validators]
+    assert len(state.pending_validator_deposits) == 0
+
+
+@with_izar_and_later
+@spec_state_test
+def test_top_up_without_execution_address_applied_to_known_validator(spec, state):
+    """
+    A pending top-up with a zero execution address and a zero VRF root is
+    applied when its key names a validator, which keeps its own address and VRF
+    root. Only deposits for unknown keys are ignored without an address.
+    """
+    validator = state.validators[0].copy()
+    amount = spec.EFFECTIVE_BALANCE_INCREMENT
+    top_up = spec.PendingValidatorDeposit(pubkey=validator.pubkey, amount=amount)
+    assert top_up.execution_address == spec.ExecutionAddress()
+    assert top_up.vrf_root == spec.VRFRoot()
+    assert top_up.slot == spec.GENESIS_SLOT
+    state.pending_validator_deposits.append(top_up)
+    pre_balance = state.balances[0]
+    pre_count = len(state.validators)
+
+    yield from run_process_pending_deposits(spec, state)
+
+    assert len(state.validators) == pre_count
+    assert state.balances[0] == pre_balance + amount
+    assert state.validators[0].execution_address == validator.execution_address
+    assert state.validators[0].vrf_root == validator.vrf_root
+    assert len(state.pending_validator_deposits) == 0
+
+
+@with_izar_and_later
+@spec_state_test
+def test_ignored_top_up_consumes_churn(spec, state):
+    """
+    A top-up for an unknown key is ignored, but it consumes churn. The deposit
+    behind it, which would fit in the churn alone, waits.
+    """
+    churn = spec.get_activation_churn_limit(state)
+    ignored = spec.PendingValidatorDeposit(
+        pubkey=xmss_pubkeys[len(state.validators)], amount=spec.EFFECTIVE_BALANCE_INCREMENT
+    )
+    behind = prepare_pending_deposit(spec, 0, churn)
+    state.pending_validator_deposits = spec.PendingValidatorDeposits.of(ignored, behind)
+    pre_count = len(state.validators)
+    pre_balance = state.balances[0]
+
+    yield from run_process_pending_deposits(spec, state)
+
+    assert len(state.validators) == pre_count
+    assert state.balances[0] == pre_balance
+    assert list(state.pending_validator_deposits) == [behind]
+    assert state.deposit_balance_to_consume == churn - ignored.amount
