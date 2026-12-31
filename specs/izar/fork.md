@@ -328,6 +328,13 @@ with no entry budget, and the next epoch keeps that core. Attesting sets have
 needs at least `SLOTS_PER_EPOCH` active, unslashed candidates, so that each
 slot's committees can draw a PTC.
 
+*Note*: Ties in effective balance are broken with the seed of
+`PQ_REGISTRATION_CUTOFF_EPOCH`, which is the same on all branches that finalized
+the cutoff epoch. If the cutoff is more than `EPOCHS_PER_HISTORICAL_VECTOR - 3`
+epochs before the upgrade, the RANDAO mix of that seed has been overwritten, and
+branches can break ties differently. Without a cutoff before the upgrade, the
+seed is that of the upgrade epoch.
+
 ```python
 def initialize_attesting_sets(state: BeaconState) -> None:
     """
@@ -349,7 +356,8 @@ def initialize_attesting_sets(state: BeaconState) -> None:
         if state.validators[index].exit_epoch == FAR_FUTURE_EPOCH:
             core_candidates.append(index)
 
-    rank = lambda index: get_core_rank(state, epoch, index)
+    # Break ties with the seed of the cutoff, which branches share
+    rank = lambda index: get_core_rank(state, min(epoch, PQ_REGISTRATION_CUTOFF_EPOCH), index)
     ranked_core_candidates = sorted(core_candidates, key=rank)
     core = sorted(ranked_core_candidates[:CORE_SIZE])
 
