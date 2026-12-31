@@ -289,3 +289,76 @@ def test_deposit_churn_minimum(spec, state):
     assert state.balances[0] == pre_balance + churn
     assert len(state.pending_validator_deposits) == 1
     assert state.pending_validator_deposits[0] == waiting
+
+
+# Top-ups
+
+
+def prepare_top_up(spec, key_index, amount):
+    return spec.PendingValidatorDeposit(
+        pubkey=xmss_pubkeys[key_index], amount=amount, slot=spec.GENESIS_SLOT, is_top_up=True
+    )
+
+
+@with_izar_and_later
+@spec_state_test
+def test_top_up_unknown_key_ignored(spec, state):
+    """
+    A top-up for an unknown key creates no validator. It consumes churn, so the
+    deposit behind it, which would fit alone, waits.
+    """
+    churn = spec.get_activation_churn_limit(state)
+    count = len(state.validators)
+    pre_balance = state.balances[0]
+    ignored = prepare_top_up(spec, count, spec.MIN_DEPOSIT_AMOUNT)
+    behind = prepare_pending_deposit(spec, 0, churn)
+    state.pending_validator_deposits = spec.PendingValidatorDeposits.of(ignored, behind)
+
+    yield from run_process_pending_deposits(spec, state)
+
+    assert len(state.validators) == count
+    assert state.balances[0] == pre_balance
+    assert list(state.pending_validator_deposits) == [behind]
+    assert state.deposit_balance_to_consume == churn - ignored.amount
+
+
+@with_izar_and_later
+@spec_state_test
+def test_top_up_before_deposit_does_not_claim_key(spec, state):
+    """
+    A top-up ahead of the deposit of its key is ignored. The deposit then
+    creates the validator with its own settings, and a top-up behind it counts.
+    """
+    index = len(state.validators)
+    early = prepare_top_up(spec, index, spec.MIN_DEPOSIT_AMOUNT)
+    deposit = prepare_pending_deposit(spec, index, spec.MIN_ACTIVATION_BALANCE)
+    late = prepare_top_up(spec, index, 2 * spec.MIN_DEPOSIT_AMOUNT)
+    state.pending_validator_deposits = spec.PendingValidatorDeposits.of(early, deposit, late)
+    state.deposit_balance_to_consume = early.amount + deposit.amount + late.amount
+
+    yield from run_process_pending_deposits(spec, state)
+
+    assert len(state.validators) == index + 1
+    assert state.validators[index].execution_address == deposit.execution_address
+    assert state.validators[index].vrf_root == deposit.vrf_root
+    assert state.balances[index] == deposit.amount + late.amount
+    assert len(state.pending_validator_deposits) == 0
+
+
+@with_izar_and_later
+@spec_state_test
+def test_top_up_exiting_validator_keeps_marker(spec, state):
+    """
+    A postponed top-up stays a top-up at the end of the queue.
+    """
+    validator = state.validators[0]
+    validator.exit_epoch = spec.get_current_epoch(state)
+    validator.withdrawable_epoch = spec.get_current_epoch(state) + 10
+    pre_balance = state.balances[0]
+    top_up = prepare_top_up(spec, 0, spec.MIN_DEPOSIT_AMOUNT)
+    state.pending_validator_deposits.append(top_up)
+
+    yield from run_process_pending_deposits(spec, state)
+
+    assert state.balances[0] == pre_balance
+    assert list(state.pending_validator_deposits) == [top_up]

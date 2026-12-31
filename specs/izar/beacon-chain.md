@@ -1240,6 +1240,7 @@ class PendingValidatorDeposit(Container):
     max_effective_balance: Gwei
     amount: Gwei
     slot: Slot
+    is_top_up: Boolean
 ```
 
 #### `ValidatorDepositRequest`
@@ -2515,6 +2516,10 @@ def process_attesting_set_update(state: BeaconState) -> None:
 
 *[Modified in Izar:EIP8394]*
 
+*Note*: A top-up carries no proof of possession, so it never creates a
+validator. If its key is unknown, it is ignored and not refunded, but it still
+consumes churn and counts as a processed deposit.
+
 ```python
 def apply_pending_deposit(
     state: BeaconState,
@@ -2524,7 +2529,8 @@ def apply_pending_deposit(
     validator_pubkeys = [validator.pubkey for validator in state.validators]
     if deposit.pubkey not in validator_pubkeys:
         # [Modified in Izar:EIP8394]
-        add_validator_to_registry(state, deposit)
+        if not deposit.is_top_up:
+            add_validator_to_registry(state, deposit)
     else:
         validator_index = ValidatorIndex(validator_pubkeys.index(deposit.pubkey))
         increase_balance(state, validator_index, deposit.amount)
@@ -2553,7 +2559,8 @@ def apply_pending_deposit(
 -            add_validator_to_registry(
 -                state, deposit.pubkey, deposit.withdrawal_credentials, deposit.amount
 -            )
-+        add_validator_to_registry(state, deposit)
++        if not deposit.is_top_up:
++            add_validator_to_registry(state, deposit)
      else:
          validator_index = ValidatorIndex(validator_pubkeys.index(deposit.pubkey))
          increase_balance(state, validator_index, deposit.amount)
@@ -3827,6 +3834,7 @@ def process_validator_deposit_request(state: BeaconState, request: ValidatorDepo
             max_effective_balance=request.max_effective_balance,
             amount=request.amount,
             slot=state.slot,
+            is_top_up=Boolean(False),
         )
     )
 ```
@@ -3845,6 +3853,7 @@ def process_validator_top_up_request(state: BeaconState, request: ValidatorTopUp
             max_effective_balance=Gwei(0),
             amount=request.amount,
             slot=state.slot,
+            is_top_up=Boolean(True),
         )
     )
 ```

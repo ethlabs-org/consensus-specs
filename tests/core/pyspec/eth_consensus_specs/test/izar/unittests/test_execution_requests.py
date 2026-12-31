@@ -134,6 +134,8 @@ def test_pending_validator_deposits_ssz_round_trip(spec):
     queue = state.pending_validator_deposits
     assert spec.ssz_deserialize(spec.PendingValidatorDeposits, spec.ssz_serialize(queue)) == queue
     assert len(queue) == 2
+    assert not queue[0].is_top_up
+    assert queue[1].is_top_up
     for pending in queue:
         assert pending.pubkey == key
         assert pending.amount == amount
