@@ -1220,6 +1220,10 @@ def validate_proposer_preferences_gossip(
 ignored if the attested block's state no longer holds the set of the target
 epoch.
 
+*Note*: The target is checked against the attested block before any state is
+processed, so that the state of a target is computed only once, as in
+`on_attestation`.
+
 ```python
 def validate_beacon_attestation_gossip(
     seen: Seen,
@@ -1282,9 +1286,18 @@ def validate_beacon_attestation_gossip(
     # [IGNORE] The attested block's state holds the attesting set of the target epoch
     if target_epoch + 1 < get_current_epoch(state):
         raise GossipIgnore("attestation epoch is older than the attested block's previous epoch")
+
+    # [Modified in Izar:EIP8558]
+    # [REJECT] The attestation's target block is an ancestor of the LMD vote block
+    target_checkpoint_block = get_checkpoint_block(store, block_root, target_epoch)
+    if target_checkpoint_block != data.target.root:
+        raise GossipReject("target block is not an ancestor of LMD vote block")
+
+    # [Modified in Izar:EIP8558]
+    # The attested block is the target block if it is from before the target epoch
     if get_current_epoch(state) < target_epoch:
-        state = state.copy()
-        process_slots(state, compute_start_slot_at_epoch(target_epoch))
+        store_target_checkpoint_state(store, data.target)
+        state = store.checkpoint_states[data.target]
 
     # [REJECT] The committee index is within the expected range
     committees_per_slot = get_committee_count_per_slot(state, target_epoch)
@@ -1310,11 +1323,6 @@ def validate_beacon_attestation_gossip(
     signing_root = compute_signing_root(data, domain)
     if not xmss_verify(attester.pubkey, signing_root, attestation.signature):
         raise GossipReject("invalid attestation signature")
-
-    # [REJECT] The attestation's target block is an ancestor of the LMD vote block
-    target_checkpoint_block = get_checkpoint_block(store, block_root, target_epoch)
-    if target_checkpoint_block != data.target.root:
-        raise GossipReject("target block is not an ancestor of LMD vote block")
 
     # [IGNORE] The current finalized checkpoint is an ancestor of the block
     finalized_epoch = store.finalized_checkpoint.epoch
@@ -1381,9 +1389,16 @@ def validate_beacon_attestation_gossip(
 +
 +    if target_epoch + 1 < get_current_epoch(state):
 +        raise GossipIgnore("attestation epoch is older than the attested block's previous epoch")
++
++    target_checkpoint_block = get_checkpoint_block(store, block_root, target_epoch)
++    if target_checkpoint_block != data.target.root:
++        raise GossipReject("target block is not an ancestor of LMD vote block")
++
      if get_current_epoch(state) < target_epoch:
-         state = state.copy()
-         process_slots(state, compute_start_slot_at_epoch(target_epoch))
+-        state = state.copy()
+-        process_slots(state, compute_start_slot_at_epoch(target_epoch))
++        store_target_checkpoint_state(store, data.target)
++        state = store.checkpoint_states[data.target]
 
      committees_per_slot = get_committee_count_per_slot(state, target_epoch)
      if committee_index >= committees_per_slot:
@@ -1405,10 +1420,10 @@ def validate_beacon_attestation_gossip(
 -    if not bls.Verify(attester.pubkey, signing_root, attestation.signature):
 +    if not xmss_verify(attester.pubkey, signing_root, attestation.signature):
          raise GossipReject("invalid attestation signature")
-
-     target_checkpoint_block = get_checkpoint_block(store, block_root, target_epoch)
-     if target_checkpoint_block != data.target.root:
-         raise GossipReject("target block is not an ancestor of LMD vote block")
+-
+-    target_checkpoint_block = get_checkpoint_block(store, block_root, target_epoch)
+-    if target_checkpoint_block != data.target.root:
+-        raise GossipReject("target block is not an ancestor of LMD vote block")
 
      finalized_epoch = store.finalized_checkpoint.epoch
      finalized_checkpoint_block = get_checkpoint_block(store, block_root, finalized_epoch)
