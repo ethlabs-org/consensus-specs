@@ -276,7 +276,9 @@ def test_deposit_churn_is_share_of_core_stake(spec, state):
 
 
 @with_izar_and_later
-@spec_configured_state_test({"ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR": 2**40})
+@spec_configured_state_test(
+    {"ACTIVATION_CHURN_LIMIT_QUOTIENT_IZAR": 2**40}, activate_at_genesis=True
+)
 def test_deposit_churn_minimum(spec, state):
     churn = spec.config.MIN_PER_EPOCH_CHURN_LIMIT_ELECTRA
     pre_balance = state.balances[0]
