@@ -23,7 +23,7 @@ from eth_consensus_specs.test.helpers.gossip import (
 from eth_consensus_specs.test.helpers.state import state_transition_and_sign_block
 
 
-def setup_gloas_partial_sidecar(spec, state, blob_indices=None):
+def setup_gloas_partial_sidecar(spec, state, blob_indices=None, slot=None):
     """
     Build a signed block carrying one blob, then derive a partial sidecar from
     the resulting data column. Returns (store, signed_anchor, signed_block,
@@ -31,7 +31,9 @@ def setup_gloas_partial_sidecar(spec, state, blob_indices=None):
     """
     store, anchor_block = get_genesis_forkchoice_store_and_block(spec, state)
     signed_anchor = wrap_genesis_block(spec, anchor_block)
-    block, blobs, _, _ = build_block_with_blobs_for_next_slot(spec, state)
+    if slot is None:
+        slot = state.slot + 1
+    block, blobs, _, _ = build_block_with_blobs(spec, state, slot=slot)
     signed_block = state_transition_and_sign_block(spec, state, block)
     sidecars = get_data_column_sidecars(spec, signed_block, blobs)
     block_root = signed_block.message.hash_tree_root()
@@ -138,10 +140,10 @@ def test_gossip_partial_data_column_sidecar__reject_slot_mismatch(spec, state):
     # the yielded anchor state matches the first (anchor) block for replay.
     anchor_state = state.copy()
     store, signed_anchor, signed_block, partial, group_id, column_index = (
-        setup_gloas_partial_sidecar(spec, state)
+        setup_gloas_partial_sidecar(spec, state, slot=spec.Slot(2))
     )
-    # Bump the slot so it no longer matches.
-    group_id.slot = spec.Slot(group_id.slot + 1)
+    # An earlier slot, as a client may ignore a future one before it checks this
+    group_id.slot = spec.Slot(group_id.slot - 1)
 
     yield "state", anchor_state
     yield get_filename(signed_anchor), signed_anchor
