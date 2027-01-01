@@ -45,7 +45,7 @@ upgrade epoch and caches it there.
 
 ### Modified `on_block`
 
-*[Modified in Izar:EIP8530]*
+*[Modified in Izar:EIP8530:EIP8560]*
 
 ```python
 def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
@@ -82,8 +82,10 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
     )
     assert store.finalized_checkpoint.root == finalized_checkpoint_block
 
+    # [Modified in Izar:EIP8560]
     # Attester slashings are disabled
-    if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+    epoch = compute_epoch_at_slot(block.slot)
+    if ATTESTER_SLASHINGS_DISABLED_EPOCH <= epoch < ATTESTER_SLASHINGS_ENABLED_EPOCH:
         assert len(block.body.attester_slashings) == 0
 
     # Make a copy of the state to avoid mutability issues
@@ -148,7 +150,9 @@ def on_block(store: Store, signed_block: SignedBeaconBlock) -> None:
      )
      assert store.finalized_checkpoint.root == finalized_checkpoint_block
 
-     if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+-    if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
++    epoch = compute_epoch_at_slot(block.slot)
++    if ATTESTER_SLASHINGS_DISABLED_EPOCH <= epoch < ATTESTER_SLASHINGS_ENABLED_EPOCH:
          assert len(block.body.attester_slashings) == 0
 
      state = store.block_states[block.parent_root].copy()

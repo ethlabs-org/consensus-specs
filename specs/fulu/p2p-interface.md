@@ -428,8 +428,10 @@ def validate_attester_slashing_gossip(
     """
     # [New in Fulu:EIP8560]
     # [IGNORE] The current epoch is before ATTESTER_SLASHINGS_DISABLED_EPOCH
+    # or from ATTESTER_SLASHINGS_ENABLED_EPOCH
     if not is_future_epoch(store, ATTESTER_SLASHINGS_DISABLED_EPOCH, current_time_ms):
-        raise GossipIgnore("attester slashings are disabled")
+        if is_future_epoch(store, ATTESTER_SLASHINGS_ENABLED_EPOCH, current_time_ms):
+            raise GossipIgnore("attester slashings are disabled")
 
     attestation_1 = attester_slashing.attestation_1
     attestation_2 = attester_slashing.attestation_2

@@ -492,7 +492,11 @@ def compute_block_attestations(
 
 A block holds at most `MAX_ATTESTATIONS_IZAR` attestations, one per data, and
 `MAX_ATTESTATION_SIGNATURES_PER_BLOCK` signatures, of which at most
-`MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK` are of the orbit.
+`MAX_ORBIT_ATTESTATION_SIGNATURES_PER_BLOCK` are of the orbit. The signatures of
+the block's attester slashings count toward
+`MAX_ATTESTATION_SIGNATURES_PER_BLOCK`, so the proposer leaves room for them. To
+make an attester slashing smaller, it removes indices together with their
+signatures.
 
 ##### Voluntary exits
 

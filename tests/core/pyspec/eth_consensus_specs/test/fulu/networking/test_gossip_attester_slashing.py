@@ -1,6 +1,7 @@
 from eth_consensus_specs.test.context import (
     spec_configured_state_test,
     with_fulu_and_later,
+    with_izar_and_later,
 )
 from eth_consensus_specs.test.helpers.attester_slashings import (
     get_valid_attester_slashing,
@@ -125,3 +126,20 @@ def test_gossip_attester_slashing__ignore_at_activation_epoch(spec, state):
     assert result == "ignore"
     assert reason == "attester slashings are disabled"
     assert len(seen.attester_slashing_indices) == 0
+
+
+@with_izar_and_later
+@spec_configured_state_test(
+    {"ATTESTER_SLASHINGS_DISABLED_EPOCH": 0, "ATTESTER_SLASHINGS_ENABLED_EPOCH": 0},
+    activate_at_genesis=True,
+)
+def test_gossip_attester_slashing__valid_when_enabled_again(spec, state):
+    """
+    Test that a valid attester slashing is valid from
+    ``ATTESTER_SLASHINGS_ENABLED_EPOCH``.
+    """
+    attester_slashing = get_valid_attester_slashing(spec, state, signed_1=True, signed_2=True)
+
+    result, reason, _ = yield from _run_attester_slashing_gossip(spec, state, attester_slashing)
+    assert result == "valid"
+    assert reason is None

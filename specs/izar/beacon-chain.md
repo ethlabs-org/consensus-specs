@@ -2161,11 +2161,16 @@ def get_core_rank(
 ```python
 def get_attestation_signature_count(body: BeaconBlockBody) -> Uint64:
     """
-    Return the number of signatures that the attestations of ``body`` carry.
+    Return the number of signatures that the attestations and attester slashings
+    of ``body`` carry.
     """
-    return Uint64(
-        sum(get_set_bit_count(attestation.aggregation_bits) for attestation in body.attestations)
+    count = sum(
+        get_set_bit_count(attestation.aggregation_bits) for attestation in body.attestations
     )
+    for attester_slashing in body.attester_slashings:
+        count += len(attester_slashing.attestation_1.signature)
+        count += len(attester_slashing.attestation_2.signature)
+    return Uint64(count)
 ```
 
 #### New `get_orbit_attestation_signature_count`

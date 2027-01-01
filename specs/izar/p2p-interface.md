@@ -311,12 +311,12 @@ which carries an XMSS signature instead.
 
 ##### Modified `beacon_block`
 
-*[Modified in Izar:EIP8530:EIP8558]*
+*[Modified in Izar:EIP8530:EIP8558:EIP8560]*
 
 *Note*: No SSZ type bounds the signatures of a block, so the topic checks them
-after decoding with `has_valid_signature_counts`, as block processing does. That
-function counts attesters, not signatures, so the topic also requires one
-signature for each attester.
+after decoding with `has_valid_signature_counts`, as block processing does. For
+attestations, that function counts attesters, not signatures, so the topic also
+requires one signature for each attester.
 
 ```python
 def validate_beacon_block_gossip(
@@ -337,8 +337,10 @@ def validate_beacon_block_gossip(
     if proposer_slot_key in seen.proposer_slots:
         raise GossipIgnore("block is not the first valid block for this slot and proposer")
 
+    # [Modified in Izar:EIP8560]
     # [REJECT] The block contains no attester slashings
-    if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+    epoch = compute_epoch_at_slot(block.slot)
+    if ATTESTER_SLASHINGS_DISABLED_EPOCH <= epoch < ATTESTER_SLASHINGS_ENABLED_EPOCH:
         if len(block.body.attester_slashings) > 0:
             raise GossipReject("block contains attester slashings")
 
@@ -451,7 +453,9 @@ def validate_beacon_block_gossip(
      if proposer_slot_key in seen.proposer_slots:
          raise GossipIgnore("block is not the first valid block for this slot and proposer")
 
-     if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
+-    if compute_epoch_at_slot(block.slot) >= ATTESTER_SLASHINGS_DISABLED_EPOCH:
++    epoch = compute_epoch_at_slot(block.slot)
++    if ATTESTER_SLASHINGS_DISABLED_EPOCH <= epoch < ATTESTER_SLASHINGS_ENABLED_EPOCH:
          if len(block.body.attester_slashings) > 0:
              raise GossipReject("block contains attester slashings")
 

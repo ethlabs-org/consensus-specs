@@ -14,6 +14,9 @@ from eth_consensus_specs.test.context import (
     with_presets,
 )
 from eth_consensus_specs.test.helpers.attestations import build_attestation_data
+from eth_consensus_specs.test.helpers.attester_slashings import (
+    get_valid_attester_slashing_by_indices,
+)
 from eth_consensus_specs.test.helpers.block import (
     build_empty_block_for_next_slot,
     sign_block,
@@ -141,14 +144,17 @@ def sign_block_over_limit(spec, state, block, limit_name, raised_limit):
     return signed_block
 
 
-def run_block_with_attestation_bits(spec, state, set_bits_per_slot, valid=True):
+def run_block_with_attestation_bits(
+    spec, state, set_bits_per_slot, attester_slashings=(), valid=True
+):
     """
     Apply a block with one attestation for each of the slots before it, the
     attestation for the ``i``-th slot back with ``set_bits_per_slot[i]`` set
-    bits.
+    bits, and ``attester_slashings``.
     """
     next_slots(spec, state, len(set_bits_per_slot))
     block = build_empty_block_for_next_slot(spec, state)
+    block.body.attester_slashings = spec.AttesterSlashings(data=attester_slashings)
     for offset, set_bits in enumerate(set_bits_per_slot):
         block.body.attestations.append(
             build_unsigned_attestation(spec, state, state.slot - offset, set_bits)
@@ -163,7 +169,11 @@ def run_block_with_attestation_bits(spec, state, set_bits_per_slot, valid=True):
         signed_block = state_transition_and_sign_block(spec, state, block)
     else:
         signed_block = sign_block_over_limit(
-            spec, state, block, "MAX_ATTESTATION_SIGNATURES_PER_BLOCK", set_bits
+            spec,
+            state,
+            block,
+            "MAX_ATTESTATION_SIGNATURES_PER_BLOCK",
+            2 * spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK,
         )
     yield "blocks", [signed_block]
     yield "post", state if valid else None
@@ -204,6 +214,53 @@ def test_invalid_attestation_signatures_over_limit(spec, state):
     per_slot = [31, 31, 31, 31, 5]
     assert sum(per_slot) == spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK + 1
     yield from run_block_with_attestation_bits(spec, state, per_slot, valid=False)
+
+
+def run_block_with_attester_slashing(spec, state, set_bits_per_slot, valid):
+    """
+    Apply a block with attestations of ``set_bits_per_slot``, and an attester
+    slashing with two signatures in its first attestation and one in its second.
+    """
+    attester_slashing = get_valid_attester_slashing_by_indices(
+        spec, state, [0, 1], [1], signed_1=True, signed_2=True
+    )
+    yield from run_block_with_attestation_bits(
+        spec, state, set_bits_per_slot, [attester_slashing], valid
+    )
+
+
+@with_izar_and_later
+@with_presets([MINIMAL], reason="sized to the minimal preset's signature limit")
+@spec_test
+@with_custom_state(balances_fn=large_validator_set, threshold_fn=default_activation_threshold)
+@single_phase
+@with_matching_spec_config()
+@never_bls
+def test_attester_slashing_signatures_at_limit(spec, state):
+    """
+    A block whose attestations and attester slashing carry exactly
+    ``MAX_ATTESTATION_SIGNATURES_PER_BLOCK`` signatures together is valid.
+    """
+    per_slot = [31, 31, 31, 28, 4]
+    assert sum(per_slot) + 3 == spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK
+    yield from run_block_with_attester_slashing(spec, state, per_slot, valid=True)
+
+
+@with_izar_and_later
+@with_presets([MINIMAL], reason="sized to the minimal preset's signature limit")
+@spec_test
+@with_custom_state(balances_fn=large_validator_set, threshold_fn=default_activation_threshold)
+@single_phase
+@with_matching_spec_config()
+@never_bls
+def test_invalid_attester_slashing_signatures_over_limit(spec, state):
+    """
+    A block whose attestations and attester slashing carry one signature more
+    than ``MAX_ATTESTATION_SIGNATURES_PER_BLOCK`` together is invalid.
+    """
+    per_slot = [31, 31, 31, 28, 5]
+    assert sum(per_slot) + 3 == spec.MAX_ATTESTATION_SIGNATURES_PER_BLOCK + 1
+    yield from run_block_with_attester_slashing(spec, state, per_slot, valid=False)
 
 
 @with_izar_and_later

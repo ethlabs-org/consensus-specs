@@ -20,9 +20,10 @@ This is the modification of the fork choice accompanying Fulu.
 
 *[New in Fulu:EIP8560]*
 
-| Name                                | Value                                             |
-| ----------------------------------- | ------------------------------------------------- |
-| `ATTESTER_SLASHINGS_DISABLED_EPOCH` | `Epoch(501248)` (January 7, 2027, 06:27:35am UTC) |
+| Name                                | Value                                                            |
+| ----------------------------------- | ---------------------------------------------------------------- |
+| `ATTESTER_SLASHINGS_DISABLED_EPOCH` | `Epoch(501248)` (January 7, 2027, 06:27:35am UTC)                |
+| `ATTESTER_SLASHINGS_ENABLED_EPOCH`  | `Epoch(18446744073709551615)` **TBD** (`IZAR_FORK_EPOCH + 8192`) |
 
 ## Helpers
 
