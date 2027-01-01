@@ -11,22 +11,31 @@ from eth_consensus_specs.test.helpers.state import state_transition_and_sign_blo
 
 @with_izar_and_later
 @spec_configured_state_test(
-    {"ATTESTER_SLASHINGS_DISABLED_EPOCH": 1, "IZAR_FORK_EPOCH": 2}, activate_at_genesis=True
+    {
+        "ATTESTER_SLASHINGS_DISABLED_EPOCH": 1,
+        "IZAR_FORK_EPOCH": 2,
+        "ATTESTER_SLASHINGS_ENABLED_EPOCH": 3,
+    },
+    activate_at_genesis=True,
 )
-def test_on_block_attester_slashings_disabled_before_the_upgrade(spec, state):
+def test_on_block_attester_slashings_disabled(spec, state):
     """
-    A block with an attester slashing stays invalid when it is from before the
-    upgrade and from ``ATTESTER_SLASHINGS_DISABLED_EPOCH`` or later, though the
-    store has reached the upgrade. It is valid on both sides of these epochs, and
-    a block without one is valid in all of them.
+    A block with an attester slashing is invalid from
+    ``ATTESTER_SLASHINGS_DISABLED_EPOCH`` until
+    ``ATTESTER_SLASHINGS_ENABLED_EPOCH``, before or after the upgrade, though
+    the store has reached the latter. It is valid on both sides of these epochs,
+    and a block without one is valid in all of them.
     """
     slots_per_epoch = spec.SLOTS_PER_EPOCH
-    current_slot = spec.Slot(2 * slots_per_epoch)
+    upgrade_slot = spec.Slot(2 * slots_per_epoch)
+    current_slot = spec.Slot(3 * slots_per_epoch)
     attester_slashing = get_valid_attester_slashing(spec, state, signed_1=True, signed_2=True)
 
     for slot, attester_slashings, valid in (
         (slots_per_epoch - 1, [attester_slashing], True),
         (slots_per_epoch, [attester_slashing], False),
+        (upgrade_slot - 1, [attester_slashing], False),
+        (upgrade_slot, [attester_slashing], False),
         (current_slot - 1, [attester_slashing], False),
         (current_slot - 1, [], True),
         (current_slot, [attester_slashing], True),

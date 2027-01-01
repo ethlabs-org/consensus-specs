@@ -20,11 +20,17 @@ from eth_consensus_specs.test.helpers.state import (
 
 
 @with_izar_and_later
-@spec_configured_state_test({"ATTESTER_SLASHINGS_DISABLED_EPOCH": 0}, activate_at_genesis=True)
+@spec_configured_state_test(
+    {
+        "ATTESTER_SLASHINGS_DISABLED_EPOCH": 0,
+        "ATTESTER_SLASHINGS_ENABLED_EPOCH": 0,
+    },
+    activate_at_genesis=True,
+)
 def test_on_block_accepts_attester_slashing(spec, state):
     """
-    Test that on_block accepts a block with an attester slashing from Izar,
-    though ``ATTESTER_SLASHINGS_DISABLED_EPOCH`` has passed.
+    Test that on_block accepts a block with an attester slashing from
+    ``ATTESTER_SLASHINGS_ENABLED_EPOCH``.
     """
     store, _, block_state, _, test_steps = yield from setup_one_block_store(spec, state)
 

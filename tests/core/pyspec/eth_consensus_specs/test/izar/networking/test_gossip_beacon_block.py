@@ -151,10 +151,39 @@ def test_gossip_beacon_block__reject_attester_slashing_one_signature_extra_2(spe
 
 
 @with_izar_and_later
-@spec_configured_state_test({"ATTESTER_SLASHINGS_DISABLED_EPOCH": 0}, activate_at_genesis=True)
+@spec_configured_state_test(
+    {
+        "ATTESTER_SLASHINGS_DISABLED_EPOCH": 0,
+        "ATTESTER_SLASHINGS_ENABLED_EPOCH": 0,
+    },
+    activate_at_genesis=True,
+)
 def test_gossip_beacon_block__valid_attester_slashing(spec, state):
     """
-    Test that a block with an attester slashing is valid from Izar, though
-    ``ATTESTER_SLASHINGS_DISABLED_EPOCH`` has passed.
+    Test that a block with an attester slashing is valid from
+    ``ATTESTER_SLASHINGS_ENABLED_EPOCH``.
     """
     yield from run_attester_slashing_signatures(spec, state, 1, keep_signatures, "valid")
+
+
+@with_izar_and_later
+@spec_configured_state_test(
+    {
+        "ATTESTER_SLASHINGS_DISABLED_EPOCH": 0,
+        "ATTESTER_SLASHINGS_ENABLED_EPOCH": 1,
+    },
+    activate_at_genesis=True,
+)
+def test_gossip_beacon_block__reject_attester_slashing_while_disabled(spec, state):
+    """
+    Test that a block with an attester slashing is rejected before
+    ``ATTESTER_SLASHINGS_ENABLED_EPOCH``.
+    """
+    yield from run_attester_slashing_signatures(
+        spec,
+        state,
+        1,
+        keep_signatures,
+        "reject",
+        "block contains attester slashings",
+    )
