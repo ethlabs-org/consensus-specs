@@ -44,6 +44,7 @@ def test_is_core_node(spec, state):
     """
     A node is a core node if one of its validators is in the core of the current
     or the next epoch. The core of the previous epoch and the orbit don't count.
+    A core node custodies all custody groups.
     """
     next_epoch(spec, state)
     epoch = spec.get_current_epoch(state)
@@ -57,6 +58,14 @@ def test_is_core_node(spec, state):
         core_state = state.copy()
         spec.get_attesting_set(core_state, core_epoch).core.append(index)
         assert spec.is_core_node(core_state, [unknown_index, index]) == expected
+        custody_requirement = spec.get_validators_custody_requirement(
+            core_state, [unknown_index, index]
+        )
+        assert custody_requirement == (
+            spec.config.NUMBER_OF_CUSTODY_GROUPS
+            if expected
+            else spec.config.VALIDATOR_CUSTODY_REQUIREMENT
+        )
 
     spec.get_attesting_set(state, epoch).orbit.append(index)
     assert not spec.is_core_node(state, [index])

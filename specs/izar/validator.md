@@ -23,6 +23,7 @@
 - [Beacon chain responsibilities](#beacon-chain-responsibilities)
   - [Validator custody](#validator-custody)
     - [New `is_core_node`](#new-is_core_node)
+    - [Modified `get_validators_custody_requirement`](#modified-get_validators_custody_requirement)
   - [Block and sidecar proposal](#block-and-sidecar-proposal)
     - [Broadcasting `SignedProposerPreferences`](#broadcasting-signedproposerpreferences)
     - [Constructing the `BeaconBlockBody`](#constructing-the-beaconblockbody)
@@ -249,12 +250,6 @@ All validator responsibilities remain unchanged other than those noted below.
 
 ### Validator custody
 
-*[Modified in Izar:EIP8558]*
-
-A node also custodies all custody groups if
-`is_core_node(state, validator_indices)` returns `True`, where `state` is the
-state of its head block, not the latest finalized state.
-
 #### New `is_core_node`
 
 *[New in Izar:EIP8558]*
@@ -270,6 +265,51 @@ def is_core_node(state: BeaconState, validator_indices: Sequence[ValidatorIndex]
     next_core = set(get_attesting_set(state, Epoch(epoch + 1)).core)
     return any(index in core or index in next_core for index in validator_indices)
 ```
+
+#### Modified `get_validators_custody_requirement`
+
+*[Modified in Izar:EIP8558]*
+
+*Note*: While the latest finalized state is from before the upgrade, the
+function from Fulu applies.
+
+```python
+def get_validators_custody_requirement(
+    state: BeaconState, validator_indices: Sequence[ValidatorIndex]
+) -> Uint64:
+    # [New in Izar:EIP8558]
+    if is_core_node(state, validator_indices):
+        return NUMBER_OF_CUSTODY_GROUPS
+
+    total_node_balance = sum(
+        state.validators[index].effective_balance
+        for index in validator_indices
+        if index < len(state.validators)
+    )
+    count = total_node_balance // BALANCE_PER_ADDITIONAL_CUSTODY_GROUP
+    return min(max(count, VALIDATOR_CUSTODY_REQUIREMENT), NUMBER_OF_CUSTODY_GROUPS)
+```
+
+<details>
+<summary>Diff from Fulu</summary>
+
+```diff
+ def get_validators_custody_requirement(
+     state: BeaconState, validator_indices: Sequence[ValidatorIndex]
+ ) -> Uint64:
++    if is_core_node(state, validator_indices):
++        return NUMBER_OF_CUSTODY_GROUPS
++
+     total_node_balance = sum(
+         state.validators[index].effective_balance
+         for index in validator_indices
+         if index < len(state.validators)
+     )
+     count = total_node_balance // BALANCE_PER_ADDITIONAL_CUSTODY_GROUP
+     return min(max(count, VALIDATOR_CUSTODY_REQUIREMENT), NUMBER_OF_CUSTODY_GROUPS)
+```
+
+</details>
 
 ### Block and sidecar proposal
 

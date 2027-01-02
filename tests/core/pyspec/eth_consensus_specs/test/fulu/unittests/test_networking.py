@@ -23,6 +23,10 @@ from eth_consensus_specs.test.helpers.execution_payload import (
 )
 from eth_consensus_specs.test.helpers.forks import (
     is_post_gloas,
+    is_post_izar,
+)
+from eth_consensus_specs.test.helpers.izar.attesting_set import (
+    outside_core,
 )
 from eth_consensus_specs.utils import kzg
 
@@ -248,6 +252,16 @@ def test_compute_subnet_for_data_column_sidecar(spec):
 # Tests for get_validators_custody_requirement
 
 
+def get_custody_requirement_outside_core(spec, state, validator_indices):
+    """
+    The custody requirement with none of ``validator_indices`` in the core.
+    """
+    if is_post_izar(spec):
+        state = state.copy()
+        outside_core(spec, state, validator_indices)
+    return spec.get_validators_custody_requirement(state, validator_indices)
+
+
 @with_fulu_and_later
 @spec_state_test
 @single_phase
@@ -266,7 +280,7 @@ def test_get_validators_custody_requirement__single_validator(spec, state):
 
     state.validators[0].effective_balance = spec.config.BALANCE_PER_ADDITIONAL_CUSTODY_GROUP
 
-    result = spec.get_validators_custody_requirement(state, validator_indices)
+    result = get_custody_requirement_outside_core(spec, state, validator_indices)
 
     assert result == spec.config.VALIDATOR_CUSTODY_REQUIREMENT
 
@@ -290,7 +304,7 @@ def test_get_validators_custody_requirement__multiple_validators(spec, state):
             validator_index
         ].effective_balance = spec.config.BALANCE_PER_ADDITIONAL_CUSTODY_GROUP
 
-    result = spec.get_validators_custody_requirement(state, validator_indices)
+    result = get_custody_requirement_outside_core(spec, state, validator_indices)
 
     # Calculate expected: total_balance // BALANCE_PER_ADDITIONAL_CUSTODY_GROUP
     total_balance = sum(state.validators[i].effective_balance for i in validator_indices)
@@ -315,10 +329,10 @@ def test_get_validators_custody_requirement__unknown_validator_index(spec, state
             validator_index
         ].effective_balance = spec.config.BALANCE_PER_ADDITIONAL_CUSTODY_GROUP
 
-    result = spec.get_validators_custody_requirement(state, validator_indices)
+    result = get_custody_requirement_outside_core(spec, state, validator_indices)
 
     # The unknown index contributes no balance
-    assert result == spec.get_validators_custody_requirement(state, range(10))
+    assert result == get_custody_requirement_outside_core(spec, state, range(10))
     assert result == 10
 
 
@@ -347,7 +361,7 @@ def _run_get_validators_custody_requirement__maximum(spec, state, validator_indi
     count = total_node_balance // spec.config.BALANCE_PER_ADDITIONAL_CUSTODY_GROUP
     assert count > spec.config.NUMBER_OF_CUSTODY_GROUPS
 
-    result = spec.get_validators_custody_requirement(state, validator_indices)
+    result = get_custody_requirement_outside_core(spec, state, validator_indices)
 
     assert result == spec.config.NUMBER_OF_CUSTODY_GROUPS
 
@@ -399,7 +413,7 @@ def _run_get_validators_custody_requirement__minimum(spec, state, validator_indi
     count = total_node_balance // spec.config.BALANCE_PER_ADDITIONAL_CUSTODY_GROUP
     assert count < spec.config.VALIDATOR_CUSTODY_REQUIREMENT
 
-    result = spec.get_validators_custody_requirement(state, validator_indices)
+    result = get_custody_requirement_outside_core(spec, state, validator_indices)
 
     assert result == spec.config.VALIDATOR_CUSTODY_REQUIREMENT
 
